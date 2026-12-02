@@ -342,56 +342,47 @@ describe("instrumentation-client hosted imports", () => {
 	});
 });
 
-describe("Vercel route boundaries", () => {
-	test("keeps public redirects and PostHog proxy rewrites explicit", () => {
-		const vercelConfig = join(SRC_DIR, "..", "vercel.json");
-		expect(existsSync(vercelConfig)).toBe(true);
+describe("Server route rules", () => {
+	const viteConfig = join(SRC_DIR, "..", "vite.config.ts");
 
-		const config = JSON.parse(readFileSync(vercelConfig, "utf8")) as {
-			rewrites?: Array<{ source: string; destination: string }>;
-			redirects?: Array<{ source: string; destination: string; permanent: boolean }>;
-		};
-		// Phase 03.1 plan 12 removed the `/install.sh` redirect. It pointed this
-		// fork's own domain at upstream's installer (WINDOWS #30, T-03.1G-12), and
-		// the user's blocking-checkpoint ruling was option A -- declare
-		// `public_install_routes=unavailable` rather than publish a route. This
-		// assertion previously REQUIRED that redirect, so it pinned the defect;
-		// it now pins its absence. `config/distribution-state.txt` is the
-		// authority, and `packages/cli/tests/install-docs-contract.test.ts` holds
-		// the documents to it.
-		expect(config.redirects ?? []).not.toContainEqual(
-			expect.objectContaining({ source: "/install.sh" }),
-		);
-		// WR-05. `/install.sh` was the ONLY redirect this test asserted anything about, so
-		// inverting it left `redirects` with no positive assertion at all: deleting the whole
-		// key would keep this green (`config.redirects ?? []` -> `[]`, and `not.toContainEqual`
-		// over an empty array passes), while the test's name still claimed it keeps public
-		// redirects explicit. Half of a name is not a contract. These four are what
-		// apps/web/vercel.json actually carries, measured rather than remembered; the floor
-		// makes removal fail while leaving additions legal, which is the direction that matters
-		// for a file whose entries are the only thing standing between a bookmarked URL and a
-		// 404.
-		const PUBLIC_REDIRECTS = [
-			{ source: "/wallet", destination: "/?settings=billing-wallet", permanent: false },
-			{ source: "/subscription", destination: "/?settings=billing-plan", permanent: false },
-			{ source: "/pricing", destination: "/?settings=billing-plan", permanent: false },
-			{
-				source: "/settings/billing/pricing",
-				destination: "/?settings=billing-plan",
-				permanent: false,
-			},
-		];
-		for (const redirect of PUBLIC_REDIRECTS) {
-			expect(config.redirects).toContainEqual(redirect);
+	test("vercel.json is gone, so the Nitro route rules are the only source", () => {
+		// 06.4.1 D-11: the dashboard no longer deploys to Vercel. Its redirects and PostHog
+		// proxy live in Nitro `routeRules` in vite.config.ts and ship inside `.output/server`.
+		expect(existsSync(join(SRC_DIR, "..", "vercel.json"))).toBe(false);
+	});
+
+	test("vite.config.ts declares the four non-permanent billing redirects and the PostHog proxies", () => {
+		// Whitespace and trailing commas are formatter choices, not contract.
+		const text = readFileSync(viteConfig, "utf8")
+			.replace(/\s+/g, "")
+			.replace(/,(?=[}\]])/g, "");
+		// WR-05. A name that claims "explicit" needs a positive assertion for every entry, so
+		// deleting a rule fails here. Additions stay legal.
+		for (const [source, target] of [
+			["/wallet", "/?settings=billing-wallet"],
+			["/subscription", "/?settings=billing-plan"],
+			["/pricing", "/?settings=billing-plan"],
+			["/settings/billing/pricing", "/?settings=billing-plan"],
+		]) {
+			expect(text).toContain(`"${source}":{redirect:{to:"${target}",status:307}}`);
 		}
-		expect((config.redirects ?? []).length).toBeGreaterThanOrEqual(PUBLIC_REDIRECTS.length);
-		expect(config.rewrites).toContainEqual({
-			source: "/_cdi/px/static/:path*",
-			destination: "https://us-assets.i.posthog.com/static/:path*",
-		});
-		expect(config.rewrites).toContainEqual({
-			source: "/_cdi/px/:path*",
-			destination: "https://us.i.posthog.com/:path*",
-		});
+		// Every proxy drops the cookie so the dashboard session never reaches PostHog (T-06.4.1-01).
+		for (const [source, target] of [
+			["/_cdi/px/**", "https://us.i.posthog.com/**"],
+			["/_cdi/px/static/**", "https://us-assets.i.posthog.com/static/**"],
+			["/_cdi/px/array/**", "https://us-assets.i.posthog.com/array/**"],
+		]) {
+			expect(text).toContain(`"${source}":{proxy:{to:"${target}",filterHeaders:["cookie"]}}`);
+		}
+	});
+
+	test("the upstream installer redirect stays absent", () => {
+		// Phase 03.1 plan 12 removed the `/install.sh` redirect. It pointed this fork's own
+		// domain at upstream's installer (WINDOWS #30, T-03.1G-12), and the user's
+		// blocking-checkpoint ruling was option A -- declare `public_install_routes=unavailable`
+		// rather than publish a route. `config/distribution-state.txt` is the authority, and
+		// `packages/cli/tests/install-docs-contract.test.ts` holds the documents to it. The
+		// rules now live in vite.config.ts, so that is the file this test keeps clean.
+		expect(readFileSync(viteConfig, "utf8")).not.toContain("/install.sh");
 	});
 });

@@ -1,0 +1,149 @@
+# Builds the hosted dashboard image (cloud.iforge.dev) and publishes it as
+# ghcr.io/ironforge-ai/iforge-web-hosted:<full commit sha>. It deploys nothing:
+# Kamal pulls that exact tag. The build-time VITE_* values come from the
+# variables of the same names in the GitHub `production` environment, never
+# from the repository and never from a dispatch input. This is separate from the
+# open-source iforge-web image that iforge-image-release.yml publishes for
+# self-hosters.
+name: iforge Web Hosted Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git ref to build. Defaults to the workflow SHA."
+        required: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: iforge-web-hosted-image
+  cancel-in-progress: false
+
+env:
+  DOCKER_BUILD_RECORD_UPLOAD: "false"
+  WEB_HOSTED_IMAGE_NAME: ghcr.io/ironforge-ai/iforge-web-hosted
+
+jobs:
+  build:
+    environment: production
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
+    timeout-minutes: 30
+    outputs:
+      image_tag: ${{ steps.rev.outputs.sha }}
+    steps:
+      - name: Resolve source ref
+        id: source-ref
+        # Refs reach the shell through env, never by expression interpolation,
+        # so a dispatch input cannot inject shell syntax.
+        env:
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          ref="${INPUT_REF}"
+          if [ -z "$ref" ]; then
+            ref="${GITHUB_SHA}"
+          fi
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.source-ref.outputs.ref }}
+          fetch-depth: 2
+
+      - id: rev
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Validate hosted build values
+        env:
+          VITE_IFORGE_API_URL: ${{ vars.VITE_IFORGE_API_URL }}
+          VITE_IFORGE_DEPLOY_API_URL: ${{ vars.VITE_IFORGE_DEPLOY_API_URL }}
+          VITE_CLERK_PUBLISHABLE_KEY: ${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}
+          VITE_STRIPE_PUBLISHABLE_KEY: ${{ vars.VITE_STRIPE_PUBLISHABLE_KEY }}
+          VITE_IFORGE_RUNTIME_HOST_SUFFIXES: ${{ vars.VITE_IFORGE_RUNTIME_HOST_SUFFIXES }}
+          VITE_POSTHOG_TOKEN: ${{ vars.VITE_POSTHOG_TOKEN }}
+          VITE_SENTRY_DSN: ${{ vars.VITE_SENTRY_DSN }}
+        run: |
+          set -eu
+          failed=0
+          for name in VITE_IFORGE_API_URL VITE_IFORGE_DEPLOY_API_URL VITE_CLERK_PUBLISHABLE_KEY VITE_STRIPE_PUBLISHABLE_KEY VITE_IFORGE_RUNTIME_HOST_SUFFIXES; do
+            eval "value=\${$name:-}"
+            if [ -z "$value" ]; then
+              echo "$name is required in the production environment" >&2
+              failed=1
+            fi
+          done
+          for name in VITE_IFORGE_API_URL VITE_IFORGE_DEPLOY_API_URL VITE_SENTRY_DSN; do
+            eval "value=\${$name:-}"
+            if [ -n "$value" ]; then
+              case "$value" in
+                https://*) ;;
+                *)
+                  echo "$name must start with https://" >&2
+                  failed=1
+                  ;;
+              esac
+            fi
+          done
+          case "${VITE_IFORGE_RUNTIME_HOST_SUFFIXES:-}" in
+            *://*)
+              echo "VITE_IFORGE_RUNTIME_HOST_SUFFIXES must be a host suffix list, not a URL" >&2
+              failed=1
+              ;;
+          esac
+          if [ "$failed" -ne 0 ]; then
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Resolve OCI label metadata
+        id: labels
+        run: |
+          created="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          {
+            echo "created=${created}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build and push hosted web image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.WEB_HOSTED_IMAGE_NAME }}:${{ steps.rev.outputs.sha }}
+          build-args: |
+            VITE_IFORGE_HOSTED=true
+            VITE_IFORGE_API_URL=${{ vars.VITE_IFORGE_API_URL }}
+            VITE_IFORGE_DEPLOY_API_URL=${{ vars.VITE_IFORGE_DEPLOY_API_URL }}
+            VITE_CLERK_PUBLISHABLE_KEY=${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}
+            VITE_STRIPE_PUBLISHABLE_KEY=${{ vars.VITE_STRIPE_PUBLISHABLE_KEY }}
+            VITE_IFORGE_RUNTIME_HOST_SUFFIXES=${{ vars.VITE_IFORGE_RUNTIME_HOST_SUFFIXES }}
+            VITE_POSTHOG_TOKEN=${{ vars.VITE_POSTHOG_TOKEN }}
+            VITE_SENTRY_DSN=${{ vars.VITE_SENTRY_DSN }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.rev.outputs.sha }}
+            org.opencontainers.image.version=${{ steps.rev.outputs.sha }}
+            org.opencontainers.image.created=${{ steps.labels.outputs.created }}
+            org.opencontainers.image.title=iforge Web (hosted)
+            org.opencontainers.image.description=The iforge.dev dashboard build with the hosted values baked in; not for self-hosting. Self-hosters use iforge-web.
+          provenance: false
+          cache-from: type=gha,scope=iforge-web-hosted-image
+          cache-to: type=gha,mode=max,scope=iforge-web-hosted-image
+
+      - name: Print image summary
+        env:
+          HOSTED_IMAGE_REF: ${{ env.WEB_HOSTED_IMAGE_NAME }}:${{ steps.rev.outputs.sha }}
+        run: |
+          echo "### iforge Hosted Web Image" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Web (hosted): \`${HOSTED_IMAGE_REF}\`" >> "$GITHUB_STEP_SUMMARY"

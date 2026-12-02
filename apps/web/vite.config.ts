@@ -108,7 +108,39 @@ export default defineConfig(({ mode }) => {
 			viteReact(),
 			...(desktopBuild
 				? []
-				: [nitro({ rolldownConfig: { output: { strictExecutionOrder: true } } })]),
+				: [
+						nitro({
+							rolldownConfig: { output: { strictExecutionOrder: true } },
+							// These were apps/web's Vercel rules; they now ship in the server
+							// bundle to any host. The redirects are non-permanent so a browser
+							// never pins a legacy path. The proxies never forward the
+							// dashboard's cookies to a third party. `/array` goes to the asset
+							// host, per PostHog's reverse-proxy guidance.
+							routeRules: {
+								"/wallet": { redirect: { to: "/?settings=billing-wallet", status: 307 } },
+								"/subscription": { redirect: { to: "/?settings=billing-plan", status: 307 } },
+								"/pricing": { redirect: { to: "/?settings=billing-plan", status: 307 } },
+								"/settings/billing/pricing": {
+									redirect: { to: "/?settings=billing-plan", status: 307 },
+								},
+								"/_cdi/px/**": {
+									proxy: { to: "https://us.i.posthog.com/**", filterHeaders: ["cookie"] },
+								},
+								"/_cdi/px/static/**": {
+									proxy: {
+										to: "https://us-assets.i.posthog.com/static/**",
+										filterHeaders: ["cookie"],
+									},
+								},
+								"/_cdi/px/array/**": {
+									proxy: {
+										to: "https://us-assets.i.posthog.com/array/**",
+										filterHeaders: ["cookie"],
+									},
+								},
+							},
+						}),
+					]),
 			...sentryPlugins,
 		],
 	};

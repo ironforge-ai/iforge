@@ -8,6 +8,7 @@ on:
       - "packages/cli/tests/whatsapp-sidecar-deploy-contract.test.ts"
       - "packages/cli/tests/iforge-image-release-workflow.test.ts"
       - "config/deploy.yml"
+      - "config/deploy.web.yml"
       - "config/postgres-image.txt"
       - "docker-compose.test.yml"
       - "deploy/self-host/**"
@@ -106,6 +107,7 @@ jobs:
               - "scripts/test-deploy-whatsapp-sidecar.sh"
               - "scripts/check_postgres_image_parity.py"
               - "config/deploy.yml"
+              - "config/deploy.web.yml"
               - "config/postgres-image.txt"
               - "docker-compose.test.yml"
             test:
@@ -116,6 +118,7 @@ jobs:
               - "backend/pyproject.toml"
               - "backend/uv.lock"
               - "backend/Dockerfile"
+              - "config/deploy.web.yml"
               - "config/postgres-image.txt"
               - "docker-compose.test.yml"
               - "scripts/check_postgres_image_parity.py"
@@ -130,6 +133,7 @@ jobs:
               - "scripts/whatsapp-sidecar-deployment-revision.ts"
               - "scripts/test-deploy-whatsapp-sidecar.sh"
               - "config/deploy.yml"
+              - "config/deploy.web.yml"
               - "package.json"
               - "bun.lock"
               - "patches/libsignal@6.0.0.patch"
@@ -279,6 +283,7 @@ jobs:
           FROM ruby:3.4.10-bookworm@sha256:8ff02c55f0467a3d03bc6c41b7500f9f0b30086a1861c601cd4e9dc5b8536a66
           WORKDIR /repo
           COPY config/deploy.yml config/deploy.yml
+          COPY config/deploy.web.yml config/deploy.web.yml
           COPY config/rebrand-env-contract.txt config/rebrand-env-contract.txt
           COPY packages/whatsapp-baileys-sidecar/src/healthcheck.ts packages/whatsapp-baileys-sidecar/src/healthcheck.ts
           COPY scripts/deploy-whatsapp-sidecar.sh scripts/deploy-whatsapp-sidecar.sh
@@ -286,7 +291,7 @@ jobs:
           COPY scripts/test-kamal-whatsapp-sidecar-render.sh scripts/test-kamal-whatsapp-sidecar-render.sh
           COPY scripts/test-kamal-proxy-bind-render.sh scripts/test-kamal-proxy-bind-render.sh
           RUN gem install kamal -v '2.12.0' --no-document
-          RUN scripts/test-kamal-whatsapp-sidecar-render.sh && scripts/test-deploy-whatsapp-sidecar.sh && scripts/test-kamal-proxy-bind-render.sh
+          RUN scripts/test-kamal-whatsapp-sidecar-render.sh && scripts/test-deploy-whatsapp-sidecar.sh && scripts/test-kamal-proxy-bind-render.sh && scripts/test-kamal-proxy-bind-render.sh config/deploy.web.yml
           DOCKERFILE
       - name: Build production sidecar image
         run: >-

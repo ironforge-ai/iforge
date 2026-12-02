@@ -25,6 +25,7 @@ interface WorkflowDocument {
 	concurrency?: Record<string, unknown>;
 	jobs: Record<string, WorkflowJob>;
 	on?: {
+		pull_request?: { paths?: string[] };
 		push?: { branches?: string[]; paths?: string[] };
 		workflow_run?: { branches?: string[]; types?: string[]; workflows?: string[] };
 		workflow_dispatch?: {
@@ -85,6 +86,18 @@ describe("backend image release workflow contract", () => {
 		expect(backendCi.on?.push?.paths).not.toContain("**");
 		expect(backendCi.on?.push?.paths).not.toContain("apps/web/src/**");
 		expect(backendCi.concurrency?.["cancel-in-progress"]).toBe(true);
+	});
+
+	test("a dashboard config edit never starts a cloud-api release", () => {
+		// A push-path change starts Backend CI on main, and its success starts the image release
+		// workflow, whose deploy job deploys cloud-api. The dashboard config renders on pull
+		// requests only.
+		expect(backendCi.on?.pull_request?.paths).toContain("config/deploy.web.yml");
+		expect(backendCi.on?.push?.paths).not.toContain("config/deploy.web.yml");
+		expect(backendCiSource).toContain("COPY config/deploy.web.yml config/deploy.web.yml");
+		expect(backendCiSource).toContain(
+			"scripts/test-kamal-proxy-bind-render.sh config/deploy.web.yml",
+		);
 	});
 
 	test("builds a started release from its exact successful Backend CI head SHA", () => {

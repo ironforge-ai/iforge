@@ -53,6 +53,7 @@ backend/scripts/seed_demo.py
 backend/pdm.lock
 .kamal/secrets
 .kamal/secrets.tmp
+.kamal/secrets.web*
 
 # Local UAT stack logs (scripts/uat-stack.sh)
 .uat-logs/

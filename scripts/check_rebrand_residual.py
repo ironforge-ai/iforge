@@ -103,17 +103,13 @@ ALLOWLIST = ROOT / "config/rebrand-allowlist.txt"
 # user-facing sentence, and a persisted C-7 issuer value -- which are now respectively fixed
 # and carved out.
 #
-# `apps/web/vercel.json` is here because its ABSENCE is the structural reason WINDOWS #30
-# survived the whole phase: this fork's own domain served upstream's installer from a file no
-# guard read. Plan 12 removed that redirect and the file measures 0 hits, so including it costs
-# nothing and stops the regression rather than re-finding it by hand next time.
+# `apps/web/vercel.json` was deleted in phase 06.4.1 when its rules moved to `apps/web/vite.config.ts`.
 SCAN_PATHSPEC: tuple[str, ...] = (
     "*.md",
     "*.env.example",
     "llms.txt",
     "apps/web/src",
     "apps/web/public",
-    "apps/web/vercel.json",
     "packages/cli/package.json",
     "packages/cli/bin",
     # D-23 (06.1-14): the desktop app is rebranded in full, so its manifest, source, build
@@ -222,10 +218,10 @@ OUT_OF_SCOPE: dict[str, str] = {
     ),
     # apps/web: the app's own source and public assets are scanned; everything beside them is
     # build, test or deployment configuration. Each was measured rather than assumed.
-    # apps/web/.env.example and apps/web/vercel.json used to sit here. Both are SCANNED now:
-    # plan 11 widened the pathspec to `*.env.example` (WINDOWS #40) and added vercel.json after
-    # plan 12 removed the upstream installer redirect that was its only hit (WINDOWS #30). A
-    # recorded exclusion over a file the guard now reads is a fence around nothing.
+    # apps/web/.env.example and apps/web/vercel.json used to sit here. `.env.example` is SCANNED
+    # now: plan 11 widened the pathspec to `*.env.example` (WINDOWS #40). vercel.json no longer
+    # exists (deleted in phase 06.4.1; its rules live in `apps/web/vite.config.ts`). A recorded
+    # exclusion over a file the guard now reads is a fence around nothing.
     "apps/web/package.json": (
         "The app manifest is private and never published; its two hits are an X-6 "
         "`api.clawdi.ai` generator source and the `@clawdi/shared` workspace dependency."

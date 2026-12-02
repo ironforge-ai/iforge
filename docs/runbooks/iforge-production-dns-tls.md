@@ -36,6 +36,8 @@ hardening, and then ignores `kamal proxy boot_config`. This config pins
 and is reached through the host's tunnel. Docker's published ports bypass the
 host firewall, so this bind, not the firewall, is what keeps them off the public
 address.
+`config/deploy.web.yml` pins the same loopback bind, and
+`scripts/test-kamal-proxy-bind-render.sh config/deploy.web.yml` proves it.
 
 A deploy does not rebind a running proxy: `kamal proxy reboot` does. On a host
 that serves more than one Kamal service, every service's config must agree on
@@ -94,7 +96,7 @@ dig +short NS iforge.dev
 | `www.iforge.dev` | the apex alias; also a CORS member | serves today (redirects to the apex) |
 | `cloud-api.iforge.dev` | the cloud API (this repository's backend, Kamal service `iforge`) | proxied `CNAME` to its host's tunnel |
 | `api.iforge.dev` | the hosted deploy API that publishes `/v2` | proxied `CNAME` to the tunnel of the host it runs on |
-| `cloud.iforge.dev` | the signed-in dashboard (`apps/web`, hosted build) | open: where it runs is undecided (hosted gap G-11) |
+| `cloud.iforge.dev` | the signed-in dashboard (`apps/web`, hosted build, Kamal service `iforge-web` from [`config/deploy.web.yml`](../../config/deploy.web.yml)) | proxied `CNAME` to its host's tunnel |
 | `assets.iforge.dev` | static assets and the channel icon base | open: a bucket custom domain is recommended, undecided (G-12) |
 
 `assets` is the one entry that fronts a static bucket rather than an application

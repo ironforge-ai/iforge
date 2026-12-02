@@ -1,18 +1,28 @@
-"""Text pins of kamal-proxy's `run` block in config/deploy.yml.
+"""Text pins of the Kamal configs: config/deploy.yml (the backend) and config/deploy.web.yml.
 
 Docker's published ports bypass the host firewall, so the addresses kamal-proxy publishes 80 and
 443 on decide what is reachable. With a `proxy.run` block Kamal ignores `kamal proxy boot_config`,
 so the bind must live in that block. These cases read the config as text (it is ERB, not plain
 YAML until Kamal renders it), so an edit that drops or widens the bind fails without Docker.
-scripts/test-kamal-proxy-bind-render.sh proves the same contract with Kamal's own render.
+scripts/test-kamal-proxy-bind-render.sh proves the same contract with Kamal's own render, in two
+forms: with no argument for config/deploy.yml, and with `config/deploy.web.yml` for the dashboard.
+
+config/deploy.web.yml is the dashboard (`apps/web`, hosted build) as its own Kamal service. The
+dashboard cases pin what keeps it apart from the backend service in the same checkout: its own
+secrets path, hooks directory and `IFORGE_WEB_DEPLOY_*` env names, and its two server secrets.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEPLOY_CONFIG = REPO_ROOT / "config" / "deploy.yml"
+WEB_DEPLOY_CONFIG = REPO_ROOT / "config" / "deploy.web.yml"
+DEPLOY_CONFIGS = [DEPLOY_CONFIG, WEB_DEPLOY_CONFIG]
 
 
 def _indent(line: str) -> int:
@@ -26,6 +36,37 @@ def _strip_comment(line: str) -> str:
     if " #" in line:
         line = line[: line.index(" #")]
     return line.rstrip()
+
+
+def _config_lines(path: Path) -> list[str]:
+    """The config's non-blank, comment-free lines, indentation kept."""
+    assert path.is_file(), f"{path.relative_to(REPO_ROOT)} does not exist"
+    lines = [_strip_comment(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    return [line for line in lines if line.strip()]
+
+
+def top_level_block(lines: list[str], key: str) -> list[str]:
+    """The lines nested under a top-level `key:`; empty when the key is absent."""
+    if f"{key}:" not in lines:
+        return []
+    block: list[str] = []
+    for line in lines[lines.index(f"{key}:") + 1 :]:
+        if _indent(line) == 0:
+            break
+        block.append(line)
+    return block
+
+
+def top_level_scalar(lines: list[str], key: str) -> str | None:
+    """The value of a top-level `key: value` line, quotes removed; None when absent."""
+    for line in lines:
+        if _indent(line) == 0 and line.startswith(f"{key}:"):
+            return line.split(":", 1)[1].strip().strip("\"'")
+    return None
+
+
+def _list_items(children: list[str]) -> list[str]:
+    return [item.removeprefix("- ").strip().strip("\"'") for item in children]
 
 
 def proxy_run_block(text: str | None = None) -> list[str]:
@@ -76,8 +117,14 @@ def _key_children(block: list[str], key: str) -> list[list[str]]:
     return found
 
 
-def test_kamal_proxy_is_pinned_to_loopback() -> None:
-    block = proxy_run_block()
+def _proxy_run_block_of(path: Path) -> list[str]:
+    assert path.is_file(), f"{path.relative_to(REPO_ROOT)} does not exist"
+    return proxy_run_block(path.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("path", DEPLOY_CONFIGS, ids=lambda path: path.name)
+def test_kamal_proxy_is_pinned_to_loopback(path: Path) -> None:
+    block = _proxy_run_block_of(path)
 
     binds = _key_children(block, "bind_ips")
     assert len(binds) == 1, f"proxy.run holds {len(binds)} `bind_ips:` keys, expected 1"
@@ -86,8 +133,9 @@ def test_kamal_proxy_is_pinned_to_loopback() -> None:
     assert items == ["127.0.0.1"], f"proxy.run.bind_ips is {items}"
 
 
-def test_the_proxy_run_block_keeps_its_log_hardening() -> None:
-    block = proxy_run_block()
+@pytest.mark.parametrize("path", DEPLOY_CONFIGS, ids=lambda path: path.name)
+def test_the_proxy_run_block_keeps_its_log_hardening(path: Path) -> None:
+    block = _proxy_run_block_of(path)
     key_indent = min(_indent(line) for line in block)
     direct = [line.strip() for line in block if _indent(line) == key_indent]
 
@@ -95,3 +143,80 @@ def test_the_proxy_run_block_keeps_its_log_hardening() -> None:
     options = _key_children(block, "options")
     assert len(options) == 1, f"proxy.run holds {len(options)} `options:` keys"
     assert "log-driver: none" in options[0], options[0]
+
+
+def _web_lines() -> list[str]:
+    return _config_lines(WEB_DEPLOY_CONFIG)
+
+
+def test_the_dashboard_config_is_its_own_kamal_service() -> None:
+    lines = _web_lines()
+
+    assert top_level_scalar(lines, "service") == "iforge-web"
+    assert top_level_scalar(lines, "image") == "ironforge-ai/iforge-web-hosted"
+    assert top_level_scalar(lines, "minimum_version") == "2.12.0"
+    assert top_level_scalar(lines, "secrets_path") == ".kamal/secrets.web"
+    assert top_level_scalar(lines, "hooks_path") == ".kamal/hooks.web"
+    assert [line.strip() for line in top_level_block(lines, "logging")] == ["driver: journald"]
+    for key in ("accessories", "volumes", "aliases"):
+        assert f"{key}:" not in lines, f"the dashboard config holds a top-level `{key}:` key"
+
+
+def test_the_dashboard_proxy_serves_cloud_on_3000_and_healthchecks_sign_in() -> None:
+    proxy = top_level_block(_web_lines(), "proxy")
+    direct = [line.strip() for line in proxy if _indent(line) == min(map(_indent, proxy))]
+
+    assert _list_items(_key_children(proxy, "hosts")[0]) == ["cloud.iforge.dev"]
+    assert "app_port: 3000" in direct
+    assert "forward_headers: true" in direct
+    assert "responses: false" in _key_children(proxy, "buffering")[0]
+    assert "path: /sign-in" in _key_children(proxy, "healthcheck")[0]
+    ssl = " ".join(_key_children(proxy, "ssl")[0])
+    assert "CLOUDFLARE_ORIGIN_CERT" in ssl
+    assert "CLOUDFLARE_ORIGIN_KEY" in ssl
+
+
+def test_the_dashboard_server_env_is_only_its_two_secrets() -> None:
+    env = top_level_block(_web_lines(), "env")
+
+    assert "clear:" not in [line.strip() for line in env], "env.clear is set"
+    secrets = _key_children(env, "secret")
+    assert len(secrets) == 1
+    assert _list_items(secrets[0]) == ["CLERK_SECRET_KEY", "VITE_SENTRY_DSN"]
+
+
+def test_the_dashboard_config_reads_its_host_from_its_own_env_names() -> None:
+    assert WEB_DEPLOY_CONFIG.is_file(), "config/deploy.web.yml does not exist"
+    text = WEB_DEPLOY_CONFIG.read_text(encoding="utf-8")
+
+    assert 'ENV.fetch("IFORGE_WEB_DEPLOY_HOST")' in text
+    assert 'ENV.fetch("IFORGE_WEB_DEPLOY_SSH_USER")' in text
+    assert 'ENV["IFORGE_WEB_DEPLOY_SSH_PROXY_COMMAND"]' in text
+    # The backend config's bare names must never be read here: a shared shell would aim a
+    # dashboard deploy at the backend host.
+    assert not re.search(r"""ENV(\.fetch\(|\[)["']DEPLOY_(HOST|SSH_PROXY_COMMAND)["']""", text)
+    servers = top_level_block(_web_lines(), "servers")
+    role_names = [line.strip() for line in servers if _indent(line) == min(map(_indent, servers))]
+    assert role_names == ["web:"], role_names
+
+
+def test_the_dashboard_config_names_no_address_or_planning_id() -> None:
+    assert WEB_DEPLOY_CONFIG.is_file(), "config/deploy.web.yml does not exist"
+    text = WEB_DEPLOY_CONFIG.read_text(encoding="utf-8")
+
+    addresses = [a for a in re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", text) if a != "127.0.0.1"]
+    assert addresses == []
+    assert re.findall(r"G-\d{2}|D-\d{2}|\b06\.\d", text) == []
+
+
+def test_the_dashboard_secrets_files_are_gitignored() -> None:
+    assert WEB_DEPLOY_CONFIG.is_file(), "config/deploy.web.yml does not exist"
+    ignored = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+
+    assert ".kamal/secrets.web*" in ignored
+
+
+def test_no_destination_config_exists() -> None:
+    assert WEB_DEPLOY_CONFIG.is_file(), "config/deploy.web.yml does not exist"
+    for name in ("deploy.production.yml", "deploy.web.production.yml"):
+        assert not (REPO_ROOT / "config" / name).exists(), name

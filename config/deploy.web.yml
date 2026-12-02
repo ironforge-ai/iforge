@@ -1,0 +1,101 @@
+# Kamal deployment for the iforge dashboard (cloud.iforge.dev): apps/web, hosted build.
+#
+# CI builds and pushes ironforge-ai/iforge-web-hosted with
+# .github/workflows/iforge-web-hosted-image.yml; Kamal never builds. Deploy a released
+# image with (always -P, so Kamal never builds and pushes over CI's tag):
+#
+#   kamal deploy -c config/deploy.web.yml -P --version=<full-git-sha>
+#
+# Secrets live in .kamal/secrets.web (gitignored, operator-local). Non-secret runtime
+# shape lives here. This is a second Kamal service beside config/deploy.yml in the same
+# checkout, so it reads its own secrets file, hooks directory and env names.
+
+service: iforge-web
+image: ironforge-ai/iforge-web-hosted
+
+minimum_version: 2.12.0
+
+# This service's secrets, apart from any other Kamal service in the same checkout.
+secrets_path: .kamal/secrets.web
+
+# A checkout that holds more than one Kamal config shares `.kamal/hooks`, so this one reads
+# its own directory, which holds no hook. A hook written for another service's SSH user never
+# runs against this host, and kamal-proxy's boot creates the `kamal` network itself.
+hooks_path: .kamal/hooks.web
+
+# Persist Kamal-managed container logs outside the container lifecycle. The host journal
+# must be persistent and bounded before these containers are recreated; see
+# docs/runbooks/kamal-service-logs.md.
+logging:
+  driver: journald
+
+ssh:
+  user: <%= ENV.fetch("IFORGE_WEB_DEPLOY_SSH_USER") %>
+  # Self-hosters connect directly unless they provide a proxy command.
+<% if ENV["IFORGE_WEB_DEPLOY_SSH_PROXY_COMMAND"].to_s.strip != "" %>
+  proxy_command: <%= ENV["IFORGE_WEB_DEPLOY_SSH_PROXY_COMMAND"] %>
+<% end %>
+  # No key file is named: Kamal offers the ssh-agent's identities and reads ~/.ssh/config.
+
+registry:
+  server: ghcr.io
+  username:
+    - KAMAL_REGISTRY_USERNAME
+  password:
+    - KAMAL_REGISTRY_PASSWORD
+
+builder:
+  arch: amd64
+
+servers:
+  web:
+    hosts:
+      - <%= ENV.fetch("IFORGE_WEB_DEPLOY_HOST") %>
+
+proxy:
+  hosts:
+    - cloud.iforge.dev
+  app_port: 3000
+  # All traffic stays behind Cloudflare (orange cloud). kamal-proxy serves a
+  # Cloudflare Origin CA wildcard cert — no ACME. This config binds kamal-proxy
+  # to loopback (`run.bind_ips` below), so it is reached only through the host's
+  # Cloudflare Tunnel (docs/runbooks/iforge-production-dns-tls.md).
+  ssl:
+    certificate_pem: CLOUDFLARE_ORIGIN_CERT
+    private_key_pem: CLOUDFLARE_ORIGIN_KEY
+  # With `ssl`, kamal-proxy stops forwarding the client's X-Forwarded-* headers unless
+  # asked, which would hide Cloudflare's chain from the app.
+  forward_headers: true
+  # Server-rendered responses stream; do not hold them back in the proxy.
+  buffering:
+    responses: false
+  # `/` redirects signed-out requests, and kamal-proxy counts only a 200 as healthy, so
+  # `/` would never go healthy. `/sign-in` renders 200 with no external call, and it also
+  # proves the Clerk middleware has its secret key.
+  healthcheck:
+    path: /sign-in
+    interval: 3
+    timeout: 5
+
+  # kamal-proxy v0.9.2 always logs raw request paths. Discard proxy stdout/stderr at
+  # Docker's logging boundary; app logs remain in journald.
+  run:
+    # Loopback only. Docker's published ports bypass the host firewall, so this
+    # bind is what keeps 80 and 443 off the public address. With a `run` block
+    # Kamal ignores `kamal proxy boot_config`, so the bind must live here. It
+    # takes effect when kamal-proxy is rebooted (`kamal proxy reboot`), not on a
+    # deploy. A self-hoster who wants kamal-proxy on a public address changes
+    # this list in their own copy.
+    bind_ips:
+      - 127.0.0.1
+    log_max_size: ""
+    options:
+      log-driver: none
+
+# The server needs the Clerk secret key; the Clerk middleware throws without it. The Sentry
+# DSN may be empty, and when set it equals the value baked into the client bundle. No other
+# `VITE_*` value is set at run time, so the server never disagrees with the bundle.
+env:
+  secret:
+    - CLERK_SECRET_KEY
+    - VITE_SENTRY_DSN

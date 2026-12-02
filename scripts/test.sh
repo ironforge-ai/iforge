@@ -219,6 +219,7 @@ web_tests() {
 web_build() {
 	bun run --cwd apps/web build:oss
 	bun run --cwd apps/web test:ssr:internal
+	(cd apps/web && node --test --test-timeout=300000 scripts/route-rules-parity.mjs)
 }
 
 cli_typecheck() {
