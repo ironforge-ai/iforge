@@ -203,9 +203,46 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
     timeout-minutes: 15
     steps:
+      # Fails fast, before checkout, the tailnet join and ssh-agent. Values reach
+      # the script only through env, and only the names of empty ones are printed.
+      - name: Require deploy secrets
+        env:
+          KAMAL_SECRETS: ${{ secrets.KAMAL_SECRETS }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          CLOUDFLARE_ORIGIN_CERT: ${{ secrets.CLOUDFLARE_ORIGIN_CERT }}
+          CLOUDFLARE_ORIGIN_KEY: ${{ secrets.CLOUDFLARE_ORIGIN_KEY }}
+          CHANNEL_WHATSAPP_BAILEYS_SIDECAR_TOKEN: ${{ secrets.CHANNEL_WHATSAPP_BAILEYS_SIDECAR_TOKEN }}
+          TS_OAUTH_CLIENT_ID: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          TS_OAUTH_SECRET: ${{ secrets.TS_OAUTH_SECRET }}
+        run: |
+          missing=""
+          for name in KAMAL_SECRETS SSH_PRIVATE_KEY SSH_KNOWN_HOSTS DEPLOY_HOST CLOUDFLARE_ORIGIN_CERT CLOUDFLARE_ORIGIN_KEY CHANNEL_WHATSAPP_BAILEYS_SIDECAR_TOKEN TS_OAUTH_CLIENT_ID TS_OAUTH_SECRET; do
+            if [ -z "${!name:-}" ]; then
+              missing="$missing $name"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "deploy-vps: the production environment is missing required secrets:$missing" >&2
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.build.outputs.image_tag }}
+
+      # The runner joins the tailnet as an ephemeral node, minted by the OAuth client
+      # and logged out by the action's post step. DEPLOY_HOST is the server's tailnet
+      # address, so its SSH stays closed to the internet. The commit pin is deliberate
+      # because the action receives the OAuth secret.
+      - name: Join the tailnet
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:iforge-ci
+          ping: ${{ secrets.DEPLOY_HOST }}
 
       - uses: webfactory/ssh-agent@v0.10.0
         with:

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse } from "yaml";
@@ -65,6 +66,23 @@ const releaseRunbook = readFileSync(
 	resolve(import.meta.dir, "../../../docs/runbooks/release.md"),
 	"utf8",
 );
+
+const REQUIRED_DEPLOY_SECRETS = [
+	"KAMAL_SECRETS",
+	"SSH_PRIVATE_KEY",
+	"SSH_KNOWN_HOSTS",
+	"DEPLOY_HOST",
+	"CLOUDFLARE_ORIGIN_CERT",
+	"CLOUDFLARE_ORIGIN_KEY",
+	"CHANNEL_WHATSAPP_BAILEYS_SIDECAR_TOKEN",
+	"TS_OAUTH_CLIENT_ID",
+	"TS_OAUTH_SECRET",
+] as const;
+const PREFLIGHT_STEP = "Require deploy secrets";
+const TAILNET_STEP = "Join the tailnet";
+
+const deploySteps = (): WorkflowStep[] => imageRelease.jobs["deploy-vps"]?.steps ?? [];
+const secretExpr = (name: string): string => `\${{ secrets.${name} }}`;
 
 describe("backend image release workflow contract", () => {
 	test("coalesces main Backend CI only inside its image-input path gate", () => {
@@ -312,5 +330,112 @@ describe("backend image release workflow contract", () => {
 		);
 		expect(releaseRunbook).toContain("every migration must use an");
 		expect(releaseRunbook).toContain("expand/contract sequence");
+	});
+	test("refuses to start, naming every empty deploy secret, before the tailnet join and ssh-agent", () => {
+		const steps = deploySteps();
+		const preflight = steps[0];
+		expect(preflight?.name).toBe(PREFLIGHT_STEP);
+		expect(preflight?.if).toBeUndefined();
+		expect(Object.keys(preflight?.env ?? {}).sort()).toEqual([...REQUIRED_DEPLOY_SECRETS].sort());
+		for (const name of REQUIRED_DEPLOY_SECRETS) {
+			expect(preflight?.env?.[name]).toBe(secretExpr(name));
+		}
+		const run = preflight?.run ?? "";
+		expect(run).toBeString();
+		expect(run).not.toBe("");
+		expect(run).not.toContain("${{");
+
+		const fixtures: Record<string, string> = {};
+		REQUIRED_DEPLOY_SECRETS.forEach((name, index) => {
+			fixtures[name] = `fixture-secret-${index}`;
+		});
+		const runWith = (env: Record<string, string>) =>
+			spawnSync("bash", ["-c", run], {
+				env: { PATH: process.env.PATH ?? "", ...env },
+				encoding: "utf8",
+			});
+
+		const ok = runWith(fixtures);
+		expect(ok.status).toBe(0);
+		expect(ok.stderr).not.toContain("fixture-secret");
+
+		const allEmpty = runWith(Object.fromEntries(REQUIRED_DEPLOY_SECRETS.map((name) => [name, ""])));
+		expect(allEmpty.status).toBe(1);
+		for (const name of REQUIRED_DEPLOY_SECRETS) {
+			expect(allEmpty.stderr).toContain(name);
+		}
+
+		for (const name of REQUIRED_DEPLOY_SECRETS) {
+			const emptied = runWith({ ...fixtures, [name]: "" });
+			const omitted = (() => {
+				const copy = { ...fixtures };
+				delete copy[name];
+				return runWith(copy);
+			})();
+			for (const result of [emptied, omitted]) {
+				expect(result.status).toBe(1);
+				expect(result.stderr).toContain(name);
+				expect(result.stderr).not.toContain("fixture-secret");
+				for (const other of REQUIRED_DEPLOY_SECRETS) {
+					if (other !== name) expect(result.stderr).not.toContain(other);
+				}
+			}
+		}
+	});
+
+	test("joins the tailnet as an ephemeral tag:iforge-ci node, pinned by commit, before any SSH", () => {
+		const steps = deploySteps();
+		const tailnet = steps.filter((step) => step.uses?.startsWith("tailscale/github-action@"));
+		expect(tailnet).toHaveLength(1);
+		const join = tailnet[0];
+		expect(join?.name).toBe(TAILNET_STEP);
+		expect(join?.uses).toMatch(/^tailscale\/github-action@[0-9a-f]{40}$/);
+		expect(imageReleaseSource).toMatch(
+			/uses: tailscale\/github-action@[0-9a-f]{40} # v\d+\.\d+\.\d+$/m,
+		);
+		expect(Object.keys(join?.with ?? {}).sort()).toEqual([
+			"oauth-client-id",
+			"oauth-secret",
+			"ping",
+			"tags",
+		]);
+		expect(join?.with?.["oauth-client-id"]).toBe(secretExpr("TS_OAUTH_CLIENT_ID"));
+		expect(join?.with?.["oauth-secret"]).toBe(secretExpr("TS_OAUTH_SECRET"));
+		expect(join?.with?.ping).toBe(secretExpr("DEPLOY_HOST"));
+		expect(join?.with?.tags).toBe("tag:iforge-ci");
+
+		const index = (match: (step: WorkflowStep) => boolean): number => steps.findIndex(match);
+		const order = [
+			index((step) => step.name === PREFLIGHT_STEP),
+			index((step) => step.uses === "actions/checkout@v7"),
+			index((step) => step.name === TAILNET_STEP),
+			index((step) => step.uses?.startsWith("webfactory/ssh-agent@") === true),
+			index((step) => step.name === "Pin server host keys"),
+			index((step) => step.name === "Kamal deploy"),
+		];
+		expect(order.every((position) => position >= 0)).toBe(true);
+		expect([...order].sort((a, b) => a - b)).toEqual(order);
+		expect(new Set(order).size).toBe(order.length);
+
+		const buildUsesTailscale = (imageRelease.jobs.build?.steps ?? []).some((step) =>
+			step.uses?.startsWith("tailscale/github-action@"),
+		);
+		expect(buildUsesTailscale).toBe(false);
+	});
+
+	test("never interpolates a secret into a run script", () => {
+		for (const job of Object.values(imageRelease.jobs)) {
+			for (const step of job.steps ?? []) {
+				if (step.run === undefined) continue;
+				expect(step.run).not.toMatch(/\$\{\{\s*secrets\./);
+			}
+		}
+	});
+
+	test("the release runbook names the tailnet deploy path and its secrets", () => {
+		expect(releaseRunbook).toContain("TS_OAUTH_CLIENT_ID");
+		expect(releaseRunbook).toContain("TS_OAUTH_SECRET");
+		expect(releaseRunbook).toContain("tag:iforge-ci");
+		expect(releaseRunbook).toMatch(/tailnet\s+address/);
 	});
 });

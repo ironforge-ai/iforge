@@ -330,12 +330,25 @@ and authenticated readiness loop are required release steps.
 while production values stay outside the repository. CI injects them from
 GitHub Actions secrets; operators keep Kamal secrets in the gitignored
 `.kamal/secrets` file and export deployment parameters before running Kamal.
-Self-hosters set `DEPLOY_HOST` to their own server.
+Self-hosters set `DEPLOY_HOST` to their own server's tailnet address.
 
 The `deploy-vps` job runs in the `production` GitHub environment. Its required
 reviewers and its deploy secrets are configured on that environment; with
 reviewers set, the job waits for approval before it starts and can read those
 secrets.
+
+The job first refuses to start, naming each empty one, when a required deploy
+secret is empty: `KAMAL_SECRETS`, `SSH_PRIVATE_KEY`, `SSH_KNOWN_HOSTS`,
+`DEPLOY_HOST`, `CLOUDFLARE_ORIGIN_CERT`, `CLOUDFLARE_ORIGIN_KEY`,
+`CHANNEL_WHATSAPP_BAILEYS_SIDECAR_TOKEN`, `TS_OAUTH_CLIENT_ID` and
+`TS_OAUTH_SECRET`. It then joins a Tailscale tailnet through
+`tailscale/github-action`, pinned by commit, as an ephemeral node tagged
+`tag:iforge-ci`. The node is minted by the OAuth client in `TS_OAUTH_CLIENT_ID`
+and `TS_OAUTH_SECRET`, whose scope is `auth_keys` and whose tag is
+`tag:iforge-ci`. It reaches the server over SSH at `DEPLOY_HOST`, which is the
+server's tailnet address. The tailnet policy must admit `tag:iforge-ci` to the
+server on port 22. The server needs no public SSH, and
+`DEPLOY_SSH_PROXY_COMMAND` stays optional.
 
 The GitHub Actions deploy step rewrites the two Cloudflare certificate entries
 in `.kamal/secrets` to literal `$CLOUDFLARE_ORIGIN_CERT` and
