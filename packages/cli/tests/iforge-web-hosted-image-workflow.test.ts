@@ -166,6 +166,17 @@ describe("hosted web image workflow contract", () => {
 		expect(build?.with?.["cache-to"]).toContain("scope=iforge-web-hosted-image");
 	});
 
+	test("labels the image with config/deploy.web.yml's Kamal service, which kamal setup requires", () => {
+		const service = readFileSync(resolve(repoRoot, "config/deploy.web.yml"), "utf8").match(
+			/^service:\s*(\S+)\s*$/m,
+		)?.[1];
+		expect(service).toBe("iforge-web");
+		const labels = String(buildStep()?.with?.labels ?? "")
+			.split("\n")
+			.map((l) => l.trim());
+		expect(labels).toContain(`service=${service}`);
+	});
+
 	test("refuses a dispatch whose build values are missing or unsafe, before anything is built", () => {
 		const all = steps();
 		const validateIndex = all.findIndex((step) => step.name === VALIDATE_STEP_NAME);
