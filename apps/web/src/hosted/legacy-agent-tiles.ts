@@ -1,4 +1,4 @@
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { agentDisplayName } from "@/components/dashboard/agent-label";
 import type { AgentTile } from "@/components/dashboard/agents-card";
 import { legacyHostedDashboardUrl } from "@/hosted/access/legacy-dashboard-url";

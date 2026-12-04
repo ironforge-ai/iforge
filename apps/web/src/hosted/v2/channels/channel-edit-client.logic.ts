@@ -1,4 +1,4 @@
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 
 type GeneratedAgentChannelLink = components["schemas"]["ChannelAgentLinkWithAccountResponse"];
 type AgentChannelLinkPayload = Omit<

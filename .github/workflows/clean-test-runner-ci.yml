@@ -97,12 +97,21 @@ jobs:
   docker-runner:
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
     env:
-      CLAWDI_TEST_COMPOSE_PROJECT_NAME: iforge-test-ci-${{ github.run_id }}
-      TEST_RUNNER_IMAGE: clawdi-test-runner:ci
-      CLAWDI_TEST_RUNNER_SKIP_BUILD: "1"
+      IFORGE_TEST_COMPOSE_PROJECT_NAME: iforge-test-ci-${{ github.run_id }}
+      TEST_RUNNER_IMAGE: iforge-test-runner:ci
+      IFORGE_TEST_RUNNER_SKIP_BUILD: "1"
     steps:
       - uses: actions/checkout@v7
+      - name: Log in to ghcr.io for the private Postgres test image
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
       - name: Check Docker availability
         run: |
           docker version
@@ -118,8 +127,8 @@ jobs:
           file: docker/test-runner.Dockerfile
           load: true
           tags: ${{ env.TEST_RUNNER_IMAGE }}
-          cache-from: type=gha,scope=clawdi-test-runner
-          cache-to: type=gha,mode=max,scope=clawdi-test-runner
+          cache-from: type=gha,scope=iforge-test-runner
+          cache-to: type=gha,mode=max,scope=iforge-test-runner
       - name: Clean runner CI profile
         if: github.event_name != 'workflow_dispatch' || inputs.suite == 'ci'
         run: scripts/test.sh ci

@@ -2,7 +2,7 @@ import {
 	type DesktopAgentType,
 	type DesktopDetectedAgent,
 	isDesktopAgentType,
-} from "@clawdi/shared/desktop";
+} from "@iforge/shared/desktop";
 import { type AnnotatedAdapterEntry, allAdapterEntries } from "../adapters/registry";
 import { ApiClient, ApiError, unwrap } from "../lib/api-client";
 import { getAuth } from "../lib/config";

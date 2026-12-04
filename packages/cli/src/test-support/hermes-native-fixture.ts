@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 /** Use the pinned, unmodified native modules provisioned by the Docker test runner. */
 export function installHermesNativeFixture(home: string): void {
-	const venv = process.env.CLAWDI_TEST_HERMES_VENV;
+	const venv = process.env.IFORGE_TEST_HERMES_VENV;
 	if (!venv) throw new Error("Run Hermes native tests through the Docker CLI test runner");
 	const appRoot = join(home, ".hermes", "hermes-agent");
 	mkdirSync(appRoot, { recursive: true });

@@ -2,7 +2,7 @@ import { execFile, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import JSON5 from "json5";
 import { parse as parseYaml } from "yaml";
 import { safeTruncate, sanitizeMetadata } from "../lib/sanitize";

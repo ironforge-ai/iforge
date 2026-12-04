@@ -1,5 +1,5 @@
-import type { SessionListItem } from "@clawdi/shared/api";
-import { SEARCH_QUERY_MAX_LENGTH, searchQueryLength } from "@clawdi/shared/consts";
+import type { SessionListItem } from "@iforge/shared/api";
+import { SEARCH_QUERY_MAX_LENGTH, searchQueryLength } from "@iforge/shared/consts";
 
 export type SessionSearchAnchor = NonNullable<SessionListItem["search_match"]>["anchor"];
 export const SESSION_TIMELINE_CATEGORIES = ["user", "assistant", "tools"] as const;

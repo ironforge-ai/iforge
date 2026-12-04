@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import type {
 	DeploymentOperation,
 	HostedComputeSubscription,

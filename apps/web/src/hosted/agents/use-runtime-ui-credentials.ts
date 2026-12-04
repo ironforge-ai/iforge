@@ -1,4 +1,4 @@
-import type { RuntimeUiCredentials } from "@clawdi/shared/api";
+import type { RuntimeUiCredentials } from "@iforge/shared/api";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
 	HERMES_OIDC_BROWSER_SESSION_REFRESH_MS,

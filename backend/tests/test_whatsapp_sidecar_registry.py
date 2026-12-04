@@ -96,7 +96,7 @@ async def test_registry_uses_one_endpoint_for_distinct_opaque_sessions():
         assert clients[0].config.account_id == first_id
         assert clients[1].config.account_id == second_id
         assert clients[0].config.endpoint_identity == clients[1].config.endpoint_identity
-        assert clients[0].config.unix_socket_path == "/run/clawdi-whatsapp/sidecar.sock"
+        assert clients[0].config.unix_socket_path == "/run/iforge-whatsapp/sidecar.sock"
         assert whatsapp_provider_transport_status(first_id).available is False
         assert whatsapp_provider_transport_status(second_id).available is False
     finally:

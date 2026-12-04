@@ -2,7 +2,7 @@ import {
 	SEARCH_QUERY_MAX_LENGTH,
 	SEARCH_QUERY_MIN_LENGTH,
 	searchQueryLength,
-} from "@clawdi/shared/consts";
+} from "@iforge/shared/consts";
 
 export function requireSearchQuery(value: string, label: string): string {
 	const query = value.trim();

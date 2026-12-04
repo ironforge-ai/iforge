@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { ClawdiDesktopShellBridge } from "@clawdi/shared/desktop";
+import type { ClawdiDesktopShellBridge } from "@iforge/shared/desktop";
 import { compatibleDesktopBridge } from "./desktop-bridge";
 
 const betaOne: ClawdiDesktopShellBridge = {

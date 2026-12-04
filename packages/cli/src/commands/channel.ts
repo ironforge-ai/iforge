@@ -1,4 +1,4 @@
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import chalk from "chalk";
 import { ApiClient, unwrap } from "../lib/api-client";
 import { askYesNo } from "../lib/prompts";

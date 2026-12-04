@@ -1,4 +1,4 @@
-import { DESTINATIONS } from "@clawdi/shared";
+import { DESTINATIONS } from "@iforge/shared";
 import { LogOut, Mail, ShieldOff } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";

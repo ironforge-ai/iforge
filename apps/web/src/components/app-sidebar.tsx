@@ -1,7 +1,5 @@
 "use client";
 
-import { DESTINATIONS } from "@clawdi/shared";
-import type { components } from "@clawdi/shared/api";
 import {
 	closestCenter,
 	DndContext,
@@ -23,12 +21,15 @@ import {
 	verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
+import { DESTINATIONS } from "@iforge/shared";
+import type { components } from "@iforge/shared/api";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useRouter, useSearch } from "@tanstack/react-router";
 import {
 	BookOpen,
 	CircleAlert,
 	CircleHelp,
+	CloudOff, // iforge (quick-261203-jg4)
 	ExternalLink,
 	History,
 	LayoutDashboard,
@@ -920,26 +921,36 @@ function SortableAgentRailItem({
 	);
 }
 
-export type AgentRailLoadState = "loading" | "unavailable" | "settled";
+export type AgentRailLoadState = "loading" | "unavailable" | "empty" | "settled"; // iforge (quick-261203-jg4)
 
 /**
  * The rail skeleton is for first load only. When the hosted inventory settles
  * as unavailable (e.g. `/v2/deployments` answering 503 `compute_unavailable`),
  * the rail settles too instead of loading forever.
+ *
+ * Four states: "loading" (skeleton), "unavailable" (Retry tile), "empty"
+ * (compute is not configured and /v1/agents holds no agents; iforge
+ * quick-261203-jg4) and "settled".
  */
 export function agentRailLoadState({
 	agentsLoaded,
 	agentCount,
 	billingLocked,
 	inventoryUnavailable,
+	computeNotConfigured, // iforge (quick-261203-jg4)
+	connectedAgentsLoaded, // iforge (quick-261203-jg4)
 }: {
 	agentsLoaded: boolean;
 	agentCount: number;
 	billingLocked: boolean;
 	inventoryUnavailable: boolean;
+	computeNotConfigured: boolean; // iforge (quick-261203-jg4)
+	connectedAgentsLoaded: boolean; // iforge (quick-261203-jg4)
 }): AgentRailLoadState {
 	// iforge (06.3 L1): a disabled query must not read as loading forever.
 	if (agentsLoaded || agentCount > 0 || billingLocked) return "settled";
+	// iforge (quick-261203-jg4): compute is deliberately not configured; Retry cannot help.
+	if (inventoryUnavailable && computeNotConfigured && connectedAgentsLoaded) return "empty";
 	return inventoryUnavailable ? "unavailable" : "loading";
 }
 
@@ -961,6 +972,26 @@ function AgentRailUnavailableSlot({
 		>
 			<IconChip size="sm" className="size-10 [&>svg]:size-5">
 				<CircleAlert />
+			</IconChip>
+		</RailTileButton>
+	);
+}
+
+// iforge (quick-261203-jg4): first sentence of the compute_unavailable banner copy.
+const AGENT_RAIL_EMPTY_LABEL = "No Agents yet. Agent compute isn’t available right now.";
+
+function AgentRailEmptySlot({ showTooltip }: { showTooltip: boolean }) {
+	return (
+		<RailTileButton
+			itemTestId="app-sidebar-agent-empty"
+			render={<div />}
+			label={AGENT_RAIL_EMPTY_LABEL}
+			caption="No Agents"
+			active={false}
+			showTooltip={showTooltip}
+		>
+			<IconChip size="sm" className="size-10 [&>svg]:size-5">
+				<CloudOff />
 			</IconChip>
 		</RailTileButton>
 	);
@@ -1177,6 +1208,7 @@ function FocusRailContent({
 					{loadState === "unavailable" ? (
 						<AgentRailUnavailableSlot onRetry={onRetry} showTooltip={showTooltips} />
 					) : null}
+					{loadState === "empty" ? <AgentRailEmptySlot showTooltip={showTooltips} /> : null}
 					<ReadyNewAgentButton showTooltips={showTooltips} onNavigate={onNavigate} />
 				</SidebarMenu>
 			</SidebarContent>
@@ -1714,6 +1746,7 @@ export function AppSidebar({
 	const [hostedMembershipResolved, setHostedMembershipResolved] = useState(false);
 	const [hostedInventoryFetching, setHostedInventoryFetching] = useState(false);
 	const [hostedInventoryUnavailable, setHostedInventoryUnavailable] = useState(false);
+	const [hostedComputeNotConfigured, setHostedComputeNotConfigured] = useState(false); // iforge (quick-261203-jg4)
 	const [retryHostedInventory, setRetryHostedInventory] = useState<(() => void) | null>(null);
 	const updateHostedAgentList = useCallback(
 		(
@@ -1722,11 +1755,13 @@ export function AppSidebar({
 			inventoryFetching: boolean,
 			inventoryUnavailable: boolean,
 			retry: (() => void) | null,
+			computeNotConfigured: boolean, // iforge (quick-261203-jg4)
 		) => {
 			setHostedAgentTiles(tiles);
 			setHostedMembershipResolved(membershipResolved);
 			setHostedInventoryFetching(inventoryFetching);
 			setHostedInventoryUnavailable(inventoryUnavailable);
+			setHostedComputeNotConfigured(computeNotConfigured); // iforge (quick-261203-jg4)
 			// Wrapped: a bare function passed to a state setter would be called as an updater.
 			setRetryHostedInventory(() => retry);
 		},
@@ -1760,6 +1795,8 @@ export function AppSidebar({
 		agentCount: agents.length,
 		billingLocked,
 		inventoryUnavailable: unifiedAgentListEnabled && hostedInventoryUnavailable,
+		computeNotConfigured: unifiedAgentListEnabled && hostedComputeNotConfigured, // iforge (quick-261203-jg4)
+		connectedAgentsLoaded: hydratedEnvironments !== undefined, // iforge (quick-261203-jg4)
 	});
 	const activeAgentTile = activeAgentId
 		? (agents.find((tile) => agentTileMatchesRouteId(tile, activeAgentId)) ?? null)

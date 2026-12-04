@@ -1,6 +1,6 @@
 "use client";
 
-import type { DeviceLookupResponse } from "@clawdi/shared/api";
+import type { DeviceLookupResponse } from "@iforge/shared/api";
 import { Link } from "@tanstack/react-router";
 import { AlertCircle, CheckCircle2, Clock, Terminal, XCircle } from "lucide-react";
 import { parseAsString, useQueryState } from "nuqs";

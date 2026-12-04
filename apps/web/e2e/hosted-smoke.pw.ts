@@ -1,4 +1,4 @@
-import type { DeployComponents, DeploymentRead } from "@clawdi/shared/api";
+import type { DeployComponents, DeploymentRead } from "@iforge/shared/api";
 import {
 	type BrowserContext,
 	expect,

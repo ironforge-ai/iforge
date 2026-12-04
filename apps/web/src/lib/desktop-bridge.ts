@@ -1,4 +1,4 @@
-import type { ClawdiDesktopShellBridge } from "@clawdi/shared/desktop";
+import type { ClawdiDesktopShellBridge } from "@iforge/shared/desktop";
 
 const methods = [
 	"signIn",

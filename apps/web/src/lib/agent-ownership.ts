@@ -1,6 +1,6 @@
 "use client";
 
-import type { AgentOwnership } from "@clawdi/shared/client";
+import type { AgentOwnership } from "@iforge/shared/client";
 import { createContext, createElement, type ReactNode, useContext } from "react";
 
 export {
@@ -9,7 +9,7 @@ export {
 	agentOwnershipKindFromId,
 	EMPTY_AGENT_OWNERSHIP,
 	normalizeAgentId,
-} from "@clawdi/shared/client";
+} from "@iforge/shared/client";
 
 const AgentOwnershipContext = createContext<AgentOwnership | null>(null);
 

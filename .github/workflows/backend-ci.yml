@@ -211,13 +211,21 @@ jobs:
     if: needs.changes.outputs.test == 'true'
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
     timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: read
     defaults:
       run:
         working-directory: backend
     services:
       postgres:
         # Workflow services require a literal; the parity contract guards it.
-        image: ghcr.io/clawdi-ai/postgres-pgbackrest:pg18@sha256:db8d1af12ebac7fe10c57730502a31e9b34586ac1ed32852639007dd77eda449
+        image: ghcr.io/ironforge-ai/postgres-pgbackrest:pg18@sha256:db8d1af12ebac7fe10c57730502a31e9b34586ac1ed32852639007dd77eda449
+        # The package is private; its settings grant this repository's Actions read access.
+        credentials:
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
         env:
           POSTGRES_DB: iforge_test
           POSTGRES_USER: test
@@ -276,7 +284,7 @@ jobs:
           tests/iforge-image-release-workflow.test.ts
       - name: Kamal 2.12 render contract
         run: |
-          contract_image="clawdi-kamal-contract:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          contract_image="iforge-kamal-contract:${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           cleanup() { docker image rm "$contract_image" >/dev/null 2>&1 || true; }
           trap cleanup EXIT
           docker build --tag "$contract_image" --file - . <<'DOCKERFILE'
@@ -297,5 +305,5 @@ jobs:
         run: >-
           docker build
           --file packages/whatsapp-baileys-sidecar/Dockerfile
-          --tag clawdi-whatsapp-baileys-sidecar:ci
+          --tag iforge-whatsapp-baileys-sidecar:ci
           .

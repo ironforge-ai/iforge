@@ -158,7 +158,7 @@ ownership, and pre-open symlink rejection.
 
 ## Generic Egress Layering
 
-`packages/cli/egress-addon/clawdi_egress_addon.py` interprets only declarative
+`packages/cli/egress-addon/iforge_egress_addon.py` interprets only declarative
 profiles: scheme, host, path, query, header, expiry, priority, rewrite,
 deny/passthrough, and redaction. It contains no provider hostname, marker, or
 channel-specific branch.
@@ -169,7 +169,7 @@ Provider builders choose the natural placeholder location:
 - Discord: placeholder in Authorization or gateway identity.
 - WhatsApp: exact stock WebSocket host and path.
 
-Done: `python3 -m unittest packages/cli/tests/egress_addon/clawdi_egress_addon_test.py` exits 0 and
+Done: `python3 -m unittest packages/cli/tests/egress_addon/iforge_egress_addon_test.py` exits 0 and
 `test_generic_engine_source_contains_no_channel_product_constants` passes.
 
 ## Audited Native Artifacts

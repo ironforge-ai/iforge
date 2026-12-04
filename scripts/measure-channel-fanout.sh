@@ -2,7 +2,7 @@
 # Bounded, disposable Python 3.14.7 / PostgreSQL 18.4 measurement environment.
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
-export CLAWDI_TEST_POSTGRES_CPUS=0.5 CLAWDI_TEST_POSTGRES_MEMORY_LIMIT=512m
+export IFORGE_TEST_POSTGRES_CPUS=0.5 IFORGE_TEST_POSTGRES_MEMORY_LIMIT=512m
 project="clawdi-fanout-$$"
 compose() { docker compose -p "$project" -f docker-compose.test.yml "$@"; }
 cleanup() {

@@ -1,4 +1,4 @@
-import { NATIVE_AI_PROVIDERS } from "@clawdi/shared";
+import { NATIVE_AI_PROVIDERS } from "@iforge/shared";
 import type { ApiMode, ProviderTypeId } from "@/hosted/v2/ai-providers/provider-types";
 
 export interface ProviderPresetRegionVariant {

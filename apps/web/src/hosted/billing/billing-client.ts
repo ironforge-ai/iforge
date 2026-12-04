@@ -8,7 +8,7 @@ import {
 	projectHostedDeployRequest,
 	unwrapDeploymentEventStreamSnapshotHandoff,
 	unwrapDeploymentList,
-} from "@clawdi/shared/api";
+} from "@iforge/shared/api";
 import createClient from "openapi-fetch";
 import { useMemo } from "react";
 import { z } from "zod";
@@ -184,7 +184,12 @@ export function unwrapDeploy<T>(result: DeployResult<T>): T {
 	if (result.error !== undefined || !result.response.ok) {
 		const detail =
 			result.error === undefined ? result.response.statusText : extractApiDetail(result.error);
-		throw new BillingApiError(result.response.status, detail, result.error);
+		throw new BillingApiError(
+			result.response.status,
+			detail,
+			result.error,
+			result.response.headers.get("Retry-After"), // iforge (quick-261203-jg4)
+		);
 	}
 	return result.data as T;
 }

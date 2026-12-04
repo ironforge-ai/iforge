@@ -18,7 +18,7 @@ import {
 	type HostedWalletBinding,
 	type paths,
 	unwrapDeploymentList,
-} from "@clawdi/shared/api";
+} from "@iforge/shared/api";
 import createClient, { type Client, type Middleware } from "openapi-fetch";
 import {
 	canonicalApiOrigin,

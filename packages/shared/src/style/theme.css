@@ -10,7 +10,7 @@
  * `@import "tailwindcss"` and `@import "shadcn/tailwind.css"` are declared in
  * apps/web/src/styles/globals.css, so they are omitted here to avoid duplicate
  * registration. This file is consumed via
- *   @import "@clawdi/shared/style/theme.css";
+ *   @import "@iforge/shared/style/theme.css";
  */
 
 @custom-variant dark (&:is(.dark *));

@@ -5,7 +5,7 @@ import {
 	SEARCH_QUERY_MAX_LENGTH,
 	SEARCH_QUERY_MIN_LENGTH,
 	searchQueryLength,
-} from "@clawdi/shared/consts";
+} from "@iforge/shared/consts";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import type { SortingState } from "@tanstack/react-table";

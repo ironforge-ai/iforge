@@ -2,7 +2,7 @@ import {
 	buildHostedAiBindingFields,
 	HostedAiBindingError,
 	type HostedAiProviderBootstrap,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 import type { AiProviderAuthKind, ManagedModelCatalogItem } from "@/hosted/billing/contracts";
 import {
 	MANAGED_AI_CHOICE,

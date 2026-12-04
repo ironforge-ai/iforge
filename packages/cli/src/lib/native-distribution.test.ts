@@ -27,7 +27,7 @@ describe("native install ownership", () => {
 		mkdirSync(join(versionDir, "skills", "iforge"), { recursive: true });
 		mkdirSync(join(prefix, "bin"), { recursive: true });
 		writeFileSync(executable, "native\n");
-		writeFileSync(join(versionDir, "egress-addon", "clawdi_egress_addon.py"), "addon\n");
+		writeFileSync(join(versionDir, "egress-addon", "iforge_egress_addon.py"), "addon\n");
 		writeFileSync(join(versionDir, "skills", "iforge", "SKILL.md"), "# skill\n");
 		writeFileSync(join(versionDir, "iforge-cli-manifest.txt"), manifest);
 		symlinkSync("../share/iforge/versions/1.2.3-linux-x64/iforge", join(prefix, "bin", "iforge"));

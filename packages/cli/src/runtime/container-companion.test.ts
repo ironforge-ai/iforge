@@ -2253,7 +2253,7 @@ describe("postiz restore-on-bootstrap", () => {
 		expect(restore?.args[0]).toBe("run");
 		expect(restore?.args).toContain("--rm");
 		expect(restore?.args).toContain(
-			"ghcr.io/clawdi-ai/postgres-pgbackrest@sha256:db8d1af12ebac7fe10c57730502a31e9b34586ac1ed32852639007dd77eda449",
+			"ghcr.io/ironforge-ai/postgres-pgbackrest@sha256:db8d1af12ebac7fe10c57730502a31e9b34586ac1ed32852639007dd77eda449",
 		);
 		expect(restore?.args).toContain("--uidmap=0:1000065536:65536");
 		expect(restore?.args).toContain("--gidmap=0:1000065536:65536");

@@ -2,7 +2,7 @@ import {
 	MAX_SKILL_KEY_LEN,
 	RESERVED_SKILL_KEY_SUFFIXES,
 	SKILL_KEY_PATTERN,
-} from "@clawdi/shared/consts";
+} from "@iforge/shared/consts";
 
 const SKILL_KEY_RE = new RegExp(SKILL_KEY_PATTERN);
 const RESERVED_SUFFIXES = new Set<string>(RESERVED_SKILL_KEY_SUFFIXES);

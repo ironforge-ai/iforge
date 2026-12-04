@@ -1,4 +1,4 @@
-import type { DeployComponents } from "@clawdi/shared/api";
+import type { DeployComponents } from "@iforge/shared/api";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import {
 	basicPlan,

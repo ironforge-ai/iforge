@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { isBrowserWritableSkillProject, skillCapabilities } from "./skill-authority";
 
 type SkillSummary = components["schemas"]["SkillSummaryResponse"];

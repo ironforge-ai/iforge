@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { type RuntimeAppliedStateV2, writeRuntimeAppliedState } from "./applied-state";
 import { HostedRuntimeHeartbeatSession } from "./heartbeat-observation";
 import {

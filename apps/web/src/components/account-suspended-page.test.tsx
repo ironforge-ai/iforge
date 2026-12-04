@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DESTINATIONS } from "@clawdi/shared";
+import { DESTINATIONS } from "@iforge/shared";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AccountSuspendedPage } from "./account-suspended-page";

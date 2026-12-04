@@ -14,7 +14,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import type { paths } from "@clawdi/shared/api";
+import type { paths } from "@iforge/shared/api";
 import createClient from "openapi-fetch";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { CompanionCatalogItem } from "@/components/companions/companions-overview.logic";

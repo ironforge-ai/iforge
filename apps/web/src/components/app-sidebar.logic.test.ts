@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 
 type AgentRailLoadState = typeof import("@/components/app-sidebar").agentRailLoadState;
 
@@ -21,6 +22,8 @@ const COLD = {
 	agentCount: 0,
 	billingLocked: false,
 	inventoryUnavailable: false,
+	computeNotConfigured: false,
+	connectedAgentsLoaded: false,
 };
 
 describe("agent rail load state", () => {
@@ -45,5 +48,86 @@ describe("agent rail load state", () => {
 		expect(agentRailLoadState({ ...COLD, billingLocked: true, inventoryUnavailable: true })).toBe(
 			"settled",
 		);
+	});
+
+	test("compute not configured, with /v1/agents loaded and no agents, settles as empty", () => {
+		expect(
+			agentRailLoadState({
+				...COLD,
+				inventoryUnavailable: true,
+				computeNotConfigured: true,
+				connectedAgentsLoaded: true,
+			}),
+		).toBe("empty");
+	});
+
+	test("compute not configured keeps the Retry slot until /v1/agents loads", () => {
+		expect(
+			agentRailLoadState({ ...COLD, inventoryUnavailable: true, computeNotConfigured: true }),
+		).toBe("unavailable");
+	});
+
+	test("connected agents list normally when compute is not configured", () => {
+		expect(
+			agentRailLoadState({
+				...COLD,
+				agentCount: 1,
+				inventoryUnavailable: true,
+				computeNotConfigured: true,
+				connectedAgentsLoaded: true,
+			}),
+		).toBe("settled");
+	});
+
+	test("a transient inventory failure keeps the Retry slot after /v1/agents loads", () => {
+		expect(
+			agentRailLoadState({ ...COLD, inventoryUnavailable: true, connectedAgentsLoaded: true }),
+		).toBe("unavailable");
+	});
+
+	test("a billing lock outranks compute not configured", () => {
+		expect(
+			agentRailLoadState({
+				...COLD,
+				billingLocked: true,
+				inventoryUnavailable: true,
+				computeNotConfigured: true,
+				connectedAgentsLoaded: true,
+			}),
+		).toBe("settled");
+	});
+});
+
+describe("agent rail wiring", () => {
+	const source = readFileSync(new URL("./app-sidebar.tsx", import.meta.url), "utf8");
+
+	test("the empty state renders AgentRailEmptySlot with the compute sentence", () => {
+		expect(source).toContain('loadState === "empty" ?');
+		expect(source).toContain("<AgentRailEmptySlot");
+		expect(source).toContain("No Agents yet. Agent compute isn’t available right now.");
+		const start = source.indexOf("function AgentRailEmptySlot(");
+		expect(start).toBeGreaterThan(-1);
+		const rest = source.slice(start);
+		const next = rest.indexOf("\nfunction ", 1);
+		const body = next === -1 ? rest : rest.slice(0, next);
+		expect(body).toContain('itemTestId="app-sidebar-agent-empty"');
+		expect(body).toContain('caption="No Agents"');
+		expect(body).toContain("<CloudOff");
+		expect(body).not.toContain("onClick=");
+		expect(body).not.toContain("onRetry");
+		expect(body).not.toContain("<button");
+	});
+
+	test("the transient Retry slot is unchanged", () => {
+		expect(source).toContain('label="Agents couldn’t load. Retry"');
+		expect(source).toContain("<AgentRailUnavailableSlot onRetry={onRetry}");
+	});
+
+	test("the sidebar feeds the sensor's compute signal and the /v1/agents load into the rail state", () => {
+		expect(source).toContain(
+			"computeNotConfigured: unifiedAgentListEnabled && hostedComputeNotConfigured",
+		);
+		expect(source).toContain("connectedAgentsLoaded: hydratedEnvironments !== undefined");
+		expect(source).toContain("setHostedComputeNotConfigured(computeNotConfigured)");
 	});
 });

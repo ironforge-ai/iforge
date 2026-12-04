@@ -2,7 +2,7 @@ import {
 	buildHostedDeployRequest as buildSharedHostedDeployRequest,
 	HOSTED_DEPLOY_AGENT_NAME_MAX_LENGTH,
 	type HostedDeployAiFields,
-} from "@clawdi/shared/api";
+} from "@iforge/shared/api";
 import type { ComputePlanSlug, DeployRequest } from "@/hosted/billing/contracts";
 import type { HostedRuntime } from "@/hosted/runtimes";
 

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as p from "@clack/prompts";
-import { projectUserSelectableAiProviders } from "@clawdi/shared";
+import { projectUserSelectableAiProviders } from "@iforge/shared";
 import {
 	buildHostedAiBindingFields,
 	buildHostedDeployCheckoutRequest,
@@ -32,7 +32,7 @@ import {
 	resolveHostedDeployIncludedBasicSelection,
 	selectHostedDeployOfferForTerm,
 	validateAndBuildHostedDeployRequest,
-} from "@clawdi/shared/api";
+} from "@iforge/shared/api";
 import chalk from "chalk";
 import { openInBrowser } from "../lib/browser";
 import { ClerkOAuthError } from "../lib/clerk-oauth";

@@ -223,7 +223,7 @@ function validateGeneratedEgressConfig(addonPath: string, envFilePath: string): 
 			[
 				"import importlib.util",
 				"import sys",
-				"spec = importlib.util.spec_from_file_location('clawdi_egress_addon_test', sys.argv[1])",
+				"spec = importlib.util.spec_from_file_location('iforge_egress_addon_test', sys.argv[1])",
 				"module = importlib.util.module_from_spec(spec)",
 				"spec.loader.exec_module(module)",
 				"addon = module.ClawdiEgressAddon()",

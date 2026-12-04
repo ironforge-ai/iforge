@@ -40,14 +40,14 @@ const tsconfigBase = readFileSync(resolve(repoRoot, "tsconfig.base.json"), "utf8
 describe("WhatsApp sidecar production deployment contract", () => {
 	test("uses one fixed business-neutral accessory and a clean session state root", () => {
 		expect(deploy.match(/^ {2}whatsapp-baileys:$/gm)).toHaveLength(1);
-		expect(deploy).toContain("service: clawdi-whatsapp-baileys");
+		expect(deploy).toContain("service: iforge-whatsapp-baileys");
 		expect(deploy).toContain('ENV["WHATSAPP_TAILSCALE_EGRESS_ENABLED"] == "true"');
-		expect(deploy).toContain('? "container:clawdi-whatsapp-netns" : "bridge"');
+		expect(deploy).toContain('? "container:iforge-whatsapp-netns" : "bridge"');
 		expect(deploy).not.toContain("CLAWDI_WA_SIDECAR_PROXY_URL");
-		expect(deploy).toContain("/home/phala/clawdi-whatsapp/state");
-		expect(deploy).toContain("/home/phala/clawdi-whatsapp/run");
+		expect(deploy).toContain("/home/phala/iforge-whatsapp/state");
+		expect(deploy).toContain("/home/phala/iforge-whatsapp/run");
 		expect(deploy).toContain("IFORGE_WA_SIDECAR_STATE_ROOT: /data");
-		expect(deploy).toContain("IFORGE_WA_SIDECAR_SOCKET_PATH: /run/clawdi-whatsapp/sidecar.sock");
+		expect(deploy).toContain("IFORGE_WA_SIDECAR_SOCKET_PATH: /run/iforge-whatsapp/sidecar.sock");
 		expect(deploy).toContain("CHANNEL_WHATSAPP_BAILEYS_SIDECAR_TOKEN");
 		expect(deploy).not.toContain("whatsapp_accounts");
 	});
@@ -108,9 +108,9 @@ describe("WhatsApp sidecar production deployment contract", () => {
 	});
 
 	test("keeps state private and exposes only a read-only Unix socket to the app", () => {
-		expect(deploy).toContain("/home/phala/clawdi-whatsapp/run:/run/clawdi-whatsapp:ro");
+		expect(deploy).toContain("/home/phala/iforge-whatsapp/run:/run/iforge-whatsapp:ro");
 		expect(deploy).toContain('remote: /data\n        mode: "700"');
-		expect(deploy).toContain('remote: /run/clawdi-whatsapp\n        mode: "770"');
+		expect(deploy).toContain('remote: /run/iforge-whatsapp\n        mode: "770"');
 		expect(deploy).toContain("read-only: true");
 		expect(deploy).toContain(
 			"memory: 2g # bounded headroom for multiple isolated provider sessions",
@@ -118,6 +118,30 @@ describe("WhatsApp sidecar production deployment contract", () => {
 		expect(deploy).toContain("ulimit: nofile=65536:65536");
 		expect(deploy).toContain("cap-drop: ALL");
 		expect(deploy).toContain("security-opt: no-new-privileges:true");
+	});
+
+	test("pairs the backend socket default with the app mount and the sidecar socket", () => {
+		const transport = readFileSync(
+			resolve(repoRoot, "backend/app/services/whatsapp_delivery_transport.py"),
+			"utf8",
+		);
+
+		expect(transport).toContain(
+			'DEFAULT_WHATSAPP_SIDECAR_SOCKET_PATH = "/run/iforge-whatsapp/sidecar.sock"',
+		);
+		expect(deploy).toContain("/home/phala/iforge-whatsapp/run:/run/iforge-whatsapp:ro");
+		expect(deploy).toContain("IFORGE_WA_SIDECAR_SOCKET_PATH: /run/iforge-whatsapp/sidecar.sock");
+	});
+
+	test("stamps and reads one sidecar revision label", () => {
+		expect(workflow).toContain("dev.iforge.whatsapp-sidecar.deployment-revision=");
+		expect(deployHelper).toContain('"dev.iforge.whatsapp-sidecar.deployment-revision"');
+	});
+
+	test("deploy surface carries no upstream name", () => {
+		expect(deploy).not.toMatch(/clawdi/i);
+		expect(workflow).not.toMatch(/clawdi/i);
+		expect(deployHelper).not.toMatch(/clawdi/i);
 	});
 
 	test("builds with the repository toolchain and runs on non-root Node", () => {

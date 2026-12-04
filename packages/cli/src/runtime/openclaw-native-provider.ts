@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { nativeAiProviderForRuntime } from "@clawdi/shared";
+import { nativeAiProviderForRuntime } from "@iforge/shared";
 import JSON5 from "json5";
 import { z } from "zod";
 import type { OpenClawHostedContext } from "./hosted-openclaw-context";

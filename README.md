@@ -259,6 +259,13 @@ Local self-hosting currently expects:
 
 See [`backend/.env.example`](backend/.env.example) and [`apps/web/.env.example`](apps/web/.env.example) for the exact environment variables.
 
+**The pinned Postgres image is private to iforge.** `config/postgres-image.txt`, `config/deploy.yml`
+and the test and CI configs reference a Postgres + pgBackRest image in iforge's GHCR namespace,
+and an anonymous pull returns 403. If you self-host or fork, set your own Postgres + pgBackRest
+image in `config/postgres-image.txt` and `config/deploy.yml` (and the literal copies that
+`scripts/check_postgres_image_parity.py` lists), mirroring one into a registry you control if you
+need to, or log in to a registry that already holds it with `docker login`.
+
 Upgrading from a checkout that predates the `IFORGE_*` rename? Your `.env` files are untracked, so they did not move with it. Follow [`docs/runbooks/iforge-env-migration.md`](docs/runbooks/iforge-env-migration.md).
 
 ## What Is In This Repo

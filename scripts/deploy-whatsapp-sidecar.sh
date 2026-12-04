@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-readonly sidecar_service="clawdi-whatsapp-baileys"
-readonly infra_service="clawdi-whatsapp-netns"
-readonly tailscale_service="clawdi-whatsapp-tailscale"
-readonly guard_service="clawdi-whatsapp-egress-guard"
+readonly sidecar_service="iforge-whatsapp-baileys"
+readonly infra_service="iforge-whatsapp-netns"
+readonly tailscale_service="iforge-whatsapp-tailscale"
+readonly guard_service="iforge-whatsapp-egress-guard"
 readonly tailscale_image="tailscale/tailscale:v1.102.2@sha256:321ce041508c19079b57a28b6666c8d81ab0b08accc0a2585b3ab663d557ac24"
-readonly whatsapp_host_root="/home/phala/clawdi-whatsapp"
+readonly whatsapp_host_root="/home/phala/iforge-whatsapp"
 readonly sidecar_state_dir="${whatsapp_host_root}/state"
 readonly sidecar_run_dir="${whatsapp_host_root}/run"
 readonly tailscale_state_dir="${whatsapp_host_root}/tailscale-state"
@@ -40,8 +40,8 @@ fi
 readonly sidecar_image="ghcr.io/ironforge-ai/iforge-whatsapp-baileys-sidecar:${DEPLOY_IMAGE_VERSION}"
 
 remote_value() {
-	kamal server exec "printf 'CLAWDI_VALUE=%s\\n' \"\$($1)\"" 2>/dev/null |
-		sed -n 's/^.*CLAWDI_VALUE=//p' | tail -n 1 || true
+	kamal server exec "printf 'IFORGE_VALUE=%s\\n' \"\$($1)\"" 2>/dev/null |
+		sed -n 's/^.*IFORGE_VALUE=//p' | tail -n 1 || true
 }
 
 container_field() {
@@ -107,7 +107,7 @@ kamal accessory directories whatsapp-baileys
 validate_host_path directory "${sidecar_state_dir}" "1000:1000:700"
 validate_host_path directory "${sidecar_run_dir}" "1000:1000:770"
 
-current_revision="$(container_field '{{ index .Config.Labels "io.clawdi.whatsapp-sidecar.deployment-revision" }}' "${sidecar_service}")"
+current_revision="$(container_field '{{ index .Config.Labels "dev.iforge.whatsapp-sidecar.deployment-revision" }}' "${sidecar_service}")"
 actual_network="$(container_field '{{.HostConfig.NetworkMode}}' "${sidecar_service}")"
 sidecar_running="$(container_field '{{.State.Running}}' "${sidecar_service}")"
 desired_network=bridge
@@ -146,7 +146,7 @@ if [[ "${egress_enabled}" == true ]]; then
 		 { rm -f -- \"\$resolver_tmp\"; exit 1; }"
 	validate_host_path file "${tailscale_resolver_file}" "1000:1000:600"
 
-	infra_revision="$(container_field '{{ index .Config.Labels "io.clawdi.whatsapp-netns.config-revision" }}' "${infra_service}")"
+	infra_revision="$(container_field '{{ index .Config.Labels "dev.iforge.whatsapp-netns.config-revision" }}' "${infra_service}")"
 	infra_running="$(container_field '{{.State.Running}}' "${infra_service}")"
 	if [[ "${infra_revision}" != "${WHATSAPP_TAILSCALE_CONFIG_REVISION}" || "${infra_running}" != true ]]; then
 		# Docker does not propagate an owner netns restart to joined containers.
@@ -163,7 +163,7 @@ if [[ "${egress_enabled}" == true ]]; then
 	desired_network="container:${infra_id}"
 	infra_inode="$(infra_netns_inode)"
 	[[ "${infra_inode}" =~ ^[0-9]+$ ]] || { echo "WhatsApp infra network namespace is unavailable" >&2; exit 1; }
-	tailscale_revision="$(container_field '{{ index .Config.Labels "io.clawdi.whatsapp-egress.config-revision" }}' "${tailscale_service}")"
+	tailscale_revision="$(container_field '{{ index .Config.Labels "dev.iforge.whatsapp-egress.config-revision" }}' "${tailscale_service}")"
 	tailscale_network="$(container_field '{{.HostConfig.NetworkMode}}' "${tailscale_service}")"
 	tailscale_inode="$(container_netns_inode "${tailscale_service}")"
 	if [[ "${tailscale_revision}" != "${WHATSAPP_TAILSCALE_CONFIG_REVISION}" || "${tailscale_network}" != "${desired_network}" || "${tailscale_inode}" != "${infra_inode}" ]]; then
@@ -184,7 +184,7 @@ if [[ "${egress_enabled}" == true ]]; then
 	[[ "$(container_field '{{.HostConfig.NetworkMode}}' "${tailscale_service}")" == "${desired_network}" ]] || { echo "Tailscale network owner drifted" >&2; exit 1; }
 	[[ "$(container_netns_inode "${tailscale_service}")" == "${infra_inode}" ]] || { echo "Tailscale network namespace drifted" >&2; exit 1; }
 
-	guard_revision="$(container_field '{{ index .Config.Labels "io.clawdi.whatsapp-egress.config-revision" }}' "${guard_service}")"
+	guard_revision="$(container_field '{{ index .Config.Labels "dev.iforge.whatsapp-egress.config-revision" }}' "${guard_service}")"
 	guard_network="$(container_field '{{.HostConfig.NetworkMode}}' "${guard_service}")"
 	guard_inode="$(container_netns_inode "${guard_service}")"
 	if [[ "${guard_revision}" != "${WHATSAPP_TAILSCALE_CONFIG_REVISION}" || "${guard_network}" != "${desired_network}" || "${guard_inode}" != "${infra_inode}" ]]; then
@@ -193,9 +193,9 @@ if [[ "${egress_enabled}" == true ]]; then
 	guard_ready=false
 	for _attempt in $(seq 1 12); do
 		if kamal accessory exec whatsapp-egress-guard --reuse \
-			"/bin/sh -ceu 'iptables -C OUTPUT -m owner --uid-owner 1000 -j CLAWDI_WA_EGRESS; \
-			 iptables -C CLAWDI_WA_EGRESS -o tailscale0 -j ACCEPT; \
-			 iptables -C CLAWDI_WA_EGRESS -j REJECT; \
+			"/bin/sh -ceu 'iptables -C OUTPUT -m owner --uid-owner 1000 -j IFORGE_WA_EGRESS; \
+			 iptables -C IFORGE_WA_EGRESS -o tailscale0 -j ACCEPT; \
+			 iptables -C IFORGE_WA_EGRESS -j REJECT; \
 			 test -f /guard/network-namespace.ready; \
 			 test ! -L /guard/network-namespace.ready; \
 			 test \"\$(stat -c %a /guard/network-namespace.ready)\" = 644'" \

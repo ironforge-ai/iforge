@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { NATIVE_AI_PROVIDERS } from "@clawdi/shared";
+import { NATIVE_AI_PROVIDERS } from "@iforge/shared";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PROVIDER_BRAND_ICON_IDS } from "@/components/entity-brand-icon-ids";

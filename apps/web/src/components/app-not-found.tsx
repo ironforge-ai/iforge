@@ -1,4 +1,4 @@
-import { DESTINATIONS } from "@clawdi/shared";
+import { DESTINATIONS } from "@iforge/shared";
 import { ExternalLink, LayoutDashboard } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";

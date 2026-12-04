@@ -3,7 +3,7 @@ import {
 	buildHostedDeploySubscriptionQuoteRequest,
 	type HostedDeployCheckoutTarget,
 	type HostedDeployCheckoutUiMode,
-} from "@clawdi/shared/api";
+} from "@iforge/shared/api";
 import type { CheckoutOperationResult } from "@/hosted/billing/billing-client";
 import type { CheckoutReturnNavigationTarget } from "@/hosted/billing/checkout-return";
 import type {

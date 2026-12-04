@@ -1,4 +1,4 @@
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { expect, type Page, type Route, test } from "@playwright/test";
 
 const now = "2026-08-02T12:00:00.000Z";

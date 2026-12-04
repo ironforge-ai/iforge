@@ -508,7 +508,7 @@ def test_whatsapp_sidecar_config_requires_and_redacts_api_token():
 
 
 def test_whatsapp_sidecar_config_selects_strict_unix_socket_without_weakening_https():
-    socket_path = "/run/clawdi-whatsapp/sidecar.sock"
+    socket_path = "/run/iforge-whatsapp/sidecar.sock"
     config = WhatsAppBaileysSidecarConfig(
         account_id=UUID("11111111-1111-4111-8111-111111111111"),
         unix_socket_path=socket_path,
@@ -530,7 +530,7 @@ def test_whatsapp_sidecar_config_selects_strict_unix_socket_without_weakening_ht
     with pytest.raises(ValueError, match="sidecar.sock path"):
         WhatsAppBaileysSidecarConfig(
             account_id=UUID("11111111-1111-4111-8111-111111111111"),
-            unix_socket_path="/run/clawdi-whatsapp/provider.sock",
+            unix_socket_path="/run/iforge-whatsapp/provider.sock",
             api_token="secret",
         )
     service_config = WhatsAppBaileysSidecarConfig(

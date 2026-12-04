@@ -19,7 +19,7 @@ import {
 	isRuntimeEnvName,
 	isSupportedSecretRef,
 	validateAiProviderCatalog,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 import chalk from "chalk";
 import { parse as parseYaml } from "yaml";
 import {

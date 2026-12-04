@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { DeployComponents, DeploymentRead } from "@clawdi/shared/api";
+import type { DeployComponents, DeploymentRead } from "@iforge/shared/api";
 import { expect, type Page, type Route } from "@playwright/test";
 import type { WalletState } from "../src/hosted/billing/contracts";
 

@@ -44,8 +44,8 @@ test.skipIf(process.platform !== "win32" || process.env.IFORGE_WINDOWS_TASK_TEST
 Write-Output 'Clawdi 日志 fixture'
 while ($true) {
   $sequence++
-  $heartbeat = @{ pid = $PID; sequence = $sequence; value = $env:CLAWDI_TEST_VALUE } | ConvertTo-Json -Compress
-  [System.IO.File]::WriteAllText($env:CLAWDI_TEST_HEARTBEAT, $heartbeat, [System.Text.UTF8Encoding]::new($false))
+  $heartbeat = @{ pid = $PID; sequence = $sequence; value = $env:IFORGE_TEST_VALUE } | ConvertTo-Json -Compress
+  [System.IO.File]::WriteAllText($env:IFORGE_TEST_HEARTBEAT, $heartbeat, [System.Text.UTF8Encoding]::new($false))
   Start-Sleep -Milliseconds 100
 }`,
 		);
@@ -72,8 +72,8 @@ while ($true) {
 					entryPath: script,
 				},
 				[
-					{ key: "CLAWDI_TEST_HEARTBEAT", value: heartbeat },
-					{ key: "CLAWDI_TEST_VALUE", value: "quote ' and $literal" },
+					{ key: "IFORGE_TEST_HEARTBEAT", value: heartbeat },
+					{ key: "IFORGE_TEST_VALUE", value: "quote ' and $literal" },
 				],
 			);
 			await until("worker start", () => readPid() > 0, TASK_START_TIMEOUT_MS);

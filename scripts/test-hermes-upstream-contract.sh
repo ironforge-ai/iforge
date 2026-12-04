@@ -21,7 +21,7 @@ report_dir="/tmp/hermes-upstream-contract"
 system_ca_bundle="/etc/ssl/certs/ca-certificates.crt"
 
 in_container() {
-	local work_dir="/work/clawdi"
+	local work_dir="/work/iforge"
 	mkdir -p "$report_dir" "$work_dir"
 	: >"$report_dir/summary.md"
 
@@ -77,7 +77,7 @@ in_container() {
 	local status=0
 	(
 		cd packages/cli
-		CLAWDI_TEST_HERMES_UPSTREAM_CONTRACT=1 bun test --timeout 120000 "$@" "$contract_test"
+		IFORGE_TEST_HERMES_UPSTREAM_CONTRACT=1 bun test --timeout 120000 "$@" "$contract_test"
 	) 2>&1 | tee "$report_dir/contract.log" || status=$?
 	if [[ "$status" -ne 0 ]]; then
 		report_failure "Adapter contract failed" "$report_dir/contract.log"
@@ -159,8 +159,8 @@ if [[ "${1:-}" == "--in-container" ]]; then
 	exit
 fi
 
-image="clawdi-hermes-upstream-contract:local-$$"
-container="clawdi-hermes-upstream-contract-$$"
+image="iforge-hermes-upstream-contract:local-$$"
+container="iforge-hermes-upstream-contract-$$"
 output_dir="$(mktemp -d)"
 
 cleanup() {

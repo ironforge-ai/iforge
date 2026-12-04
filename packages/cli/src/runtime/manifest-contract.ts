@@ -5,7 +5,7 @@ import {
 	AI_PROVIDER_TYPES,
 	MANAGED_AI_PROVIDER_RUNTIME_ENV,
 	nativeAiProviderForRuntime,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 import { z } from "zod";
 import { COMPANION_KEY_PATTERN, KNOWN_COMPANION_KINDS } from "./companion-registry";
 import { egressEngineSchema } from "./egress-engine";
@@ -420,7 +420,7 @@ export const OFFERED_ISOLATION_TIERS = [
 export const POSTIZ_PORT = 9130;
 export const POSTIZ_APP_IMAGE = "ghcr.io/gitroomhq/postiz-app";
 /** The repository part of `config/postgres-image.txt`, the house pgBackRest image. */
-export const POSTIZ_POSTGRES_IMAGE = "ghcr.io/clawdi-ai/postgres-pgbackrest";
+export const POSTIZ_POSTGRES_IMAGE = "ghcr.io/ironforge-ai/postgres-pgbackrest";
 export const POSTIZ_REDIS_IMAGE = "docker.io/library/redis";
 export const POSTIZ_CLOUDFLARED_IMAGE = "docker.io/cloudflare/cloudflared";
 

@@ -5,7 +5,7 @@ Date: 2026-08-01
 
 iforge uses one generic, default-allow, profile-driven egress engine for model
 providers and native channels. Runtime traffic for ports 80 and 443 is directed
-to a runtime-fetched `mitmdump`; `packages/cli/egress-addon/clawdi_egress_addon.py`
+to a runtime-fetched `mitmdump`; `packages/cli/egress-addon/iforge_egress_addon.py`
 interprets `clawdi.egressProfiles.v1`. The addon is not a channel connector and
 contains no provider names, provider hostnames, placeholder formats, or product
 routes.
@@ -60,7 +60,7 @@ The WhatsApp profile exists only when the compute's single managed WhatsApp Link
 is active. Backend bearer validation and Link-scoped synthetic Noise identity
 remain the authorization boundary.
 
-`packages/cli/tests/egress_addon/clawdi_egress_addon_test.py` runs all three
+`packages/cli/tests/egress_addon/iforge_egress_addon_test.py` runs all three
 profile shapes through the same matcher and rewrite functions and asserts that
 the addon source has no Telegram, Discord, or WhatsApp constants.
 Done: `scripts/test.sh cli tests/egress-addon.test.ts` exits 0 and reports the
@@ -115,7 +115,7 @@ managed interception profile after ordinary authority and compatibility checks.
 ## Source Of Truth
 
 - Profile schema: `packages/cli/src/runtime/egress-profiles.ts`
-- Generic interpreter: `packages/cli/egress-addon/clawdi_egress_addon.py`
+- Generic interpreter: `packages/cli/egress-addon/iforge_egress_addon.py`
 - Transparent redirect: `packages/cli/src/runtime/transparent-egress.ts`
 - Native channel builders: `packages/cli/src/runtime/channels.ts`
 - Static compatibility reconciler:

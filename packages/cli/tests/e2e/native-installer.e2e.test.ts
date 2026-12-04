@@ -135,8 +135,8 @@ afterAll(() => {
 		expect(readFileSync(join(activeDir, "skills", "iforge", "SKILL.md"), "utf8")).toBe(
 			readFileSync(join(resourceRoot, "skills", "iforge", "SKILL.md"), "utf8"),
 		);
-		expect(readFileSync(join(activeDir, "egress-addon", "clawdi_egress_addon.py"), "utf8")).toBe(
-			readFileSync(join(resourceRoot, "egress-addon", "clawdi_egress_addon.py"), "utf8"),
+		expect(readFileSync(join(activeDir, "egress-addon", "iforge_egress_addon.py"), "utf8")).toBe(
+			readFileSync(join(resourceRoot, "egress-addon", "iforge_egress_addon.py"), "utf8"),
 		);
 		await assertCompiledSetupUsesInstalledSkill({ launcher, root, home, clawdiHome, activeDir });
 	}, 120_000);
@@ -224,7 +224,7 @@ afterAll(() => {
 
 		withReleaseClone(baseline, root, "unsafe", (unsafe) => {
 			symlinkSync(
-				"clawdi_egress_addon.py",
+				"iforge_egress_addon.py",
 				join(unsafe.directory, "payload", "egress-addon", "link.py"),
 			);
 			repack(unsafe);
@@ -367,7 +367,7 @@ function assertPublicNativeModes(prefix: string, active: string): void {
 		join(active, "iforge-cli-manifest.txt"),
 		join(active, "clawdi-native-install.txt"),
 		join(active, "skills", "iforge", "SKILL.md"),
-		join(active, "egress-addon", "clawdi_egress_addon.py"),
+		join(active, "egress-addon", "iforge_egress_addon.py"),
 	]) {
 		expect(mode(file), file).toBe(0o644);
 	}

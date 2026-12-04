@@ -7,9 +7,9 @@ import type {
 	DesktopConnectResult,
 	DesktopDetectedAgent,
 	DesktopReconnectCandidate,
-} from "@clawdi/shared/desktop";
-import { isDesktopAgentType } from "@clawdi/shared/desktop";
-import { DESTINATIONS } from "@clawdi/shared/destinations";
+} from "@iforge/shared/desktop";
+import { isDesktopAgentType } from "@iforge/shared/desktop";
+import { DESTINATIONS } from "@iforge/shared/destinations";
 import type { App } from "electron";
 import { activateAppImageRuntime, pruneAppImageRuntimes } from "./appimage-runtime";
 import { managedAppImageCliCommandTarget } from "./cli-command";

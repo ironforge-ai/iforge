@@ -1,6 +1,6 @@
 "use client";
 
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { AlertCircle, Check, Link2Off, Plug, Wrench } from "lucide-react";
 import { parseAsString, useQueryStates } from "nuqs";
 import { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";

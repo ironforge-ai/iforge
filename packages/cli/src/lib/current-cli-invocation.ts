@@ -179,7 +179,7 @@ export function detectHomebrewManagedNativeLayout(
 	if (basename(formula) !== NATIVE_BINARY_NAME || basename(cellar) !== "Cellar") return null;
 	try {
 		if (!existsSync(join(keg, "INSTALL_RECEIPT.json"))) return null;
-		if (!existsSync(join(layout.resourceRoot, "egress-addon", "clawdi_egress_addon.py")))
+		if (!existsSync(join(layout.resourceRoot, "egress-addon", "iforge_egress_addon.py")))
 			return null;
 		if (!existsSync(join(layout.resourceRoot, "skills", BUNDLED_SKILL_DIRECTORY, "SKILL.md")))
 			return null;

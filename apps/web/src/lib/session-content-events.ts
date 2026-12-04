@@ -1,4 +1,4 @@
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import type { QueryClient } from "@tanstack/react-query";
 import { sessionDetailQueryKey } from "@/lib/session-queries";
 

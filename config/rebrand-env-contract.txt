@@ -34,26 +34,29 @@
 #   - `CLAWDI_HOME` (D-07 / X-1) and `CLAWDI_RUNTIME_USER` (D-07 / X-4). Both are durable
 #     entries in config/rebrand-allowlist.txt: the `~/.clawdi` state root and the runtime OS
 #     user are a migration, not a sweep, and are deferred out of this phase.
-#   - `CLAWDI_WA_EGRESS`. Measured, not assumed: `config/deploy.yml:168` reads
-#     `chain=CLAWDI_WA_EGRESS` -- it is the NAME OF AN IPTABLES CHAIN created in the host's
-#     OUTPUT table and asserted by `scripts/deploy-whatsapp-sidecar.sh:196-198`, not an
-#     environment variable. It entered the candidate union only because membership source 3
-#     is a file-level grep. Renaming it would orphan a live chain.
-#   - the test-runner plumbing under `scripts/`: `CLAWDI_REPO_SOURCE`, `CLAWDI_TEST_WORKDIR`,
-#     `CLAWDI_TEST_RUNNER_SKIP_BUILD`, `CLAWDI_TEST_COMPOSE_PROJECT_NAME` and
-#     `CLAWDI_TEST_DB_WAIT_SECONDS`. Recorded by plan 08 as an EXCLUSION rather than left as
-#     an omission (WINDOWS #29), because `scripts/` sits outside the residual scanner's
-#     pathspec, so a green scan says nothing about it and the completeness claim above needed
-#     backing. None appears in any of the seven membership sources: `scripts/test.sh` sets
-#     them for itself and for the container it launches, and no user sets one. They are the
-#     same C-13 internal-plumbing class as `CLAWDI_NATIVE_BINARY`, which the allowlist already
-#     names. `scripts/check_rebrand_residual.py` records the same decision in machine form, in
+#   - the sidecar egress guard's iptables chain, which `config/deploy.yml` spelled with the
+#     legacy prefix until quick 261203-kae renamed it `IFORGE_WA_EGRESS`. It is not an
+#     environment variable, and it entered the candidate union only because membership source 3
+#     is a file-level grep.
+#   - the test-runner plumbing under `scripts/`. It now uses `IFORGE_` names directly (quick
+#     261203-kae): the repository-source, work-directory, compose-project, skip-build and
+#     database-wait settings, and the native-binary override. None appears in any of the seven
+#     membership sources, because `scripts/test.sh` sets them for itself and for the container it
+#     launches and no user sets one. They are not part of this contract, and have no legacy
+#     register. `scripts/check_rebrand_residual.py` records the same decision in machine form, in
 #     its `OUT_OF_SCOPE` entry for `scripts`.
 #
 # MEASURED: the union across the seven sources was 47 tokens; 3 exclusions leave 44 pairs.
 # The repository carries 157 distinct non-VITE `CLAWDI_*` tokens in total, so the public
 # contract is 44/157 (28%). The remaining 113 are internal process-to-process plumbing that
 # stays upstream-aligned under D-01, and are NOT listed here.
+#
+# REMOVED AFTER THE FREEZE -- six pairs, quick 261203-kae (the clean test runner's resource limits):
+# the public names IFORGE_TEST_RUNNER_{CPUS,MEMORY_LIMIT,PIDS_LIMIT} and
+# IFORGE_TEST_POSTGRES_{CPUS,MEMORY_LIMIT,PIDS_LIMIT}. `docker-compose.test.yml` reads those
+# public names directly, and nothing ever read their internal register, so each pair was a
+# dead alias. A prefix sweep alone would have turned them into identity pairs, which the
+# contract grammar rejects.
 #
 # ADDED AFTER THE FREEZE -- one pair, phase 03.1 gap-closure plan 16 (WINDOWS #41):
 #   IFORGE_STATE_DIR -> CLAWDI_STATE_DIR
@@ -155,12 +158,6 @@ IFORGE_SERVE_DEBUG=CLAWDI_SERVE_DEBUG
 IFORGE_SERVE_MODE=CLAWDI_SERVE_MODE
 IFORGE_STATE_DIR=CLAWDI_STATE_DIR
 IFORGE_SYSTEMD_APPLY=CLAWDI_SYSTEMD_APPLY
-IFORGE_TEST_POSTGRES_CPUS=CLAWDI_TEST_POSTGRES_CPUS
-IFORGE_TEST_POSTGRES_MEMORY_LIMIT=CLAWDI_TEST_POSTGRES_MEMORY_LIMIT
-IFORGE_TEST_POSTGRES_PIDS_LIMIT=CLAWDI_TEST_POSTGRES_PIDS_LIMIT
-IFORGE_TEST_RUNNER_CPUS=CLAWDI_TEST_RUNNER_CPUS
-IFORGE_TEST_RUNNER_MEMORY_LIMIT=CLAWDI_TEST_RUNNER_MEMORY_LIMIT
-IFORGE_TEST_RUNNER_PIDS_LIMIT=CLAWDI_TEST_RUNNER_PIDS_LIMIT
 IFORGE_VERSION=CLAWDI_VERSION
 IFORGE_WA_NETWORK_NAMESPACE_MARKER=CLAWDI_WA_NETWORK_NAMESPACE_MARKER
 IFORGE_WA_SIDECAR_LOG_LEVEL=CLAWDI_WA_SIDECAR_LOG_LEVEL

@@ -96,7 +96,7 @@ export CLAWDI_EGRESS_ENGINE_VERSION="${MITMPROXY_VERSION}"
 export CLAWDI_EGRESS_ENGINE_URL="https://downloads.mitmproxy.org/${MITMPROXY_VERSION}/mitmproxy-${MITMPROXY_VERSION}-linux-x86_64.tar.gz"
 export CLAWDI_EGRESS_ENGINE_SHA256="${MITMPROXY_SHA256}"
 export CLAWDI_EGRESS_ENGINE_BINARY_PATH="/opt/mitmproxy/mitmdump"
-export CLAWDI_EGRESS_ADDON_PATH="/workspace/packages/cli/egress-addon/clawdi_egress_addon.py"
+export CLAWDI_EGRESS_ADDON_PATH="/workspace/packages/cli/egress-addon/iforge_egress_addon.py"
 export CLAWDI_EGRESS_ADDON_SHA256
 CLAWDI_EGRESS_ADDON_SHA256="$(sha256sum "${CLAWDI_EGRESS_ADDON_PATH}" | cut -d ' ' -f 1)"
 

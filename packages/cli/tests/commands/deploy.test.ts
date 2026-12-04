@@ -6,7 +6,7 @@ import {
 	CLAWDI_MANAGED_V2_DEPLOYMENT_PROVIDER_PREFIX,
 	CLAWDI_MANAGED_V2_LEGACY_PROVIDER_ID,
 	CLAWDI_MANAGED_V2_LEGACY_PUBLIC_PROVIDER_ID,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 import type {
 	HostedDeployCheckoutRequest,
 	HostedDeployOperation,
@@ -17,7 +17,7 @@ import type {
 	HostedDeploySubscriptionQuoteRequest,
 	HostedIncludedBasicAvailability,
 	HostedSavedAiProvider,
-} from "@clawdi/shared/api";
+} from "@iforge/shared/api";
 import {
 	DEFAULT_DEPLOY_POLL_LIMIT,
 	type DeployPromptAdapter,

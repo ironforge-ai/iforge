@@ -2,7 +2,7 @@ import type {
 	DeployComponents,
 	DeploymentEventStreamSnapshotHandoff,
 	DeploymentRead,
-} from "@clawdi/shared/api";
+} from "@iforge/shared/api";
 
 type Schemas = DeployComponents["schemas"];
 

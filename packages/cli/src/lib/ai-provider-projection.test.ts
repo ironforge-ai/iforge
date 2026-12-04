@@ -6,7 +6,7 @@ import {
 	defaultAiProviderApiMode,
 	defaultAiProviderBaseUrl,
 	defaultAiProviderRuntimeEnvName,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 import { parse as parseYaml } from "yaml";
 import { buildOpenClawHostedProviderPatch } from "../runtime/manifest-providers";
 import { buildAgentTargetProjection } from "./ai-provider-projection";

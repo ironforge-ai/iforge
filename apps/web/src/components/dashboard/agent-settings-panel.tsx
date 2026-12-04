@@ -1,7 +1,7 @@
 "use client";
 
-import type { components } from "@clawdi/shared/api";
-import { agentDisconnectEligibility } from "@clawdi/shared/client";
+import type { components } from "@iforge/shared/api";
+import { agentDisconnectEligibility } from "@iforge/shared/client";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { ExternalLink, RotateCcw, Save, Trash2, Unplug, Upload } from "lucide-react";

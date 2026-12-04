@@ -4,7 +4,7 @@ import {
 	isSearchQueryReady,
 	SEARCH_QUERY_MAX_LENGTH,
 	SEARCH_QUERY_MIN_LENGTH,
-} from "@clawdi/shared/consts";
+} from "@iforge/shared/consts";
 import { keepPreviousData } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import {

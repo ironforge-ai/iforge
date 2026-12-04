@@ -8556,7 +8556,7 @@ export interface components {
              * Image
              * @constant
              */
-            image: "ghcr.io/clawdi-ai/postgres-pgbackrest";
+            image: "ghcr.io/ironforge-ai/postgres-pgbackrest";
             /** Sha256 */
             sha256: string;
         };

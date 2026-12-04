@@ -113,35 +113,35 @@ deploy_timeout: 120 # api entrypoint runs alembic before listening
 
 volumes:
   - iforge-fastembed:/tmp/fastembed_cache # fastembed default cache; persists the ~1.1GB ONNX model across deploys
-  - /home/phala/clawdi-whatsapp/run:/run/clawdi-whatsapp:ro
+  - /home/phala/iforge-whatsapp/run:/run/iforge-whatsapp:ro
 
 accessories:
 <% if ENV["WHATSAPP_TAILSCALE_EGRESS_ENABLED"] == "true" %>
   whatsapp-netns:
-    service: clawdi-whatsapp-netns
+    service: iforge-whatsapp-netns
     # Kubernetes' official, immutable pause image owns the pod-style network
     # namespace. Workloads join it with Docker's container network mode.
     image: registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4
     host: <%= ENV.fetch("DEPLOY_HOST") %>
     network: kamal
     labels:
-      io.clawdi.whatsapp-netns.config-revision: <%= ENV.fetch("WHATSAPP_TAILSCALE_CONFIG_REVISION") %>
+      dev.iforge.whatsapp-netns.config-revision: <%= ENV.fetch("WHATSAPP_TAILSCALE_CONFIG_REVISION") %>
     options:
       read-only: true
       cap-drop: ALL
       security-opt: no-new-privileges:true
 
   whatsapp-tailscale:
-    service: clawdi-whatsapp-tailscale
+    service: iforge-whatsapp-tailscale
     # Official image and immutable multi-architecture manifest for v1.102.2.
     # https://hub.docker.com/r/tailscale/tailscale/tags?name=v1.102.2
     image: tailscale/tailscale:v1.102.2@sha256:321ce041508c19079b57a28b6666c8d81ab0b08accc0a2585b3ab663d557ac24
     host: <%= ENV.fetch("DEPLOY_HOST") %>
-    network: container:clawdi-whatsapp-netns
+    network: container:iforge-whatsapp-netns
     labels:
-      io.clawdi.whatsapp-egress.config-revision: <%= ENV.fetch("WHATSAPP_TAILSCALE_CONFIG_REVISION") %>
+      dev.iforge.whatsapp-egress.config-revision: <%= ENV.fetch("WHATSAPP_TAILSCALE_CONFIG_REVISION") %>
     directories:
-      - local: /home/phala/clawdi-whatsapp/tailscale-state
+      - local: /home/phala/iforge-whatsapp/tailscale-state
         remote: /var/lib/tailscale
         mode: "700"
     options:
@@ -169,19 +169,19 @@ accessories:
         # Quad100 only receives exit-node/default resolvers when CorpDNS is on.
         TS_ACCEPT_DNS: "true"
         TS_EXTRA_ARGS: "--exit-node=<%= ENV.fetch('WHATSAPP_TAILSCALE_EXIT_NODE') %> --exit-node-allow-lan-access=false"
-        TS_HOSTNAME: clawdi-whatsapp-egress
+        TS_HOSTNAME: iforge-whatsapp-egress
       secret:
         - TS_AUTHKEY
 
   whatsapp-egress-guard:
-    service: clawdi-whatsapp-egress-guard
+    service: iforge-whatsapp-egress-guard
     image: tailscale/tailscale:v1.102.2@sha256:321ce041508c19079b57a28b6666c8d81ab0b08accc0a2585b3ab663d557ac24
     host: <%= ENV.fetch("DEPLOY_HOST") %>
-    network: container:clawdi-whatsapp-netns
+    network: container:iforge-whatsapp-netns
     labels:
-      io.clawdi.whatsapp-egress.config-revision: <%= ENV.fetch("WHATSAPP_TAILSCALE_CONFIG_REVISION") %>
+      dev.iforge.whatsapp-egress.config-revision: <%= ENV.fetch("WHATSAPP_TAILSCALE_CONFIG_REVISION") %>
     cmd: >-
-      -ceu 'chain=CLAWDI_WA_EGRESS;
+      -ceu 'chain=IFORGE_WA_EGRESS;
       iptables -N "$chain" 2>/dev/null || true;
       iptables -C "$chain" -o lo -d 127.0.0.1/32 -j ACCEPT 2>/dev/null || iptables -A "$chain" -o lo -d 127.0.0.1/32 -j ACCEPT;
       iptables -C "$chain" -o tailscale0 -j ACCEPT 2>/dev/null || iptables -A "$chain" -o tailscale0 -j ACCEPT;
@@ -195,7 +195,7 @@ accessories:
       { rm -f -- "$marker_tmp"; exit 1; };
       exec sleep infinity'
     directories:
-      - local: /home/phala/clawdi-whatsapp/egress-guard
+      - local: /home/phala/iforge-whatsapp/egress-guard
         remote: /guard
         mode: "700"
     options:
@@ -214,21 +214,21 @@ accessories:
 <% end %>
 
   whatsapp-baileys:
-    service: clawdi-whatsapp-baileys
+    service: iforge-whatsapp-baileys
     image: ghcr.io/ironforge-ai/iforge-whatsapp-baileys-sidecar:<%= ENV.fetch("DEPLOY_IMAGE_VERSION") %>
     host: <%= ENV.fetch("DEPLOY_HOST") %>
-    network: <%= ENV["WHATSAPP_TAILSCALE_EGRESS_ENABLED"] == "true" ? "container:clawdi-whatsapp-netns" : "bridge" %>
+    network: <%= ENV["WHATSAPP_TAILSCALE_EGRESS_ENABLED"] == "true" ? "container:iforge-whatsapp-netns" : "bridge" %>
     directories:
-      - local: /home/phala/clawdi-whatsapp/state
+      - local: /home/phala/iforge-whatsapp/state
         remote: /data
         mode: "700"
-      - local: /home/phala/clawdi-whatsapp/run
-        remote: /run/clawdi-whatsapp
+      - local: /home/phala/iforge-whatsapp/run
+        remote: /run/iforge-whatsapp
         mode: "770"
 <% if ENV["WHATSAPP_TAILSCALE_EGRESS_ENABLED"] == "true" %>
     volumes:
-      - /home/phala/clawdi-whatsapp/tailscale-resolv.conf:/etc/resolv.conf:ro
-      - /home/phala/clawdi-whatsapp/egress-guard:/run/clawdi-egress-guard:ro
+      - /home/phala/iforge-whatsapp/tailscale-resolv.conf:/etc/resolv.conf:ro
+      - /home/phala/iforge-whatsapp/egress-guard:/run/iforge-egress-guard:ro
 <% end %>
     options:
       memory: 2g # bounded headroom for multiple isolated provider sessions
@@ -241,10 +241,10 @@ accessories:
     env:
       clear:
         IFORGE_WA_SIDECAR_STATE_ROOT: /data
-        IFORGE_WA_SIDECAR_SOCKET_PATH: /run/clawdi-whatsapp/sidecar.sock
+        IFORGE_WA_SIDECAR_SOCKET_PATH: /run/iforge-whatsapp/sidecar.sock
         IFORGE_WA_SIDECAR_LOG_LEVEL: info
 <% if ENV["WHATSAPP_TAILSCALE_EGRESS_ENABLED"] == "true" %>
-        IFORGE_WA_NETWORK_NAMESPACE_MARKER: /run/clawdi-egress-guard/network-namespace.ready
+        IFORGE_WA_NETWORK_NAMESPACE_MARKER: /run/iforge-egress-guard/network-namespace.ready
 <% end %>
       secret:
         - CHANNEL_WHATSAPP_BAILEYS_SIDECAR_TOKEN
@@ -252,7 +252,7 @@ accessories:
   postgres:
     # Immutable authority: config/postgres-image.txt. The parity contract keeps
     # this literal copy aligned because Kamal cannot import that plain-text file.
-    image: &postgres-image ghcr.io/clawdi-ai/postgres-pgbackrest:pg18@sha256:db8d1af12ebac7fe10c57730502a31e9b34586ac1ed32852639007dd77eda449 # pgvector pg18 + pgBackRest (WAL archiving to the PGBACKREST_REPO1_* S3 repository)
+    image: &postgres-image ghcr.io/ironforge-ai/postgres-pgbackrest:pg18@sha256:db8d1af12ebac7fe10c57730502a31e9b34586ac1ed32852639007dd77eda449 # pgvector pg18 + pgBackRest (WAL archiving to the PGBACKREST_REPO1_* S3 repository)
     host: <%= ENV.fetch("DEPLOY_HOST") %>
     options:
       ulimit: nofile=65536:65536

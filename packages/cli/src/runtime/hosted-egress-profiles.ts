@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { CLAWDI_MANAGED_PROVIDER_ID, isClawdiManagedV2ProviderId } from "@clawdi/shared";
+import { CLAWDI_MANAGED_PROVIDER_ID, isClawdiManagedV2ProviderId } from "@iforge/shared";
 import { MANAGED_EGRESS_PLACEHOLDER_VALUE } from "./egress-env";
 import type { EgressProfileInputBundle } from "./egress-profiles";
 import type { HostedRuntimeManifest } from "./manifest-contract";

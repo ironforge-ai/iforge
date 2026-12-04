@@ -1,4 +1,4 @@
-import type { paths } from "@clawdi/shared/api";
+import type { paths } from "@iforge/shared/api";
 import createClient from "openapi-fetch";
 import { env } from "@/lib/env";
 

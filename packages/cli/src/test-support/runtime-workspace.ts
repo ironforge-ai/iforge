@@ -14,7 +14,7 @@ export function ensureTestOpenClawWorkspaceCli(
 	if (existsSync(installed)) {
 		const content = readFileSync(installed, "utf8");
 		if (
-			content.includes("CLAWDI_TEST_WORKSPACE_ROSTER") ||
+			content.includes("IFORGE_TEST_WORKSPACE_ROSTER") ||
 			content.includes("agents list --json")
 		) {
 			return;
@@ -24,7 +24,7 @@ export function ensureTestOpenClawWorkspaceCli(
 		writeFileSync(
 			installed,
 			`#!/bin/sh
-# CLAWDI_TEST_WORKSPACE_ROSTER ${createHash("sha256").update(content).digest("hex")}
+# IFORGE_TEST_WORKSPACE_ROSTER ${createHash("sha256").update(content).digest("hex")}
 if [ "$*" = "agents list --json" ]; then
   printf '[{"id":"main","workspace":"%s"}]\\n' "$HOME/.openclaw/workspace"
   exit 0
@@ -41,7 +41,7 @@ exec '${delegate}' "$@"
 	writeFileSync(
 		fallback,
 		`#!/bin/sh
-# CLAWDI_TEST_WORKSPACE_ROSTER
+# IFORGE_TEST_WORKSPACE_ROSTER
 if [ "$*" = "agents list --json" ]; then
   printf '[{"id":"main","workspace":"%s"}]\\n' "$HOME/.openclaw/workspace"
   exit 0

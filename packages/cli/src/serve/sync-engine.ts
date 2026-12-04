@@ -40,7 +40,7 @@ import { type ConnectedVaultSync, prepareConnectedVaultSync } from "./vault-sync
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import type {
 	AgentAdapter,
 	RawSession,

@@ -29,16 +29,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# The upstream image address. ``clawdi-ai`` here is a real GitHub organisation this fork does
-# not control, and the digest is the only integrity control on the database image.
-_PIN_IMAGE = "ghcr.io/clawdi-ai/postgres-pgbackrest"
+# The pin names the iforge mirror (billing D-IMG, quick 261203-kae) of the same digest. The
+# digest is the only integrity control on the database image, and moving the org segment again
+# points every pull at a repository that may not hold that digest.
+_PIN_IMAGE = "ghcr.io/ironforge-ai/postgres-pgbackrest"
 _PIN_DIGEST = (
     f"{_PIN_IMAGE}:pg18@sha256:db8d1af12ebac7fe10c57730502a31e9b34586ac1ed32852639007dd77eda449"
 )
 # The enforcing regex, quoted as it appears in the parity checker's source. Split only to stay
 # inside the project's 100-column limit; the concatenation is byte-identical to the file line.
 _PIN_PATTERN_LINE = (
-    r'PIN_PATTERN = re.compile(r"ghcr\.io/clawdi-ai/postgres-pgbackrest'
+    r'PIN_PATTERN = re.compile(r"ghcr\.io/ironforge-ai/postgres-pgbackrest'
     r':pg18@sha256:[0-9a-f]{64}")'
 )
 

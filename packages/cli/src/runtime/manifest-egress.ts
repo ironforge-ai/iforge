@@ -100,7 +100,7 @@ function resolvePackagedEgressAddon(): string {
 	const candidate = resolve(
 		resolveCurrentCliResourceRoot(),
 		"egress-addon",
-		"clawdi_egress_addon.py",
+		"iforge_egress_addon.py",
 	);
 	if (existsSync(candidate)) return candidate;
 	throw new Error("packaged egress addon is missing");

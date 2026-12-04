@@ -99,7 +99,7 @@ Confirm app and accessory containers report `journald`:
 
 ```bash
 docker ps --format '{{.Names}}' \
-  | grep -E '^iforge-(web|channels-worker)-|^iforge-(postgres|postgres-backup)$|^clawdi-whatsapp-baileys$' \
+  | grep -E '^iforge-(web|channels-worker)-|^iforge-(postgres|postgres-backup)$|^iforge-whatsapp-baileys$' \
   | while read -r container; do
       docker inspect --format '{{.Name}} {{.HostConfig.LogConfig.Type}}' "$container"
     done

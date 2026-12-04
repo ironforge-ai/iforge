@@ -1,6 +1,6 @@
 "use client";
 
-import { type components, extractApiDetail, type paths } from "@clawdi/shared/api";
+import { type components, extractApiDetail, type paths } from "@iforge/shared/api";
 import createClient from "openapi-fetch";
 import createQueryClient from "openapi-react-query";
 import { useCallback, useMemo } from "react";

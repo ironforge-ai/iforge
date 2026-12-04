@@ -501,7 +501,7 @@ describe("update install", () => {
 			'#!/bin/sh\nprintf "%s\\n" "$0" "$@" > "$CLAWDI_NATIVE_PROBE_LOG"\nexit 0\n',
 			{ mode: 0o755 },
 		);
-		writeFileSync(join(payload, "egress-addon", "clawdi_egress_addon.py"), "addon\n");
+		writeFileSync(join(payload, "egress-addon", "iforge_egress_addon.py"), "addon\n");
 		writeFileSync(join(payload, "skills", "iforge", "SKILL.md"), "# skill\n");
 		writeFileSync(
 			join(payload, "skills", "hosted-versions", "1", "iforge", "SKILL.md"),

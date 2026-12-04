@@ -1,4 +1,4 @@
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import type { StatusTone } from "@/components/ui/status-badge";
 import type { HostedRuntime } from "@/hosted/runtimes";
 

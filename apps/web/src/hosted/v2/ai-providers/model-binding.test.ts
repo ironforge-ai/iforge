@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { nativeAiProvider } from "@clawdi/shared";
+import { nativeAiProvider } from "@iforge/shared";
 import {
 	firstModelForProvider,
 	isManagedProviderId,

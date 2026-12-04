@@ -61,7 +61,7 @@ describe("CLI pack inventory", () => {
 		filename: `${cliPackage.name}-${cliPackage.version}.tgz`,
 		files: [
 			{ path: "package.json" },
-			{ path: "egress-addon/clawdi_egress_addon.py" },
+			{ path: "egress-addon/iforge_egress_addon.py" },
 			{ path: "skills/future-skill/SKILL.md" },
 		],
 	};

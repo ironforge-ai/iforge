@@ -1,4 +1,4 @@
-import { findLikelySecret, formatSecretMemoryWarning } from "@clawdi/shared";
+import { findLikelySecret, formatSecretMemoryWarning } from "@iforge/shared";
 import chalk from "chalk";
 import { ApiClient, unwrap } from "../lib/api-client";
 import type { Memory } from "../lib/api-schemas";

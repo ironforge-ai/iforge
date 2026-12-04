@@ -1,4 +1,4 @@
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { truncateForDisplay } from "@/lib/format";
 import { type CallDecision, type CompanionToolCall, NOT_RECORDED } from "./tool-activity.logic";
 

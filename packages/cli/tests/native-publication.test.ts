@@ -17,7 +17,7 @@ function payload(): string {
 	roots.push(root);
 	for (const path of [
 		NATIVE_BINARY_NAME,
-		"egress-addon/clawdi_egress_addon.py",
+		"egress-addon/iforge_egress_addon.py",
 		"skills/iforge/SKILL.md",
 		"skills/hosted-versions/1/iforge/SKILL.md",
 		"skills/future-skill/SKILL.md",
@@ -58,9 +58,9 @@ describe("native publication inventory", () => {
 
 	test("retains the required addon source check", async () => {
 		const root = payload();
-		rmSync(join(root, "egress-addon", "clawdi_egress_addon.py"));
+		rmSync(join(root, "egress-addon", "iforge_egress_addon.py"));
 		await expect(validateNativePublicationArchive(await archive(root))).rejects.toThrow(
-			"native archive is missing egress-addon/clawdi_egress_addon.py",
+			"native archive is missing egress-addon/iforge_egress_addon.py",
 		);
 	});
 });

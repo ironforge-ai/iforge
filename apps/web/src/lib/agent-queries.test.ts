@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
 	agentDetailInitialDataOptions,

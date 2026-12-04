@@ -1,5 +1,5 @@
-import { isRuntimeUiCredentials } from "@clawdi/shared/api";
-import type { ClawdiDesktopShellBridge } from "@clawdi/shared/desktop";
+import { isRuntimeUiCredentials } from "@iforge/shared/api";
+import type { ClawdiDesktopShellBridge } from "@iforge/shared/desktop";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { assertRuntimeTokenUrl } from "@/hosted/agents/runtime-token-hosts";
 import { openSecureRuntimeWindow } from "@/hosted/agents/runtime-ui-credentials";

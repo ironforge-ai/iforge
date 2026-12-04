@@ -1,6 +1,6 @@
 "use client";
 
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { useEffect, useRef, useState } from "react";
 import { AccountAliasField } from "@/components/connectors/account-alias-field";
 import { Button } from "@/components/ui/button";

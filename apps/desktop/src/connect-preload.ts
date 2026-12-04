@@ -1,4 +1,4 @@
-import type { ClawdiDesktopConnectBridge, DesktopAgentConnection } from "@clawdi/shared/desktop";
+import type { ClawdiDesktopConnectBridge, DesktopAgentConnection } from "@iforge/shared/desktop";
 import { contextBridge, ipcRenderer } from "electron";
 import { DESKTOP_IPC } from "./ipc";
 

@@ -1,4 +1,4 @@
-import type { DeployComponents } from "@clawdi/shared/api";
+import type { DeployComponents } from "@iforge/shared/api";
 
 type HostedProductCapabilities = Partial<DeployComponents["schemas"]["V1UserProductCapabilities"]>;
 type HostedUserIdentity = Pick<

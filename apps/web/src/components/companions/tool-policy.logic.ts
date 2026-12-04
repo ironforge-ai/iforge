@@ -1,4 +1,4 @@
-import type { components, paths } from "@clawdi/shared/api";
+import type { components, paths } from "@iforge/shared/api";
 import type { Client } from "openapi-fetch";
 import type { StatusTone } from "@/components/ui/status-badge";
 import { unwrap } from "@/lib/api";

@@ -23,7 +23,7 @@ test("AppImage runtime survives unmount and activates the next immutable version
 			"iforge",
 			"skills/iforge/SKILL.md",
 			"skills/hosted-versions/1/iforge/SKILL.md",
-			"egress-addon/clawdi_egress_addon.py",
+			"egress-addon/iforge_egress_addon.py",
 		]) {
 			mkdirSync(dirname(join(source, resource)), { recursive: true });
 			writeFileSync(join(source, resource), "v1", { mode: resource === "iforge" ? 0o755 : 0o644 });
@@ -68,7 +68,7 @@ test.skipIf(process.platform !== "linux")(
 				"iforge",
 				"skills/iforge/SKILL.md",
 				"skills/hosted-versions/1/iforge/SKILL.md",
-				"egress-addon/clawdi_egress_addon.py",
+				"egress-addon/iforge_egress_addon.py",
 			]) {
 				mkdirSync(dirname(join(source, resource)), { recursive: true });
 				writeFileSync(
@@ -94,7 +94,7 @@ test.skipIf(process.platform !== "linux")(
 	},
 );
 
-const nativeBinary = process.env.CLAWDI_NATIVE_BINARY;
+const nativeBinary = process.env.IFORGE_NATIVE_BINARY;
 test.skipIf(process.platform !== "linux" || !nativeBinary)(
 	"native AppImage CLI installs a durable unit after its mount disappears",
 	async () => {

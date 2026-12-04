@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DESTINATIONS } from "@clawdi/shared";
+import { DESTINATIONS } from "@iforge/shared";
 import {
 	canonicalApiOrigin,
 	isProductionCloudApiOrigin,

@@ -1,6 +1,6 @@
 "use client";
 
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { keepPreviousData, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft, Check, Copy, ExternalLink, Link2, Trash2 } from "lucide-react";

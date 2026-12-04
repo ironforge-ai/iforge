@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DESTINATIONS } from "@clawdi/shared";
+import { DESTINATIONS } from "@iforge/shared";
 import { authStatus } from "../src/commands/auth";
 import { ApiClient, unwrap } from "../src/lib/api-client";
 import { normalizeCloudApiBaseUrl, normalizeHostedDeployApiBaseUrl } from "../src/lib/api-origin";

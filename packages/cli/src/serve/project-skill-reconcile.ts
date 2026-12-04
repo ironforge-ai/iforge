@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import type { SkillModule } from "../adapters/base";
 import { type ApiClient, unwrap } from "../lib/api-client";
 import { readBoundedResponseBytes } from "../lib/github-skill-archive";

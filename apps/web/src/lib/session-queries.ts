@@ -1,6 +1,6 @@
 "use client";
 
-import type { paths } from "@clawdi/shared/api";
+import type { paths } from "@iforge/shared/api";
 import type { OpenApiClient } from "@/lib/api";
 
 export const SESSION_LIST_STALE_MS = 60_000;

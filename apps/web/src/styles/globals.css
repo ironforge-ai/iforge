@@ -7,7 +7,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
-@import "@clawdi/shared/style/theme.css";
+@import "@iforge/shared/style/theme.css";
 
 html[data-iforge-desktop="true"] [data-iforge-window-drag-region] {
 	-webkit-app-region: drag;

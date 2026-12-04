@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DESTINATIONS } from "@clawdi/shared";
+import { DESTINATIONS } from "@iforge/shared";
 import { renderToStaticMarkup } from "react-dom/server";
 import { FRAMEWORK_BRAND_ICON_IDS } from "@/components/entity-brand-icon-ids";
 import { frameworkBrandIcon } from "@/components/entity-brand-icons";

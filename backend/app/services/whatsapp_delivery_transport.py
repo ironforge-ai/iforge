@@ -11,7 +11,7 @@ if TYPE_CHECKING:
     from app.services.whatsapp_sidecar_registry import WhatsAppSidecarClient
 
 
-DEFAULT_WHATSAPP_SIDECAR_SOCKET_PATH = "/run/clawdi-whatsapp/sidecar.sock"
+DEFAULT_WHATSAPP_SIDECAR_SOCKET_PATH = "/run/iforge-whatsapp/sidecar.sock"
 
 
 def resolve_whatsapp_delivery_transport(

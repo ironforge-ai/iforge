@@ -2,7 +2,7 @@ import {
 	defaultAiProviderApiMode,
 	defaultAiProviderBaseUrl,
 	defaultAiProviderRuntimeEnvName,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 import type { AiProviderUpsert } from "@/hosted/v2/ai-providers/types";
 
 export type ProviderTypeId = AiProviderUpsert["type"];

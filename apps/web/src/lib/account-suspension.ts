@@ -1,4 +1,4 @@
-import type { AccountSuspendedProblem } from "@clawdi/shared/api";
+import type { AccountSuspendedProblem } from "@iforge/shared/api";
 import { createContext, useContext } from "react";
 
 export const ACCOUNT_SUSPENDED_CODE: AccountSuspendedProblem["code"] = "account_suspended";

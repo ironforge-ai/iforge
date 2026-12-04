@@ -127,13 +127,15 @@ def test_carve_out_guard_passes_against_the_untouched_working_tree() -> None:
 
 
 def test_carve_out_guard_rejects_a_renamed_postgres_image_pin() -> None:
-    """Test 2 (red, C-1). ``ghcr.io/clawdi-ai/postgres-pgbackrest`` is a real upstream address.
+    """Test 2 (red, C-1). The pin names the iforge mirror of the same digest (billing D-IMG).
 
-    Renaming the org segment points every pull at a repository that does not exist.
+    The digest is the only integrity control. Renaming the org segment back to the upstream
+    org points every pull at a repository that may not hold that digest, so it is refused.
     """
     contents = _real_contents()
     contents["config/postgres-image.txt"] = (
-        "ghcr.io/ironforge-ai/postgres-pgbackrest:pg18@sha256:" + "0" * 64 + "\n"
+        "ghcr.io/clawdi-ai/postgres-pgbackrest:pg18@sha256:"
+        "db8d1af12ebac7fe10c57730502a31e9b34586ac1ed32852639007dd77eda449\n"
     )
 
     with pytest.raises(carveouts.CarveOutError, match="config/postgres-image.txt"):
@@ -145,11 +147,13 @@ def test_carve_out_guard_rejects_a_renamed_enforcing_pin_pattern() -> None:
 
     Renaming ``PIN_PATTERN`` *together with* the five pins keeps
     ``check_postgres_image_parity.py`` green -- the checker validates internal consistency --
-    while every image pull 404s. Only an external literal assertion catches it.
+    while every image pull targets the wrong repository. The pin names the iforge mirror of
+    the same digest, so a rename back to the upstream org must be refused by an external
+    literal assertion.
     """
     contents = _real_contents()
     path = "scripts/check_postgres_image_parity.py"
-    contents[path] = contents[path].replace("clawdi-ai", "ironforge-ai")
+    contents[path] = contents[path].replace("ironforge-ai", "clawdi-ai")
 
     with pytest.raises(carveouts.CarveOutError, match="check_postgres_image_parity.py"):
         carveouts.validate_carve_outs(contents=contents)
@@ -423,6 +427,64 @@ def test_the_fences_plan_13_retracted_are_gone_from_the_real_allowlist() -> None
 
     assert ("sub", "bun link clawdi") not in entries
     assert ("re", r"clawdi-[^\s`\"']*\.tgz") not in entries
+
+
+# Quick 261203-kae renamed the WhatsApp sidecar's deploy identity, the CI and clean-runner names
+# and the workspace scope under the no-alias rule (D-01). The computed surface below is every
+# file whose whole text, comments included, must stay free of the upstream name.
+_CLAWDI_FREE_FIXED = (
+    "config/deploy.yml",
+    "config/postgres-image.txt",
+    "docker-compose.test.yml",
+    "scripts/deploy-whatsapp-sidecar.sh",
+    "packages/whatsapp-baileys-sidecar/Dockerfile",
+)
+# Every workflow is covered, so a new one is guarded automatically.
+_CLAWDI_FREE_WORKFLOWS = tuple(
+    path.relative_to(_REPO_ROOT).as_posix()
+    for path in sorted((_REPO_ROOT / ".github" / "workflows").glob("*.yml"))
+)
+_CLAWDI_FREE_SURFACE = _CLAWDI_FREE_WORKFLOWS + _CLAWDI_FREE_FIXED
+
+# Entries quick 261203-kae retracted from the allowlist: each fenced an identifier that was
+# renamed, so a reintroduced entry would re-fence a fixed defect.
+_QUICK_261203_KAE_RETRACTED = (
+    ("sub", "clawdi-whatsapp"),
+    ("sub", "clawdi-egress-guard"),
+    ("sub", "io.clawdi."),
+    ("sub", "service: clawdi"),
+    ("sub", "CLAWDI_WA_EGRESS"),
+    ("sub", "clawdi-ai/postgres-"),
+    ("re", r"\^clawdi-"),
+    ("sub", "CLAWDI_TEST_RUNNER_SKIP_BUILD"),
+    ("sub", "CLAWDI_NATIVE_BINARY"),
+    ("sub", "clawdi-test-runner"),
+    ("sub", "/tmp/clawdi-home"),
+    ("sub", "clawdi-test"),
+    ("sub", "@clawdi/"),
+)
+
+
+def test_the_deploy_and_ci_surface_carries_no_clawdi_identifier() -> None:
+    """Every line of the deploy and CI surface, comments included, is free of the upstream name."""
+    assert _CLAWDI_FREE_WORKFLOWS, "the workflow glob must not be empty"
+    hits: list[str] = []
+    for relative in _CLAWDI_FREE_SURFACE:
+        path = _REPO_ROOT / relative
+        assert path.is_file(), f"{relative} is part of the guarded surface and must exist"
+        for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+            if "clawdi" in line.lower():
+                hits.append(f"{relative}:{lineno}")
+
+    assert hits == [], "upstream name still present: " + ", ".join(hits)
+
+
+def test_the_fences_quick_261203_kae_retracted_are_gone_from_the_real_allowlist() -> None:
+    """Each entry fenced an identifier that quick 261203-kae renamed (D-01, D-03)."""
+    entries = residual.load_allowlist(residual.ALLOWLIST.read_text(encoding="utf-8"))
+
+    present = [entry for entry in _QUICK_261203_KAE_RETRACTED if entry in entries]
+    assert present == []
 
 
 # The C-4 widened wire-key regex as plan 03.1-13 narrowed it. One constant, so the two
@@ -1193,8 +1255,9 @@ def test_the_migration_runbook_still_matches_the_env_contract() -> None:
     # 03.1 plan 16 added IFORGE_STATE_DIR=CLAWDI_STATE_DIR; 06.1-03 added an AI-key pair (50) and
     # 06.1-04 retired it on user directive (no Clawdi-name aliases, 2026-09-30). 06.1-11 added
     # the two step-4 public names (R9): 47 runtime pairs + 4 VITE keys. 06.1-14 added the six
-    # desktop release names (D-23): 53 runtime pairs + 4 VITE keys.
-    assert len(pairs) == 57
+    # desktop release names (D-23): 53 runtime pairs + 4 VITE keys. Quick 261203-kae removed the
+    # six dead clean-runner resource-limit pairs: 47 runtime pairs + 4 VITE keys.
+    assert len(pairs) == 51
     undocumented = [pair for pair in pairs if pair[0] not in runbook or pair[1] not in runbook]
 
     assert undocumented == []

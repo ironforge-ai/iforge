@@ -11,7 +11,7 @@
 	"files": [
 		"bin",
 		"dist",
-		"egress-addon/clawdi_egress_addon.py",
+		"egress-addon/iforge_egress_addon.py",
 		"skills",
 		"LICENSE",
 		"README.md"
@@ -35,7 +35,7 @@
 		"test": "../../scripts/test.sh cli",
 		"test:internal": "bash scripts/test-internal.sh",
 		"test:e2e": "../../scripts/test.sh cli tests/e2e",
-		"test:native-linux-lifecycle:internal": "CLAWDI_NATIVE_BINARY=${CLAWDI_NATIVE_BINARY:-dist-native/linux-x64/iforge} bun test tests/e2e/native-installer.e2e.test.ts tests/e2e/native-daemon.e2e.test.ts",
+		"test:native-linux-lifecycle:internal": "IFORGE_NATIVE_BINARY=${IFORGE_NATIVE_BINARY:-dist-native/linux-x64/iforge} bun test tests/e2e/native-installer.e2e.test.ts tests/e2e/native-daemon.e2e.test.ts",
 		"test:watch:local": "bun test --watch",
 		"prepublishOnly": "python3 ../../scripts/check_production_origins.py && bun run check:publish-manifest && bun run build"
 	},
@@ -63,7 +63,7 @@
 	],
 	"devDependencies": {
 		"@clack/prompts": "^1.7.0",
-		"@clawdi/shared": "workspace:*",
+		"@iforge/shared": "workspace:*",
 		"@modelcontextprotocol/sdk": "^1.30.0",
 		"@types/bun": "^1.4.0",
 		"@types/node": "^24.13.3",

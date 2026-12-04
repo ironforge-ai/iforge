@@ -84,7 +84,7 @@ jobs:
       - name: Native lifecycle (ephemeral internal suite)
         working-directory: packages/cli
         run: |
-          CLAWDI_NATIVE_BINARY=dist-native/linux-x64/iforge \
+          IFORGE_NATIVE_BINARY=dist-native/linux-x64/iforge \
             bun test \
               tests/e2e/native-installer.e2e.test.ts \
               tests/e2e/native-daemon.e2e.test.ts
@@ -114,7 +114,7 @@ jobs:
           "$install_dir/node_modules/.bin/iforge" --version
           test -f "$install_dir/node_modules/@iforge/cli/skills/iforge/SKILL.md"
           test -f "$install_dir/node_modules/@iforge/cli/skills/hosted-versions/1/iforge/SKILL.md"
-          test -f "$install_dir/node_modules/@iforge/cli/egress-addon/clawdi_egress_addon.py"
+          test -f "$install_dir/node_modules/@iforge/cli/egress-addon/iforge_egress_addon.py"
 
       - name: Upload immutable CLI release artifact
         uses: actions/upload-artifact@v7

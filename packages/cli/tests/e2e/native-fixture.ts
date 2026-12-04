@@ -34,7 +34,7 @@ export interface NativeInstallerInput {
 }
 
 export function configuredNativeBinary(): string | null {
-	const configured = process.env.CLAWDI_NATIVE_BINARY;
+	const configured = process.env.IFORGE_NATIVE_BINARY;
 	return configured ? realpathSync(configured) : null;
 }
 

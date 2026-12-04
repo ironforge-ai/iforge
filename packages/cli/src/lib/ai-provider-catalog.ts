@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { AiProvider, AiProviderCatalog, AiProviderValidationOptions } from "@clawdi/shared";
-import { validateAiProviderCatalog } from "@clawdi/shared";
+import type { AiProvider, AiProviderCatalog, AiProviderValidationOptions } from "@iforge/shared";
+import { validateAiProviderCatalog } from "@iforge/shared";
 import { getClawdiDir } from "./config";
 import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, writePrivateFileAtomic } from "./private-file";
 

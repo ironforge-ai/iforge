@@ -142,7 +142,7 @@ esac
 			stdout: "active",
 		});
 	});
-	test.skipIf(process.env.CLAWDI_TEST_SYSTEMD_COMMAND !== "1")(
+	test.skipIf(process.env.IFORGE_TEST_SYSTEMD_COMMAND !== "1")(
 		"verifies native Job rendering and privilege-wrapper descendant deadlines",
 		() => {
 			const unit = `iforge-command-proof-${crypto.randomUUID()}.service`;
@@ -195,7 +195,7 @@ esac
 			}
 		},
 	);
-	test.skipIf(process.env.CLAWDI_TEST_SYSTEMD_COMMAND !== "1")(
+	test.skipIf(process.env.IFORGE_TEST_SYSTEMD_COMMAND !== "1")(
 		"allows no-job auto-restart to reach final proof without claiming it is healthy",
 		async () => {
 			const unit = `iforge-restart-proof-${crypto.randomUUID()}.service`;

@@ -1,9 +1,10 @@
 "use client";
 
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { type AgentTile, selfManagedAgentTiles } from "@/components/dashboard/agents-card";
 import { useLegacyEnvIds } from "@/hosted/agents/ownership-sensor";
+import { isComputeNotConfiguredError } from "@/hosted/billing/errors"; // iforge (quick-261203-jg4)
 import type { HostedInventoryStatus } from "@/hosted/hosted-agent-resolution";
 import { legacyConnectedAgentTiles } from "@/hosted/legacy-agent-tiles";
 import { useHostedAgentTiles } from "@/hosted/use-hosted-agent-tiles";
@@ -63,6 +64,32 @@ export function selectUnifiedAgentList({
 		connectedTiles,
 		membershipResolved: true,
 	};
+}
+
+// iforge (quick-261203-jg4)
+/**
+ * With compute not configured, no hosted deployment can be listed, so the
+ * connected agents are the whole rail. Membership stays unresolved for every
+ * other consumer.
+ */
+export function computeNotConfiguredConnectedTiles({
+	cloudEnvs,
+	legacyEnvIds,
+	showLegacyAgents,
+}: {
+	cloudEnvs: Env[];
+	legacyEnvIds: ReadonlySet<string> | null;
+	showLegacyAgents: boolean;
+}): AgentTile[] | null {
+	if (legacyEnvIds === null) return null;
+	return selectUnifiedAgentList({
+		cloudEnvs,
+		hostedTiles: [],
+		claimedEnvIds: new Set(),
+		legacyEnvIds,
+		hostedInventoryStatus: "resolved",
+		showLegacyAgents,
+	}).connectedTiles;
 }
 
 function isOwnedEnvId(
@@ -131,6 +158,24 @@ export function useUnifiedAgentList({
 
 	const isLoading = (showCloudDeployments && hosted.isLoading) || legacy.isLoading;
 	const error = hosted.error ?? legacy.error;
+	const unavailable = unifiedAgentListUnavailable({
+		membershipResolved: selection.membershipResolved,
+		isLoading,
+		error,
+	});
+	// iforge (quick-261203-jg4): memoized so the sensor effect sees a stable array.
+	const computeNotConfigured = unavailable && isComputeNotConfiguredError(hosted.error);
+	const computeNotConfiguredTiles = useMemo(
+		() =>
+			computeNotConfigured
+				? computeNotConfiguredConnectedTiles({
+						cloudEnvs,
+						legacyEnvIds: legacy.envIds,
+						showLegacyAgents,
+					})
+				: null,
+		[computeNotConfigured, cloudEnvs, legacy.envIds, showLegacyAgents],
+	);
 	return {
 		...selection,
 		hasExistingDeployments: hosted.hasExistingDeployments,
@@ -138,11 +183,8 @@ export function useUnifiedAgentList({
 		isFetching: hosted.isFetching,
 		isLoading,
 		error,
-		unavailable: unifiedAgentListUnavailable({
-			membershipResolved: selection.membershipResolved,
-			isLoading,
-			error,
-		}),
+		unavailable,
+		computeNotConfiguredTiles,
 		refetch: () =>
 			Promise.all([...(showCloudDeployments ? [hosted.refetch()] : []), legacy.refetch()]),
 	};
@@ -163,6 +205,7 @@ export function HostedUnifiedAgentListSensor({
 		inventoryFetching: boolean,
 		inventoryUnavailable: boolean,
 		retry: (() => void) | null,
+		computeNotConfigured: boolean, // iforge (quick-261203-jg4)
 	) => void;
 }) {
 	const unified = useUnifiedAgentList({
@@ -179,21 +222,23 @@ export function HostedUnifiedAgentListSensor({
 
 	useEffect(() => {
 		onChange(
-			unified.tiles,
+			unified.computeNotConfiguredTiles ?? unified.tiles, // iforge (quick-261203-jg4)
 			unified.membershipResolved,
 			unified.isFetching,
 			unified.unavailable,
 			retry,
+			unified.computeNotConfiguredTiles !== null, // iforge (quick-261203-jg4)
 		);
 	}, [
 		onChange,
 		retry,
+		unified.computeNotConfiguredTiles, // iforge (quick-261203-jg4)
 		unified.isFetching,
 		unified.membershipResolved,
 		unified.tiles,
 		unified.unavailable,
 	]);
-	useEffect(() => () => onChange(null, false, false, false, null), [onChange]);
+	useEffect(() => () => onChange(null, false, false, false, null, false), [onChange]); // iforge (quick-261203-jg4)
 
 	return null;
 }

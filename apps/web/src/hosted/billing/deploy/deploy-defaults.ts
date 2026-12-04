@@ -3,7 +3,7 @@ import {
 	DEFAULT_HOSTED_DEPLOY_PRIMARY_MODEL,
 	DEFAULT_HOSTED_DEPLOY_RUNTIME,
 	hostedDeployAgentNameAfterRuntimeChange,
-} from "@clawdi/shared/api";
+} from "@iforge/shared/api";
 import type { HostedRuntime } from "@/hosted/runtimes";
 import { MANAGED_AI_CHOICE } from "@/hosted/v2/ai-providers/model-binding";
 

@@ -1,6 +1,6 @@
 "use client";
 
-import type { DeployPaths } from "@clawdi/shared/api";
+import type { DeployPaths } from "@iforge/shared/api";
 import { useQuery } from "@tanstack/react-query";
 import createClient from "openapi-fetch";
 import { useCallback, useMemo } from "react";

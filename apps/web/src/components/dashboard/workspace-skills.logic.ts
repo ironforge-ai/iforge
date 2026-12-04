@@ -1,4 +1,4 @@
-import type { DeployComponents } from "@clawdi/shared/api";
+import type { DeployComponents } from "@iforge/shared/api";
 import type { SkillCardEntity } from "@/components/skills/skill-card";
 import type { components } from "@/lib/api-schemas";
 

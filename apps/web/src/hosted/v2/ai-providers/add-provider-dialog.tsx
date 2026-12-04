@@ -1,6 +1,6 @@
 "use client";
 
-import { nativeAiProvider } from "@clawdi/shared";
+import { nativeAiProvider } from "@iforge/shared";
 
 import { ArrowLeft, CircleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";

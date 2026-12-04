@@ -1,4 +1,4 @@
-import { isRuntimeUiCredentials, type RuntimeUiCredentials } from "@clawdi/shared/api";
+import { isRuntimeUiCredentials, type RuntimeUiCredentials } from "@iforge/shared/api";
 import { runtimeDashboardUrl } from "@/hosted/runtimes";
 
 type RuntimeWindow = {

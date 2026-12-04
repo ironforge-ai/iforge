@@ -1,4 +1,4 @@
-import type { ClientEvmSigner } from "@clawdi/shared/x402";
+import type { ClientEvmSigner } from "@iforge/shared/x402";
 import {
 	type Address,
 	createWalletClient,

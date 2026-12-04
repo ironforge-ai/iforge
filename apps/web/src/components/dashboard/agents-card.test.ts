@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from "bun:test";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import {
 	type AgentTile,
 	agentTileCardProjection,

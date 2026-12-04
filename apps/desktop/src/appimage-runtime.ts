@@ -18,7 +18,7 @@ const RUNTIME_FILES = [
 	"iforge",
 	"skills/iforge/SKILL.md",
 	"skills/hosted-versions/1/iforge/SKILL.md",
-	"egress-addon/clawdi_egress_addon.py",
+	"egress-addon/iforge_egress_addon.py",
 ];
 
 /** An AppImage mount disappears on exit. Only its immutable, application-owned

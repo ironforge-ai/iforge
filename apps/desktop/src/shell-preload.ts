@@ -1,5 +1,5 @@
-import type { ClawdiDesktopShellBridge } from "@clawdi/shared/desktop";
-import { DESTINATIONS } from "@clawdi/shared/destinations";
+import type { ClawdiDesktopShellBridge } from "@iforge/shared/desktop";
+import { DESTINATIONS } from "@iforge/shared/destinations";
 import { contextBridge, ipcRenderer } from "electron";
 import { DESKTOP_IPC } from "./ipc";
 

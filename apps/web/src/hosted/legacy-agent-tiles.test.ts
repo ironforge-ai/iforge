@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { legacyConnectedAgentTiles } from "@/hosted/legacy-agent-tiles";
 
 type Env = components["schemas"]["AgentResponse"];

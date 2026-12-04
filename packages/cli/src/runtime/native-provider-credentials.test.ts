@@ -7,7 +7,7 @@ import {
 	NATIVE_AI_PROVIDERS,
 	nativeAiProvider,
 	nativeAiProviderRuntime,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 import { createOpenClawHostedContext } from "./hosted-openclaw-context";
 import {
 	agentTargetProjectionInput,

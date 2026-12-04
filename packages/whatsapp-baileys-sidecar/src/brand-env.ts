@@ -50,12 +50,6 @@ export const BRAND_ENV_ALIASES: Record<string, string> = {
 	IFORGE_SERVE_MODE: "CLAWDI_SERVE_MODE",
 	IFORGE_STATE_DIR: "CLAWDI_STATE_DIR",
 	IFORGE_SYSTEMD_APPLY: "CLAWDI_SYSTEMD_APPLY",
-	IFORGE_TEST_POSTGRES_CPUS: "CLAWDI_TEST_POSTGRES_CPUS",
-	IFORGE_TEST_POSTGRES_MEMORY_LIMIT: "CLAWDI_TEST_POSTGRES_MEMORY_LIMIT",
-	IFORGE_TEST_POSTGRES_PIDS_LIMIT: "CLAWDI_TEST_POSTGRES_PIDS_LIMIT",
-	IFORGE_TEST_RUNNER_CPUS: "CLAWDI_TEST_RUNNER_CPUS",
-	IFORGE_TEST_RUNNER_MEMORY_LIMIT: "CLAWDI_TEST_RUNNER_MEMORY_LIMIT",
-	IFORGE_TEST_RUNNER_PIDS_LIMIT: "CLAWDI_TEST_RUNNER_PIDS_LIMIT",
 	IFORGE_VERSION: "CLAWDI_VERSION",
 	IFORGE_WA_NETWORK_NAMESPACE_MARKER: "CLAWDI_WA_NETWORK_NAMESPACE_MARKER",
 	IFORGE_WA_SIDECAR_LOG_LEVEL: "CLAWDI_WA_SIDECAR_LOG_LEVEL",
@@ -103,8 +97,9 @@ export function resolveBrandEnv(env: NodeJS.ProcessEnv = process.env): Record<st
  * typed.
  *
  * The refusal is driven by the contract, never by the `CLAWDI_` prefix. A non-member such as
- * `CLAWDI_WA_EGRESS` (an iptables chain name) or `CLAWDI_HOME` (D-07/X-1) has no public spelling,
- * so it is not a name anyone could have "supplied under the wrong spelling", and it is left alone.
+ * `CLAWDI_WA_EGRESS` (the former name of the sidecar egress chain) or `CLAWDI_HOME` (D-07/X-1) has
+ * no public spelling, so it is not a name anyone could have "supplied under the wrong spelling",
+ * and it is left alone.
  */
 export function refuseUserSuppliedInternalNames(env: NodeJS.ProcessEnv = process.env): string[] {
 	const refused: string[] = [];

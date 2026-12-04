@@ -150,7 +150,7 @@ describe("resolveCurrentCliInvocation", () => {
 		mkdirSync(join(libexec, "egress-addon"), { recursive: true });
 		mkdirSync(join(libexec, "skills", "iforge"), { recursive: true });
 		writeFileSync(executable, "binary\n");
-		writeFileSync(join(libexec, "egress-addon", "clawdi_egress_addon.py"), "addon\n");
+		writeFileSync(join(libexec, "egress-addon", "iforge_egress_addon.py"), "addon\n");
 		writeFileSync(join(libexec, "skills", "iforge", "SKILL.md"), "skill\n");
 		writeFileSync(join(dirname(libexec), "INSTALL_RECEIPT.json"), "{}\n");
 		const optLibexec = join(prefix, "opt", "iforge", "libexec");

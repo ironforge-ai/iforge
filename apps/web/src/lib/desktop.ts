@@ -1,6 +1,6 @@
 "use client";
 
-import type { ClawdiDesktopShellBridge } from "@clawdi/shared/desktop";
+import type { ClawdiDesktopShellBridge } from "@iforge/shared/desktop";
 import { useEffect, useState } from "react";
 import { compatibleDesktopBridge, DesktopBridgeCompatibilityError } from "./desktop-bridge";
 

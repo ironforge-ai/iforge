@@ -507,16 +507,6 @@ COEXISTENCE_CARVE_OUTS: tuple[tuple[str, str, str], ...] = (
         "HOSTED_RUNTIME_GID = 10_001",
         _HOSTED_USER_REASON,
     ),
-    # A-P1 -- the iptables chain read back by the sidecar deploy script. A live kernel object on a
-    # provisioned host: renaming the string orphans the chain that is already installed, and the
-    # rules in it keep filtering under a name nothing looks for any more.
-    (
-        "config/deploy.yml",
-        "chain=CLAWDI_WA_EGRESS;",
-        "A live iptables chain on a provisioned host, not a user machine; a rename orphans the "
-        "installed chain rather than moving it, and there is no upstream clawdi on that host to "
-        "collide with. Handled by the runbook if it is ever moved.",
-    ),
     # Test-local isolated-tree names, recorded by 03.3-02's re-measurement so a later reader does
     # not mistake them for state-root sites the collapse missed. Each is a directory created
     # inside a `mkdtemp` sandbox and handed to the CLI as an EXPLICIT whole-tree override; the

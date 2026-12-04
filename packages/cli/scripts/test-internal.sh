@@ -16,7 +16,7 @@ for test_arg in "$@"; do
 			;;
 	esac
 done
-if [[ "$hermes_fixture_needed" == true && -z "${CLAWDI_TEST_HERMES_VENV:-}" ]]; then
+if [[ "$hermes_fixture_needed" == true && -z "${IFORGE_TEST_HERMES_VENV:-}" ]]; then
 	source "$script_dir/prepare-hermes-native-fixture.sh"
 fi
 

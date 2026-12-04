@@ -1,4 +1,4 @@
-import { DESTINATIONS } from "@clawdi/shared";
+import { DESTINATIONS } from "@iforge/shared";
 import { Button } from "@/components/ui/button";
 import { GateShell } from "@/pages/gate/gate-shell";
 

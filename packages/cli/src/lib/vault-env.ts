@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parseEnv } from "node:util";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { z } from "zod";
 
 export type VaultMaterial = components["schemas"]["VaultMaterializeResponse"];

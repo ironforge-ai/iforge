@@ -4,7 +4,7 @@ import type {
 	AiProviderAuth,
 	AiProviderCatalog,
 	AiProviderModel,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 import {
 	aiProviderRuntimeCompatibility,
 	CLAWDI_MANAGED_PROVIDER_ID,
@@ -12,7 +12,7 @@ import {
 	defaultAiProviderBaseUrl,
 	isClawdiManagedV2ProviderId,
 	validateAiProviderCatalog,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 
 export type AgentTarget = "openclaw" | "hermes" | "codex";
 

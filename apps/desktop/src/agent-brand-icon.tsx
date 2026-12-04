@@ -1,4 +1,4 @@
-import type { DesktopAgentType } from "@clawdi/shared/desktop";
+import type { DesktopAgentType } from "@iforge/shared/desktop";
 import ClaudeCode from "@lobehub/icons/es/ClaudeCode/components/Color.js";
 import Codex from "@lobehub/icons/es/Codex/components/Inner.js";
 import HermesAgent from "@lobehub/icons/es/HermesAgent/components/Mono.js";

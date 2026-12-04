@@ -1,4 +1,4 @@
-import type { components, paths } from "@clawdi/shared/api";
+import type { components, paths } from "@iforge/shared/api";
 import { Eye, EyeOff } from "lucide-react";
 import createClient from "openapi-fetch";
 import { useEffect, useRef, useState } from "react";

@@ -1,6 +1,6 @@
 "use client";
 
-import { SEARCH_QUERY_MIN_LENGTH, searchQueryLength } from "@clawdi/shared/consts";
+import { SEARCH_QUERY_MIN_LENGTH, searchQueryLength } from "@iforge/shared/consts";
 import { useRouter } from "@tanstack/react-router";
 import { ChevronDown, ChevronUp, LoaderCircle, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";

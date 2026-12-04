@@ -1,6 +1,6 @@
 "use client";
 
-import { isSearchQueryReady, SEARCH_QUERY_MAX_LENGTH } from "@clawdi/shared/consts";
+import { isSearchQueryReady, SEARCH_QUERY_MAX_LENGTH } from "@iforge/shared/consts";
 import {
 	type InfiniteData,
 	keepPreviousData,

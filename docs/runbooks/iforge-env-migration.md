@@ -118,14 +118,8 @@ Read by `deploy/self-host/docker-compose.yml`; set them in `deploy/self-host/.en
 
 Resource limits for `bun run test`. Only set these if you are tuning the runner; documented in `docs/clean-test-runner.md`.
 
-| Old name | New name | Purpose |
-| --- | --- | --- |
-| `CLAWDI_TEST_RUNNER_CPUS` | `IFORGE_TEST_RUNNER_CPUS` | CPU limit for the test-runner container |
-| `CLAWDI_TEST_RUNNER_MEMORY_LIMIT` | `IFORGE_TEST_RUNNER_MEMORY_LIMIT` | Memory limit for the test-runner container |
-| `CLAWDI_TEST_RUNNER_PIDS_LIMIT` | `IFORGE_TEST_RUNNER_PIDS_LIMIT` | PID limit for the test-runner container |
-| `CLAWDI_TEST_POSTGRES_CPUS` | `IFORGE_TEST_POSTGRES_CPUS` | CPU limit for the test PostgreSQL container |
-| `CLAWDI_TEST_POSTGRES_MEMORY_LIMIT` | `IFORGE_TEST_POSTGRES_MEMORY_LIMIT` | Memory limit for the test PostgreSQL container |
-| `CLAWDI_TEST_POSTGRES_PIDS_LIMIT` | `IFORGE_TEST_POSTGRES_PIDS_LIMIT` | PID limit for the test PostgreSQL container |
+The runner reads `IFORGE_TEST_RUNNER_*` and `IFORGE_TEST_POSTGRES_*` directly, with no legacy
+spelling to migrate from. `docker-compose.test.yml` is the only reader.
 
 ### Added at upstream sync step 4
 

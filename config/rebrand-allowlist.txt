@@ -126,16 +126,6 @@
 # belongs in a plan summary, not here.
 
 # ---------------------------------------------------------------------------
-# C-1 / C-2 -- the pinned upstream PostgreSQL image, and the regex that enforces it.
-# ---------------------------------------------------------------------------
-# `clawdi-ai` alone is NOT a safe discriminator: config/deploy.yml:14 carries
-# `clawdi-ai/clawdi-backend` with no ghcr.io/ prefix (Kamal resolves it against
-# `registry.server: ghcr.io`), so an org-only entry would allowlist the very image names
-# plan 02 must rename. Match the image-name segment instead.
-# CLASS: PERMANENT
-clawdi-ai/postgres-
-
-# ---------------------------------------------------------------------------
 # C-3 -- upstream GitHub URLs under the Clawdi-AI org.
 # ---------------------------------------------------------------------------
 # These are real addresses of a repository this fork does not control; they are citations, not
@@ -174,8 +164,8 @@ re:(?i)x-clawdi-[a-z-]+
 # C-6 / C-8 / C-9 -- data-at-rest markers sharing the `clawdi_<snake>` shape.
 # ---------------------------------------------------------------------------
 # API_KEY_PREFIX "clawdi_" (every issued key), clawdi_system (JSONB dedup marker),
-# clawdi_discord_gateway (JWT sub/aud in issued tokens), plus clawdi_egress_addon,
-# clawdi_dev, clawdi_test and clawdi_cli.
+# clawdi_discord_gateway (JWT sub/aud in issued tokens), plus clawdi_dev, clawdi_test and
+# clawdi_cli.
 # `*` not `+`: API_KEY_PREFIX is the bare literal "clawdi_", so a one-or-more quantifier
 # would not cover the very C-6 constant this entry names.
 # CLASS: PERMANENT
@@ -246,22 +236,6 @@ path:bun.lock
 path:config/rebrand-env-contract.txt
 
 # ---------------------------------------------------------------------------
-# C-13 (at sites inside the scanner's surface) -- internal env plumbing, plan 06.
-# ---------------------------------------------------------------------------
-# Plan 06 cut the PUBLIC environment contract -- the 44 names in
-# config/rebrand-env-contract.txt, derived mechanically from D-05a's seven membership sources.
-# The three names below are internal process-to-process plumbing: each is absent from all
-# seven sources, no user ever sets one, and each is read only by the repository's own build and
-# test machinery. They belong to the C-13 class, but unlike the rest of it they sit at sites
-# INSIDE this scanner's public-surface pathspec, so they need explicit entries.
-#   CLAWDI_TEST_RUNNER_SKIP_BUILD -- read by scripts/test.sh:63, set by clean-test-runner-ci.yml
-#   CLAWDI_NATIVE_BINARY          -- native e2e lifecycle runner, packages/cli/package.json:38
-#                                    and .github/workflows/cli-publish.yml:87
-# CLASS: PERMANENT
-CLAWDI_TEST_RUNNER_SKIP_BUILD
-CLAWDI_NATIVE_BINARY
-
-# ---------------------------------------------------------------------------
 # C-13 (same class, upstream sync step 2, 06.1-05) -- the bearer-token register in the hosted drop-in.
 # ---------------------------------------------------------------------------
 # docs/managed-runtime.md quotes the generated official-service drop-in verbatim. Its
@@ -290,31 +264,6 @@ UnsetEnvironment=CLAWDI_AUTH_TOKEN IFORGE_AUTH_TOKEN
 # CLASS: PERMANENT
 CLAWDI_DEFAULT_API_URL
 CLAWDI_DEFAULT_DEPLOY_API_URL
-
-# ---------------------------------------------------------------------------
-# A-P1 -- the WhatsApp egress iptables chain name, plan 06.
-# ---------------------------------------------------------------------------
-# config/deploy.yml:168 reads `chain=CLAWDI_WA_EGRESS`. Measured, not assumed: this is the NAME
-# OF AN IPTABLES CHAIN created in the host's OUTPUT table, asserted by
-# scripts/deploy-whatsapp-sidecar.sh:196-198 with `iptables -C`. It is not an environment
-# variable, so no alias reaches it and renaming it would orphan a live chain on a deployed
-# host -- the same migration-not-sweep class as X-2 and X-3. It entered plan 06's candidate
-# union only because the `config/*.yml` membership source is a file-level grep; the contract
-# file records the exclusion.
-#
-# RE-DECLARED by plan 03.3-14 from a deferral to this phase into a permanent carve-out, and the
-# re-declaration is the decision rather than bookkeeping. Plan 11 deferred it because this
-# section's own prose put the chain in the same migration-not-sweep class as X-2 and X-3, and
-# that class had no destination. It has one now, and the answer P33-21 gave the class is that an
-# identity living on a PROVISIONED SERVER rather than on a user's machine does not move: it sits
-# outside the P33-01 coexistence rationale, because no upstream install exists on that host to
-# collide with. An iptables chain in a deployed host's OUTPUT table is the purest case -- the
-# name is invisible to every user of this product, and renaming it orphans a live chain.
-# Measured 2026-09-10: covers 3 hits, sole fence for 1 (config/deploy.yml:168).
-# CLASS: PERMANENT
-# migration-not-sweep class as X-2 and X-3, and D-07 sends that class to a follow-up
-# phase. A live iptables chain is renamed by a migration or not at all.
-CLAWDI_WA_EGRESS
 
 # ---------------------------------------------------------------------------
 # C-13 / D-01 / D-02 -- internal source and test symbols stay upstream-aligned.
@@ -456,8 +405,8 @@ ai.clawdi.serve
 #     deletion accepted, so only the psql alias remains.)
 #   the LOCAL DEV database identity -- docker-compose.yml:1,27,28 and its siblings -- WINDOWS
 #     #94; no plan in this phase declares it, and moving it orphans every contributor's volume.
-#   the clean test runner's image name, fake HOME and USER, recorded by 03.3-08 as sibling
-#     identities inside files it edited and deliberately left alone.
+#   (The clean test runner's image name, fake HOME and USER moved to iforge names in quick
+#     261203-kae, so they are no longer fenced here.)
 # Measured 2026-09-10: 20 hits covered, 17 fenced by nothing else. RE-MEASURED 2026-09-11 by plan
 # 03.3-24 against the tree waves 1-3 left: 20 and 17, unchanged to the hit. Nothing in this
 # gap-closure set declares any of these files, so nothing was expected to move and nothing did.
@@ -471,11 +420,9 @@ ai.clawdi.serve
 # dev half accurately; #92 and #93 still describe the live stack half accurately.
 # CLASS: DEFERRED -> WINDOWS #94
 clawdi-dev
-clawdi-test
 clawdi-preview
 POSTGRES_DB: clawdi
 POSTGRES_USER: clawdi
-clawdi-test-runner
 COMPOSE_PROJECT_NAME
 # The same X-3 identity as it is actually written across the deploy stacks. Research
 # enumerated the identity but not every site: `-U clawdi` covers both the psql invocation and
@@ -489,9 +436,6 @@ POSTGRES_DB:-clawdi
 POSTGRES_USER:-clawdi
 postgresql://clawdi:
 postgresql+asyncpg://clawdi:
-# The clean test runner's fake HOME inside the container. Bound to the X-1 state root: the
-# runner exists so `~/.clawdi` resolves somewhere disposable.
-/tmp/clawdi-home
 
 # ---------------------------------------------------------------------------
 # D-07 / X-4 -- the runtime OS user.
@@ -669,25 +613,12 @@ path:docs/adr/0005-*
 # ---------------------------------------------------------------------------
 # Kamal host paths and container service identity -- deferred (planner assumption A-P1).
 # ---------------------------------------------------------------------------
-# Host filesystem paths and container/service names in config/deploy.yml and the self-host
-# compose files. Research did not classify these; they are the same class of migration-not-sweep
-# as X-2 and X-3 -- renaming them orphans bind-mounted volumes on live servers.
-# RE-DECLARED by plan 03.3-14 into a permanent carve-out. Plan 11 deferred this scope by analogy
-# to X-2 and X-3, both of which had a destination pending; the destination arrived and answered
-# the analogy the other way. Every identity here is a bind-mounted host path, a container service
-# name or a snapshot directory on a PROVISIONED SERVER -- /home/phala/clawdi-whatsapp/state,
-# /run/clawdi-whatsapp/sidecar.sock, /var/clawdi-snapshots and the Kamal service name itself.
-# P33-21 is the governing decision: these sit outside the P33-01 coexistence rationale because no
-# upstream install exists on that host to collide with, and renaming any of them detaches a live
-# volume or breaks a socket path an operator's running stack depends on. None is user-visible.
-# Measured 2026-09-10: covers 60 hits, sole fence for 56 -- config/deploy.yml, deploy/preview,
-# deploy/snapshot, docs/runbooks/whatsapp-baileys-sidecars.md and one CI image tag.
+# Quick 261203-kae renamed the WhatsApp sidecar's host paths, container service names and image
+# labels in config/deploy.yml under the no-alias rule (D-01), superseding P33-21 for them: the
+# live host is cut over by hand (iforge-hosted cloud-api.md section 9), and every user is a
+# disposable test account. What this scope still fences is the preview stack's snapshot
+# directory, below -- the migration-not-sweep class of X-2 and X-3.
 # CLASS: PERMANENT
-# names: bind-mounted host paths and container service identity on live servers.
-clawdi-whatsapp
-clawdi-egress-guard
-io.clawdi.
-service: clawdi
 # The preview stack's snapshot directory and tarball name. /var/clawdi-snapshots is a host
 # directory an operator scp's into and a compose bind-mount reads from, and the tarball name is
 # what already sits in it -- the same migration-not-sweep class, at sites research did not
@@ -912,17 +843,11 @@ clawdi:<provider-hash>
 `clawdi:default`
 managed_by === "clawdi"
 
-# A-P1 -- the Kamal container-name filter in docs/runbooks/kamal-service-logs.md, and the
-# host journald drop-in the same runbook tells an operator to create.
-# RE-DECLARED by plan 03.3-14 into a permanent carve-out. Both entries name things that exist on
-# a PROVISIONED HOST rather than in this repository: the container-name filter matches the Kamal
-# containers the deploy stack actually runs (whose service identity is itself a permanent
-# carve-out under the Kamal heading above), and 60-clawdi-kamal.conf is a journald drop-in the
-# runbook tells an operator to create under that name on the host. Renaming either desynchronises
-# a runbook from a live machine while renaming nothing a user can see. P33-21 class.
-# Measured 2026-09-10: covers 3 hits, sole fence for 3.
+# A-P1 -- the host journald drop-in the Kamal service-logs runbook tells an operator to create.
+# 60-clawdi-kamal.conf exists on a PROVISIONED HOST under that name, so renaming it
+# desynchronises the runbook from a live machine while renaming nothing a user can see. P33-21
+# class. (Quick 261203-kae renamed the container-name filter beside it.)
 # CLASS: PERMANENT
-re:\^clawdi-
 clawdi-kamal
 
 # Release protocol -- the calendar and semver GitHub release tag shapes and the published
@@ -989,20 +914,6 @@ npm:clawdi
 # backend/tests/test_rebrand_guards.py rather than by reading it.
 re:clawdi-\*(?:\.service)?(?![\w.-])
 
-# Workspace package scope -- `@clawdi/shared` and `@clawdi/whatsapp-baileys-sidecar`, the
-# two internal workspace packages, imported across apps/web/src and named in the CI turbo
-# filters. 03.1-04-PLAN.md keeps them: they are internal module identifiers on D-01's
-# upstream-aligned side, never published under this name and never read by a user.
-# CLASS: PERMANENT
-#
-# RE-DECLARED by plan 03.1-13. Plan 11 declared the whole `Published package identity`
-# scope above at the conservative end (DEFERRED) because it MIXED a genuine permanent
-# carve-out with two entries that were fencing defects. With those two retracted, the
-# mixing is gone, and this entry is split out so its class is stated for what it is rather
-# than inherited from the entries it used to sit beside. Measured at the split: 56 hits, 55
-# of them covered by nothing else.
-@clawdi/
-
 # ---------------------------------------------------------------------------
 # W-1 .. W-10 -- the web app surface, plan 07.
 # ---------------------------------------------------------------------------
@@ -1038,7 +949,7 @@ bySource.clawdi
 # `window.clawdiDesktop`, typed by `ClawdiDesktopShellBridge` in packages/shared/src/desktop.ts;
 # apps/web/src/lib/desktop.ts and pages/auth/sign-in.tsx read it. Source symbols on both sides
 # of a preload bridge, never printed. 06.1-14 rebrands the desktop app's identity (D-23,
-# ledger (g)) and leaves internal symbols alone, as it does `@clawdi/desktop`.
+# ledger (g)) and leaves internal symbols alone.
 # CLASS: PERMANENT
 clawdiDesktop
 ClawdiDesktopShellBridge
@@ -1079,7 +990,7 @@ clawdiofficial
 
 # W-6 (C-7 class) -- persisted AI-provider identifiers and the constants that name them.
 # `clawdi-codex-oauth` is a BroadcastChannel name shared with an OAuth callback tab, and
-# CLAWDI_MANAGED_V1_PROVIDER_ID is re-exported from @clawdi/shared, which never moves.
+# CLAWDI_MANAGED_V1_PROVIDER_ID is re-exported from `@iforge/shared`, whose symbol names stay (C-13).
 # CLASS: PERMANENT
 CLAWDI_CODEX_OAUTH_PROVIDER_ID
 CLAWDI_MANAGED_V1_PROVIDER_ID

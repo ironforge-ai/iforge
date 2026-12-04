@@ -1,6 +1,6 @@
 import { hostname } from "node:os";
 import * as p from "@clack/prompts";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import chalk from "chalk";
 import { adapterModuleNames } from "../adapters/base";
 import { AGENT_TYPES, type AgentType, adapterRegistry } from "../adapters/registry";

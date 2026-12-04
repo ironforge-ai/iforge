@@ -1,6 +1,6 @@
 "use client";
 
-import { buildShareAgentHandoffPrompt } from "@clawdi/shared/sharing";
+import { buildShareAgentHandoffPrompt } from "@iforge/shared/sharing";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, CheckCircle2, Copy, Link2, Share2, Trash2, UserMinus } from "lucide-react";
 import { type ReactElement, useEffect, useRef, useState } from "react";

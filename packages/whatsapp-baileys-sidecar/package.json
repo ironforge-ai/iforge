@@ -1,5 +1,5 @@
 {
-	"name": "@clawdi/whatsapp-baileys-sidecar",
+	"name": "@iforge/whatsapp-baileys-sidecar",
 	"version": "0.1.0",
 	"private": true,
 	"type": "module",

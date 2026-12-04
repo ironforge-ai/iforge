@@ -19,46 +19,46 @@ case "$*" in
  *"accessory reboot whatsapp-egress-guard"*) touch "${FAKE_LOG}.guard-rebooted" ;;
  *"accessory reboot whatsapp-baileys"*) touch "${FAKE_LOG}.sidecar-rebooted" ;;
  *"whatsapp-sidecar.deployment-revision"*)
-   [[ "${SCENARIO}" == transition ]] && echo CLAWDI_VALUE=old || echo "CLAWDI_VALUE=${SIDECAR_REVISION}" ;;
+   [[ "${SCENARIO}" == transition ]] && echo IFORGE_VALUE=old || echo "IFORGE_VALUE=${SIDECAR_REVISION}" ;;
  *"whatsapp-netns.config-revision"*)
-   [[ "${SCENARIO}" == transition ]] && echo CLAWDI_VALUE=old || echo "CLAWDI_VALUE=${WHATSAPP_TAILSCALE_CONFIG_REVISION}" ;;
- *"whatsapp-egress.config-revision"*) echo "CLAWDI_VALUE=${WHATSAPP_TAILSCALE_CONFIG_REVISION}" ;;
- *"docker container inspect --format '{{.Id}}'"*) echo CLAWDI_VALUE=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
+   [[ "${SCENARIO}" == transition ]] && echo IFORGE_VALUE=old || echo "IFORGE_VALUE=${WHATSAPP_TAILSCALE_CONFIG_REVISION}" ;;
+ *"whatsapp-egress.config-revision"*) echo "IFORGE_VALUE=${WHATSAPP_TAILSCALE_CONFIG_REVISION}" ;;
+ *"docker container inspect --format '{{.Id}}'"*) echo IFORGE_VALUE=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
  *"HostConfig.NetworkMode"*)
-   if [[ "$*" != *"clawdi-whatsapp-baileys"* ]]; then
-     echo CLAWDI_VALUE=container:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+   if [[ "$*" != *"iforge-whatsapp-baileys"* ]]; then
+     echo IFORGE_VALUE=container:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
    elif [[ -f "${FAKE_LOG}.sidecar-rebooted" && "${SCENARIO}" != disable && "${SCENARIO}" != stopped_disabled ]]; then
-     echo CLAWDI_VALUE=container:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+     echo IFORGE_VALUE=container:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
    else
      case "${SCENARIO}" in
-       reenable|stop_failure|stop_still_running|stopped_disabled) echo CLAWDI_VALUE=bridge ;;
-       disable) echo CLAWDI_VALUE=container:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
-       *) echo CLAWDI_VALUE=container:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
+       reenable|stop_failure|stop_still_running|stopped_disabled) echo IFORGE_VALUE=bridge ;;
+       disable) echo IFORGE_VALUE=container:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
+       *) echo IFORGE_VALUE=container:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
      esac
    fi ;;
- *"State.Running"*"clawdi-whatsapp-baileys"*)
+ *"State.Running"*"iforge-whatsapp-baileys"*)
    if [[ -f "${FAKE_LOG}.sidecar-stopped" || "${SCENARIO}" == stopped_enabled || "${SCENARIO}" == stopped_disabled ]]; then
-     echo CLAWDI_VALUE=false
+     echo IFORGE_VALUE=false
    else
-     echo CLAWDI_VALUE=true
+     echo IFORGE_VALUE=true
    fi ;;
- *"State.Running"*"clawdi-whatsapp-egress-guard"*)
-   [[ -f "${FAKE_LOG}.guard-stopped" ]] && echo CLAWDI_VALUE=false || echo CLAWDI_VALUE=true ;;
- *"State.Running"*"clawdi-whatsapp-tailscale"*)
-   [[ -f "${FAKE_LOG}.tailscale-stopped" ]] && echo CLAWDI_VALUE=false || echo CLAWDI_VALUE=true ;;
- *"State.Running"*) echo CLAWDI_VALUE=true ;;
- *"docker exec"*"clawdi-whatsapp-tailscale"*"stat -Lc %i /proc/self/ns/net"*)
+ *"State.Running"*"iforge-whatsapp-egress-guard"*)
+   [[ -f "${FAKE_LOG}.guard-stopped" ]] && echo IFORGE_VALUE=false || echo IFORGE_VALUE=true ;;
+ *"State.Running"*"iforge-whatsapp-tailscale"*)
+   [[ -f "${FAKE_LOG}.tailscale-stopped" ]] && echo IFORGE_VALUE=false || echo IFORGE_VALUE=true ;;
+ *"State.Running"*) echo IFORGE_VALUE=true ;;
+ *"docker exec"*"iforge-whatsapp-tailscale"*"stat -Lc %i /proc/self/ns/net"*)
    if [[ -f "${FAKE_LOG}.tailscale-stopped" && ! -f "${FAKE_LOG}.tailscale-rebooted" ]]; then
-     echo CLAWDI_VALUE=
+     echo IFORGE_VALUE=
    elif [[ "${SCENARIO}" == namespace_drift && ! -f "${FAKE_LOG}.tailscale-rebooted" ]]; then
-     echo CLAWDI_VALUE=666
+     echo IFORGE_VALUE=666
    else
-     echo CLAWDI_VALUE=777
+     echo IFORGE_VALUE=777
    fi ;;
- *"docker exec"*"clawdi-whatsapp-egress-guard"*"stat -Lc %i /proc/self/ns/net"*)
-   [[ -f "${FAKE_LOG}.guard-stopped" && ! -f "${FAKE_LOG}.guard-rebooted" ]] && echo CLAWDI_VALUE= || echo CLAWDI_VALUE=777 ;;
- *"docker exec"*"stat -Lc %i /proc/self/ns/net"*) echo CLAWDI_VALUE=777 ;;
- *"docker run --rm --network container:clawdi-whatsapp-netns"*"--entrypoint stat"*) echo CLAWDI_VALUE=777 ;;
+ *"docker exec"*"iforge-whatsapp-egress-guard"*"stat -Lc %i /proc/self/ns/net"*)
+   [[ -f "${FAKE_LOG}.guard-stopped" && ! -f "${FAKE_LOG}.guard-rebooted" ]] && echo IFORGE_VALUE= || echo IFORGE_VALUE=777 ;;
+ *"docker exec"*"stat -Lc %i /proc/self/ns/net"*) echo IFORGE_VALUE=777 ;;
+ *"docker run --rm --network container:iforge-whatsapp-netns"*"--entrypoint stat"*) echo IFORGE_VALUE=777 ;;
  *"psql"*) : ;;
 esac
 FAKE
@@ -107,10 +107,10 @@ grep -q 'iptables -C OUTPUT -m owner --uid-owner 1000' "$transition"
 grep -q "docker network inspect --format '{{.EnableIPv6}}' kamal" "$transition"
 grep -q "/bin/sh -ceu 'ip link show tailscale0" "$transition"
 ! grep -q 'ip6tables' "$transition"
-grep -q "stat -c '%u:%g:%a' '/home/phala/clawdi-whatsapp/tailscale-state'" "$transition"
-grep -q "stat -c '%u:%g:%a' '/home/phala/clawdi-whatsapp/egress-guard'" "$transition"
-grep -q "mktemp '/home/phala/clawdi-whatsapp/.tailscale-resolv.conf.XXXXXX'" "$transition"
-grep -q "stat -c '%u:%g:%a' '/home/phala/clawdi-whatsapp/tailscale-resolv.conf'" "$transition"
+grep -q "stat -c '%u:%g:%a' '/home/phala/iforge-whatsapp/tailscale-state'" "$transition"
+grep -q "stat -c '%u:%g:%a' '/home/phala/iforge-whatsapp/egress-guard'" "$transition"
+grep -q "mktemp '/home/phala/iforge-whatsapp/.tailscale-resolv.conf.XXXXXX'" "$transition"
+grep -q "stat -c '%u:%g:%a' '/home/phala/iforge-whatsapp/tailscale-resolv.conf'" "$transition"
 grep -q 'test ! -L /guard/network-namespace.ready' "$transition"
 
 reenable="$(run reenable true)"

@@ -166,7 +166,10 @@ OUT_OF_SCOPE: dict[str, str] = {
     "packages/cli/tests": "D-01: CLI tests stay upstream-aligned (C-13).",
     "packages/cli/scripts": "D-01: CLI build scripts stay upstream-aligned (C-13).",
     "packages/cli/egress-addon": "D-01: vendored egress addon, upstream-aligned (C-13).",
-    "packages/shared": "D-01: the shared package keeps its `@clawdi/shared` name (C-13).",
+    "packages/shared": (
+        "D-01: shared types and the generated API client stay upstream-aligned (C-13); the "
+        "package is @iforge/shared (quick 261203-kae)."
+    ),
     "packages/whatsapp-baileys-sidecar": "D-01: sidecar source stays upstream-aligned (C-13).",
     "apps/web/e2e": (
         "WINDOWS #32, decided by plan 08. Measured: 66 hits, every one a stub or fixture "
@@ -185,9 +188,9 @@ OUT_OF_SCOPE: dict[str, str] = {
         "this file enumerates the tokens -- so scanning them would make the guard's own "
         "authority its largest finding, the same reason config/rebrand-allowlist.txt is "
         "excluded one directory over. Measured: 242 hits, all X-2 unit names, X-3 database "
-        "identity, A-P1 Kamal service and host paths, or C-13 test-runner plumbing "
-        "(CLAWDI_REPO_SOURCE, CLAWDI_TEST_WORKDIR, CLAWDI_TEST_RUNNER_SKIP_BUILD), which the "
-        "public env contract records as exclusions rather than pairs."
+        "identity, the preview stack's snapshot paths, or the test runner's IFORGE_-named "
+        "plumbing (repository source, work directory, skip-build), which the public env "
+        "contract records as exclusions rather than pairs."
     ),
     "docker": "Build context for the clean test runner; internal machinery, not shipped.",
     "packages/cli/skills": (
@@ -223,8 +226,8 @@ OUT_OF_SCOPE: dict[str, str] = {
     # exists (deleted in phase 06.4.1; its rules live in `apps/web/vite.config.ts`). A recorded
     # exclusion over a file the guard now reads is a fence around nothing.
     "apps/web/package.json": (
-        "The app manifest is private and never published; its two hits are an X-6 "
-        "`api.clawdi.ai` generator source and the `@clawdi/shared` workspace dependency."
+        "The app manifest is private and never published; its one hit is an X-6 "
+        "`api.clawdi.ai` generator source."
     ),
     "apps/web/Dockerfile": "Container build for the web app; measured 0 hits.",
     "apps/web/.gitignore": "Ignore rules; measured 0 hits.",

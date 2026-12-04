@@ -47,7 +47,7 @@ Decision labels:
 | `backend/alembic/versions/2d4c8e1b7a90_clawdi_native_channels.py` | A | Existing durable channel, synthetic credential, and auth-cert tables remain required. No destructive migration is introduced. |
 | `backend/alembic/versions/c4e8f1a2b3d5_rename_hosted_runtime_egress_columns.py`, `backend/tests/test_hosted_runtime_egress_migration.py` | A | Generic egress schema history, not WhatsApp product code. |
 | `apps/web/src/hosted/v2/channels/whatsapp-credential-cache.ts` | B, deleted | Cached the removed public credential API response. Its hooks and query keys are also removed. |
-| `packages/cli/egress-addon/clawdi_egress_addon.py` | A | Single provider-neutral matcher/rewrite engine. Source invariant rejects provider constants. |
+| `packages/cli/egress-addon/iforge_egress_addon.py` | A | Single provider-neutral matcher/rewrite engine. Source invariant rejects provider constants. |
 | `packages/cli/src/runtime/egress-env.ts`, `egress-profiles.ts`, `hosted-egress-profiles.ts`, `transparent-egress.ts` and their tests | A | Generic schema, secret references, redirect, and profile materialization shared by all providers. No WhatsApp branch is added. |
 | `packages/cli/src/runtime/channels.ts`, `whatsapp-upstream-contract.ts` | A | Native channel profiles plus the WhatsApp Noise metadata contract consumed by production. Fixed-artifact E2E evidence lives in its CI-wired script, not in runtime constants. |
 | `packages/whatsapp-baileys-sidecar/**` | A/C | Package name retained for build stability and documented as the one physical-provider transport. `runtime.ts` is the only production `makeWASocket`; a single WAL/FULL SQLite store holds auth/Signal/retry/inbox state and immutable account metadata under SQLite exclusive locking on a compatible local filesystem, rejecting symlinked state paths before open. At-rest encryption remains a deployment infrastructure requirement. The private bearer HTTP operations and byte-safe node codec remain. Demo multi-file auth, mutable version discovery, PID locking, and JSON spool/cache files are absent from production. |
@@ -191,7 +191,7 @@ packages/cli/src/runtime/manifest.ts
 packages/cli/src/runtime/runtime-bundle-v2.test.ts
 packages/cli/src/runtime/whatsapp-upstream-contract.ts
 packages/cli/tests/commands/runtime.test.ts
-packages/cli/tests/egress_addon/clawdi_egress_addon_test.py
+packages/cli/tests/egress_addon/iforge_egress_addon_test.py
 packages/cli/tests/runtime-egress-profiles.test.ts
 packages/cli/tests/runtime-whatsapp-egress.test.ts
 packages/cli/tests/runtime.test.ts
@@ -256,7 +256,7 @@ Done:
 ```bash
 bun test packages/cli/tests/runtime-whatsapp-egress.test.ts \
   packages/cli/tests/runtime-egress-profiles.test.ts
-python3 -m unittest packages/cli/tests/egress_addon/clawdi_egress_addon_test.py
+python3 -m unittest packages/cli/tests/egress_addon/iforge_egress_addon_test.py
 bun run --cwd packages/whatsapp-baileys-sidecar typecheck
 bun test packages/whatsapp-baileys-sidecar/src
 cd backend && uv run pytest -q tests/test_whatsapp_native_transport.py \

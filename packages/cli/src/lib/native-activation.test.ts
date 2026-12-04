@@ -42,7 +42,7 @@ describe("native archive safety", () => {
 
 	it("rejects symlinks before extraction", async () => {
 		const root = fixtureRoot();
-		symlinkSync("clawdi_egress_addon.py", join(root, "egress-addon", "linked.py"));
+		symlinkSync("iforge_egress_addon.py", join(root, "egress-addon", "linked.py"));
 		await expect(validateNativeArchive(buildArchive(root))).rejects.toThrow("unsafe entry");
 	});
 
@@ -145,7 +145,7 @@ function fixtureRoot(): string {
 	mkdirSync(join(root, "skills", "iforge"), { recursive: true });
 	mkdirSync(join(root, "skills", "hosted-versions", "1", "iforge"), { recursive: true });
 	writeFileSync(join(root, "iforge"), "native\n");
-	writeFileSync(join(root, "egress-addon", "clawdi_egress_addon.py"), "addon\n");
+	writeFileSync(join(root, "egress-addon", "iforge_egress_addon.py"), "addon\n");
 	writeFileSync(join(root, "skills", "iforge", "SKILL.md"), "# skill\n");
 	writeFileSync(join(root, "skills", "hosted-versions", "1", "iforge", "SKILL.md"), "# hosted\n");
 	return root;

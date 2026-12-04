@@ -86,7 +86,7 @@ export function detectNativeInstall(
 		validateNativeInstallIdentity(versionDir, compiledIdentity, manifest);
 		if (!lstatSync(join(versionDir, "egress-addon")).isDirectory()) return null;
 		if (!lstatSync(join(versionDir, "skills")).isDirectory()) return null;
-		if (!lstatSync(join(versionDir, "egress-addon", "clawdi_egress_addon.py")).isFile())
+		if (!lstatSync(join(versionDir, "egress-addon", "iforge_egress_addon.py")).isFile())
 			return null;
 		if (!lstatSync(join(versionDir, "skills", "iforge", "SKILL.md")).isFile()) return null;
 	} catch {

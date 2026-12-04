@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { RuntimeUiCredentials } from "@clawdi/shared/api";
+import type { RuntimeUiCredentials } from "@iforge/shared/api";
 import { markOpenClawNativeHandoffLoaded } from "@/hosted/agents/runtime-ui-credentials";
 import {
 	loadRuntimeUiAccess,

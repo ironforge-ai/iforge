@@ -13,7 +13,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type { paths } from "@clawdi/shared/api";
+import type { paths } from "@iforge/shared/api";
 import createClient from "openapi-fetch";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AlertDialog } from "@/components/ui/alert-dialog";

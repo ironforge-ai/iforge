@@ -213,7 +213,7 @@ export function getRuntimePaths(opts: { mode?: RuntimeMode } = {}): RuntimePaths
 		daemonStateRoot: join(serviceStateRoot, "daemon"),
 		egressRoot: join(runRoot, "egress"),
 		egressTransparentEnv: join(runRoot, "egress", "transparent-egress.env"),
-		egressAddon: join(runRoot, "egress", "clawdi_egress_addon.py"),
+		egressAddon: join(runRoot, "egress", "iforge_egress_addon.py"),
 		egressCaDir: join(runRoot, "egress", "ca"),
 		egressCaCert: join(runRoot, "egress", "ca", "mitmproxy-ca-cert.pem"),
 		egressSystemCaFile: join(runRoot, "egress", "systemd", "ca.pem"),

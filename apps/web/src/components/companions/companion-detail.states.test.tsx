@@ -17,7 +17,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import type { paths } from "@clawdi/shared/api";
+import type { paths } from "@iforge/shared/api";
 import {
 	createMemoryHistory,
 	createRootRoute,

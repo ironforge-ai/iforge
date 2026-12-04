@@ -3,8 +3,8 @@ set -euo pipefail
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 fixture="$repo_root/packages/cli/tests/fixtures/runtime-official-installer-systemd/Dockerfile"
-image="clawdi-systemd-command-test:local-$$"
-container="clawdi-systemd-command-test-$$"
+image="iforge-systemd-command-test:local-$$"
+container="iforge-systemd-command-test-$$"
 cleanup() {
 	timeout --kill-after=5s 30s docker rm --force "$container" >/dev/null 2>&1 || true
 	timeout --kill-after=5s 30s docker image rm "$image" >/dev/null 2>&1 || true
@@ -53,7 +53,7 @@ timeout --kill-after=15s 930s docker exec "$container" timeout 900 bash -euo pip
 	cd /work
 	bun install --frozen-lockfile --ignore-scripts
 	package_root=/work/packages/cli
-	CLAWDI_TEST_SYSTEMD_COMMAND=1 timeout 60 bun test --isolate --max-concurrency=1 \
+	IFORGE_TEST_SYSTEMD_COMMAND=1 timeout 60 bun test --isolate --max-concurrency=1 \
 		--timeout=15000 packages/cli/src/runtime/systemd.test.ts
 ' || suite_status=$?
 # Pass or fail, report the fixture's pid usage so the next exhaustion shows as a number.

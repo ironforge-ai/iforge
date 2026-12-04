@@ -1,4 +1,4 @@
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { daemonStatusVisual } from "@/components/dashboard/daemon-status";
 
 type Env = components["schemas"]["AgentResponse"];

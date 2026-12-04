@@ -72,7 +72,7 @@ import {
 } from "../../src/runtime/runtime-systemd-reconciliation";
 import { executableExists, spawnRuntimeUserCommand } from "../../src/runtime/runtime-user-command";
 
-const CONTRACT_GATE = "CLAWDI_TEST_HERMES_UPSTREAM_CONTRACT";
+const CONTRACT_GATE = "IFORGE_TEST_HERMES_UPSTREAM_CONTRACT";
 const HERMES_DASHBOARD_PORT = 9119;
 const SERVICE_READY_TIMEOUT_MS = 120_000;
 

@@ -4,7 +4,7 @@ import {
 	CLAWDI_MANAGED_PROVIDER_ID,
 	isClawdiManagedV2ProviderId,
 	MANAGED_AI_PROVIDER_RUNTIME_ENV,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 import {
 	type OpenClawAgentWorkspace,
 	parseOpenClawAgentWorkspaces,

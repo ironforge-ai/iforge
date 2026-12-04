@@ -3,7 +3,7 @@ import type {
 	AiProviderAuth,
 	AiProviderCatalog,
 	NativeAiProvider,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 import {
 	CLAWDI_MANAGED_PROVIDER_ID,
 	CLAWDI_MANAGED_V1_PROVIDER_ID,
@@ -11,7 +11,7 @@ import {
 	isClawdiManagedV2ProviderId,
 	MANAGED_AI_PROVIDER_RUNTIME_ENV,
 	nativeAiProviderForRuntime,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 import type { AgentPrimaryModel } from "../lib/ai-provider-projection";
 import { MANAGED_EGRESS_PLACEHOLDER_VALUE } from "./egress-env";
 import { isClawdiManagedProviderProjection } from "./hosted-egress-profiles";

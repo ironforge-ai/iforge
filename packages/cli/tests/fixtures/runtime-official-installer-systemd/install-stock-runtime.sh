@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-runtime="${CLAWDI_TEST_STOCK_RUNTIME:?CLAWDI_TEST_STOCK_RUNTIME is required}"
+runtime="${IFORGE_TEST_STOCK_RUNTIME:?IFORGE_TEST_STOCK_RUNTIME is required}"
 case "$runtime" in
 	hermes | openclaw) ;;
 	*)

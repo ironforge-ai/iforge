@@ -45,7 +45,7 @@ import { isValidSemver } from "./semver";
 
 const REQUIRED_NATIVE_FILES = [
 	"iforge",
-	"egress-addon/clawdi_egress_addon.py",
+	"egress-addon/iforge_egress_addon.py",
 	"skills/iforge/SKILL.md",
 	"skills/hosted-versions/1/iforge/SKILL.md",
 ] as const;

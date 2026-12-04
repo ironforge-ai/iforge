@@ -8,7 +8,7 @@
 
 "use client";
 
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { Rocket, Terminal } from "lucide-react";
 import { useState } from "react";
 import { agentTypeLabel } from "@/components/dashboard/agent-label";

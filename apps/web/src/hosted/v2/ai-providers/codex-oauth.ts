@@ -1,4 +1,4 @@
-import { defaultAiProviderBaseUrl } from "@clawdi/shared";
+import { defaultAiProviderBaseUrl } from "@iforge/shared";
 import type { AiProviderUpsert } from "@/hosted/v2/ai-providers/types";
 
 export const CLAWDI_CODEX_OAUTH_PROVIDER_ID = "openai-codex";

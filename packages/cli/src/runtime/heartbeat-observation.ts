@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { z } from "zod";
 import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "../lib/private-file";
 import { log, toErrorMessage } from "../serve/log";

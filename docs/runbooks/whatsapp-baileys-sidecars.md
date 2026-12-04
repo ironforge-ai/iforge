@@ -6,7 +6,7 @@ Agent Link, or chat Pair knowledge.
 
 ```text
 backend / channels-worker
-  -> /run/clawdi-whatsapp/sidecar.sock
+  -> /run/iforge-whatsapp/sidecar.sock
   -> whatsapp-baileys Kamal accessory
        -> /data/<provider-session-id>/provider-state.sqlite
 ```
@@ -19,9 +19,9 @@ opaque provider session UUID. Each provider session owns exactly one Baileys
 
 Kamal declares one fixed `whatsapp-baileys` accessory in `config/deploy.yml`:
 
-- state: `/home/phala/clawdi-whatsapp/state` -> `/data`, mode `0700`;
-- run: `/home/phala/clawdi-whatsapp/run` -> `/run/clawdi-whatsapp`, mode `0770`;
-- socket: `/run/clawdi-whatsapp/sidecar.sock`, mode `0660`;
+- state: `/home/phala/iforge-whatsapp/state` -> `/data`, mode `0700`;
+- run: `/home/phala/iforge-whatsapp/run` -> `/run/iforge-whatsapp`, mode `0770`;
+- socket: `/run/iforge-whatsapp/sidecar.sock`, mode `0660`;
 - app mount: the run directory only, read-only;
 - root filesystem: read-only, all capabilities dropped, no new privileges;
 - network: Docker bridge by default; when optional Tailscale egress is enabled,
@@ -82,11 +82,11 @@ the following are provisioned in the release environment:
 
 The official Kubernetes `pause` 3.10.2 image, pinned by its immutable manifest
 digest, owns a stable network namespace. Kernel-mode Tailscale, an egress guard,
-and Baileys join it with Docker's `container:clawdi-whatsapp-netns` network
+and Baileys join it with Docker's `container:iforge-whatsapp-netns` network
 mode. Tailscale uses the official v1.102.2 image pinned by immutable digest,
 `/dev/net/tun`, and only `NET_ADMIN` plus `NET_RAW` (required by the image's
 iptables-legacy control socket after dropping Docker's default capabilities).
-Its identity persists under `/home/phala/clawdi-whatsapp/tailscale-state`.
+Its identity persists under `/home/phala/iforge-whatsapp/tailscale-state`.
 Its disposable container layer remains writable because Tailscale's Linux
 direct DNS manager updates `/etc/resolv.conf` and stores its backup in `/etc`;
 the persistent state and guard mounts keep their narrower permissions.
@@ -127,9 +127,9 @@ Baileys order.
 
 The shared network namespace does not carry the local control channel: both
 backend roles continue to mount
-`/home/phala/clawdi-whatsapp/run` read-only at `/run/clawdi-whatsapp`, while
+`/home/phala/iforge-whatsapp/run` read-only at `/run/iforge-whatsapp`, while
 Baileys mounts the same host directory read-write and listens on
-`/run/clawdi-whatsapp/sidecar.sock`. The UDS therefore remains host-volume
+`/run/iforge-whatsapp/sidecar.sock`. The UDS therefore remains host-volume
 communication and is independent of Tailscale egress.
 
 Every enabled release requires an IPv4-only Docker underlay, the kernel
@@ -164,12 +164,12 @@ out of contract.
 
 ```bash
 kamal server exec \
-  "findmnt -T /home/phala/clawdi-whatsapp/state && \
+  "findmnt -T /home/phala/iforge-whatsapp/state && \
    test \"\$(id -u)\" = 1000 && test \"\$(id -g)\" = 1000 && \
-   test \"\$(realpath -e /home/phala/clawdi-whatsapp/state)\" = /home/phala/clawdi-whatsapp/state && \
-   test \"\$(stat -c '%u:%g:%a' /home/phala/clawdi-whatsapp/state)\" = 1000:1000:700 && \
-   test \"\$(realpath -e /home/phala/clawdi-whatsapp/run)\" = /home/phala/clawdi-whatsapp/run && \
-   test \"\$(stat -c '%u:%g:%a' /home/phala/clawdi-whatsapp/run)\" = 1000:1000:770"
+   test \"\$(realpath -e /home/phala/iforge-whatsapp/state)\" = /home/phala/iforge-whatsapp/state && \
+   test \"\$(stat -c '%u:%g:%a' /home/phala/iforge-whatsapp/state)\" = 1000:1000:700 && \
+   test \"\$(realpath -e /home/phala/iforge-whatsapp/run)\" = /home/phala/iforge-whatsapp/run && \
+   test \"\$(stat -c '%u:%g:%a' /home/phala/iforge-whatsapp/run)\" = 1000:1000:770"
 ```
 
 Treat volume snapshots and backups as WhatsApp credentials. Encrypt backups,
@@ -194,7 +194,7 @@ cannot make a later commit miss a pending sidecar change. A real sidecar release
 verifies the full-SHA image, authenticated UDS healthcheck, and every active
 Shared session whose verified phone identity is already durable in PostgreSQL.
 Only then does the workflow deploy the new backend and channels worker. The
-singleton uses the clean fixed `/home/phala/clawdi-whatsapp/state` root and
+singleton uses the clean fixed `/home/phala/iforge-whatsapp/state` root and
 stores each session directly at `/data/<provider-session-id>`.
 
 Done: an unrelated release preserves the current singleton process; a sidecar

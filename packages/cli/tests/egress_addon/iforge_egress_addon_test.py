@@ -14,12 +14,12 @@ from urllib.parse import quote
 ADDON_PATH = (
     Path(__file__).resolve().parents[2]
     / "egress-addon"
-    / "clawdi_egress_addon.py"
+    / "iforge_egress_addon.py"
 )
-SPEC = importlib.util.spec_from_file_location("clawdi_egress_addon", ADDON_PATH)
+SPEC = importlib.util.spec_from_file_location("iforge_egress_addon", ADDON_PATH)
 assert SPEC and SPEC.loader
 addon = importlib.util.module_from_spec(SPEC)
-sys.modules["clawdi_egress_addon"] = addon
+sys.modules["iforge_egress_addon"] = addon
 SPEC.loader.exec_module(addon)
 
 

@@ -15,7 +15,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { z } from "zod";
 import { normalizeCloudApiBaseUrl } from "../lib/api-origin";
 import {

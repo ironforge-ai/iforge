@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 AUTHORITY = ROOT / "config/postgres-image.txt"
-PIN_PATTERN = re.compile(r"ghcr\.io/clawdi-ai/postgres-pgbackrest:pg18@sha256:[0-9a-f]{64}")
+PIN_PATTERN = re.compile(r"ghcr\.io/ironforge-ai/postgres-pgbackrest:pg18@sha256:[0-9a-f]{64}")
 MAPPING_LINE = re.compile(r"^( *)([A-Za-z0-9_-]+):(?:[ \t]*(.*))?$")
 
 

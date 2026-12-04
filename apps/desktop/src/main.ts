@@ -7,9 +7,9 @@ import type {
 	DesktopBootstrapState,
 	DesktopInstallationState,
 	DesktopMoveToApplicationsResult,
-} from "@clawdi/shared/desktop";
-import { isDesktopAgentType } from "@clawdi/shared/desktop";
-import { DESTINATIONS } from "@clawdi/shared/destinations";
+} from "@iforge/shared/desktop";
+import { isDesktopAgentType } from "@iforge/shared/desktop";
+import { DESTINATIONS } from "@iforge/shared/destinations";
 import {
 	app,
 	BrowserWindow,

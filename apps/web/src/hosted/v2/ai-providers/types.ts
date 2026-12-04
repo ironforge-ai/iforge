@@ -2,7 +2,7 @@ import type { components } from "@/lib/api-schemas";
 
 /**
  * AI Provider API-response types, derived from the generated cloud-api schema.
- * Kept local to the hosted feature rather than aliased in `@clawdi/shared`,
+ * Kept local to the hosted feature rather than aliased in `@iforge/shared`,
  * whose root barrel already exports `AiProvider`/`AiProviderAuth` from the
  * hand-written provider-catalog module (those names would clash).
  */

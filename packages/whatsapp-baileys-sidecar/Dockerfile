@@ -9,7 +9,7 @@ COPY apps/web/package.json apps/web/package.json
 COPY packages/cli/package.json packages/cli/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/whatsapp-baileys-sidecar/package.json packages/whatsapp-baileys-sidecar/package.json
-RUN bun install --frozen-lockfile --production --filter @clawdi/whatsapp-baileys-sidecar
+RUN bun install --frozen-lockfile --production --filter @iforge/whatsapp-baileys-sidecar
 
 FROM oven/bun:1.4.0-alpine AS build
 
@@ -20,7 +20,7 @@ COPY apps/web/package.json apps/web/package.json
 COPY packages/cli/package.json packages/cli/package.json
 COPY packages/shared/package.json packages/shared/package.json
 COPY packages/whatsapp-baileys-sidecar/package.json packages/whatsapp-baileys-sidecar/package.json
-RUN bun install --frozen-lockfile --filter @clawdi/whatsapp-baileys-sidecar
+RUN bun install --frozen-lockfile --filter @iforge/whatsapp-baileys-sidecar
 COPY packages/whatsapp-baileys-sidecar/tsconfig.json packages/whatsapp-baileys-sidecar/tsconfig.json
 COPY packages/whatsapp-baileys-sidecar/tsconfig.build.json packages/whatsapp-baileys-sidecar/tsconfig.build.json
 COPY packages/whatsapp-baileys-sidecar/src packages/whatsapp-baileys-sidecar/src
@@ -40,7 +40,7 @@ RUN chmod -R a-w /app
 
 USER node:node
 
-LABEL service="clawdi-whatsapp-baileys-sidecar"
+LABEL service="iforge-whatsapp-baileys-sidecar"
 
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
 	CMD ["node", "/app/packages/whatsapp-baileys-sidecar/dist/healthcheck.js"]

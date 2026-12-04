@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const forbiddenProtocols = /^(catalog|workspace):/;
 const dependencyFields = ["dependencies", "optionalDependencies", "peerDependencies"];
-const addonSource = "egress-addon/clawdi_egress_addon.py";
+const addonSource = "egress-addon/iforge_egress_addon.py";
 const checkPack = process.argv[2] === "--pack-json";
 if (process.argv.length > 3 || (process.argv[2] && !checkPack)) {
 	console.error("Usage: check-publish-manifest.mjs [--pack-json < npm-pack.json]");

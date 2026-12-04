@@ -1,6 +1,6 @@
 "use client";
 
-import { validateHostedDeployPersona } from "@clawdi/shared/api";
+import { validateHostedDeployPersona } from "@iforge/shared/api";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import {

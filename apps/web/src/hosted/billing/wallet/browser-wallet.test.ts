@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ClientEvmSigner } from "@clawdi/shared/x402";
+import type { ClientEvmSigner } from "@iforge/shared/x402";
 import { toHex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import {

@@ -103,6 +103,18 @@ test -f apps/web/.output/server/index.mjs
 The command passed without running typecheck first. This verifies the same
 fresh-checkout contract used by the consolidated Client CI `verify` job.
 
+## Private Postgres image
+
+Backend suites run against the Postgres + pgBackRest image pinned in
+`config/postgres-image.txt`. That image is private to iforge: an anonymous pull returns 403.
+Run `docker login ghcr.io` once with a token that has `read:packages` on the `ironforge-ai`
+organization. `scripts/test.sh` checks that the image is present locally or pullable before it
+starts Compose, and when it is not it stops with one message naming that fix. It never prompts
+and never reads a token. In CI, `clean-test-runner-ci.yml` logs in with `GITHUB_TOKEN`, and
+`backend-ci.yml` passes the same token as the Postgres service's credentials. Both need the
+package's Actions access to include this repository (Package settings, Manage Actions access,
+role Read), or the token gets 403.
+
 ## Resource envelope
 
 `docker-compose.test.yml` applies these defaults to every clean-runner
@@ -126,7 +138,7 @@ Override a limit for a constrained or larger local machine with:
 | Variable | Default |
 | --- | ---: |
 | `IFORGE_TEST_RUNNER_CPUS` | `8` |
-| `IFORGE_TEST_RUNNER_MEMORY_LIMIT` | `4g` |
+| `IFORGE_TEST_RUNNER_MEMORY_LIMIT` | `8g` |
 | `IFORGE_TEST_RUNNER_PIDS_LIMIT` | `512` |
 | `IFORGE_TEST_POSTGRES_CPUS` | `2` |
 | `IFORGE_TEST_POSTGRES_MEMORY_LIMIT` | `1g` |

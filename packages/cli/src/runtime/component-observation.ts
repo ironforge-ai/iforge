@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import JSON5 from "json5";
 import { z } from "zod";
 import { log } from "../serve/log";

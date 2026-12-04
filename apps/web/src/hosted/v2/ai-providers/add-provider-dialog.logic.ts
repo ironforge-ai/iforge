@@ -2,7 +2,7 @@ import {
 	isFirstPartyManagedAiProvider,
 	MANAGED_AI_PROVIDER_RUNTIME_ENV,
 	nativeAiProvider,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 import { CLAWDI_CODEX_OAUTH_PROVIDER_ID } from "@/hosted/v2/ai-providers/codex-oauth";
 import {
 	type ProviderPreset,

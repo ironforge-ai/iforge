@@ -3,7 +3,7 @@ import {
 	hostedAiProviderAvailabilityIssue,
 	isClawdiManagedProviderId,
 	isFirstPartyManagedAiProvider,
-} from "@clawdi/shared";
+} from "@iforge/shared";
 import type { AiProviderAuthKind, ManagedModelCatalogItem } from "@/hosted/billing/contracts";
 import type { HostedRuntime } from "@/hosted/runtimes";
 import {

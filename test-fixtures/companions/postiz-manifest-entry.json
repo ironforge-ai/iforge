@@ -10,7 +10,7 @@
 	},
 	"dependencies": {
 		"postgres": {
-			"image": "ghcr.io/clawdi-ai/postgres-pgbackrest",
+			"image": "ghcr.io/ironforge-ai/postgres-pgbackrest",
 			"sha256": "db8d1af12ebac7fe10c57730502a31e9b34586ac1ed32852639007dd77eda449"
 		},
 		"redis": {

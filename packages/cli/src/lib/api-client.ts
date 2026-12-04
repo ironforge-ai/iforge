@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { type components, extractApiDetail, type paths } from "@clawdi/shared/api";
+import { type components, extractApiDetail, type paths } from "@iforge/shared/api";
 import createClient, { type Client } from "openapi-fetch";
 import { canonicalApiOrigin, normalizeCloudApiBaseUrl } from "./api-origin";
 import { assertCloudCredentialEndpoint, getClawdiAccessToken } from "./clerk-oauth";

@@ -172,7 +172,7 @@ with their account. Do not automatically remove an old account to reuse its alia
 
 ## Generated API types
 
-The web app imports API types from `@clawdi/shared/api`, which re-exports
+The web app imports API types from `@iforge/shared/api`, which re-exports
 `packages/shared/src/api/api.generated.ts`. Do not edit the generated file by
 hand. Backend schema changes must follow the workflow in
 [`backend-development.md`](backend-development.md#generated-api-client).

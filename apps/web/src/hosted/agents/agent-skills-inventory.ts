@@ -1,4 +1,4 @@
-import type { components, DeployComponents } from "@clawdi/shared/api";
+import type { components, DeployComponents } from "@iforge/shared/api";
 import {
 	mergeWorkspaceRuntimeSkills,
 	type WorkspaceRuntimeSkill,

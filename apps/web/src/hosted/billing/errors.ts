@@ -23,6 +23,8 @@ export class BillingApiError extends Error {
 		public detail: string,
 		/** Original OpenAPI error payload when the client returned one. */
 		public payload?: unknown,
+		/** The response's Retry-After header, when the server sent one. */
+		public retryAfter: string | null = null, // iforge (quick-261203-jg4)
 	) {
 		super(`Billing API ${status}: ${detail}`);
 		this.name = "BillingApiError";
@@ -42,7 +44,12 @@ export class BillingApiError extends Error {
 		} catch {
 			// Non-JSON body (proxy/gateway error page) — keep statusText.
 		}
-		return new BillingApiError(response.status, detail, payload);
+		return new BillingApiError(
+			response.status,
+			detail,
+			payload,
+			response.headers.get("Retry-After"), // iforge (quick-261203-jg4)
+		);
 	}
 }
 
@@ -393,6 +400,20 @@ export function isPaymentMethodRequiredError(error: unknown): boolean {
 		error instanceof BillingApiError &&
 		(error.detail === "payment_method_required" ||
 			billingErrorDetail(error)?.code === "payment_method_required")
+	);
+}
+
+// iforge (quick-261203-jg4)
+/**
+ * The hosted service answers 503 `compute_unavailable` without Retry-After when
+ * agent compute is not configured; a Retry-After marks a transient outage.
+ */
+export function isComputeNotConfiguredError(error: unknown): boolean {
+	return (
+		error instanceof BillingApiError &&
+		error.status === 503 &&
+		billingErrorDetail(error)?.code === "compute_unavailable" &&
+		error.retryAfter === null
 	);
 }
 

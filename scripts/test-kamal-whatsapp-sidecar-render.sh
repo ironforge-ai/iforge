@@ -83,7 +83,7 @@ end
 
 raise "infra did not own the Kamal bridge namespace" unless option?(commands.fetch("whatsapp-netns"), "--network", "kamal")
 tailscale = commands.fetch("whatsapp-tailscale")
-raise "Tailscale did not join infra" unless option?(tailscale, "--network", "container:clawdi-whatsapp-netns")
+raise "Tailscale did not join infra" unless option?(tailscale, "--network", "container:iforge-whatsapp-netns")
 raise "Tailscale lost state-directory access" unless option?(tailscale, "--cap-add", "DAC_OVERRIDE")
 raise "Tailscale lost NET_ADMIN" unless option?(tailscale, "--cap-add", "NET_ADMIN")
 raise "Tailscale lost NET_RAW" unless option?(tailscale, "--cap-add", "NET_RAW")
@@ -92,7 +92,7 @@ raise "Tailscale lost its writable runtime directory" unless option?(
   tailscale, "--tmpfs", "/run:rw,noexec,nosuid,nodev,size=8m"
 )
 guard = commands.fetch("whatsapp-egress-guard")
-raise "guard did not join infra" unless option?(guard, "--network", "container:clawdi-whatsapp-netns")
+raise "guard did not join infra" unless option?(guard, "--network", "container:iforge-whatsapp-netns")
 raise "guard entrypoint drifted" unless option?(guard, "--entrypoint", "/bin/sh")
 raise "guard lost marker-directory access" unless option?(guard, "--cap-add", "DAC_OVERRIDE")
 raise "guard lost its writable runtime directory" unless option?(
@@ -105,16 +105,16 @@ end
 guard_script = guard_cmd.delete_prefix("-ceu '").delete_suffix("'")
 raise "guard command is not valid sh" unless system("/bin/sh", "-n", "-c", guard_script)
 guard_directory = config.accessory("whatsapp-egress-guard").directories.fetch(
-  "/home/phala/clawdi-whatsapp/egress-guard"
+  "/home/phala/iforge-whatsapp/egress-guard"
 )
 raise "guard directory mode drifted" unless guard_directory[:mode] == "700"
 sidecar = commands.fetch("whatsapp-baileys")
-raise "sidecar did not join infra" unless option?(sidecar, "--network", "container:clawdi-whatsapp-netns")
-raise "sidecar lost UDS bind" unless option?(sidecar, "--volume", "/home/phala/clawdi-whatsapp/run:/run/clawdi-whatsapp")
-raise "sidecar lost read-only resolver bind" unless option?(sidecar, "--volume", "/home/phala/clawdi-whatsapp/tailscale-resolv.conf:/etc/resolv.conf:ro")
-raise "sidecar lost guard marker bind" unless option?(sidecar, "--volume", "/home/phala/clawdi-whatsapp/egress-guard:/run/clawdi-egress-guard:ro")
+raise "sidecar did not join infra" unless option?(sidecar, "--network", "container:iforge-whatsapp-netns")
+raise "sidecar lost UDS bind" unless option?(sidecar, "--volume", "/home/phala/iforge-whatsapp/run:/run/iforge-whatsapp")
+raise "sidecar lost read-only resolver bind" unless option?(sidecar, "--volume", "/home/phala/iforge-whatsapp/tailscale-resolv.conf:/etc/resolv.conf:ro")
+raise "sidecar lost guard marker bind" unless option?(sidecar, "--volume", "/home/phala/iforge-whatsapp/egress-guard:/run/iforge-egress-guard:ro")
 raise "sidecar lost guard marker env" unless sidecar.include?(
-  'IFORGE_WA_NETWORK_NAMESPACE_MARKER="/run/clawdi-egress-guard/network-namespace.ready"'
+  'IFORGE_WA_NETWORK_NAMESPACE_MARKER="/run/iforge-egress-guard/network-namespace.ready"'
 )
 RUBY
 )
@@ -153,7 +153,7 @@ config.accessories.each do |accessory|
 end
 
 whatsapp_command = Kamal::Commands::Accessory.new(config, name: "whatsapp-baileys").run
-app_socket_volume = "/home/phala/clawdi-whatsapp/run:/run/clawdi-whatsapp:ro"
+app_socket_volume = "/home/phala/iforge-whatsapp/run:/run/iforge-whatsapp:ro"
 unless config.raw_config.volumes.include?(app_socket_volume)
   raise "backend roles lost the read-only WhatsApp Unix socket directory"
 end
@@ -161,12 +161,12 @@ unless whatsapp_command.each_cons(2).include?([ "--network", "bridge" ])
   raise "disabled WhatsApp sidecar did not preserve bridge networking"
 end
 unless whatsapp_command.each_cons(2).include?(
-  [ "--volume", "/home/phala/clawdi-whatsapp/run:/run/clawdi-whatsapp" ]
+  [ "--volume", "/home/phala/iforge-whatsapp/run:/run/iforge-whatsapp" ]
 )
   raise "WhatsApp sidecar lost its read-write Unix socket directory"
 end
 unless whatsapp_command.include?(
-  'IFORGE_WA_SIDECAR_SOCKET_PATH="/run/clawdi-whatsapp/sidecar.sock"'
+  'IFORGE_WA_SIDECAR_SOCKET_PATH="/run/iforge-whatsapp/sidecar.sock"'
 )
   raise "WhatsApp sidecar socket path drifted"
 end
@@ -181,15 +181,15 @@ RUBY
 )
 
 test "$(grep -Ec '^  whatsapp-baileys:$' "${rendered_config}")" -eq 1
-grep -Fq 'service: clawdi-whatsapp-baileys' "${rendered_config}"
+grep -Fq 'service: iforge-whatsapp-baileys' "${rendered_config}"
 grep -Fq "image: ghcr.io/ironforge-ai/iforge-whatsapp-baileys-sidecar:${expected_version}" \
 	"${rendered_config}"
-grep -Fq 'local: "/home/phala/clawdi-whatsapp/state"' "${rendered_config}"
+grep -Fq 'local: "/home/phala/iforge-whatsapp/state"' "${rendered_config}"
 grep -Fq 'remote: "/data"' "${rendered_config}"
-grep -Fq 'local: "/home/phala/clawdi-whatsapp/run"' "${rendered_config}"
-grep -Fq 'remote: "/run/clawdi-whatsapp"' "${rendered_config}"
+grep -Fq 'local: "/home/phala/iforge-whatsapp/run"' "${rendered_config}"
+grep -Fq 'remote: "/run/iforge-whatsapp"' "${rendered_config}"
 grep -Fq 'IFORGE_WA_SIDECAR_STATE_ROOT: "/data"' "${rendered_config}"
-grep -Fq 'IFORGE_WA_SIDECAR_SOCKET_PATH: "/run/clawdi-whatsapp/sidecar.sock"' \
+grep -Fq 'IFORGE_WA_SIDECAR_SOCKET_PATH: "/run/iforge-whatsapp/sidecar.sock"' \
 	"${rendered_config}"
 
 # WR-09: the readiness gate below runs dist/healthcheck.js inside this container, in its own
@@ -239,7 +239,7 @@ for key in transport:
 PYTHON
 
 grep -Fq 'network: bridge' "${rendered_config}"
-grep -Fq '/home/phala/clawdi-whatsapp/run:/run/clawdi-whatsapp:ro' "${rendered_config}"
+grep -Fq '/home/phala/iforge-whatsapp/run:/run/iforge-whatsapp:ro' "${rendered_config}"
 test "$(grep -Ec '^  whatsapp-tailscale:$' "${rendered_config}")" -eq 0
 test "$(grep -Ec '^  whatsapp-netns:$' "${rendered_config}")" -eq 0
 test "$(grep -Ec '^  whatsapp-egress-guard:$' "${rendered_config}")" -eq 0
@@ -249,10 +249,10 @@ test "$(grep -Ec '^  whatsapp-netns:$' "${rendered_egress_config}")" -eq 1
 test "$(grep -Ec '^  whatsapp-egress-guard:$' "${rendered_egress_config}")" -eq 1
 grep -Fq 'image: registry.k8s.io/pause:3.10.2@sha256:f548e0e8e3dc1896ca956272154dde3314e8cc4fde0a57577ee9fa1c63f5baf4' \
 	"${rendered_egress_config}"
-grep -Fq 'service: clawdi-whatsapp-tailscale' "${rendered_egress_config}"
+grep -Fq 'service: iforge-whatsapp-tailscale' "${rendered_egress_config}"
 grep -Fq 'image: tailscale/tailscale:v1.102.2@sha256:321ce041508c19079b57a28b6666c8d81ab0b08accc0a2585b3ab663d557ac24' \
 	"${rendered_egress_config}"
-test "$(grep -Fc 'network: container:clawdi-whatsapp-netns' "${rendered_egress_config}")" -eq 3
+test "$(grep -Fc 'network: container:iforge-whatsapp-netns' "${rendered_egress_config}")" -eq 3
 grep -Fq "TS_USERSPACE: 'false'" "${rendered_egress_config}"
 grep -Fq "TS_ACCEPT_DNS: 'true'" "${rendered_egress_config}"
 grep -Fq '      - NET_ADMIN' "${rendered_egress_config}"
@@ -261,11 +261,19 @@ grep -Fq '      - NET_RAW' "${rendered_egress_config}"
 ! grep -Fq 'TS_OUTBOUND_HTTP_PROXY_LISTEN' "${rendered_egress_config}"
 test "$(grep -Fc 'cap-drop: ALL' "${rendered_egress_config}")" -ge 4
 grep -Fq "TS_AUTH_ONCE: 'true'" "${rendered_egress_config}"
-grep -Fq 'io.clawdi.whatsapp-egress.config-revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+grep -Fq 'dev.iforge.whatsapp-egress.config-revision: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
 	"${rendered_egress_config}"
 grep -Fq 'TS_EXTRA_ARGS: "--exit-node=exit-node.example.ts.net --exit-node-allow-lan-access=false"' \
 	"${rendered_egress_config}"
-grep -Fq 'local: "/home/phala/clawdi-whatsapp/tailscale-state"' "${rendered_egress_config}"
-grep -Fq 'local: "/home/phala/clawdi-whatsapp/run"' "${rendered_egress_config}"
-grep -Fq 'IFORGE_WA_SIDECAR_SOCKET_PATH: "/run/clawdi-whatsapp/sidecar.sock"' \
+grep -Fq 'local: "/home/phala/iforge-whatsapp/tailscale-state"' "${rendered_egress_config}"
+grep -Fq 'local: "/home/phala/iforge-whatsapp/run"' "${rendered_egress_config}"
+grep -Fq 'IFORGE_WA_SIDECAR_SOCKET_PATH: "/run/iforge-whatsapp/sidecar.sock"' \
 	"${rendered_egress_config}"
+grep -Fq 'chain=IFORGE_WA_EGRESS;' "${rendered_egress_config}"
+grep -Eq "TS_HOSTNAME: ['\"]?iforge-whatsapp-egress" "${rendered_egress_config}"
+grep -Fq '/run/iforge-egress-guard/network-namespace.ready' "${rendered_egress_config}"
+grep -Fq 'dev.iforge.whatsapp-netns.config-revision:' "${rendered_egress_config}"
+
+# The renamed deploy surface carries no upstream identifier, in any case.
+! grep -qi clawdi "${rendered_config}"
+! grep -qi clawdi "${rendered_egress_config}"

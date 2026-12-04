@@ -1,4 +1,4 @@
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 
 type SkillSummary = components["schemas"]["SkillSummaryResponse"];
 type Project = components["schemas"]["ProjectResponse"];

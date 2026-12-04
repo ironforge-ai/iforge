@@ -7,7 +7,7 @@ import type {
 	DesktopDetectedAgent,
 	DesktopInstallationState,
 	DesktopReconnectCandidate,
-} from "@clawdi/shared/desktop";
+} from "@iforge/shared/desktop";
 import {
 	ArrowRight,
 	Check,

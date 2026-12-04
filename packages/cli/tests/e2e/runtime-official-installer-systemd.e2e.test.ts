@@ -70,7 +70,7 @@ import {
 	RUNTIME_SYSTEMD_OWNED_NAME_PREFIX,
 } from "../../src/runtime/systemd-user";
 
-const REAL_SYSTEMD_GATE = "CLAWDI_TEST_REAL_OPENCLAW_SYSTEMD";
+const REAL_SYSTEMD_GATE = "IFORGE_TEST_REAL_OPENCLAW_SYSTEMD";
 const VIRGIN_RUNTIME_INIT_TIMEOUT_MS = 540_000;
 const VIRGIN_RUNTIME_PORT_TIMEOUT_MS = 60_000;
 const VIRGIN_RUNTIME_TEST_TIMEOUT_MS = 600_000;
@@ -477,7 +477,7 @@ test.each(["hermes", "openclaw"] as const)(
 			"CLAWDI_SYSTEMCTL_PATH",
 			"CLAWDI_SYSTEMD_APPLY",
 			"CLAWDI_SYSTEMD_SYSTEM_ROOT",
-			"CLAWDI_TEST_STOCK_RUNTIME",
+			"IFORGE_TEST_STOCK_RUNTIME",
 		] as const;
 		const previousEnvironment = new Map(environmentNames.map((name) => [name, process.env[name]]));
 		const runUserSystemctl = (...args: string[]) =>
@@ -562,7 +562,7 @@ test.each(["hermes", "openclaw"] as const)(
 				CLAWDI_SYSTEMCTL_PATH: systemctlWrapper,
 				CLAWDI_SYSTEMD_APPLY: "1",
 				CLAWDI_SYSTEMD_SYSTEM_ROOT: "/run/systemd/system",
-				CLAWDI_TEST_STOCK_RUNTIME: runtime,
+				IFORGE_TEST_STOCK_RUNTIME: runtime,
 			});
 			delete process.env.CLAWDI_RUNTIME_TEST_HERMES_INSTALLER;
 			delete process.env.CLAWDI_RUNTIME_TEST_OPENCLAW_INSTALLER;
@@ -942,7 +942,7 @@ exec /usr/bin/systemctl "$@"
 					"openclaw-gateway-service.log",
 				);
 				const installedAt = statSync(installerLog).mtimeMs;
-				const nativeUnit = `${readFileSync(unitPath, "utf8")}\n[Service]\nEnvironment=CLAWDI_TEST_NATIVE_REFRESH=1\n`;
+				const nativeUnit = `${readFileSync(unitPath, "utf8")}\n[Service]\nEnvironment=IFORGE_TEST_NATIVE_REFRESH=1\n`;
 				writeFileSync(unitPath, nativeUnit);
 				expect(runUserSystemctl("show", unitName, "--property=NeedDaemonReload").stdout).toContain(
 					"NeedDaemonReload=yes",
@@ -959,7 +959,7 @@ exec /usr/bin/systemctl "$@"
 				expect(pid).toBeGreaterThan(1);
 				expect(pid).not.toBe(firstPids.get(unitName));
 				expect(readFileSync(`/proc/${pid}/environ`, "utf8").split("\0")).toContain(
-					"CLAWDI_TEST_NATIVE_REFRESH=1",
+					"IFORGE_TEST_NATIVE_REFRESH=1",
 				);
 				expect(runUserSystemctl("show", unitName, "--property=NeedDaemonReload").stdout).toContain(
 					"NeedDaemonReload=no",
@@ -1007,8 +1007,8 @@ test("rejects a non-file native unit before invoking the official OpenClaw insta
 	const runtimeUid = HOSTED_RUNTIME_UID;
 	const runtimeGid = HOSTED_RUNTIME_GID;
 	const commandPath = join(runtimeHome, ".local", "bin", "openclaw");
-	const expectedVersion = process.env.CLAWDI_TEST_OPENCLAW_VERSION ?? "";
-	const expectedCommit = process.env.CLAWDI_TEST_OPENCLAW_COMMIT ?? "";
+	const expectedVersion = process.env.IFORGE_TEST_OPENCLAW_VERSION ?? "";
+	const expectedCommit = process.env.IFORGE_TEST_OPENCLAW_COMMIT ?? "";
 	const version = spawnSync(commandPath, ["--version"], {
 		encoding: "utf8",
 		env: { ...process.env, HOME: runtimeHome },
@@ -1221,7 +1221,7 @@ test("projects a large OpenClaw provider model-list reduction through the public
 	const runtimeUid = HOSTED_RUNTIME_UID;
 	const runtimeGid = HOSTED_RUNTIME_GID;
 	const commandPath = join(runtimeHome, ".local", "bin", "openclaw");
-	const expectedNodeVersion = process.env.CLAWDI_TEST_OPENCLAW_NODE_VERSION ?? "";
+	const expectedNodeVersion = process.env.IFORGE_TEST_OPENCLAW_NODE_VERSION ?? "";
 	const commandStat = lstatSync(commandPath);
 	expect(commandStat.isFile()).toBe(true);
 	expect(commandStat.isSymbolicLink()).toBe(false);
@@ -2952,7 +2952,7 @@ function installBehavioralGuardHermesRuntime(): void {
 			"--",
 			"env",
 			`HOME=${HOSTED_RUNTIME_HOME}`,
-			"CLAWDI_TEST_STOCK_RUNTIME=hermes",
+			"IFORGE_TEST_STOCK_RUNTIME=hermes",
 			"/opt/fixture/install-stock-runtime.sh",
 		],
 		{ encoding: "utf8" },

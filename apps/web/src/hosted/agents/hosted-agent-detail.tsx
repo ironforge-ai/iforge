@@ -1,7 +1,7 @@
 "use client";
 
-import { DESTINATIONS } from "@clawdi/shared";
-import type { components, RuntimeUiCredentials } from "@clawdi/shared/api";
+import { DESTINATIONS } from "@iforge/shared";
+import type { components, RuntimeUiCredentials } from "@iforge/shared/api";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import {

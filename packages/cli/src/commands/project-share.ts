@@ -1,4 +1,4 @@
-import { buildShareAgentHandoffPrompt } from "@clawdi/shared/sharing";
+import { buildShareAgentHandoffPrompt } from "@iforge/shared/sharing";
 import chalk from "chalk";
 
 import { ApiError, readJson } from "../lib/api-client";

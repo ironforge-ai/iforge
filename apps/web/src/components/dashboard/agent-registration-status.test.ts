@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { agentRegistrationDescription } from "@/components/dashboard/agent-registration-status";
 
 type Env = components["schemas"]["AgentResponse"];

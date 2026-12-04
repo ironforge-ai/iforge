@@ -4,11 +4,11 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$script_dir/.." && pwd)"
 
-compose_project_name="${CLAWDI_TEST_COMPOSE_PROJECT_NAME:-clawdi-test-$$}"
+compose_project_name="${IFORGE_TEST_COMPOSE_PROJECT_NAME:-iforge-test-$$}"
 remove_test_runner_image=false
 provider_baseline_dir=""
 if [[ -z "${TEST_RUNNER_IMAGE:-}" ]]; then
-	export TEST_RUNNER_IMAGE="clawdi-test-runner:${compose_project_name}"
+	export TEST_RUNNER_IMAGE="iforge-test-runner:${compose_project_name}"
 	remove_test_runner_image=true
 fi
 
@@ -32,6 +32,19 @@ validate_suite() {
 	esac
 }
 
+# The Postgres + pgBackRest image is private to iforge, so an anonymous pull returns 403. Fail
+# fast with one message instead of letting `compose up` stall on a pull. This never prompts and
+# never reads a token: the operator logs in themselves.
+require_postgres_image() {
+	local image
+	image="$(head -n 1 "$repo_root/config/postgres-image.txt")"
+	if docker image inspect "$image" >/dev/null 2>&1 || docker manifest inspect "$image" >/dev/null 2>&1; then
+		return 0
+	fi
+	echo "The Postgres test image $image is neither present locally nor pullable. It is private to iforge: run 'docker login ghcr.io' with a token that has read:packages on the ironforge-ai org, then run this again." >&2
+	exit 1
+}
+
 needs_postgres() {
 	case "$1" in
 		all|backend|ci|runtime-vaults)
@@ -49,6 +62,9 @@ run_on_host() {
 		shift
 	fi
 	validate_suite "$suite"
+	if needs_postgres "$suite"; then
+		require_postgres_image
+	fi
 	python3 "$repo_root/scripts/check_postgres_image_parity.py"
 	python3 "$repo_root/scripts/check_rebrand_carveouts.py"
 	python3 "$repo_root/scripts/check_rebrand_coexistence.py"
@@ -150,7 +166,7 @@ run_on_host() {
 		git -C "$repo_root" show "$baseline_revision:packages/cli/src/runtime/connection-provider-config.ts" > "$provider_baseline_dir/connection-provider-config.ts"
 	fi
 
-	if [[ "${CLAWDI_TEST_RUNNER_SKIP_BUILD:-0}" != "1" ]]; then
+	if [[ "${IFORGE_TEST_RUNNER_SKIP_BUILD:-0}" != "1" ]]; then
 		compose build test-runner
 	fi
 
@@ -164,8 +180,8 @@ run_on_host() {
 	compose "${run_args[@]}" test-runner bash /repo/scripts/test.sh --in-container "$suite" "$@"
 }
 
-source_dir="${CLAWDI_REPO_SOURCE:-/repo}"
-work_dir="${CLAWDI_TEST_WORKDIR:-/work/clawdi}"
+source_dir="${IFORGE_REPO_SOURCE:-/repo}"
+work_dir="${IFORGE_TEST_WORKDIR:-/work/iforge}"
 
 copy_repo() {
 	rm -rf "$work_dir"
@@ -262,7 +278,7 @@ backend_tests() {
 	(
 		cd backend
 		: "${DATABASE_URL:?DATABASE_URL must be set for backend tests}"
-		deadline=$((SECONDS + ${CLAWDI_TEST_DB_WAIT_SECONDS:-60}))
+		deadline=$((SECONDS + ${IFORGE_TEST_DB_WAIT_SECONDS:-60}))
 		until pg_isready -d "${DATABASE_URL/+asyncpg/}" >/dev/null 2>&1; do
 			if (( SECONDS >= deadline )); then
 				echo "Timed out waiting for test Postgres to become ready" >&2
@@ -381,7 +397,7 @@ run_in_container() {
 			install_js
 			cli_typecheck
 			bun run --cwd packages/cli build:native
-			CLAWDI_NATIVE_BINARY="$work_dir/packages/cli/dist-native/linux-x64/iforge" cli_tests tests/e2e/native-installer.e2e.test.ts tests/e2e/native-daemon.e2e.test.ts
+			IFORGE_NATIVE_BINARY="$work_dir/packages/cli/dist-native/linux-x64/iforge" cli_tests tests/e2e/native-installer.e2e.test.ts tests/e2e/native-daemon.e2e.test.ts
 			;;
 		provider-recovery-fixture)
 			install_js

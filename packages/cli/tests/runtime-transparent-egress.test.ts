@@ -64,7 +64,7 @@ describe("runtime transparent egress nftables", () => {
 					'CLAWDI_EGRESS_ENGINE_VERSION="12.2.3"',
 					'CLAWDI_EGRESS_ENGINE_URL="https://downloads.mitmproxy.org/12.2.3/mitmproxy-12.2.3-linux-x86_64.tar.gz"',
 					`CLAWDI_EGRESS_ENGINE_BINARY_PATH="${join(root, "mitmdump")}"`,
-					`CLAWDI_EGRESS_ADDON_PATH="${join(root, "clawdi_egress_addon.py")}"`,
+					`CLAWDI_EGRESS_ADDON_PATH="${join(root, "iforge_egress_addon.py")}"`,
 					`CLAWDI_EGRESS_ADDON_SHA256="${"a".repeat(64)}"`,
 					`CLAWDI_EGRESS_ENGINE_SHA256="${"b".repeat(64)}"`,
 					"",

@@ -1,4 +1,4 @@
-import type { HostedDeployWallet, HostedWalletBinding } from "@clawdi/shared/api";
+import type { HostedDeployWallet, HostedWalletBinding } from "@iforge/shared/api";
 import { HostedDeployApiError, HostedDeployClient } from "../lib/hosted-deploy-client";
 import { isInteractive } from "../lib/tty";
 

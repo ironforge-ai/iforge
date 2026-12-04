@@ -7,7 +7,7 @@ import {
 	validateX402TopupAuthority,
 	X402PaymentError,
 	type X402TopupOffer,
-} from "@clawdi/shared/x402";
+} from "@iforge/shared/x402";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Link2, RefreshCw, Unlink, WalletCards } from "lucide-react";
 import { useEffect, useState } from "react";

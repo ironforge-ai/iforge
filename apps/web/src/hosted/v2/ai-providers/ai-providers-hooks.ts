@@ -1,6 +1,6 @@
 "use client";
 
-import { projectUserSelectableAiProviders } from "@clawdi/shared";
+import { projectUserSelectableAiProviders } from "@iforge/shared";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { isDeployApiConfigured, useBillingClient } from "@/hosted/billing/billing-client";

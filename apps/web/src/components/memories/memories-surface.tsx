@@ -1,12 +1,12 @@
 "use client";
 
-import { findLikelySecret, formatSecretMemoryWarning } from "@clawdi/shared";
+import { findLikelySecret, formatSecretMemoryWarning } from "@iforge/shared";
 import {
 	isSearchQueryReady,
 	SEARCH_QUERY_MAX_LENGTH,
 	SEARCH_QUERY_MIN_LENGTH,
 	searchQueryLength,
-} from "@clawdi/shared/consts";
+} from "@iforge/shared/consts";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { Brain, Database, Key, Laptop, Plus, Trash2 } from "lucide-react";

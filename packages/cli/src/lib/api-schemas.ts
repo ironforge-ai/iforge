@@ -1,7 +1,7 @@
 // Ergonomic aliases over the auto-generated OpenAPI types. Source of truth
-// is `@clawdi/shared/api/api.generated.ts`; regenerate with
+// is `@iforge/shared/api/api.generated.ts`; regenerate with
 // `bun run generate-api` from the repo root after backend schema changes.
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 
 type Schemas = components["schemas"];
 

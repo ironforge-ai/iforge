@@ -154,8 +154,8 @@ jobs:
       - name: Typecheck and build
         run: >-
           bunx turbo typecheck build
-          --filter=web --filter=@iforge/cli --filter=@clawdi/shared
-          --filter=@clawdi/whatsapp-baileys-sidecar
+          --filter=web --filter=@iforge/cli --filter=@iforge/shared
+          --filter=@iforge/whatsapp-baileys-sidecar
           --output-logs=errors-only
       # Smoke tests exercise the compiled bin wrapper, built above by Turbo.
       - name: Build native CLI

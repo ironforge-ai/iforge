@@ -1,4 +1,4 @@
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import { expect, test } from "@playwright/test";
 import { includedBasicDeployment, stubHostedApi } from "./hosted-stub-api";
 

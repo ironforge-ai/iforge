@@ -1,6 +1,6 @@
 "use client";
 
-import { DESTINATIONS } from "@clawdi/shared";
+import { DESTINATIONS } from "@iforge/shared";
 import { Link } from "@tanstack/react-router";
 import { History, Info, LifeBuoy, TriangleAlert } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";

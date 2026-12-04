@@ -11,7 +11,11 @@ hosted operator runbooks (iforge-hosted), not here.
 
 - **Image.** One image for both accessories, pinned by digest. The authority is
   [`config/postgres-image.txt`](../../config/postgres-image.txt); `deploy.yml`
-  carries a literal copy kept aligned by a parity test.
+  carries a literal copy kept aligned by a parity test. The default image is
+  private to iforge, so an anonymous pull returns 403. Self-hosters set their
+  own Postgres + pgBackRest image in `config/postgres-image.txt` and
+  `config/deploy.yml` (mirroring one into a registry they control if they need
+  to), or run `docker login` against a registry that holds the pinned image.
 - **WAL archiving.** The server runs with `archive_mode=on`,
   `archive_command=pgbackrest --stanza=$STANZA archive-push %p` and
   `archive_timeout=60`, so a WAL segment reaches the repository at least every

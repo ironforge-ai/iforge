@@ -24,9 +24,9 @@ RUN apt-get update \
 		rsync \
 	&& rm -rf /var/lib/apt/lists/*
 
-RUN groupadd --gid 1000 clawdi-test \
-	&& useradd --uid 1000 --gid 1000 --home-dir /tmp/clawdi-home --no-create-home clawdi-test \
-	&& install -d -m 0755 -o clawdi-test -g clawdi-test /etc/clawdi
+RUN groupadd --gid 1000 iforge-test \
+	&& useradd --uid 1000 --gid 1000 --home-dir /tmp/iforge-home --no-create-home iforge-test \
+	&& install -d -m 0755 -o iforge-test -g iforge-test /etc/clawdi
 
 # The update suppression is set under BOTH spellings on purpose (WR-03).
 #
@@ -53,9 +53,9 @@ RUN groupadd --gid 1000 clawdi-test \
 # The clean fix is the bun `preload` that calls applyBrandEnvAliases() for the
 # whole suite (prior-review IN-02); this restores the lost coverage without
 # waiting for it.
-ENV HOME=/tmp/clawdi-home \
-	USER=clawdi-test \
-	LOGNAME=clawdi-test \
+ENV HOME=/tmp/iforge-home \
+	USER=iforge-test \
+	LOGNAME=iforge-test \
 	IFORGE_NO_AUTO_UPDATE=1 \
 	IFORGE_NO_UPDATE_CHECK=1 \
 	CLAWDI_NO_AUTO_UPDATE=1 \

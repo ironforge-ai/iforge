@@ -187,11 +187,11 @@ awk '
     split(p, part, "/")
     if (part[1]!="iforge" && part[1]!="egress-addon" && part[1]!="skills") exit 1
     if (part[1]=="iforge" && p!="iforge") exit 1
-    if (p=="iforge" || p=="egress-addon/clawdi_egress_addon.py" ||
+    if (p=="iforge" || p=="egress-addon/iforge_egress_addon.py" ||
         p=="skills/iforge/SKILL.md" || p=="skills/hosted-versions/1/iforge/SKILL.md") required[p]=1
   }
   END {
-    if (!required["iforge"] || !required["egress-addon/clawdi_egress_addon.py"] ||
+    if (!required["iforge"] || !required["egress-addon/iforge_egress_addon.py"] ||
         !required["skills/iforge/SKILL.md"] || !required["skills/hosted-versions/1/iforge/SKILL.md"]) exit 1
   }
 ' "$entries" || fail 'native artifact contains unsafe, duplicate, excessive, or unexpected paths'

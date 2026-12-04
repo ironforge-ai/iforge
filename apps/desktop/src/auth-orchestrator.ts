@@ -1,4 +1,4 @@
-import type { DesktopBootstrapState, DesktopDetectedAgent } from "@clawdi/shared/desktop";
+import type { DesktopBootstrapState, DesktopDetectedAgent } from "@iforge/shared/desktop";
 
 export type DesktopCliAuthenticationResult =
 	| { status: "authenticated"; user: { id: string; email?: string } }

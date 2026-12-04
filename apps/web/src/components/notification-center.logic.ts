@@ -1,4 +1,4 @@
-import { DESTINATIONS } from "@clawdi/shared";
+import { DESTINATIONS } from "@iforge/shared";
 import type { components } from "@/lib/api-schemas";
 
 type Schemas = components["schemas"];

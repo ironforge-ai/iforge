@@ -233,7 +233,7 @@ OFFERED_ISOLATION_TIERS: tuple[CompanionIsolationTier, ...] = ("standard",)
 POSTIZ_PORT = 9130
 POSTIZ_APP_IMAGE = "ghcr.io/gitroomhq/postiz-app"
 # The repository part of `config/postgres-image.txt`, the house pgBackRest image.
-POSTIZ_POSTGRES_IMAGE = "ghcr.io/clawdi-ai/postgres-pgbackrest"
+POSTIZ_POSTGRES_IMAGE = "ghcr.io/ironforge-ai/postgres-pgbackrest"
 POSTIZ_REDIS_IMAGE = "docker.io/library/redis"
 POSTIZ_CLOUDFLARED_IMAGE = "docker.io/cloudflare/cloudflared"
 
@@ -273,7 +273,7 @@ class HostedPostizAppImage(HostedPostizImage[Literal["ghcr.io/gitroomhq/postiz-a
 
 
 class HostedPostizPostgresImage(
-    HostedPostizImage[Literal["ghcr.io/clawdi-ai/postgres-pgbackrest"]]
+    HostedPostizImage[Literal["ghcr.io/ironforge-ai/postgres-pgbackrest"]]
 ):
     pass
 

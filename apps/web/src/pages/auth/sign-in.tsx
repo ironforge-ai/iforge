@@ -1,7 +1,7 @@
 "use client";
 
-import type { ClawdiDesktopShellBridge } from "@clawdi/shared/desktop";
 import { SignIn } from "@clerk/tanstack-react-start";
+import type { ClawdiDesktopShellBridge } from "@iforge/shared/desktop";
 import { LoaderCircle, LogIn } from "lucide-react";
 import { useState } from "react";
 import { DesktopWindowDragRegion } from "@/components/desktop-window-drag-region";

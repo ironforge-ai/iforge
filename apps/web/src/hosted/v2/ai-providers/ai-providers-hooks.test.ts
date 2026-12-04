@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { CLAWDI_MANAGED_V1_PROVIDER_ID } from "@clawdi/shared";
+import { CLAWDI_MANAGED_V1_PROVIDER_ID } from "@iforge/shared";
 import type { AiProvider, AiProviderList } from "@/hosted/v2/ai-providers/types";
 
 type SelectUserAiProviders =

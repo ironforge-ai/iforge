@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { DesktopBootstrapState, DesktopDetectedAgent } from "@clawdi/shared/desktop";
+import type { DesktopBootstrapState, DesktopDetectedAgent } from "@iforge/shared/desktop";
 import {
 	authenticateDesktopAccount,
 	DesktopAuthenticationTransitionError,

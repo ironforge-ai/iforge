@@ -1,4 +1,4 @@
-import type { DeploymentEvent, DeploymentEventType } from "@clawdi/shared/api";
+import type { DeploymentEvent, DeploymentEventType } from "@iforge/shared/api";
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import type {
 	HostedDeployment,

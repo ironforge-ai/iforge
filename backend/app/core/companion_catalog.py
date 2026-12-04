@@ -64,7 +64,7 @@ COMPANION_CATALOG: dict[str, CompanionCatalogEntry] = {
         ),
         # ``config/postgres-image.txt`` (the house pgBackRest image), embedded; parity-tested.
         postgres=CompanionImagePin(
-            image="ghcr.io/clawdi-ai/postgres-pgbackrest",
+            image="ghcr.io/ironforge-ai/postgres-pgbackrest",
             tag="pg18",
             sha256="db8d1af12ebac7fe10c57730502a31e9b34586ac1ed32852639007dd77eda449",
         ),

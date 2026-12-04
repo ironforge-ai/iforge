@@ -176,8 +176,8 @@ describe("channel commands", () => {
 	});
 
 	it("creates a private channel bot with provider token and secrets from env", async () => {
-		process.env.CLAWDI_TEST_PROVIDER_TOKEN = "provider-token-from-env";
-		process.env.CLAWDI_TEST_PROVIDER_SECRET = "secret-from-env";
+		process.env.IFORGE_TEST_PROVIDER_TOKEN = "provider-token-from-env";
+		process.env.IFORGE_TEST_PROVIDER_SECRET = "secret-from-env";
 		const { captured, restore } = mockFetch([
 			{
 				method: "POST",
@@ -203,15 +203,15 @@ describe("channel commands", () => {
 		try {
 			await captureStdout(() =>
 				channelCreateCommand("telegram", "ops-bot", {
-					providerTokenEnv: "CLAWDI_TEST_PROVIDER_TOKEN",
-					secretEnv: ["app_secret=CLAWDI_TEST_PROVIDER_SECRET"],
+					providerTokenEnv: "IFORGE_TEST_PROVIDER_TOKEN",
+					secretEnv: ["app_secret=IFORGE_TEST_PROVIDER_SECRET"],
 					json: true,
 				}),
 			);
 		} finally {
 			restore();
-			delete process.env.CLAWDI_TEST_PROVIDER_TOKEN;
-			delete process.env.CLAWDI_TEST_PROVIDER_SECRET;
+			delete process.env.IFORGE_TEST_PROVIDER_TOKEN;
+			delete process.env.IFORGE_TEST_PROVIDER_SECRET;
 		}
 
 		expect(captured[0]).toMatchObject({

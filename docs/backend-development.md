@@ -313,6 +313,10 @@ the schema for you; the database must already be at this branch's Alembic head.
 Long-lived shared test databases rot because other branches migrate or stamp
 them differently. The reliable pattern is a throwaway Postgres on a free port:
 
+The pinned image is private to iforge, so the pull below needs `docker login ghcr.io` with a
+token that has `read:packages` on the `ironforge-ai` organization. Without access, set your own
+Postgres + pgBackRest image in `config/postgres-image.txt` instead.
+
 ```bash
 POSTGRES_IMAGE="$(<config/postgres-image.txt)"
 CID=$(

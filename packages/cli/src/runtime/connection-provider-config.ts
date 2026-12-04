@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { AiProviderApiMode } from "@clawdi/shared";
+import type { AiProviderApiMode } from "@iforge/shared";
 import {
 	getHermesRawConfigValue,
 	type HermesConfigTransaction,

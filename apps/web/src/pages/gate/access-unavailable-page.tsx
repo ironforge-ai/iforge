@@ -1,6 +1,6 @@
 "use client";
 
-import { DESTINATIONS } from "@clawdi/shared";
+import { DESTINATIONS } from "@iforge/shared";
 import { useRouter } from "@tanstack/react-router";
 import { ShieldAlert } from "lucide-react";
 import { ApiErrorPanel } from "@/components/api-error-panel";

@@ -1,4 +1,4 @@
-import type { AiProvider } from "@clawdi/shared";
+import type { AiProvider } from "@iforge/shared";
 import { ApiClient } from "./api-client";
 import { resolveClawdiReference } from "./secret-references";
 

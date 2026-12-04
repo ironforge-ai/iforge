@@ -26,7 +26,7 @@ const assetPath = resolve(outdir, assetName);
 mkdirSync(outdir, { recursive: true });
 
 run("test", ["-x", resolve(nativeDir, NATIVE_BINARY_NAME)]);
-run("test", ["-f", resolve(nativeDir, "egress-addon", "clawdi_egress_addon.py")]);
+run("test", ["-f", resolve(nativeDir, "egress-addon", "iforge_egress_addon.py")]);
 run("test", ["-f", resolve(nativeDir, "skills", "iforge", "SKILL.md")]);
 run("test", ["-f", resolve(nativeDir, "skills", "hosted-versions", "1", "iforge", "SKILL.md")]);
 run("tar", [
@@ -38,7 +38,7 @@ run("tar", [
 	"-czf",
 	assetPath,
 	NATIVE_BINARY_NAME,
-	"egress-addon/clawdi_egress_addon.py",
+	"egress-addon/iforge_egress_addon.py",
 	"skills",
 ]);
 await validateNativePublicationArchive(readFileSync(assetPath));

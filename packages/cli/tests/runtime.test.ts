@@ -1113,11 +1113,11 @@ function fakeOpenClawConfigPatchCommand(configPath: string): string {
 	return `${fakeOpenClawConfigSchemaCommand()}
 if [ "\${1:-}" = "config" ] && [ "\${2:-}" = "patch" ] && [ "\${3:-}" = "--stdin" ]; then
   patch="$(cat)"
-  CLAWDI_TEST_OPENCLAW_PATCH="$patch" '${process.execPath}' - <<'NODE'
+  IFORGE_TEST_OPENCLAW_PATCH="$patch" '${process.execPath}' - <<'NODE'
 const fs = require("node:fs");
 const configPath = ${JSON.stringify(configPath)};
 const current = fs.existsSync(configPath) ? JSON.parse(fs.readFileSync(configPath, "utf8")) : {};
-const patch = JSON.parse(process.env.CLAWDI_TEST_OPENCLAW_PATCH);
+const patch = JSON.parse(process.env.IFORGE_TEST_OPENCLAW_PATCH);
 const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const merge = (currentValue, patchValue) => {
   if (!isRecord(patchValue)) return patchValue;

@@ -24,7 +24,7 @@ trap cleanup EXIT
 
 build_args=()
 for name in OPENCLAW_VERSION OPENCLAW_COMMIT OPENCLAW_INTEGRITY; do
-	value_name="CLAWDI_TEST_${name}"
+	value_name="IFORGE_TEST_${name}"
 	if [[ -n "${!value_name:-}" ]]; then
 		build_args+=(--build-arg "${name}=${!value_name}")
 	fi
@@ -60,7 +60,7 @@ docker exec "$container" bash -lc \
 		&& npm pack ./packages/cli --pack-destination /usr/local/share/iforge/bootstrap --silent >/dev/null \
 		&& mv /usr/local/share/iforge/bootstrap/iforge-cli-*.tgz \
 			/usr/local/share/iforge/bootstrap/iforge-local.tgz'
-docker exec --env CLAWDI_TEST_REAL_OPENCLAW_SYSTEMD=1 "$container" \
+docker exec --env IFORGE_TEST_REAL_OPENCLAW_SYSTEMD=1 "$container" \
 	bun test --isolate --max-concurrency=1 --timeout 30000 \
 	"$@" \
 	packages/cli/tests/e2e/runtime-official-installer-systemd.e2e.test.ts

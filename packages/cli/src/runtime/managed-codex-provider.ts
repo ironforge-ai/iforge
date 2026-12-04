@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MANAGED_AI_PROVIDER_RUNTIME_ENV } from "@clawdi/shared";
+import { MANAGED_AI_PROVIDER_RUNTIME_ENV } from "@iforge/shared";
 import { writePrivateFileAtomic } from "../lib/private-file";
 import { isValidSemver } from "../lib/semver";
 import type { CatalogProviderConfigurationResult } from "./catalog-provider-config";

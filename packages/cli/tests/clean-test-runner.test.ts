@@ -76,8 +76,8 @@ describe("client workflow contract", () => {
 		for (const filter of [
 			"--filter=web",
 			"--filter=@iforge/cli",
-			"--filter=@clawdi/shared",
-			"--filter=@clawdi/whatsapp-baileys-sidecar",
+			"--filter=@iforge/shared",
+			"--filter=@iforge/whatsapp-baileys-sidecar",
 		]) {
 			expect(verifyJob).toContain(filter);
 		}
@@ -160,11 +160,21 @@ describe("clean runner suite contract", () => {
 		for (const suite of ["ci", "js", "shared", "sidecar"]) {
 			expect(runner).toContain(`Suite '${suite}' does not accept extra arguments`);
 		}
-		expect(runner).toContain(`source_dir="\${CLAWDI_REPO_SOURCE:-/repo}"`);
-		expect(runner).toContain(`work_dir="\${CLAWDI_TEST_WORKDIR:-/work/clawdi}"`);
+		expect(runner).toContain(`source_dir="\${IFORGE_REPO_SOURCE:-/repo}"`);
+		expect(runner).toContain(`work_dir="\${IFORGE_TEST_WORKDIR:-/work/iforge}"`);
+		expect(runner).toContain(
+			'compose_project_name="${IFORGE_TEST_COMPOSE_PROJECT_NAME:-iforge-test-$$}"',
+		);
+		expect(runner).toContain('TEST_RUNNER_IMAGE="iforge-test-runner:${compose_project_name}"');
+		expect(runner).toContain("IFORGE_TEST_RUNNER_SKIP_BUILD");
+		expect(compose).toContain("${TEST_RUNNER_IMAGE:-iforge-test-runner:local}");
+		expect(cleanRunnerWorkflow).toContain("TEST_RUNNER_IMAGE: iforge-test-runner:ci");
+		expect(cleanRunnerWorkflow).toContain("IFORGE_TEST_RUNNER_SKIP_BUILD");
+		expect(cleanRunnerWorkflow).toContain("cache-from: type=gha,scope=iforge-test-runner");
+		expect(cleanRunnerWorkflow).toContain("cache-to: type=gha,mode=max,scope=iforge-test-runner");
 		expect(runner).toContain("rsync -a --delete");
 		expect(compose).toContain("- .:/repo:ro");
-		expect(compose).toContain("HOME: /tmp/clawdi-home");
+		expect(compose).toContain("HOME: /tmp/iforge-home");
 		expect(runnerDockerfile).toContain("PDM_IGNORE_SAVED_PYTHON=1");
 		for (const publicInvocation of [
 			'bun run --cwd apps/web test "$@"',
@@ -269,14 +279,72 @@ describe("clean runner resource contract", () => {
 		]) {
 			expect(compose).toContain(setting);
 		}
-		expect(occurrences(compose, `\${IFORGE_TEST_RUNNER_MEMORY_LIMIT:-4g}`)).toBe(2);
+		expect(occurrences(compose, `\${IFORGE_TEST_RUNNER_MEMORY_LIMIT:-8g}`)).toBe(2);
 		expect(occurrences(compose, `\${IFORGE_TEST_POSTGRES_MEMORY_LIMIT:-1g}`)).toBe(2);
 		expect(occurrences(compose, "mem_swappiness: 0")).toBe(2);
 		expect(cleanRunnerWorkflow).toContain(
 			"run: docker compose -f docker-compose.test.yml config >/dev/null",
 		);
 		expect(compose).toContain('user: "1000:1000"');
-		expect(runnerDockerfile).toContain("groupadd --gid 1000 clawdi-test");
+		expect(runnerDockerfile).toContain("groupadd --gid 1000 iforge-test");
 		expect(runnerDockerfile).toContain("useradd --uid 1000 --gid 1000");
+	});
+});
+
+// The iforge Postgres + pgBackRest package on GHCR is private (user decision 2026-12-03), so
+// an anonymous pull returns 403. Every consumer authenticates or fails fast with one message.
+describe("private Postgres image authentication contract", () => {
+	const backendWorkflow = readRepoFile(".github/workflows/backend-ci.yml");
+	const testJob = section(backendWorkflow, "\n  test:\n", "\n  sidecar:\n");
+	const runnerJob = section(
+		cleanRunnerWorkflow,
+		"\n  docker-runner:\n",
+		"\n      - uses: actions/checkout",
+	);
+
+	test("backend CI authenticates the Postgres service container and may read packages", () => {
+		const service = section(testJob, "    services:\n", "    env:\n");
+		expect(service).toContain("credentials:");
+		expect(service).toContain("username: ${{ github.actor }}");
+		expect(service).toContain("password: ${{ secrets.GITHUB_TOKEN }}");
+		expect(testJob).toMatch(/\n {4}permissions:\n(?: {6}.+\n)*? {6}packages: read\n/);
+		expect(testJob).toMatch(/\n {4}permissions:\n(?: {6}.+\n)*? {6}contents: read\n/);
+	});
+
+	test("the clean runner job logs in to ghcr.io before it pulls the image", () => {
+		expect(runnerJob).toMatch(/\n {4}permissions:\n(?: {6}.+\n)*? {6}packages: read\n/);
+		const login = cleanRunnerWorkflow.indexOf("docker/login-action@");
+		expect(login).toBeGreaterThan(0);
+		expect(cleanRunnerWorkflow).toContain("registry: ghcr.io");
+		expect(cleanRunnerWorkflow).toContain("password: ${{ secrets.GITHUB_TOKEN }}");
+		expect(login).toBeLessThan(cleanRunnerWorkflow.indexOf("scripts/test.sh ci"));
+	});
+
+	test("the runner fails fast with one login message and never prompts or reads a token", () => {
+		expect(runner).toContain("config/postgres-image.txt");
+		expect(runner).toContain("docker image inspect");
+		expect(runner).toContain("docker manifest inspect");
+		expect(runner).toContain("docker login ghcr.io");
+		expect(runner).toContain("read:packages");
+		expect(runner).toContain("ironforge-ai");
+		expect(runner).not.toMatch(/\bread -[a-z]*[ps]/);
+		expect(runner).not.toContain("--password-stdin");
+		expect(runner.indexOf("require_postgres_image")).toBeLessThan(
+			runner.indexOf("compose build test-runner"),
+		);
+	});
+});
+
+describe("workspace package scope", () => {
+	test("workspace packages carry the iforge scope", () => {
+		const names: Record<string, string> = {
+			"package.json": "iforge",
+			"packages/shared/package.json": "@iforge/shared",
+			"packages/whatsapp-baileys-sidecar/package.json": "@iforge/whatsapp-baileys-sidecar",
+			"apps/desktop/package.json": "@iforge/desktop",
+		};
+		for (const [path, name] of Object.entries(names)) {
+			expect(JSON.parse(readRepoFile(path)).name).toBe(name);
+		}
 	});
 });

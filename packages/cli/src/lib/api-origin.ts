@@ -1,4 +1,4 @@
-import { DESTINATIONS } from "@clawdi/shared";
+import { DESTINATIONS } from "@iforge/shared";
 
 type ParsedApiBaseUrl = {
 	url: URL;

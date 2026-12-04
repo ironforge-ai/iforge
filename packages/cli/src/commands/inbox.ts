@@ -13,7 +13,7 @@
 import { createHash } from "node:crypto";
 import { rmSync } from "node:fs";
 
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import chalk from "chalk";
 
 import { allAdapterEntries } from "../adapters/registry";

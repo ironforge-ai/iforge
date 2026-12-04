@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { MANAGED_AI_PROVIDER_RUNTIME_ENV } from "@clawdi/shared";
+import { MANAGED_AI_PROVIDER_RUNTIME_ENV } from "@iforge/shared";
 import { openClawPluginInspectSchema } from "./openclaw-plugin-observation";
 import { spawnRuntimeUserCommand } from "./runtime-user-command";
 

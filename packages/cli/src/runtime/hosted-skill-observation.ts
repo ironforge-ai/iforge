@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
-import type { components } from "@clawdi/shared/api";
+import type { components } from "@iforge/shared/api";
 import type { z } from "zod";
 import { collectRegularFileTree, sha256TreeDigest } from "../lib/file-tree";
 import type { RuntimeAppliedState } from "./applied-state";

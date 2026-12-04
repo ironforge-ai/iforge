@@ -21,7 +21,7 @@ function serviceFixture(failFirstInstall = false) {
 		"iforge",
 		"skills/iforge/SKILL.md",
 		"skills/hosted-versions/1/iforge/SKILL.md",
-		"egress-addon/clawdi_egress_addon.py",
+		"egress-addon/iforge_egress_addon.py",
 	]) {
 		const path = join(root, "resources/native", file);
 		mkdirSync(dirname(path), { recursive: true });
