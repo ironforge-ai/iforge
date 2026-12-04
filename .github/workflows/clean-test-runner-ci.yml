@@ -139,3 +139,8 @@ jobs:
       - name: Full clean runner suite
         if: github.event_name == 'workflow_dispatch' && inputs.suite == 'all'
         run: scripts/test.sh all
+      # This suite installs both JS and Python dependencies before pytest launches
+      # the real Hosted/connected CLI fixtures against HTTP and PostgreSQL.
+      - name: Runtime Vault integration
+        if: github.event_name != 'workflow_dispatch' || inputs.suite == 'ci'
+        run: scripts/test.sh runtime-vaults
