@@ -112,6 +112,10 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # GitHub-hosted runners have fewer CPUs than the compose default (8); Docker refuses a
+      # cap above the machine's count.
+      - name: Size the test runner to this machine
+        run: echo "IFORGE_TEST_RUNNER_CPUS=$(nproc)" >> "$GITHUB_ENV"
       - name: Check Docker availability
         run: |
           docker version

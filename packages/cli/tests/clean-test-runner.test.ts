@@ -289,6 +289,17 @@ describe("clean runner resource contract", () => {
 		expect(runnerDockerfile).toContain("groupadd --gid 1000 iforge-test");
 		expect(runnerDockerfile).toContain("useradd --uid 1000 --gid 1000");
 	});
+
+	// iforge: GitHub-hosted ubuntu-latest has 4 CPUs; Docker refuses `cpus: 8` there, so every
+	// clean-runner run failed since CI_RUNNER moved off the 16-vCPU runner (2026-11-23).
+	test("sizes the runner's CPU cap to the CI machine before the suite runs", () => {
+		const sizing = cleanRunnerWorkflow.indexOf(
+			'echo "IFORGE_TEST_RUNNER_CPUS=$(nproc)" >> "$GITHUB_ENV"',
+		);
+		expect(sizing).toBeGreaterThan(-1);
+		expect(sizing).toBeLessThan(cleanRunnerWorkflow.indexOf("run: scripts/test.sh ci"));
+		expect(sizing).toBeLessThan(cleanRunnerWorkflow.indexOf("run: scripts/test.sh all"));
+	});
 });
 
 // The iforge Postgres + pgBackRest package on GHCR is private (user decision 2026-12-03), so
