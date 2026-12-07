@@ -17,6 +17,8 @@ Object.assign(process.env, {
 	VITE_IFORGE_HOSTED: "true",
 	VITE_DEV_AUTH_BYPASS: "false",
 	VITE_CLERK_PUBLISHABLE_KEY: "pk_test_c3NyLmNsZXJrLmFjY291bnRzLmRldiQ=",
+	// iforge (06.4.3-25, D-26 M1): the one origin a state-changing request may come from.
+	IFORGE_DASHBOARD_ORIGINS: "https://cloud.example.test",
 });
 
 execFileSync("bun", ["run", "build"], {
@@ -131,3 +133,175 @@ for (const path of ["/", "/agents"]) {
 		assert.equal(await response.text(), "");
 	});
 }
+
+// iforge (06.4.3-25, D-26 M1): runtime pages are same-site with the dashboard, so the
+// dashboard server refuses any state-changing request or server-function call whose
+// Origin is not exactly the dashboard origin.
+const RUNTIME_ORIGIN = "https://hdep-m1probe.example.test";
+const DASHBOARD_ORIGIN = "https://cloud.example.test";
+const GUARD_HEADER = "x-iforge-origin-guard";
+
+function guarded(path, { method, origin, fetchSite }) {
+	const headers = { "user-agent": "Mozilla/5.0" };
+	if (origin) headers.origin = origin;
+	if (fetchSite) headers["sec-fetch-site"] = fetchSite;
+	return server.fetch(new Request(`http://localhost:3100${path}`, { method, headers }));
+}
+
+test("origin guard: refuses a runtime-origin server-function POST", async () => {
+	const response = await guarded("/_serverFn/m1-probe", {
+		method: "POST",
+		origin: RUNTIME_ORIGIN,
+		fetchSite: "same-site",
+	});
+	assert.equal(response.status, 403);
+	assert.equal(response.headers.get(GUARD_HEADER), "refused");
+});
+
+test("origin guard: refuses a runtime-origin page POST", async () => {
+	const response = await guarded("/agents", {
+		method: "POST",
+		origin: RUNTIME_ORIGIN,
+		fetchSite: "same-site",
+	});
+	assert.equal(response.status, 403);
+	assert.equal(response.headers.get(GUARD_HEADER), "refused");
+});
+
+test("origin guard: refuses a same-site server-function GET", async () => {
+	const response = await guarded("/_serverFn/m1-probe", {
+		method: "GET",
+		fetchSite: "same-site",
+	});
+	assert.equal(response.status, 403);
+	assert.equal(response.headers.get(GUARD_HEADER), "refused");
+});
+
+test("origin guard: lets the dashboard origin through", async () => {
+	const response = await guarded("/_serverFn/m1-probe", {
+		method: "POST",
+		origin: DASHBOARD_ORIGIN,
+		fetchSite: "same-origin",
+	});
+	assert.equal(response.headers.get(GUARD_HEADER), null);
+	await response.text();
+});
+
+test("origin guard: a cross-site navigation still renders", async () => {
+	const response = await guarded("/sign-in", {
+		method: "GET",
+		origin: RUNTIME_ORIGIN,
+		fetchSite: "same-site",
+	});
+	assert.equal(response.status, 200);
+	assert.equal(response.headers.get(GUARD_HEADER), null);
+	// Drain the stream so its lifetime timer does not hold the process open.
+	await response.text();
+});
+
+// iforge (06.4.3-26, D-26 M2): a tenant page can plant `Domain=<registrable domain>` cookies named
+// like Clerk's. A browser then sends both copies, and Clerk's backend keeps the first. The
+// dashboard server must never render, or run a server function, on a duplicated Clerk
+// session cookie.
+const GUARD_COOKIE_HEADER = "x-iforge-cookie-guard";
+// The fixture publishable key is a development instance, which needs a dev browser cookie.
+const DEV_BROWSER_COOKIE = "__clerk_db_jwt=dvb_fixture";
+
+function fixtureToken(sub, iat) {
+	const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+	const payload = `${encode({ alg: "RS256", typ: "JWT", kid: "ssr-fixture" })}.${encode({
+		iss: "https://ssr.clerk.accounts.dev",
+		sub,
+		sid: `sess_${sub}`,
+		iat,
+		nbf: iat - 5,
+		exp: iat + 60,
+		v: 2,
+		sts: "active",
+	})}`;
+	return `${payload}.${sign("RSA-SHA256", Buffer.from(payload), privateKey).toString("base64url")}`;
+}
+
+function cookieRequest(path, { method = "GET", cookie, origin, fetchSite }) {
+	const headers = { "user-agent": "Mozilla/5.0", cookie };
+	if (origin) headers.origin = origin;
+	if (fetchSite) headers["sec-fetch-site"] = fetchSite;
+	return server.fetch(new Request(`http://localhost:3100${path}`, { method, headers }));
+}
+
+function duplicatedSessionCookie(iat) {
+	const planted = fixtureToken("user_planted", iat);
+	const real = fixtureToken("user_ssr_fixture", iat);
+	// A browser sends the longer-path or older cookie first: the planted copy leads.
+	return `${DEV_BROWSER_COOKIE}; __session=${planted}; __session=${real}; __client_uat=${iat}`;
+}
+
+test("cookie guard: a single session cookie renders signed in", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const iat = Math.floor(Date.now() / 1000);
+	const response = await cookieRequest("/agents", {
+		cookie: `${DEV_BROWSER_COOKIE}; __client_uat=${iat}; __session=${fixtureToken("user_ssr_fixture", iat)}`,
+	});
+	const html = await response.text();
+	assert.equal(response.status, 200, html);
+	assert.equal(response.headers.get(GUARD_COOKIE_HEADER), null);
+	assert.match(html, /data-testid="dashboard-page-content"/);
+});
+
+test("cookie guard: a duplicated __session never renders the planted identity", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const iat = Math.floor(Date.now() / 1000);
+	const response = await cookieRequest("/agents", { cookie: duplicatedSessionCookie(iat) });
+	const body = await response.text();
+	assert.equal(response.status, 307);
+	assert.equal(response.headers.get("location"), "/agents");
+	assert.equal(response.headers.get(GUARD_COOKIE_HEADER), "scrubbed");
+	const setCookies = response.headers.getSetCookie();
+	for (const path of ["/", "/agents"]) {
+		assert.ok(
+			setCookies.some(
+				(line) =>
+					line.startsWith("__session=;") &&
+					line.includes("Domain=example.test") &&
+					line.includes(`Path=${path};`) &&
+					line.includes("Max-Age=0"),
+			),
+			`no parent-domain __session expiry for ${path}`,
+		);
+	}
+	const marker = setCookies.find((line) => line.startsWith("iforge_cookie_scrub="));
+	assert.ok(marker, "no loop marker");
+	assert.doesNotMatch(marker, /Domain=/i);
+	assert.ok(!body.includes("user_planted"));
+	assert.ok(!setCookies.join("\n").includes("eyJ"), "a cookie value was echoed");
+});
+
+test("cookie guard: a duplicate that survives the scrub stops at a 400", async () => {
+	const iat = Math.floor(Date.now() / 1000);
+	const response = await cookieRequest("/agents", {
+		cookie: `${duplicatedSessionCookie(iat)}; iforge_cookie_scrub=1`,
+	});
+	const body = await response.text();
+	assert.equal(response.status, 400);
+	assert.equal(response.headers.get(GUARD_COOKIE_HEADER), "refused");
+	assert.equal(response.headers.get("location"), null);
+	assert.ok(!body.includes("user_planted"));
+});
+
+test("cookie guard: a duplicated __session on a server function is refused", async () => {
+	const iat = Math.floor(Date.now() / 1000);
+	const response = await cookieRequest("/_serverFn/m2-probe", {
+		method: "POST",
+		cookie: duplicatedSessionCookie(iat),
+		origin: DASHBOARD_ORIGIN,
+		fetchSite: "same-origin",
+	});
+	await response.text();
+	assert.equal(response.status, 409);
+	assert.equal(response.headers.get(GUARD_COOKIE_HEADER), "scrubbed");
+	assert.ok(
+		response.headers
+			.getSetCookie()
+			.some((line) => line.startsWith("__session=;") && line.includes("Domain=example.test")),
+	);
+});

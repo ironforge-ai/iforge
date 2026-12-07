@@ -3,6 +3,7 @@ import posthog from "posthog-js";
 import {
 	enrichHostedUser,
 	identifyHostedUser,
+	initHostedPostHog,
 	isHostedPostHogEnabled,
 	normalizePostHogToken,
 	resetHostedPostHog,
@@ -107,5 +108,25 @@ describe("hosted identity helpers", () => {
 			email: "ada@example.com",
 			name: "Ada Lovelace",
 		});
+	});
+});
+
+describe("initHostedPostHog", () => {
+	test("keeps the PostHog cookie on the dashboard host", () => {
+		const sdkWithState = posthog as typeof posthog & { __loaded?: boolean };
+		const originalInit = posthog.init;
+		const wasLoaded = sdkWithState.__loaded;
+		const init = mock(() => undefined);
+		sdkWithState.__loaded = false;
+		(posthog as { init: unknown }).init = init;
+		try {
+			expect(initHostedPostHog({ isHosted: true, token: "phc_test_123" })).toBe(true);
+			const options = (init.mock.calls[0] as unknown as [string, Record<string, unknown>])[1];
+			// A parent-domain cookie would hand the Clerk user id to tenant pages.
+			expect(options.cross_subdomain_cookie).toBe(false);
+		} finally {
+			(posthog as { init: unknown }).init = originalInit;
+			sdkWithState.__loaded = wasLoaded;
+		}
 	});
 });

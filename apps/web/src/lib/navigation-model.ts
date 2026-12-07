@@ -17,6 +17,7 @@ import {
 	projectResourceScopeLabel,
 } from "@/lib/project-resource-model";
 import { RESOURCE_TINT_CLASSES } from "@/lib/resource-identity";
+import { isTerminalWithheld } from "@/lib/terminal-withheld";
 
 export type AgentSectionId =
 	| "overview"
@@ -474,8 +475,14 @@ export const CONNECTED_AGENT_SECTION_IDS: readonly AgentSectionId[] =
 export const HOSTED_AGENT_SECTION_IDS: readonly AgentSectionId[] =
 	agentNavigationSectionIds("hosted");
 
-export function hostedAgentVisibleSectionIds(filesAvailable: boolean): AgentSectionId[] {
-	return HOSTED_AGENT_SECTION_IDS.filter((section) => filesAvailable || section !== "files");
+export function hostedAgentVisibleSectionIds(
+	filesAvailable: boolean,
+	terminalWithheld = isTerminalWithheld(),
+): AgentSectionId[] {
+	return HOSTED_AGENT_SECTION_IDS.filter(
+		(section) =>
+			(filesAvailable || section !== "files") && (!terminalWithheld || section !== "terminal"),
+	);
 }
 
 export function agentNavigationGroups(

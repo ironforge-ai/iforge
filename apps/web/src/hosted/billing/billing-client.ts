@@ -89,6 +89,27 @@ export type BillingClientOptions = {
 	sleep?: (delayMs: number) => Promise<void>;
 };
 
+/** Body of the fork-owned provider-key escrow route (06.4.3-07). Holds a user secret. */
+export type AiProviderKeyEscrowBody = {
+	provider_id: string;
+	api_key: string;
+	model?: string | null;
+};
+
+/**
+ * The escrow route refused or failed. Carries the problem `code` and HTTP status only:
+ * never the request body, so the key cannot reach a toast, a log line or a report.
+ */
+export class ProviderKeyEscrowError extends Error {
+	constructor(
+		readonly status: number,
+		readonly code: string | null,
+	) {
+		super(`Provider key escrow failed (${status}${code ? `: ${code}` : ""})`);
+		this.name = "ProviderKeyEscrowError";
+	}
+}
+
 type MutationHeaders = {
 	"Idempotency-Key": string;
 	"If-Match": string;
@@ -582,6 +603,38 @@ export function createBillingClient(
 		});
 	};
 
+	// The escrow route is fork-owned and absent from the generated deploy contract, so it goes
+	// through the same transport, base URL and bearer as every other call, untyped.
+	const escrowAiProviderKey = async (
+		deployRequestId: string,
+		body: AiProviderKeyEscrowBody,
+	): Promise<void> => {
+		const token = await getToken();
+		const request = new Request(
+			`${ROOT_BASE_URL}/v2/deployments/by-request/${encodeURIComponent(deployRequestId)}/ai-provider-key`,
+			{
+				method: "PUT",
+				headers: {
+					Authorization: `Bearer ${token}`,
+					"Content-Type": "application/json",
+					Accept: "application/json",
+				},
+				body: JSON.stringify(body),
+				cache: "no-store",
+			},
+		);
+		const response = await (options.fetch ?? fetchWithTimeout)(request);
+		if (response.status === 204) return;
+		let code: string | null = null;
+		try {
+			const problem: unknown = await response.json();
+			if (isRecord(problem) && typeof problem.code === "string") code = problem.code;
+		} catch {
+			// Non-JSON body (proxy/gateway page): keep the status alone.
+		}
+		throw new ProviderKeyEscrowError(response.status, code);
+	};
+
 	const getOperation = async (
 		operationId: string,
 		signal?: AbortSignal,
@@ -822,6 +875,7 @@ export function createBillingClient(
 	};
 
 	return {
+		escrowAiProviderKey,
 		getAiProviderRemovalImpact: async (providerId: string): Promise<AiProviderRemovalImpact> =>
 			unwrapDeploy(
 				await api.GET("/v2/ai-providers/{provider_id}/removal-impact", {

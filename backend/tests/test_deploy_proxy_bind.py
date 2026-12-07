@@ -176,10 +176,14 @@ def test_the_dashboard_proxy_serves_cloud_on_3000_and_healthchecks_sign_in() -> 
     assert "CLOUDFLARE_ORIGIN_KEY" in ssl
 
 
-def test_the_dashboard_server_env_is_only_its_two_secrets() -> None:
+def test_the_dashboard_server_env_is_its_two_secrets_and_its_origin() -> None:
     env = top_level_block(_web_lines(), "env")
+    hosts = _list_items(_key_children(top_level_block(_web_lines(), "proxy"), "hosts")[0])
+    assert len(hosts) == 1
 
-    assert "clear:" not in [line.strip() for line in env], "env.clear is set"
+    clear = _key_children(env, "clear")
+    assert len(clear) == 1
+    assert clear[0] == [f'IFORGE_DASHBOARD_ORIGINS: "https://{hosts[0]}"'], clear[0]
     secrets = _key_children(env, "secret")
     assert len(secrets) == 1
     assert _list_items(secrets[0]) == ["CLERK_SECRET_KEY", "VITE_SENTRY_DSN"]

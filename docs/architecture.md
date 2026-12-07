@@ -20,23 +20,35 @@ Self-managed machine
 +-------------------------+        +-----------------------------+
 | cloud-api               |<-------| TanStack web dashboard      |
 | FastAPI                 | Clerk  | Clerk auth, generated types |
-| routes + services       | JWT    +-----------------------------+
-+-----------+-------------+
-            ^
-            |
-            | public API contracts
-            |
-First-party hosted control planes
+| web + channels-worker   | JWT    | OSS build or hosted build   |
++-----------+-------------+        +--------------+--------------+
+            |                                     |
+            | /v2, service key                    | /v2, Clerk JWT
+            | (DEPLOY_API_URL)                    | (VITE_IFORGE_DEPLOY_API_URL)
+            v                                     v
+First-party hosted control plane: /v2 billing and compute
   opaque outside this OSS repo
 
 cloud-api stores:
-  PostgreSQL: metadata, pgvector memories, pg_trgm/FTS indexes
+  PostgreSQL: metadata, pgvector memories, pg_trgm/FTS indexes, worker job rows
   object store: session snapshots/event chunks, skill tarballs, asset blobs
 ```
 
 The hosted box is intentionally opaque. This repo defines API contracts,
 dashboard surfaces, CLI behavior, local mock helpers, and runtime convergence
-code. Hosted service internals live outside this repository.
+code. Hosted service internals live outside this repository. The `/v2` wire is
+defined here: `backend/scripts/mock_deploy_api.py` is its executable reference
+and `backend/tests/contract_v2/` is the black-box suite a hosted implementation
+must pass. [`ADR-0005`](adr/0005-clawdi-owns-tenancy-billing-and-vault-the-provisioner-owns-compute.md)
+assigns ownership: this backend owns tenancy, vaults and the billing decision;
+the hosted control plane owns money movement and compute.
+
+cloud-api runs as two processes from one image: `web` serves the API, and
+`channels-worker` runs the background workers (channel delivery and gateways,
+tenant export and purge, principal lifecycle cleanup, companion lifecycle and
+billing sweeps, retention). Clerk is the identity system of record for both
+cloud-api and the hosted control plane; every hosted owner is keyed by the
+Clerk user id (`app/services/hosted_owner.py`), never the internal `users.id`.
 
 Hosted subscription and power controls consume generated backend decisions:
 subscription `actions`, `recovery_action`, `recovery_blocked_reason`, and
@@ -87,6 +99,38 @@ primary label resolves from `display_name`, then `default_name`, then
 the name fallback.
 
 API compatibility policy lives in [`api-compatibility.md`](api-compatibility.md).
+
+## Billing Gate And Tenant Lifecycle
+
+`app/services/billing_gate.py` is an app-wide gate: when `BILLING_GATE_ENABLED`
+is true it runs after principal resolution on every authenticated path (Clerk
+JWT, API key, MCP) and reads the owner's subscription from
+`GET {DEPLOY_API_URL}/v2/subscription`, never from Stripe. It is off by default.
+
+Account lifecycle is fenced in PostgreSQL. `principal_lifecycles` records a
+terminated identity so it stays refused after cleanup; `clerk_principal_authorities`
+and `clerk_principal_suspensions` hold reversible Clerk bans and platform
+suspensions. Owners export their data through `/v1/me/exports`
+(`tenant_export_jobs`, one tar.gz per tenant). A tenant purge (`tenant_purges`)
+deletes every tenant-bearing table by an explicit disposition in
+`PURGE_COVERAGE`; `tests/test_tenant_lifecycle_completeness.py` fails when a new
+model has none. The purge tears down companion installations and asks the
+hosted control plane to cancel the owner's subscription
+(`POST /v2/subscription/cancel`). It deletes no backup data; backups age out on
+their own retention.
+
+## Companions
+
+Companions are first-party applications (Postiz today) installed per tenant.
+`companion_installations` and the other `companion_*` tables record the install,
+its pinned catalog digest, policies, budgets and tool calls. Every companion
+credential is generated server-side and stored encrypted in
+`companion_installation_secrets`, never as a tenant Vault item. Each install
+gets its own namespace on a shared Temporal engine with a namespace-scoped JWT.
+Pricing and money movement stay in the hosted control plane: an install is
+quoted and billed through `/v2/companions/*`, and the `channels-worker`
+process runs the companion lifecycle, metering, orphan sweep and daily billing
+reconciliation (`billing_reconcile_findings`).
 
 ## Plugin Catalog And Desired State
 
@@ -589,6 +633,16 @@ runtime to the provider; iforge does not proxy those calls.
 Current behavior and the Hosted manifest/controller boundary are documented in
 [`ai-providers.md`](ai-providers.md).
 
+Custom provider recovery uses authenticated prior applied ownership for the same
+runtime incarnation, with separate admission for new handoffs. See
+[AI Provider recovery](ai-providers.md#recovering-an-already-applied-custom-provider).
+This changes Cloud admission only; Hosted owns lifecycle repair and the CLI
+retains native configuration ownership.
+
+iforge's hosted compute does not yet store or inject an `ai_provider_bootstrap`
+sent with a deployment. Escrow of a user's provider key for hosted compute is
+planned, not live.
+
 ## Managed Runtime
 
 Managed runtime mode is a public CLI/dashboard contract for controlled runtime
@@ -634,6 +688,16 @@ eligibility.
 The detailed contract is [`managed-runtime.md`](managed-runtime.md). This
 architecture page should not duplicate that runtime specification.
 
+The hosted dashboard build narrows what it offers with build flags.
+`VITE_IFORGE_HOSTED_RUNTIMES` lists the runtimes the deploy wizard offers
+(unset offers every runtime), and `VITE_IFORGE_TERMINAL_WITHHELD=true` hides the
+agent terminal (`apps/web/src/lib/terminal-withheld.ts`, read by shared
+navigation without importing hosted code). The iforge hosted image is built with
+OpenClaw only and the terminal withheld. The browser sends the user's runtime
+grant only to an `hdep-<label>` host exactly one label below a suffix in
+`VITE_IFORGE_RUNTIME_HOST_SUFFIXES`, so a control-plane name that shares the zone
+never receives it.
+
 ## Data Model
 
 Core tables verified under `backend/app/models/`:
@@ -657,14 +721,23 @@ Core tables verified under `backend/app/models/`:
 | `channel_accounts`, `channel_bot_agent_links`, `channel_secrets`, `channel_bindings`, `channel_binding_aliases`, `channel_pair_codes`, `channel_messages`, `channel_deliveries`, `channel_agent_credentials`, `channel_whatsapp_auth_certs`, `channel_debug_events`, `channel_attachment_uploads`, `channel_scheduled_messages`, `channel_agent_references` | Native channel control state, routing, inbox/outbox, credentials, debug and provider-specific state. |
 | `control_plane_audit_events` | Audit events for control-plane-facing operations exposed by this backend. |
 | `device_authorizations` | CLI device authorization flow state. |
+| `principal_lifecycles`, `clerk_principal_authorities`, `clerk_principal_suspensions`, `clerk_webhook_event_receipts` | Account lifecycle fence, reversible Clerk bans and platform suspensions, and Clerk webhook idempotency. |
+| `tenant_export_jobs`, `tenant_purges` | Owner data exports and the one-way tenant purge, whose rows are retained as tombstones. |
+| `companion_installations`, `companion_installation_secrets`, other `companion_*` tables, `usage_events`, `billing_reconcile_findings` | Companion installs, their encrypted credentials, policies and tool calls, metered usage, and hosted billing reconciliation findings. |
+| `plugin_catalog_snapshots`, `plugin_catalog_entries`, `plugin_catalog_sync_state`, `agent_plugin_installations` | Last-known-good plugin catalog and per-Agent desired plugin installations. |
 
 ## Storage And Auth
 
 - PostgreSQL stores structured metadata and search indexes.
 - Object store stores session bodies, skill archives, and assets.
-- Clerk JWT auth powers the dashboard.
+- The object store is any S3-compatible endpoint (`FILE_STORE_S3_*`), or local
+  files when `FILE_STORE_TYPE` is not `s3`.
+- Clerk is the identity system of record. Clerk JWT auth powers the dashboard.
 - API-key auth powers CLI, local MCP, vault plaintext resolution, daemon sync,
   and agent-local operations.
+- cloud-api calls the hosted `/v2` control plane server to server with the
+  bearer service key `DEPLOY_API_KEY`; the dashboard calls it with the user's
+  Clerk session token.
 - `VAULT_ENCRYPTION_KEY` encrypts vault and credential payloads at rest.
 - `ENCRYPTION_KEY` derives channel credentials and acts as the runtime cursor
   encryption fallback; it must remain separate.
@@ -684,16 +757,13 @@ Core tables verified under `backend/app/models/`:
 ## Known Absences
 
 - No Redis dependency.
-- No Celery or async job table.
-- No automatic session-to-memory extraction pipeline.
+- No Celery or external job queue. Background jobs are PostgreSQL rows claimed
+  and leased by workers in the `channels-worker` process (for example
+  `tenant_export_jobs` and companion installs). Temporal serves companion
+  applications, not the backend's own jobs.
+- No automatic session-to-memory extraction pipeline. Extraction runs only on
+  an explicit `POST /v1/sessions/{local_session_id}/extract`.
 - No Cognee provider; memory providers are built-in PostgreSQL search and Mem0.
 
 Add an ADR or focused design note before turning a known absence into a new
 module.
-
-
-Custom provider recovery uses authenticated prior applied ownership for the same
-runtime incarnation, with separate admission for new handoffs. See
-[AI Provider recovery](ai-providers.md#recovering-an-already-applied-custom-provider).
-This changes Cloud admission only; Hosted owns lifecycle repair and the CLI
-retains native configuration ownership.

@@ -3,6 +3,7 @@ import type {
 	HostedDeployment,
 	HostedDeploymentStatus,
 } from "@/hosted/billing/contracts";
+import { isTerminalWithheld } from "@/hosted/hosted-build-flags";
 
 export const KNOWN_DEPLOYMENT_STATUSES = [
 	"creating",
@@ -235,7 +236,11 @@ const POST_READY_RUNTIME_FAILURE_CODES = new Set([
 ]);
 
 /** Public readiness evidence authorizes a launch attempt, not an authenticated browser session. */
-export function deploymentTerminalIsAvailable(deployment: HostedDeployment): boolean {
+export function deploymentTerminalIsAvailable(
+	deployment: HostedDeployment,
+	{ terminalWithheld = isTerminalWithheld() }: { terminalWithheld?: boolean } = {},
+): boolean {
+	if (terminalWithheld) return false;
 	const { metadata, spec, status } = deployment.resource;
 	if (spec.desired_lifecycle !== "running" || !status || status.deleted_at) return false;
 	if (status.summary_state === "running") return true;

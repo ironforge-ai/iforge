@@ -95,7 +95,11 @@ proxy:
 # The server needs the Clerk secret key; the Clerk middleware throws without it. The Sentry
 # DSN may be empty, and when set it equals the value baked into the client bundle. No other
 # `VITE_*` value is set at run time, so the server never disagrees with the bundle.
+# `IFORGE_DASHBOARD_ORIGINS` is not a secret: it names the only origin a state-changing
+# request may come from, which the server's origin guard reads. It must equal `proxy.hosts`.
 env:
+  clear:
+    IFORGE_DASHBOARD_ORIGINS: "https://cloud.iforge.dev"
   secret:
     - CLERK_SECRET_KEY
     - VITE_SENTRY_DSN

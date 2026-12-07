@@ -1357,3 +1357,73 @@ describe("compute plan changes", () => {
 		}
 	});
 });
+
+describe("provider key escrow", () => {
+	const SENTINEL = "sk-or-SENTINEL-escrow-key";
+	const body = { provider_id: "openrouter", api_key: SENTINEL, model: "openrouter/auto" };
+
+	it("sends one PUT with the bearer and the JSON body, no query string, and resolves on 204", async () => {
+		const seen: Array<{ method: string; url: URL; auth: string | null; body: string }> = [];
+		const client = testClient(async (request) => {
+			seen.push({
+				method: request.method,
+				url: new URL(request.url),
+				auth: request.headers.get("Authorization"),
+				body: await request.text(),
+			});
+			return new Response(null, { status: 204 });
+		});
+
+		await expect(client.escrowAiProviderKey("dreq_0a0b0c0d0e0f101112131415", body)).resolves.toBe(
+			undefined,
+		);
+
+		expect(seen).toHaveLength(1);
+		expect(seen[0]?.method).toBe("PUT");
+		expect(seen[0]?.url.pathname).toBe(
+			"/v2/deployments/by-request/dreq_0a0b0c0d0e0f101112131415/ai-provider-key",
+		);
+		expect(seen[0]?.url.search).toBe("");
+		expect(seen[0]?.auth).toBe("Bearer test-token");
+		expect(JSON.parse(seen[0]?.body ?? "{}")).toEqual(body);
+	});
+
+	it("throws the problem code on a refusal and never echoes the key", async () => {
+		const client = testClient(async () =>
+			jsonResponse(
+				{
+					type: "https://api.iforge.dev/problems/ai_provider_unsupported",
+					title: "AI provider not supported",
+					status: 422,
+					detail: "This AI provider is not supported for a key you bring.",
+					code: "ai_provider_unsupported",
+				},
+				422,
+			),
+		);
+
+		const error = await client.escrowAiProviderKey("dreq_abc", body).catch((e: unknown) => e);
+
+		expect(error).toBeInstanceOf(Error);
+		expect(error).toMatchObject({ code: "ai_provider_unsupported", status: 422 });
+		expect(String((error as Error).message)).not.toContain(SENTINEL);
+		expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain(SENTINEL);
+	});
+
+	it("carries a null code for a non-problem failure and lets a network failure through", async () => {
+		const gateway = testClient(
+			async () => new Response("<html>bad gateway</html>", { status: 502 }),
+		);
+		await expect(gateway.escrowAiProviderKey("dreq_abc", body)).rejects.toMatchObject({
+			code: null,
+			status: 502,
+		});
+
+		const offline = testClient(async () => {
+			throw new BillingNetworkError("offline");
+		});
+		await expect(offline.escrowAiProviderKey("dreq_abc", body)).rejects.toBeInstanceOf(
+			BillingNetworkError,
+		);
+	});
+});

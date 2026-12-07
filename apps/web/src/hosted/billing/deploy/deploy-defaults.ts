@@ -4,13 +4,23 @@ import {
 	DEFAULT_HOSTED_DEPLOY_RUNTIME,
 	hostedDeployAgentNameAfterRuntimeChange,
 } from "@iforge/shared/api";
+import { offeredHostedRuntimes } from "@/hosted/hosted-build-flags";
 import type { HostedRuntime } from "@/hosted/runtimes";
 import { MANAGED_AI_CHOICE } from "@/hosted/v2/ai-providers/model-binding";
+import type { BuildFlagEnv } from "@/lib/terminal-withheld";
 
 export type DeployWizardAiAccessMode = "unmanaged" | "configured";
 
+/** First offered runtime, keeping the product default when the build offers it. */
+export function defaultDeployRuntime(env: BuildFlagEnv = import.meta.env): HostedRuntime {
+	const offered = offeredHostedRuntimes(env);
+	return offered.includes(DEFAULT_HOSTED_DEPLOY_RUNTIME)
+		? DEFAULT_HOSTED_DEPLOY_RUNTIME
+		: offered[0];
+}
+
 // Product pre-selection for new deployments.
-export const DEFAULT_DEPLOY_RUNTIME: HostedRuntime = DEFAULT_HOSTED_DEPLOY_RUNTIME;
+export const DEFAULT_DEPLOY_RUNTIME: HostedRuntime = defaultDeployRuntime();
 export const DEFAULT_DEPLOY_AI_ACCESS_MODE: DeployWizardAiAccessMode =
 	DEFAULT_HOSTED_DEPLOY_AI_ACCESS_MODE;
 export const DEFAULT_DEPLOY_PRIMARY_PROVIDER_CHOICE = MANAGED_AI_CHOICE;

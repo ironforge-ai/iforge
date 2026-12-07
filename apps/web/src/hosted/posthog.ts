@@ -51,6 +51,9 @@ export function initHostedPostHog({
 		capture_pageleave: true,
 		autocapture: true,
 		property_denylist: POSTHOG_PROPERTY_DENYLIST,
+		// The cookie stays on the dashboard host: pages under the registrable domain
+		// (tenant runtimes) cannot read the identity it carries.
+		cross_subdomain_cookie: false,
 		before_send: (event) => {
 			const url = event?.properties?.$current_url;
 			if (

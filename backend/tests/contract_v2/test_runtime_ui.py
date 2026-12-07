@@ -39,6 +39,18 @@ CREDENTIAL_FIELDS = {
 UNKNOWN_DEPLOYMENT_ID = "hdep_contract_runtime_ui_unknown"
 
 
+def _assert_unknown_deployment(response: httpx.Response) -> None:
+    """An unknown deployment is 404 ``deployment_not_found`` once billing forwards to compute.
+    Hosted with compute declared ``unset``, billing refuses every compute route first with 503
+    ``compute_unavailable`` (the rule ``test_compute_forwarding.py`` pins)."""
+    if HOSTED and os.environ.get("V2_CONTRACT_COMPUTE", "").strip() == "unset":
+        assert response.status_code == 503, response.text
+        assert _code(response) == "compute_unavailable", response.text
+        return
+    assert response.status_code == 404, response.text
+    assert _code(response) == "deployment_not_found"
+
+
 def _code(response: httpx.Response) -> str | None:
     """The problem code: top level on the hosted problem+json, under ``detail`` on the mock."""
     body = response.json()
@@ -194,8 +206,7 @@ async def test_runtime_ui_credentials_unknown_deployment_is_404(
 ) -> None:
     response = await _issue(v2_dashboard, UNKNOWN_DEPLOYMENT_ID, "rv_unknown")
 
-    assert response.status_code == 404, response.text
-    assert _code(response) == "deployment_not_found"
+    _assert_unknown_deployment(response)
 
 
 async def test_runtime_ui_credentials_repeated_issuance_returns_fresh_tokens(
@@ -273,5 +284,4 @@ async def test_runtime_ui_access_reset_unknown_deployment_is_404(
 ) -> None:
     response = await _reset(v2_dashboard, UNKNOWN_DEPLOYMENT_ID, "rv_unknown")
 
-    assert response.status_code == 404, response.text
-    assert _code(response) == "deployment_not_found"
+    _assert_unknown_deployment(response)

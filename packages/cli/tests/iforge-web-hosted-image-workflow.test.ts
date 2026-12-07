@@ -60,6 +60,11 @@ const REQUIRED_BUILD_VALUES = [
 	"VITE_STRIPE_PUBLISHABLE_KEY",
 	"VITE_IFORGE_RUNTIME_HOST_SUFFIXES",
 ];
+// Beta switches baked as reviewed literals (D-20, D-24), never repository vars.
+const BETA_SWITCHES = {
+	VITE_IFORGE_TERMINAL_WITHHELD: "true",
+	VITE_IFORGE_HOSTED_RUNTIMES: "openclaw",
+} as const;
 const PUBLIC_BUILD_VALUES = [
 	"VITE_IFORGE_API_URL",
 	"VITE_IFORGE_DEPLOY_API_URL",
@@ -135,7 +140,20 @@ describe("hosted web image workflow contract", () => {
 		for (const name of PUBLIC_BUILD_VALUES) {
 			expect(args[name]).toBe(expr(`vars.${name}`));
 		}
-		expect(Object.keys(args).sort()).toEqual(["VITE_IFORGE_HOSTED", ...PUBLIC_BUILD_VALUES].sort());
+		for (const [name, value] of Object.entries(BETA_SWITCHES)) {
+			expect(args[name]).toBe(value);
+		}
+		expect(Object.keys(args).sort()).toEqual(
+			["VITE_IFORGE_HOSTED", ...Object.keys(BETA_SWITCHES), ...PUBLIC_BUILD_VALUES].sort(),
+		);
+	});
+
+	test("the Dockerfile declares both beta switches as empty-by-default build args", () => {
+		const stage = builderStage();
+		for (const name of Object.keys(BETA_SWITCHES)) {
+			expect(stage).toMatch(new RegExp(`^ARG ${name}=$`, "m"));
+			expect(stage).toContain(`${name}="\${${name}}"`);
+		}
 	});
 
 	test("passes no workflow input or secret into the image", () => {
@@ -260,5 +278,8 @@ describe("hosted web image workflow contract", () => {
 		);
 		expect(parseBuildArgs(webBuild?.with?.["build-args"])).toHaveProperty("VITE_IFORGE_HOSTED", "");
 		expect(String(webBuild?.with?.["build-args"])).toContain("\nVITE_IFORGE_HOSTED=\n");
+		for (const name of Object.keys(BETA_SWITCHES)) {
+			expect(imageReleaseSource).not.toContain(name);
+		}
 	});
 });
