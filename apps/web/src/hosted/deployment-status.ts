@@ -176,7 +176,7 @@ export function deploymentStatusTone(status: DeploymentStatus): DeploymentStatus
 export function hasCurrentRuntimeHealthDegradation(status: HostedDeploymentStatus): boolean {
 	return (
 		status.summary_state === "running" &&
-		status.conditions.some(
+		(status.conditions ?? []).some(
 			(condition) =>
 				condition.type === "Degraded" &&
 				condition.status === "True" &&
@@ -208,7 +208,7 @@ export function currentServingAdvisory(
 	status: HostedDeploymentStatus | null | undefined,
 ): DeploymentServingAdvisoryReason | null {
 	if (!status) return null;
-	for (const condition of status.conditions) {
+	for (const condition of status.conditions ?? []) {
 		if (
 			condition.type === "Degraded" &&
 			condition.status === "True" &&
@@ -264,7 +264,7 @@ export function deploymentTerminalIsAvailable(
 export function deploymentRuntimeUiIsReady(deployment: HostedDeployment): boolean {
 	const { metadata, spec, status } = deployment.resource;
 	const generation = metadata.generation;
-	const ready = status?.conditions.find((condition) => condition.type === "Ready");
+	const ready = status?.conditions?.find((condition) => condition.type === "Ready");
 	const componentReady = deployment.runtime_ui_endpoint?.component_readiness === 1;
 	return Boolean(
 		generation >= 1 &&

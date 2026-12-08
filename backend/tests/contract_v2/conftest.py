@@ -153,14 +153,35 @@ class ClerkSessionTokenAuth(httpx.Auth):
             timeout=HOSTED_TIMEOUT_SECONDS,
         ) as clerk:
             if self._session_id is None:
-                session = await clerk.post("/sessions", json={"user_id": self._user_id})
-                session.raise_for_status()
-                self._session_id = session.json()["id"]
+                self._session_id = await self._find_or_create_session(clerk)
             minted = await clerk.post(f"/sessions/{self._session_id}/tokens", json={})
             minted.raise_for_status()
         self._token = minted.json()["jwt"]
         self._minted_at = now
         return self._token
+
+    async def _find_or_create_session(self, clerk: httpx.AsyncClient) -> str:
+        """The user's newest active session; else a new one, which only development instances allow.
+
+        Clerk answers ``POST /sessions`` on a production instance with 400
+        ``request_invalid_for_environment``, so against production the owner must already be
+        signed in (at the dashboard) for the suite to borrow that session.
+        """
+        listed = await clerk.get("/sessions", params={"user_id": self._user_id, "status": "active"})
+        listed.raise_for_status()
+        body = listed.json()
+        sessions = body.get("data", []) if isinstance(body, dict) else body
+        if sessions:
+            newest = max(sessions, key=lambda s: s.get("last_active_at") or 0)
+            return str(newest["id"])
+        created = await clerk.post("/sessions", json={"user_id": self._user_id})
+        if created.status_code == 400 and "request_invalid_for_environment" in created.text:
+            raise RuntimeError(
+                f"Clerk user {self._user_id} has no active session and this instance cannot "
+                "create one; sign the user in at the dashboard, then re-run the suite"
+            )
+        created.raise_for_status()
+        return str(created.json()["id"])
 
     async def async_auth_flow(
         self, request: httpx.Request
