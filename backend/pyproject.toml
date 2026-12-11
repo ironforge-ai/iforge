@@ -60,7 +60,7 @@ mem0 = ["mem0ai==2.2.1"]
 [dependency-groups]
 dev = [
     "basedpyright==1.40.2",
-    "pytest>=8.3",
+    "pytest>=9.2.0",
     "pytest-asyncio>=0.24",
     # Directly exercised by the native-DNS executor-contention regression.
     "uvloop==0.23.0",
