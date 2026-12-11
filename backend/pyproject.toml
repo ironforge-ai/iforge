@@ -30,16 +30,16 @@ dependencies = [
     "pyyaml>=6.0",
     # Keep the published pair exact: PyPI composio 0.35.0 metadata pins
     # composio-client 2.1.36. https://pypi.org/pypi/composio/0.35.0/json
-    "composio==0.35.0",
-    "composio-client==2.1.36",
+    "composio==0.35.1",
+    "composio-client==2.5.0",
     # Official Streamable HTTP client lifecycle for Composio Tool Router.
     "mcp==2.3.0",
     "prometheus-client>=0.25.0",
-    "posthog==8.4.3",
+    "posthog==8.14.1",
     # Keep the runtime and generated typing distributions on their latest
     # common public patch. https://pypi.org/pypi/boto3/1.43.126/json
-    "boto3==1.43.126",
-    "botocore==1.43.126",
+    "boto3==1.44.20",
+    "botocore==1.44.20",
     "xeddsa==1.2.0",
     # ZoneInfo fallback for slim production images without system zoneinfo.
     "tzdata==2026.6",
@@ -76,8 +76,8 @@ dev = [
     # Generated from boto3/botocore service models and pinned to the runtime
     # SDK line. The full bundle resolves every generated client overload for
     # strict Pyright consumers; the base stubs own boto3's public surface.
-    "boto3-stubs==1.43.126",
-    "boto3-stubs-full==1.43.126",
+    "boto3-stubs==1.44.20",
+    "boto3-stubs-full==1.44.19",
     "botocore-stubs==1.43.126",
     # Public annotations for the pinned asyncpg 0.32 runtime contract.
     "asyncpg-stubs==0.32.0",
