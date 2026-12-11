@@ -9,7 +9,7 @@
  * weakest link.
  */
 
-import { type Command, Option } from "commander";
+import type { Command } from "commander";
 
 /**
  * Handlers that the daemon command tree dispatches to. Production
@@ -36,12 +36,6 @@ function addRpcEndpointOptions(cmd: Command): Command {
 		.option("--allow-remote", "Allow the control HTTP RPC listener to bind a non-loopback host");
 }
 
-function addLegacyRunOptions(cmd: Command): Command {
-	return cmd
-		.addOption(new Option("--agent <type>", "Legacy per-agent daemon selector").hideHelp())
-		.addOption(new Option("--environment-id <id>", "Legacy per-agent environment id").hideHelp());
-}
-
 async function defaultHandlers(): Promise<ServeHandlers> {
 	const m = await import("./serve.js");
 	return {
@@ -61,12 +55,11 @@ export function registerServeCommand(program: Command, handlers?: ServeHandlers)
 	const get = handlers ? () => Promise.resolve(handlers) : defaultHandlers;
 	const serveCmd = program
 		.command("daemon")
-		.alias("serve")
 		.option("--host <host>", "Control HTTP RPC host")
 		.option("--port <port>", "Control HTTP RPC port")
 		.option("--allow-remote", "Allow the control HTTP RPC listener to bind a non-loopback host")
 		.description(
-			"Manage the background sync daemon — projects local Agent Skills to Cloud and mirrors sessions",
+			"Manage the background sync daemon — syncs local agent skills to iforge and mirrors sessions",
 		)
 		.addHelpText(
 			"after",
@@ -89,33 +82,22 @@ Examples:
   $ IFORGE_SERVE_MODE=container iforge daemon run
   $ iforge daemon install                       # set up one launchd / systemd unit
   $ iforge daemon rotate-token                  # rotate the local control token
-  $ iforge daemon status --agent claude_code    # health + supervisor state
-  $ iforge serve status --agent claude_code     # legacy alias`,
+  $ iforge daemon status --agent claude_code    # health + supervisor state`,
 		)
-		.action(async (opts) => {
-			// `iforge daemon` (or legacy `iforge serve`) with no
-			// subcommand still runs the daemon in the foreground for
-			// backward compatibility. `daemon run` is the clearer
-			// spelling for new users.
+		.action((_opts, command) => command.help());
+	serveCmd
+		.command("run")
+		.description("Run the sync daemon in the foreground")
+		.configureHelp({ showGlobalOptions: true })
+		.addHelpText("after", "\nControl RPC listens on loopback HTTP by default.")
+		.option("--auth-token-file <path>", "Read IFORGE_AUTH_TOKEN from an owner-only file")
+		.option("--host <host>", "Control HTTP RPC host")
+		.option("--port <port>", "Control HTTP RPC port")
+		.option("--allow-remote", "Allow the control HTTP RPC listener to bind a non-loopback host")
+		.action(async (_opts, cmd) => {
 			const h = await get();
-			await h.serve(opts);
+			await h.serve(cmd.optsWithGlobals());
 		});
-	addLegacyRunOptions(serveCmd);
-
-	addLegacyRunOptions(
-		serveCmd
-			.command("run")
-			.description("Run the sync daemon in the foreground")
-			.configureHelp({ showGlobalOptions: true })
-			.addHelpText("after", "\nControl RPC listens on loopback HTTP by default.")
-			.option("--auth-token-file <path>", "Read IFORGE_AUTH_TOKEN from an owner-only file")
-			.option("--host <host>", "Control HTTP RPC host")
-			.option("--port <port>", "Control HTTP RPC port")
-			.option("--allow-remote", "Allow the control HTTP RPC listener to bind a non-loopback host"),
-	).action(async (_opts, cmd) => {
-		const h = await get();
-		await h.serve(cmd.optsWithGlobals());
-	});
 
 	addRpcEndpointOptions(
 		serveCmd
@@ -177,6 +159,7 @@ Examples:
 	serveCmd
 		.command("status")
 		.description("Show daemon health (last heartbeat) and supervisor state")
+		.option("--json", "Output as JSON")
 		.option("--agent <type>", "Agent to check (defaults to all registered agents)")
 		.action(async (_opts, cmd) => {
 			const h = await get();
@@ -185,7 +168,9 @@ Examples:
 
 	serveCmd
 		.command("logs")
-		.description("Tail a daemon's stderr log (delegates to `tail -F`)")
+		.description(
+			"Show the daemon's recent log lines (journald on Linux, log file on macOS/Windows)",
+		)
 		.option("--follow", "Stream new lines as they arrive (default: print last 200 and exit)")
 		.action(async (_opts, cmd) => {
 			const h = await get();
@@ -195,7 +180,7 @@ Examples:
 	serveCmd
 		.command("doctor")
 		.description("Snapshot every registered agent's daemon state — for support handoff")
-		.option("--json", "Emit machine-readable JSON instead of human-readable lines")
+		.option("--json", "Output as JSON")
 		.action(async (_opts, cmd) => {
 			const h = await get();
 			await h.serveDoctor(cmd.optsWithGlobals());

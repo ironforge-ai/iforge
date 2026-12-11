@@ -64,6 +64,7 @@ type StripeCheckoutDialogProps = {
 	open: boolean;
 	summary: StripeCheckoutSummary | null;
 	title: string;
+	cardlessTrial?: boolean;
 	submitLabel?: string;
 	onSubmittingChange?: (submitting: boolean) => void;
 };
@@ -71,7 +72,7 @@ type StripeCheckoutDialogProps = {
 type DialogState = "loading" | "ready" | "error";
 type RetainedCheckout = Pick<
 	StripeCheckoutDialogProps,
-	"clientSecret" | "description" | "summary" | "title"
+	"cardlessTrial" | "clientSecret" | "description" | "summary" | "title"
 >;
 
 function CheckoutSummaryPanel({ summary }: { summary: StripeCheckoutSummary | null }) {
@@ -144,12 +145,14 @@ export function CheckoutEmailField({
 }
 
 function CheckoutElementForm({
+	cardlessTrial,
 	submitLabel,
 	onComplete,
 	onExpired,
 	onLoadError,
 	onSubmittingChange,
 }: {
+	cardlessTrial?: boolean;
 	submitLabel: string;
 	onComplete: (paymentStatus: StripeCheckoutPaymentStatus) => void;
 	onExpired: () => void;
@@ -254,6 +257,10 @@ function CheckoutElementForm({
 	}
 
 	const { checkout: readyCheckout } = checkoutState;
+	// A $0 subscription can still require a payment method for future charges.
+	const collectsPaymentDetails =
+		readyCheckout.total.total.minorUnitsAmount !== 0 ||
+		(readyCheckout.recurring !== null && !cardlessTrial);
 
 	// iforge (06.3 IN-02): once the payer types, an account email that loads late never
 	// replaces their draft, so the auto-apply is spent on the first keystroke.
@@ -295,7 +302,7 @@ function CheckoutElementForm({
 				expressCheckoutConfirmEvent,
 			});
 			if (result.type === "error") {
-				setError(result.error.message || "We could not confirm this payment. Please try again.");
+				setError(result.error.message || "We couldn't confirm this payment. Try again.");
 				finishSubmitting();
 				return;
 			}
@@ -303,51 +310,55 @@ function CheckoutElementForm({
 			setError("Stripe needs another step before this checkout can finish.");
 			finishSubmitting();
 		} catch {
-			setError("We could not reach Stripe. Check your connection and try again.");
+			setError("We couldn't reach Stripe. Check your connection and try again.");
 			finishSubmitting();
 		}
 	}
 
 	return (
 		<div data-hosted="true" className="flex flex-col gap-4">
-			<ExpressCheckoutElement
-				options={{
-					buttonHeight: 44,
-					buttonTheme: {},
-					buttonType: {},
-					layout: { maxColumns: 2, maxRows: 1 },
-					paymentMethodOrder: ["apple_pay", "google_pay", "link"],
-					paymentMethods: {
-						applePay: "auto",
-						googlePay: "auto",
-						link: "auto",
-						amazonPay: "never",
-						klarna: "never",
-						paypal: "never",
-					},
-				}}
-				onConfirm={confirmCheckout}
-			/>
-			{showCheckoutEmailField({
-				sessionEmail: readyCheckout.email,
-				applying: applyingEmail,
-				ownsEmail,
-			}) ? (
-				// iforge (06.3 UAT): without a session email Stripe cannot confirm the checkout.
-				// iforge (06.3 WR-04): it stays mounted, so an accepted typo can still be fixed.
-				<CheckoutEmailField
-					value={emailDraft}
-					sessionEmail={readyCheckout.email}
-					error={emailError}
-					onChange={changeCheckoutEmail}
-					onBlur={() => void submitCheckoutEmail()}
-				/>
+			{collectsPaymentDetails ? (
+				<>
+					<ExpressCheckoutElement
+						options={{
+							buttonHeight: 44,
+							buttonTheme: {},
+							buttonType: {},
+							layout: { maxColumns: 2, maxRows: 1 },
+							paymentMethodOrder: ["apple_pay", "google_pay", "link"],
+							paymentMethods: {
+								applePay: "auto",
+								googlePay: "auto",
+								link: "auto",
+								amazonPay: "never",
+								klarna: "never",
+								paypal: "never",
+							},
+						}}
+						onConfirm={confirmCheckout}
+					/>
+					{showCheckoutEmailField({
+						sessionEmail: readyCheckout.email,
+						applying: applyingEmail,
+						ownsEmail,
+					}) ? (
+						// iforge (06.3 UAT): without a session email Stripe cannot confirm the checkout.
+						// iforge (06.3 WR-04): it stays mounted, so an accepted typo can still be fixed.
+						<CheckoutEmailField
+							value={emailDraft}
+							sessionEmail={readyCheckout.email}
+							error={emailError}
+							onChange={changeCheckoutEmail}
+							onBlur={() => void submitCheckoutEmail()}
+						/>
+					) : null}
+					<PaymentElement
+						options={{
+							layout: { type: "tabs", defaultCollapsed: false },
+						}}
+					/>
+				</>
 			) : null}
-			<PaymentElement
-				options={{
-					layout: { type: "tabs", defaultCollapsed: false },
-				}}
-			/>
 			{error ? (
 				<Alert data-hosted="true" variant="destructive">
 					<AlertCircle />
@@ -370,8 +381,10 @@ function CheckoutElementForm({
 						<>
 							<Spinner data-icon="inline-start" /> Confirming payment…
 						</>
-					) : (
+					) : collectsPaymentDetails || !readyCheckout.recurring?.trial ? (
 						submitLabel
+					) : (
+						"Start free trial"
 					)}
 				</Button>
 			</div>
@@ -382,6 +395,7 @@ function CheckoutElementForm({
 export function StripeCheckoutDialog({
 	submitLabel = "Subscribe",
 	onSubmittingChange,
+	cardlessTrial,
 	clientSecret,
 	description,
 	onComplete,
@@ -398,8 +412,14 @@ export function StripeCheckoutDialog({
 	const [message, setMessage] = useState<string | null>(null);
 	const [attempt, setAttempt] = useState(0);
 	const [checkoutSubmitting, setCheckoutSubmitting] = useState(false);
-	const checkout = { clientSecret, description, summary, title } satisfies RetainedCheckout;
-	const exit = useDialogExitLifecycle({
+	const checkout = {
+		cardlessTrial,
+		clientSecret,
+		description,
+		summary,
+		title,
+	} satisfies RetainedCheckout;
+	const exit = useDialogExitLifecycle<RetainedCheckout>({
 		open,
 		value: checkout,
 		emptyValue: { clientSecret: null, description: "", summary: null, title: "" },
@@ -512,6 +532,7 @@ export function StripeCheckoutDialog({
 						options={providerOptions}
 					>
 						<CheckoutElementForm
+							cardlessTrial={renderedCheckout.cardlessTrial}
 							submitLabel={submitLabel}
 							onComplete={completeCheckout}
 							onExpired={expireCheckout}
@@ -526,7 +547,7 @@ export function StripeCheckoutDialog({
 					<Alert data-hosted="true" variant="destructive">
 						<AlertCircle />
 						<AlertDescription className="flex flex-col items-start gap-3">
-							<span>{message ?? "We could not load the secure checkout."}</span>
+							<span>{message ?? "We couldn't load the secure checkout."}</span>
 							<div className="flex flex-wrap gap-2">
 								<Button
 									size="sm"

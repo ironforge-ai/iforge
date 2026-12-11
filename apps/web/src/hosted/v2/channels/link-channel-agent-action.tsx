@@ -1,9 +1,14 @@
 "use client";
 
+import { channelFormClasses as formStyles } from "@iforge/shared/ui";
+import {
+	agentDisplayName,
+	channelDetailCopy,
+	channelFormCopy as formCopy,
+} from "@iforge/shared/view";
 import { Link2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { ApiErrorPanel } from "@/components/api-error-panel";
-import { agentDisplayName } from "@/components/dashboard/agent-label";
 import { Button } from "@/components/ui/button";
 import {
 	Dialog,
@@ -127,7 +132,7 @@ export function LinkChannelAgentAction({
 			onClick={replacementRequired ? undefined : () => void submitLink(selectedAgentId, false)}
 		>
 			{linkAgent.isPending ? <Spinner className="size-3.5" /> : <Link2 />}
-			{linkAgent.isPending ? "Linking…" : "Link Agent"}
+			{linkAgent.isPending ? channelDetailCopy.linking : formCopy.linkTitle}
 		</Button>
 	);
 	const linksError = shouldBlockQueryError(links.error, links.data) ? links.error : null;
@@ -148,7 +153,7 @@ export function LinkChannelAgentAction({
 				}}
 			>
 				<Link2 className="size-3.5" />
-				Link Agent
+				{formCopy.linkTitle}
 			</Button>
 			{disabledDescriptionId ? (
 				<span id={disabledDescriptionId} className="sr-only">
@@ -163,29 +168,27 @@ export function LinkChannelAgentAction({
 					if (!nextOpen) setSelectedAgentId("");
 				}}
 			>
-				<DialogContent className="sm:max-w-md">
+				<DialogContent className={formStyles.content}>
 					<DialogHeader>
-						<DialogTitle>Link Agent</DialogTitle>
-						<DialogDescription>
-							Choose an Agent, then pair one of its chats without leaving this channel.
-						</DialogDescription>
+						<DialogTitle>{formCopy.linkTitle}</DialogTitle>
+						<DialogDescription>{formCopy.linkDescription}</DialogDescription>
 					</DialogHeader>
 					{linksError ? (
 						<ApiErrorPanel
 							error={linksError}
 							onRetry={() => links.refetch()}
-							title="Couldn't load linked Agents"
+							title="Couldn't load linked agents"
 						/>
 					) : envsError ? (
 						<ApiErrorPanel
 							error={envsError}
 							onRetry={() => envs.refetch()}
-							title="Couldn't load Agents"
+							title="Couldn't load agents"
 						/>
 					) : links.isLoading || envs.isLoading ? (
 						<Skeleton className="h-9 w-full rounded-md" />
 					) : availableAgents.length > 0 ? (
-						<div className="space-y-1.5">
+						<div className={formStyles.field}>
 							<Label htmlFor={`channel-link-agent-${accountId}`}>Agent</Label>
 							<Select
 								items={availableAgents.map((env) => ({
@@ -195,8 +198,11 @@ export function LinkChannelAgentAction({
 								value={selectedAgentId}
 								onValueChange={(value) => setSelectedAgentId(value ?? "")}
 							>
-								<SelectTrigger id={`channel-link-agent-${accountId}`} className="w-full">
-									<SelectValue placeholder="Choose an Agent…" />
+								<SelectTrigger
+									id={`channel-link-agent-${accountId}`}
+									className={formStyles.trigger}
+								>
+									<SelectValue placeholder={formCopy.chooseAgent} />
 								</SelectTrigger>
 								<SelectContent>
 									{availableAgents.map((env) => (
@@ -208,14 +214,14 @@ export function LinkChannelAgentAction({
 							</Select>
 						</div>
 					) : (
-						<p className="text-sm text-muted-foreground">Every available Agent is linked.</p>
+						<p className="text-sm text-muted-foreground">Every available agent is linked.</p>
 					)}
 					{selectedAgentId &&
 					shouldBlockQueryError(selectedAgentLinks.error, selectedAgentLinks.data) ? (
 						<ApiErrorPanel
 							error={selectedAgentLinks.error}
 							onRetry={() => selectedAgentLinks.refetch()}
-							title="Couldn't check this Agent's existing links"
+							title="Couldn't check this agent's existing links"
 						/>
 					) : null}
 					<DialogFooter>

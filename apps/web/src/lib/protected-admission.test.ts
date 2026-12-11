@@ -192,21 +192,22 @@ function occurrences(code: string, needle: string): number {
 describe("_protected.tsx: beforeLoad hands authStateFetch to getAuthState", () => {
 	const route = source("../routes/_protected.tsx");
 
+	// Upstream extracted the beforeLoad body into `loadProtectedRoute`; the route's beforeLoad
+	// is that function, so the contract is asserted on its body.
 	function beforeLoadSlice(): string {
-		expect(occurrences(route, "beforeLoad: async")).toBe(1);
-		const start = route.indexOf("beforeLoad: async");
-		const end = route.indexOf("errorComponent:", start);
+		expect(occurrences(route, "beforeLoad: loadProtectedRoute")).toBe(1);
+		expect(occurrences(route, "const loadProtectedRoute = async")).toBe(1);
+		const start = route.indexOf("const loadProtectedRoute = async");
+		const end = route.indexOf("export const Route", start);
 		expect(end).toBeGreaterThan(start);
-		const slice = route.slice(start, end);
-		expect(slice.length).toBeGreaterThan("beforeLoad: async".length);
-		return slice;
+		return route.slice(start, end);
 	}
 
 	test("the beforeLoad passes fetch: authStateFetch once and has no inline .catch(", () => {
 		const slice = beforeLoadSlice();
 		expect(occurrences(slice, "fetch: authStateFetch")).toBe(1);
 		expect(slice).not.toContain(".catch(");
-		expect(slice).toContain("requireRouteIdentity(authState, location.href)");
+		expect(slice).toMatch(/requireRouteIdentity\(\s*authState,\s*location\.href/);
 	});
 
 	test("authStateFetch comes from the admission module and RootError still owns the error", () => {

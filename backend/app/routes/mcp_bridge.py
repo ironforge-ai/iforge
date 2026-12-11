@@ -30,13 +30,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import (
     AuthContext,
+    assert_active_user_or_401,
     get_auth_short_session,
     is_env_bound_api_key,
     is_runtime_deployment_principal,
     require_auth_scopes,
     require_clerk_id,
 )
-from app.core.database import get_session
+from app.core.database import async_session_factory, get_session
 from app.core.project import project_ids_visible_to, resolve_default_write_project
 from app.core.query_utils import (
     SEARCH_QUERY_MAX_LENGTH,
@@ -54,9 +55,9 @@ from app.middleware.request_timing import (
 from app.models.project import Project
 from app.models.session import AgentEnvironment, Session
 from app.models.session_share import SessionShare
+from app.models.user import User
 from app.models.vault import Vault, VaultItem, VaultProjectAttachment
 from app.routes.memories import attach_source_machines
-from app.routes.public_sessions import resolve_session_for_view
 from app.schemas.session import SessionShareCreate
 from app.schemas.vault import VaultCreate, VaultItemDelete, VaultItemUpsert
 from app.schemas.vault_requests import VaultSecretRequestCreate
@@ -82,6 +83,7 @@ from app.services.memory_recall import (
     recall_counting_enabled,
     recall_ids_from_hits,
 )
+from app.services.metrics import record_authenticated_request
 from app.services.secret_detection import find_likely_secret, secret_memory_warning
 from app.services.session_content import (
     SessionContentInvalid,
@@ -303,7 +305,7 @@ class _SessionShareListArguments(_ToolArguments):
 
 class _SessionShareRevokeArguments(_ToolArguments):
     share_id: UUID
-    kind: Literal["snapshot", "live"] = "snapshot"
+    kind: Literal["snapshot"] = "snapshot"
 
 
 class _ProjectListArguments(_ToolArguments):
@@ -667,7 +669,7 @@ _NATIVE_TOOL_REGISTRY: dict[str, _NativeToolSpec] = {
     ),
     "session_share_list": _NativeToolSpec(
         description=(
-            "List active snapshot and legacy live links for visible Clawdi sessions. Optionally "
+            "List active snapshot links for visible Clawdi sessions. Optionally "
             "filter by session UUID. Returns exact link IDs and kinds for session_share_revoke."
         ),
         input_schema=_SessionShareListArguments.model_json_schema(),
@@ -855,22 +857,31 @@ _MEMORY_EXTRACT_INSTRUCTIONS = (
 )
 
 
-def _extract_legacy_mcp_user_id(request: Request) -> str:
+async def _extract_legacy_mcp_user_id(request: Request) -> str:
     authorization = request.headers.get("authorization", "")
     if not authorization.startswith("Bearer "):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing auth token")
     try:
-        return verify_mcp_bridge_token(authorization[7:])
+        user_id = verify_mcp_bridge_token(authorization[7:])
     except (jwt.PyJWTError, RuntimeError, ValueError):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token") from None
+    async with async_session_factory() as db:
+        user_id_in_db = await db.scalar(select(User.id).where(User.clerk_id == user_id))
+        if user_id_in_db is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid token")
+        await assert_active_user_or_401(db, user_id_in_db)
+    record_authenticated_request("mcp_bridge_token", "mcp_bridge")
+    return user_id
 
 
 # Deprecated compatibility bridge for legacy clients. Keep hidden from OpenAPI;
 # new clients authenticate normally and use POST /v1/mcp/clawdi.
 @router.post("/composio", include_in_schema=False)
-async def mcp_composio_post(request: Request) -> JsonObject:
+async def mcp_composio_post(
+    request: Request,
+    user_id: str = Depends(_extract_legacy_mcp_user_id),
+) -> JsonObject:
     record_pre_handler(request.scope)
-    user_id = _extract_legacy_mcp_user_id(request)
     with request_stage(request.scope, "mcp_body_read_ms"):
         body = await _read_request_json(request)
     method, category = _mcp_classification(body, legacy=True)
@@ -1053,7 +1064,7 @@ async def _handle_clawdi_mcp_request(
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {
                         "name": "clawdi",
-                        "title": "Clawdi Cloud",
+                        "title": "Clawdi",
                         "version": "1.0.0",
                     },
                 },
@@ -1437,21 +1448,7 @@ async def _tool_session_get(
                     messages=view.messages,
                 )
             )
-        if is_env_bound_api_key(auth) and not is_runtime_deployment_principal(auth):
-            # No owner-bypass for env-bound agent keys: a share URL for a
-            # same-user session in another environment must not sidestep
-            # the bare-UUID env filter. Own-environment sessions resolve
-            # directly; everything else needs an active public link
-            # (anonymous share semantics).
-            row = (
-                await db.execute(_user_sessions_stmt(auth).where(Session.id == parsed_id))
-            ).first()
-            if row is not None:
-                session, agent_type = row
-            else:
-                session, agent_type, _ = await resolve_session_for_view(db, parsed_id, None)
-        else:
-            session, agent_type, _ = await resolve_session_for_view(db, parsed_id, auth)
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Session share not found")
     else:
         stmt = _user_sessions_stmt(auth).where(Session.id == parsed_id)
         row = (await db.execute(stmt)).first()
@@ -1478,8 +1475,7 @@ async def _tool_session_get(
             session,
             projection.messages,
             agent_type=agent_type,
-            public=bool(match),
-            source_positions=None if match else projection.source_positions,
+            source_positions=projection.source_positions,
         )
     )
 
@@ -1545,7 +1541,6 @@ async def _tool_session_share_revoke(
         db,
         user_id=auth.user_id,
         share_id=parsed.share_id,
-        kind=parsed.kind,
         environment_id=_session_environment_fence(auth),
     )
     if not revoked:

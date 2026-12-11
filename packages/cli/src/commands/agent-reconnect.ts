@@ -5,10 +5,13 @@ import chalk from "chalk";
 import { adapterModuleNames } from "../adapters/base";
 import { AGENT_TYPES, type AgentType, adapterRegistry } from "../adapters/registry";
 import { ApiClient, unwrap } from "../lib/api-client";
-import { getAuth } from "../lib/config";
+import { requireUuid } from "../lib/cli-options";
+import { emit } from "../lib/command-output";
 import { writeEnvironmentRegistration } from "../lib/environment-registration";
-import { errMessage } from "../lib/errors";
+import { errMessage, isAuthorizationRequired } from "../lib/errors";
 import { getOrCreateMachineId, readMachineId } from "../lib/machine-identity";
+import { confirmOrRequireYes } from "../lib/prompts";
+import { AuthorizationRequiredError, requireAuth } from "../lib/require-auth";
 import { getEnvIdByAgent } from "../lib/select-adapter";
 import { isInteractive } from "../lib/tty";
 import { type LocalAgentSetupOpts, maybeInstallDaemons, reconcileAgentIntegrations } from "./setup";
@@ -17,7 +20,7 @@ type AgentResponse = components["schemas"]["AgentResponse"];
 
 interface AgentReconnectOpts extends LocalAgentSetupOpts {
 	agent?: string;
-	desktopList?: boolean;
+	json?: boolean;
 	confirmTakeover?: boolean;
 }
 
@@ -27,15 +30,16 @@ export async function agentReconnect(
 	agentId: string | undefined,
 	opts: AgentReconnectOpts,
 ): Promise<void> {
-	const auth = getAuth();
+	const auth = requireAuth();
 	if (auth?.authType !== "clerk_oauth") {
-		console.log(chalk.red("Reconnect requires Clerk OAuth. Run `iforge auth login` first."));
-		process.exitCode = 1;
-		return;
+		throw new AuthorizationRequiredError(
+			"Reconnect requires Clerk OAuth. Run `iforge auth login` first.",
+		);
 	}
 
 	const requestedType = parseAgentType(opts.agent);
 	if (opts.agent && !requestedType) return;
+	if (agentId) requireUuid(agentId, "Agent ID");
 
 	const api = new ApiClient();
 	let agents: AgentResponse[];
@@ -46,34 +50,33 @@ export async function agentReconnect(
 			}),
 		);
 	} catch (error) {
-		console.log(chalk.red(`Could not list Agents: ${errMessage(error)}`));
+		if (isAuthorizationRequired(error)) throw error;
+		console.error(chalk.red(`Could not list agents: ${errMessage(error)}`));
 		process.exitCode = 1;
 		return;
 	}
-	if (opts.desktopList) {
+	if (opts.json) {
 		const currentMachineId = readMachineId();
-		console.log(
-			JSON.stringify({
-				schemaVersion: DESKTOP_CANDIDATES_SCHEMA,
-				agents: agents.flatMap((agent) => {
-					const type = AGENT_TYPES.includes(agent.agent_type as AgentType)
-						? (agent.agent_type as AgentType)
-						: null;
-					if (!type) return [];
-					return [
-						{
-							id: agent.id,
-							type,
-							displayName: adapterRegistry[type].displayName,
-							name: agent.name,
-							machineName: agent.machine_name,
-							isThisMachine: currentMachineId !== null && agent.machine_id === currentMachineId,
-							lastSyncAt: agent.last_sync_at ?? null,
-						},
-					];
-				}),
+		emit({
+			schemaVersion: DESKTOP_CANDIDATES_SCHEMA,
+			agents: agents.flatMap((agent) => {
+				const type = AGENT_TYPES.includes(agent.agent_type as AgentType)
+					? (agent.agent_type as AgentType)
+					: null;
+				if (!type) return [];
+				return [
+					{
+						id: agent.id,
+						type,
+						displayName: adapterRegistry[type].displayName,
+						name: agent.name,
+						machineName: agent.machine_name,
+						isThisMachine: currentMachineId !== null && agent.machine_id === currentMachineId,
+						lastSyncAt: agent.last_sync_at ?? null,
+					},
+				];
 			}),
-		);
+		});
 		return;
 	}
 
@@ -82,14 +85,14 @@ export async function agentReconnect(
 	const agentType = parseAgentType(candidate.agent_type);
 	if (!agentType) return;
 	if (requestedType && requestedType !== agentType) {
-		console.log(chalk.red("The selected Agent does not match --agent."));
+		console.error(chalk.red("The selected agent does not match --agent."));
 		process.exitCode = 1;
 		return;
 	}
 
 	const currentRegistration = getEnvIdByAgent(agentType);
 	if (currentRegistration && currentRegistration !== candidate.id) {
-		console.log(
+		console.error(
 			chalk.red(
 				`${adapterRegistry[agentType].displayName} is already connected locally. Run \`iforge teardown --agent ${agentType}\` before reconnecting another identity.`,
 			),
@@ -103,23 +106,18 @@ export async function agentReconnect(
 		machineId = getOrCreateMachineId();
 		machineName = hostname();
 	} catch (error) {
-		console.log(chalk.red(`Could not prepare local Agent identity: ${errMessage(error)}`));
+		console.error(chalk.red(`Could not prepare local agent identity: ${errMessage(error)}`));
 		process.exitCode = 1;
 		return;
 	}
 	const recentOtherMachine =
 		candidate.machine_id !== machineId && isRecentlySynced(candidate.last_sync_at);
 	if (recentOtherMachine && opts.yes && !opts.confirmTakeover) {
-		console.log(
+		console.error(
 			chalk.red(
-				"This Agent recently synced from another machine. Repeat with --confirm-takeover to disconnect it explicitly.",
+				"This agent recently synced from another machine. Repeat with --confirm-takeover to disconnect it explicitly.",
 			),
 		);
-		process.exitCode = 1;
-		return;
-	}
-	if (!opts.yes && !isInteractive()) {
-		console.log(chalk.red("Non-interactive reconnect requires explicit confirmation with --yes."));
 		process.exitCode = 1;
 		return;
 	}
@@ -128,7 +126,7 @@ export async function agentReconnect(
 	let agentVersion: string | null;
 	try {
 		if (!(await adapter.detect())) {
-			console.log(
+			console.error(
 				chalk.red(`${adapterRegistry[agentType].displayName} is not available on this machine.`),
 			);
 			process.exitCode = 1;
@@ -136,7 +134,7 @@ export async function agentReconnect(
 		}
 		agentVersion = await adapter.getVersion();
 	} catch (error) {
-		console.log(
+		console.error(
 			chalk.red(
 				`Could not inspect ${adapterRegistry[agentType].displayName}: ${errMessage(error)}`,
 			),
@@ -145,18 +143,15 @@ export async function agentReconnect(
 		return;
 	}
 
-	if (!opts.yes && isInteractive()) {
-		const confirmed = await p.confirm({
-			message: recentOtherMachine
-				? `Take over “${candidate.name}” from the recently active machine “${candidate.machine_name}”? Its daemon will be fenced immediately.`
+	if (
+		!(await confirmOrRequireYes(
+			recentOtherMachine
+				? `Take over “${candidate.name}” from “${candidate.machine_name}”? Its daemon on that machine stops syncing immediately.`
 				: `Reconnect ${adapterRegistry[agentType].displayName} to “${candidate.name}” and replace its previous installation binding?`,
-			initialValue: true,
-		});
-		if (p.isCancel(confirmed) || !confirmed) {
-			p.cancel("Cancelled.");
-			return;
-		}
-	}
+			{ yes: opts.yes, action: "reconnect this agent" },
+		))
+	)
+		return;
 
 	let rebound: components["schemas"]["EnvironmentCreatedResponse"];
 	try {
@@ -174,7 +169,8 @@ export async function agentReconnect(
 			}),
 		);
 	} catch (error) {
-		console.log(
+		if (isAuthorizationRequired(error)) throw error;
+		console.error(
 			chalk.red(
 				`Could not reconnect ${adapterRegistry[agentType].displayName}: ${errMessage(error)}`,
 			),
@@ -192,12 +188,14 @@ export async function agentReconnect(
 			userId: auth.userId,
 		});
 	} catch (error) {
-		console.log(
+		console.error(
 			chalk.yellow(
 				`⚠ Agent was rebound in iforge, but local state could not be saved: ${errMessage(error)}`,
 			),
 		);
-		console.log(chalk.gray("  Fix local permissions, then run the same reconnect command again."));
+		console.error(
+			chalk.gray("  Fix local permissions, then run the same reconnect command again."),
+		);
 		process.exitCode = 1;
 		return;
 	}
@@ -206,7 +204,7 @@ export async function agentReconnect(
 	try {
 		await reconcileAgentIntegrations(adapter);
 	} catch (error) {
-		console.log(
+		console.error(
 			chalk.yellow(
 				`⚠ Agent identity recovered, but local integration setup failed: ${errMessage(error)}`,
 			),
@@ -216,7 +214,7 @@ export async function agentReconnect(
 	try {
 		await maybeInstallDaemons(opts, true);
 	} catch (error) {
-		console.log(
+		console.error(
 			chalk.yellow(`⚠ Agent identity recovered, but daemon setup failed: ${errMessage(error)}`),
 		);
 		process.exitCode = 1;
@@ -232,8 +230,8 @@ function isRecentlySynced(value: string | null | undefined): boolean {
 function parseAgentType(value: string | undefined): AgentType | null {
 	if (!value) return null;
 	if (AGENT_TYPES.includes(value as AgentType)) return value as AgentType;
-	console.log(chalk.red(`Unknown agent type: ${value}`));
-	console.log(chalk.gray(`Valid types: ${AGENT_TYPES.join(", ")}`));
+	console.error(chalk.red(`Unknown agent type: ${value}`));
+	console.error(chalk.gray(`Valid types: ${AGENT_TYPES.join(", ")}`));
 	process.exitCode = 1;
 	return null;
 }
@@ -246,24 +244,25 @@ async function selectCandidate(
 	if (agentId) {
 		const candidate = agents.find((agent) => agent.id === agentId);
 		if (candidate) return candidate;
-		console.log(chalk.red("The selected Agent is unavailable or cannot be locally reconnected."));
+		console.error(chalk.red("The selected agent is unavailable or cannot be locally reconnected."));
 		process.exitCode = 1;
 		return null;
 	}
 	const reconnectable = agents.filter((agent) => !agentType || agent.agent_type === agentType);
 	if (reconnectable.length === 0) {
-		console.log(chalk.red("No reconnectable Agents were found for this account."));
+		console.error(chalk.red("No reconnectable agents were found for this account."));
 		process.exitCode = 1;
 		return null;
 	}
 	if (reconnectable.length === 1) return reconnectable[0] ?? null;
 	if (!isInteractive()) {
-		console.log(chalk.red("Multiple Agents match. Pass an Agent id to choose one."));
+		console.error(chalk.red("Multiple agents match. Pass an agent ID to choose one."));
 		process.exitCode = 1;
 		return null;
 	}
 	const selected = await p.select<string>({
-		message: "Reconnect which Agent?",
+		output: process.stderr,
+		message: "Reconnect which agent?",
 		options: reconnectable.map((agent) => {
 			const type = AGENT_TYPES.includes(agent.agent_type as AgentType)
 				? (agent.agent_type as AgentType)
@@ -276,7 +275,7 @@ async function selectCandidate(
 		}),
 	});
 	if (p.isCancel(selected)) {
-		p.cancel("Cancelled.");
+		p.cancel("Cancelled.", { output: process.stderr });
 		return null;
 	}
 	return reconnectable.find((agent) => agent.id === selected) ?? null;

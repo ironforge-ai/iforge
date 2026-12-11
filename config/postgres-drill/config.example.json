@@ -1,0 +1,12 @@
+{
+	"enabled": false,
+	"stanza": "iforge",
+	"database": "iforge",
+	"image": "ghcr.io/ironforge-ai/postgres-pgbackrest:pg18@sha256:db8d1af12ebac7fe10c57730502a31e9b34586ac1ed32852639007dd77eda449",
+	"status_dir": "/home/phala/iforge-db-status/cloud",
+	"sanity_sql": "/opt/iforge-postgres/cloud/config/postgres-drill/sanity.sql",
+	"readonly_env": "/etc/iforge-postgres/cloud-readonly.env",
+	"max_wal_bytes": 17179869184,
+	"max_target_lag_seconds": 3600,
+	"timeout_seconds": 14400
+}

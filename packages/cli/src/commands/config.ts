@@ -1,10 +1,13 @@
 import chalk from "chalk";
 import { publicNameFor } from "../lib/brand-env";
+import { emit, wantsJson } from "../lib/command-output";
 import {
 	CONFIG_KEYS,
 	type ConfigKey,
+	type ConfigValue,
 	getClawdiDir,
 	getConfig,
+	getEffectiveConfig,
 	getStoredConfig,
 	setConfigKey,
 	unsetConfigKey,
@@ -27,36 +30,36 @@ function envLabel(internalName: string): string {
 }
 
 function unknownKey(k: string) {
-	console.log(chalk.red(`Unknown config key: ${k}`));
-	console.log(chalk.gray(`  Known keys: ${CONFIG_KEYS.join(", ")}`));
+	console.error(chalk.red(`Unknown config key: ${k}`));
+	console.error(chalk.gray(`  Known keys: ${CONFIG_KEYS.join(", ")}`));
 }
 
-export function configList() {
-	const stored = getStoredConfig();
-	if (Object.keys(stored).length === 0) {
-		console.log(chalk.gray("(no configuration set — using defaults)"));
-	} else {
-		for (const [k, v] of Object.entries(stored)) {
-			console.log(`  ${chalk.cyan(k)} = ${v}`);
-		}
+export function formatConfigValue(value: ConfigValue): string {
+	return Array.isArray(value) ? value.join(",") : String(value);
+}
+
+/** Effective config with env sources shown under their public (`IFORGE_*`) names. */
+function publicEffectiveConfig() {
+	const effective = getEffectiveConfig();
+	return Object.fromEntries(
+		Object.entries(effective).map(([key, entry]) => [
+			key,
+			{ ...entry, source: envLabel(entry.source) },
+		]),
+	) as typeof effective;
+}
+
+export function configList(opts: { json?: boolean } = {}) {
+	const effective = publicEffectiveConfig();
+	if (opts.json) {
+		emit({ schemaVersion: "iforge.config.v1", values: effective });
+		return;
 	}
 
-	// Surface the env override so users aren't confused by a set-in-disk
-	// value being ignored at runtime.
-	if (process.env.CLAWDI_API_URL) {
-		console.log();
+	for (const key of CONFIG_KEYS) {
+		const entry = effective[key];
 		console.log(
-			chalk.gray(
-				`  note: ${envLabel("CLAWDI_API_URL")}=${process.env.CLAWDI_API_URL} overrides apiUrl`,
-			),
-		);
-	}
-	if (process.env.CLAWDI_DEPLOY_API_URL) {
-		console.log();
-		console.log(
-			chalk.gray(
-				`  note: ${envLabel("CLAWDI_DEPLOY_API_URL")}=${process.env.CLAWDI_DEPLOY_API_URL} overrides deployApiUrl`,
-			),
+			`  ${chalk.cyan(key)} = ${formatConfigValue(entry.value)} ${chalk.gray(`(${entry.source})`)}`,
 		);
 	}
 }
@@ -66,12 +69,7 @@ export function configGet(key: string) {
 		unknownKey(key);
 		process.exit(1);
 	}
-	const value = getStoredConfig()[key];
-	if (value === undefined) {
-		// Exit code 1 matches `git config --get` behavior for unset keys.
-		process.exit(1);
-	}
-	console.log(value);
+	console.log(formatConfigValue(getEffectiveConfig()[key].value));
 }
 
 export function configSet(key: string, value: string) {
@@ -135,8 +133,8 @@ export function configPaths(opts: { json?: boolean } = {}) {
 		},
 	};
 
-	if (opts.json || !process.stdout.isTTY) {
-		console.log(JSON.stringify(payload, null, 2));
+	if (wantsJson(opts)) {
+		emit(payload);
 		return;
 	}
 

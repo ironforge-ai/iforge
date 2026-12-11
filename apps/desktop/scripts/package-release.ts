@@ -9,8 +9,6 @@ import {
 	readDesktopReleaseConfiguration,
 } from "../src/release-contract";
 import { standardUpdateMetadataName } from "../src/update-metadata";
-import { evaluateDesktopUpdatePolicy } from "../src/update-policy";
-import { readMacCodeSignature } from "../src/update-signature";
 
 const desktopRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const releaseRoot = join(desktopRoot, "release");
@@ -32,10 +30,7 @@ await run("bun", ["run", "build"]);
 await run("bun", ["run", "prepare:native"], {
 	CLAWDI_NATIVE_TARGET: `${configuration.platform}-${configuration.arch}`,
 });
-await run("bun", [
-	...desktopReleaseBuilderArgs(configuration),
-	`--config.afterPack=${join(desktopRoot, "scripts/after-pack.mjs")}`,
-]);
+await run("bun", desktopReleaseBuilderArgs(configuration));
 verifyPackagedUpdateConfiguration();
 if (configuration.platform === "darwin") {
 	await verifyReleaseSignature();
@@ -50,24 +45,12 @@ async function verifyReleaseSignature(): Promise<void> {
 		configuration.arch === "arm64" ? "mac-arm64" : "mac",
 		"iforge.app",
 	);
-	const executable = join(appBundle, "Contents", "MacOS", "iforge");
 	const cli = join(appBundle, "Contents", "Resources", "native", "iforge");
 	await run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", appBundle]);
 	await run("codesign", ["--verify", "--strict", "--verbose=2", cli]);
 	await run("xcrun", ["stapler", "validate", appBundle]);
 	await run("spctl", ["--assess", "--type", "execute", "--verbose=4", appBundle]);
 	await run(cli, ["update", "--native-identity"]);
-	const signature = await readMacCodeSignature(executable);
-	const policy = evaluateDesktopUpdatePolicy({
-		isPackaged: true,
-		platform: "darwin",
-		isMacAppStore: false,
-		channel: configuration.channel,
-		signature: existsSync(executable) ? signature : null,
-	});
-	if (!policy.enabled) {
-		throw new Error("Desktop release must have a valid Developer ID Application signature.");
-	}
 }
 
 async function verifyReleaseArtifacts(version: string): Promise<void> {
@@ -83,6 +66,11 @@ async function verifyReleaseArtifacts(version: string): Promise<void> {
 	}
 	const zipName = zip[0];
 	if (!zipName) throw new Error("Desktop release ZIP is missing.");
+	// electron-updater requests <zip URL>.blockmap, including artifactName:
+	// https://www.electron.build/docs/features/auto-update/
+	if (!existsSync(join(releaseRoot, `${zipName}.blockmap`))) {
+		throw new Error(`Missing differential update asset: ${zipName}.blockmap`);
+	}
 	const metadata = parse(readFileSync(metadataPath, "utf8"));
 	if (!isRecord(metadata) || metadata.version !== version || !Array.isArray(metadata.files)) {
 		throw new Error("Channel metadata has an invalid Desktop update structure.");
@@ -162,49 +150,57 @@ async function run(
 async function verifyPlatformArtifacts(): Promise<void> {
 	const files = readdirSync(releaseRoot);
 	const windows = configuration.platform === "win32";
-	if (!windows || signedWindows) {
-		const metadata = parse(
-			readFileSync(
-				join(
-					releaseRoot,
-					standardUpdateMetadataName(
-						configuration.platform,
-						configuration.arch,
-						configuration.channel,
-					),
+	const metadata = parse(
+		readFileSync(
+			join(
+				releaseRoot,
+				standardUpdateMetadataName(
+					configuration.platform,
+					configuration.arch,
+					configuration.channel,
 				),
-				"utf8",
 			),
-		);
-		if (
-			!isRecord(metadata) ||
-			metadata.version !== configuration.version ||
-			!Array.isArray(metadata.files) ||
-			!metadata.files.length
-		)
-			throw new Error("Invalid update metadata.");
-		if (
-			!windows &&
-			(metadata.files.length !== 1 ||
-				!isRecord(metadata.files[0]) ||
-				typeof metadata.files[0].url !== "string" ||
-				!metadata.files[0].url.endsWith(".AppImage"))
-		) {
-			throw new Error("Linux update metadata must contain only the AppImage.");
-		}
-		for (const entry of metadata.files) {
-			if (!isRecord(entry) || typeof entry.url !== "string" || !files.includes(entry.url))
-				throw new Error("Missing update artifact.");
-			const bytes = readFileSync(join(releaseRoot, entry.url));
-			if (entry.sha512 !== createHash("sha512").update(bytes).digest("base64"))
-				throw new Error("Update checksum mismatch.");
-		}
-	} else if (
-		files.some(
-			(name) => name.endsWith(".blockmap") || /^(latest|beta)(?:-[\w-]+)?\.yml$/.test(name),
-		)
+			"utf8",
+		),
+	);
+	if (
+		!isRecord(metadata) ||
+		metadata.version !== configuration.version ||
+		!Array.isArray(metadata.files) ||
+		!metadata.files.length
+	)
+		throw new Error("Invalid update metadata.");
+	if (
+		!windows &&
+		(metadata.files.length !== 1 ||
+			!isRecord(metadata.files[0]) ||
+			typeof metadata.files[0].url !== "string" ||
+			!metadata.files[0].url.endsWith(".AppImage"))
 	) {
-		throw new Error("Unsigned Windows releases must not contain update metadata.");
+		throw new Error("Linux update metadata must contain only the AppImage.");
+	}
+	if (
+		windows &&
+		(metadata.files.length !== 1 ||
+			!isRecord(metadata.files[0]) ||
+			typeof metadata.files[0].url !== "string" ||
+			!metadata.files[0].url.endsWith(".exe") ||
+			metadata.path !== metadata.files[0].url ||
+			metadata.sha512 !== metadata.files[0].sha512)
+	) {
+		throw new Error("Windows metadata must describe the NSIS installer, including legacy fields.");
+	}
+	for (const entry of metadata.files) {
+		if (!isRecord(entry) || typeof entry.url !== "string" || !files.includes(entry.url))
+			throw new Error("Missing update artifact.");
+		const bytes = readFileSync(join(releaseRoot, entry.url));
+		if (entry.sha512 !== createHash("sha512").update(bytes).digest("base64"))
+			throw new Error("Update checksum mismatch.");
+		// NSIS defaults to differentialPackage=true; publish <installer>.blockmap
+		// beside the installer for electron-updater's differential download.
+		// https://www.electron.build/docs/nsis#differentialpackage
+		if (windows && !existsSync(join(releaseRoot, `${entry.url}.blockmap`)))
+			throw new Error(`Missing NSIS blockmap: ${entry.url}.blockmap`);
 	}
 	const extensions = windows ? [".exe"] : [".AppImage", ".deb", ".rpm"];
 	for (const extension of extensions) {
@@ -223,14 +219,6 @@ async function verifyPlatformArtifacts(): Promise<void> {
 	if (signedWindows) {
 		await verifyAuthenticode(cli);
 		await verifyAuthenticode(join(releaseRoot, unpacked, "iforge.exe"));
-		const config = parse(
-			readFileSync(join(releaseRoot, unpacked, "resources", "app-update.yml"), "utf8"),
-		);
-		const publishers = Array.isArray(config?.publisherName)
-			? config.publisherName
-			: [config?.publisherName];
-		if (!publishers.includes(configuration.windowsPublisher))
-			throw new Error("Missing update publisher pin.");
 	}
 	if (configuration.arch === process.arch) await run(cli, ["update", "--native-identity"]);
 }
@@ -264,11 +252,6 @@ function verifyPackagedUpdateConfiguration(): void {
 					"resources",
 				);
 	const configPath = join(resources, "app-update.yml");
-	if (configuration.platform === "win32" && !signedWindows) {
-		if (existsSync(configPath))
-			throw new Error("Unsigned Windows package must not contain app-update.yml.");
-		return;
-	}
 	const config: unknown = parse(readFileSync(configPath, "utf8"));
 	if (
 		!isRecord(config) ||
@@ -277,5 +260,18 @@ function verifyPackagedUpdateConfiguration(): void {
 		config.channel !== (configuration.channel === "stable" ? "latest" : "beta")
 	) {
 		throw new Error("Packaged app-update.yml does not match the release feed/channel.");
+	}
+	if (configuration.platform === "win32") {
+		const publishers = Array.isArray(config.publisherName)
+			? config.publisherName
+			: [config.publisherName];
+		if (
+			signedWindows
+				? !publishers.includes(configuration.windowsPublisher)
+				: config.publisherName != null
+		)
+			throw new Error(
+				"Packaged Windows publisher verification does not match signing configuration.",
+			);
 	}
 }

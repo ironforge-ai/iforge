@@ -19,9 +19,11 @@ import { expect, type Page, type Route, test } from "@playwright/test";
 //   1. INTO, not within. `_dashboard` is a layout route, so its `beforeLoad`
 //      runs on the client only when the router ENTERS it from outside. A sidebar
 //      hop between two children (/sessions -> /projects) leaves the layout match
-//      in place and never re-runs it. The entry point here is `/cli-authorize`,
-//      a `_protected` sibling of `_dashboard` whose shell always renders a plain
-//      `<Link to="/">` ("Back to dashboard", `src/pages/cli-authorize/page.tsx`).
+//      in place and never re-runs it. The entry point here is `/sign-in`, a
+//      public route outside `_protected` that, under the dev auth bypass this
+//      spec's server runs with, renders a plain `<Link to="/">` ("Open
+//      Dashboard", `src/pages/auth/dev-auth-bypass-page.tsx`). It replaced
+//      the CLI authorize page when upstream #1742 retired it (06.5-10).
 //   2. Click only AFTER the link hydrates. Before React attaches, the anchor is
 //      inert and the click performs a native document GET — which re-enters the
 //      dashboard through SSR, where the real module is always used. So the whole
@@ -104,6 +106,11 @@ async function stubApi(page: Page) {
 		if (p === "/v1/projects") return fulfillJson(route, projects);
 		if (p === "/v1/agents") return fulfillJson(route, []);
 		if (p === "/v1/sessions") return fulfillJson(route, emptyPage);
+		// The notification bell (upstream #1713) reads these three lists on every
+		// dashboard render; the `{}` fallback below crashes it.
+		if (p === "/v1/me/invitations") return fulfillJson(route, []);
+		if (p === "/v1/companions/approvals") return fulfillJson(route, { items: [] });
+		if (p === "/v1/companions/tools") return fulfillJson(route, { companions: [] });
 		return fulfillJson(route, {});
 	});
 }
@@ -117,9 +124,9 @@ test("client-side <Link> navigation into the dashboard commits", async ({ page }
 
 	await stubApi(page);
 
-	// SSR entry on a `_protected` route OUTSIDE `_dashboard`. This step passes
+	// SSR entry on a route OUTSIDE `_dashboard`. This step passes
 	// even against the defective build — beforeLoad has not run on the client yet.
-	await page.goto("/cli-authorize");
+	await page.goto("/sign-in");
 	const backToDashboard = page.locator(BACK_TO_DASHBOARD);
 	await expect(backToDashboard).toBeVisible();
 

@@ -1,11 +1,9 @@
 import { isRuntimeUiCredentials } from "@iforge/shared/api";
-import type { ClawdiDesktopShellBridge } from "@iforge/shared/desktop";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { assertRuntimeTokenUrl } from "@/hosted/agents/runtime-token-hosts";
 import { openSecureRuntimeWindow } from "@/hosted/agents/runtime-ui-credentials";
 import { trackRuntimeWindow } from "@/hosted/agents/runtime-window-lifecycle";
 import { type BillingClient, useBillingClient } from "@/hosted/billing/billing-client";
-import { useDesktopBridge } from "@/lib/desktop";
 import { toastError } from "@/lib/toast";
 
 export type FilesGrantBootstrapState = "pending" | "ready" | "error";
@@ -97,42 +95,32 @@ export function useFilesGrantBootstrap(
 }
 
 export type OpenFilesWindowDependencies = FilesGrantDependencies & {
-	desktopBridge: ClawdiDesktopShellBridge | null | undefined;
 	openWindow: Parameters<typeof openSecureRuntimeWindow>[0];
 	trackWindow: typeof trackRuntimeWindow;
 	toastError: typeof toastError;
 };
 
-/**
- * Browsers reserve a blank window synchronously before the async grant request.
- * Desktop asks the trusted shell to create a direct HTTPS child only after the
- * grant succeeds, so the child never inherits the Dashboard preload.
- */
+/** Browsers reserve a blank window synchronously before the async grant request. */
 export async function openFilesInNewWindow(
 	request: FilesGrantRequest,
 	deps: OpenFilesWindowDependencies,
 ): Promise<void> {
 	const { url, deploymentId } = request;
-	const { desktopBridge } = deps;
-	const popup = desktopBridge ? null : openSecureRuntimeWindow(deps.openWindow);
-	if (!desktopBridge && !popup) {
+	const popup = openSecureRuntimeWindow(deps.openWindow);
+	if (!popup) {
 		deps.toastError("Couldn't open Files", {
 			id: "files-window-launch",
 			description: "Allow pop-ups for iforge, then try again.",
 		});
 		return;
 	}
-	if (popup) deps.trackWindow(deploymentId, popup);
+	deps.trackWindow(deploymentId, popup);
 	try {
 		await primeFilesForPresentation(request, deps);
-		if (desktopBridge) {
-			if (!(await desktopBridge.openFilesWindow(url))) throw new Error("Desktop child was denied");
-		} else {
-			popup?.location.replace(url);
-		}
+		popup.location.replace(url);
 	} catch {
 		try {
-			popup?.close();
+			popup.close();
 		} catch {
 			// Browser isolation may have severed the WindowProxy.
 		}
@@ -149,19 +137,17 @@ export function useOpenFilesInNewWindow(
 	resourceVersion: string,
 ): () => Promise<void> {
 	const client = useBillingClient();
-	const desktopBridge = useDesktopBridge();
 	return useCallback(
 		() =>
 			openFilesInNewWindow(
 				{ url, deploymentId, resourceVersion },
 				{
 					client,
-					desktopBridge,
 					openWindow: window.open.bind(window),
 					trackWindow: trackRuntimeWindow,
 					toastError,
 				},
 			),
-		[deploymentId, desktopBridge, url, resourceVersion, client],
+		[deploymentId, url, resourceVersion, client],
 	);
 }

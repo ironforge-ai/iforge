@@ -2,8 +2,12 @@ import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { scanSessionModule } from "../../src/adapters/base";
+import { type SessionEvent, scanSessionModule } from "../../src/adapters/base";
 import { HermesAdapter } from "../../src/adapters/hermes";
+import { assertSessionGolden } from "../../src/adapters/session-golden.test-support";
+import { computeLastActivityIso } from "../../src/lib/session-activity";
+import { projectEventsToMessages } from "../../src/lib/session-events";
+import { prepareSessionUpload } from "../../src/lib/session-upload";
 import { tarSkillDir } from "../../src/lib/tar";
 import { reserveManagedSkill } from "../../src/runtime/managed-skill-reservation";
 import {
@@ -11,7 +15,8 @@ import {
 	restoreAgentHomeOverrides,
 	snapshotAndClearAgentHomeOverrides,
 } from "../commands/helpers";
-import { addSkillDirectorySymlinkCases, cleanupTmp, copyFixtureToTmp } from "./helpers";
+import inlineImage from "../fixtures/hermes-inline-image.json";
+import { cleanupTmp, copyFixtureToTmp } from "./helpers";
 
 let tmpHome: string;
 let origHome: string | undefined;
@@ -46,6 +51,240 @@ describe("HermesAdapter.detect", () => {
 });
 
 describe("HermesAdapter.collectSessions", () => {
+	it("preserves origin/main session bytes and localHash", async () => {
+		await assertSessionGolden("hermes", new HermesAdapter().sessions);
+	});
+	it.each([false, true])(
+		"retains rewind and superseded rows as hidden audit events (streaming=%s)",
+		async (streaming) => {
+			const db = new Database(join(tmpHome, ".hermes", "state.db"));
+			try {
+				db.run("DELETE FROM messages");
+				const insert = db.prepare(
+					"INSERT INTO messages (session_id, role, content, timestamp, active, compacted, display_metadata) VALUES ('s-modern', ?, ?, ?, ?, ?, ?)",
+				);
+				insert.run("user", "Rewound prompt", 1776247201, 0, 0, null);
+				insert.run("assistant", "Rewound answer", 1776247202, 0, 0, null);
+				insert.run("user", "Superseded original prompt", 1776247203, 0, 0, null);
+				insert.run("assistant", "Superseded original answer", 1776247204, 0, 0, null);
+				insert.run("user", "Model-only prompt", 1776247205, 1, 0, '{"model_only":true}');
+				insert.run("assistant", "Model-only answer", 1776247206, 1, 0, '{"model_only":1}');
+				insert.run("user", "Archived prompt", 1776247207, 0, 1, null);
+				insert.run("assistant", "Current answer", 1776247208, 1, 0, null);
+			} finally {
+				db.close();
+			}
+			const session = await new HermesAdapter().sessions.resolve("s-modern", {
+				streaming,
+				signal: new AbortController().signal,
+			});
+			if (!session) throw new Error("Expected Hermes rewind fixture");
+			const events = [];
+			for await (const event of session.readEvents?.() ?? session.events ?? []) events.push(event);
+			expect(events).toHaveLength(8);
+			expect(events.slice(0, 4).map((event) => event.semantics)).toEqual(
+				Array(4).fill({ lifecycle: "inactive", display: "hidden", compressed_summary: false }),
+			);
+			expect(events.slice(4, 6).map((event) => event.semantics)).toEqual(
+				Array(2).fill({ lifecycle: "active", display: "hidden", compressed_summary: false }),
+			);
+			expect(projectEventsToMessages(events).map((message) => message.content)).toEqual([
+				"Archived prompt",
+				"Current answer",
+			]);
+			expect(session.messageCount).toBe(2);
+		},
+	);
+	it.each([false, true])(
+		"hides later compaction generations (display_identity=%s)",
+		async (withIdentity) => {
+			const db = new Database(join(tmpHome, ".hermes", "state.db"));
+			try {
+				db.run("DELETE FROM messages");
+				if (withIdentity) db.run("ALTER TABLE messages ADD COLUMN display_identity BLOB");
+				const insert = db.prepare(
+					"INSERT INTO messages (id, session_id, role, content, timestamp, active, compacted, _compressed_summary, tool_calls, tool_call_id, tool_name) VALUES (?, 's-modern', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				);
+				const calls = (argumentsValue: string) =>
+					JSON.stringify([
+						{
+							id: "call-tail",
+							type: "function",
+							function: { name: "read", arguments: argumentsValue },
+						},
+					]);
+				insert.run(1, "user", "Tail prompt", 1776247201, 0, 0, 0, null, null, null);
+				insert.run(2, "user", "Tail prompt", 1776247201, 0, 1, 0, null, null, null);
+				insert.run(3, "assistant", "Tail answer", 1776247202, 0, 1, 0, null, null, null);
+				insert.run(
+					4,
+					"assistant",
+					null,
+					1776247203,
+					0,
+					1,
+					0,
+					calls('{"path":"README.md","context":"full"}'),
+					null,
+					null,
+				);
+				insert.run(5, "tool", "Full output", 1776247204, 0, 1, 0, null, "call-tail", "read");
+				insert.run(6, "assistant", "Summary", 1776247210, 1, 0, 1, null, null, null);
+				insert.run(7, "user", "Tail prompt", 1776247201, 1, 0, 0, null, null, null);
+				insert.run(8, "assistant", "Tail answer", 1776247202, 1, 0, 0, null, null, null);
+				insert.run(
+					9,
+					"assistant",
+					null,
+					1776247203,
+					1,
+					0,
+					0,
+					JSON.stringify([
+						{
+							id: "response-item",
+							call_id: "call-tail|response-item",
+							function: { name: "read", arguments: '{"path":"README.md"}' },
+						},
+					]),
+					null,
+					null,
+				);
+				insert.run(10, "tool", "Full output", 1776247204, 1, 0, 0, null, "call-tail", "read");
+				insert.run(11, "user", "Tail prompt", 1776247211, 1, 0, 0, null, null, null);
+				// Pruned tool results keep their payload in the key, unlike assistant calls.
+				insert.run(12, "tool", "Pruned output", 1776247204, 1, 0, 0, null, "call-tail", "read");
+				if (withIdentity) {
+					db.run("UPDATE messages SET display_identity = X'01' WHERE id IN (1, 2, 7)");
+					db.run("UPDATE messages SET display_identity = X'02' WHERE id IN (3, 8)");
+					// Durable identities take precedence over the fallback content key.
+					db.run("UPDATE messages SET content = 'Tail answer copy' WHERE id = 8");
+				}
+			} finally {
+				db.close();
+			}
+			let eagerEvents: SessionEvent[] | undefined;
+			for (const streaming of [false, true]) {
+				const session = await new HermesAdapter().sessions.resolve("s-modern", {
+					streaming,
+					signal: new AbortController().signal,
+				});
+				if (!session) throw new Error("Expected Hermes generation fixture");
+				const events = [];
+				for await (const event of session.readEvents?.() ?? session.events ?? [])
+					events.push(event);
+				expect(events).toHaveLength(12);
+				expect(
+					events
+						.filter((event) => event.semantics?.display === "hidden")
+						.map((event) => event.source.record_id),
+				).toEqual(["1", "7", "8", "9", "10"]);
+				expect(projectEventsToMessages(events).map((message) => message.content)).toEqual([
+					"Tail prompt",
+					"Tail answer",
+					"Summary",
+					"Tail prompt",
+				]);
+				expect(events.find((event) => event.source.record_id === "4")).toMatchObject({
+					type: "tool_call",
+					arguments_json: '{"context":"full","path":"README.md"}',
+					semantics: { lifecycle: "compacted", display: "message" },
+				});
+				expect(events.find((event) => event.source.record_id === "9")).toMatchObject({
+					type: "tool_call",
+					semantics: { lifecycle: "active", display: "hidden" },
+				});
+				if (streaming) expect(events).toEqual(eagerEvents);
+				else eagerEvents = events;
+			}
+		},
+	);
+	it("reads modelsUsed in first_seen order without changing projected event bytes", async () => {
+		const adapter = new HermesAdapter();
+		const before = await adapter.sessions.resolve("s-modern");
+		if (!before) throw new Error("Expected Hermes model-usage fixture");
+		const db = new Database(join(tmpHome, ".hermes", "state.db"));
+		try {
+			db.exec(`CREATE TABLE session_model_usage (
+				session_id TEXT NOT NULL, model TEXT NOT NULL, billing_provider TEXT NOT NULL,
+				first_seen REAL, PRIMARY KEY (session_id, model, billing_provider)
+			)`);
+			const insert = db.prepare("INSERT INTO session_model_usage VALUES ('s-modern', ?, ?, ?)");
+			insert.run("gpt-5.5", "openai", 30);
+			insert.run("claude-opus-4-7", "anthropic", 20);
+			insert.run("gpt-5.5", "custom", 10);
+		} finally {
+			db.close();
+		}
+		for (const streaming of [false, true]) {
+			const after = await adapter.sessions.resolve("s-modern", {
+				streaming,
+				signal: new AbortController().signal,
+			});
+			if (!after) throw new Error("Expected Hermes model-usage fixture");
+			expect(after.model).toBe(before.model);
+			expect(after.modelsUsed).toEqual(["gpt-5.5", "claude-opus-4-7"]);
+			const events = [];
+			for await (const event of after.readEvents?.() ?? after.events ?? []) events.push(event);
+			expect(events).toEqual(before.events);
+			expect((await prepareSessionUpload(after, "events-v1")).localHash).toBe(
+				(await prepareSessionUpload(before, "events-v1")).localHash,
+			);
+			expect(after.sourceRevision).not.toBe(before.sourceRevision);
+		}
+		const cleanup = new Database(join(tmpHome, ".hermes", "state.db"));
+		try {
+			cleanup.exec("DROP TABLE session_model_usage");
+		} finally {
+			cleanup.close();
+		}
+		expect((await adapter.sessions.resolve("s-modern"))?.modelsUsed).toEqual(["gpt-5.3-codex"]);
+	});
+	it.each(["user", "tool"])(
+		"re-maps persisted %s inline images without invalid attachment metadata",
+		async (role) => {
+			const db = new Database(join(tmpHome, ".hermes", "state.db"));
+			db.run("UPDATE messages SET role = ?, content = ? WHERE id = 4", [
+				role,
+				`\0json:${JSON.stringify(inlineImage.content)}`,
+			]);
+			db.close();
+			const adapter = new HermesAdapter();
+			const eager = await adapter.sessions.resolve("s-modern");
+			const streamed = await adapter.sessions.resolve("s-modern", {
+				signal: new AbortController().signal,
+				streaming: true,
+			});
+			if (!eager || !streamed?.readEvents) throw new Error("expected Hermes event readers");
+			const streamEvents = [];
+			for await (const event of streamed.readEvents()) streamEvents.push(event);
+			expect(streamEvents).toEqual(eager.events);
+			const result = streamEvents.find((event) => event.source.record_id === "4");
+			expect(result).toMatchObject({
+				type: role === "user" ? "message" : "tool_result",
+				parts: [
+					{ type: "text", text: "Synthetic image input" },
+					{ type: "attachment", availability: "metadata_only" },
+				],
+			});
+			if (result?.type !== "tool_result" && result?.type !== "message")
+				throw new Error("expected image event");
+			expect(result.parts[1]).not.toHaveProperty("name");
+			expect(JSON.stringify(result)).not.toContain("base64");
+		},
+	);
+	it.each([false, true])("counts projected visible messages (streaming=%s)", async (streaming) => {
+		const session = await new HermesAdapter().sessions.resolve("s-modern", {
+			streaming,
+			signal: new AbortController().signal,
+		});
+		if (!session) throw new Error("Expected Hermes session fixture");
+		const events = [];
+		for await (const event of session.readEvents?.() ?? session.events ?? []) events.push(event);
+		expect(session.messageCount).toBe(projectEventsToMessages(events).length);
+		expect(session.messageCount).toBe(6);
+	});
+
 	it("selects events-v1 and maps every safe modern row in stable source order", async () => {
 		const a = new HermesAdapter();
 		expect(await a.sessions.contentProtocol()).toBe("events-v1");
@@ -57,7 +296,7 @@ describe("HermesAdapter.collectSessions", () => {
 			projectPath: null,
 			model: "gpt-5.3-codex",
 			modelsUsed: ["gpt-5.3-codex"],
-			messageCount: 12,
+			messageCount: 6,
 			inputTokens: 120,
 			outputTokens: 45,
 			cacheReadTokens: 8,
@@ -139,7 +378,7 @@ describe("HermesAdapter.collectSessions", () => {
 			role: "user",
 			semantics: {
 				lifecycle: "inactive",
-				display: "event",
+				display: "hidden",
 				display_kind: "auto_continue",
 				display_metadata: { attempt: 2 },
 			},
@@ -171,11 +410,11 @@ describe("HermesAdapter.collectSessions", () => {
 		});
 		// Assistant rows with visible content + tool_calls produce one message and one call.
 		expect(events.slice(12, 14).map((event) => event.type)).toEqual(["message", "tool_call"]);
-		// Raw audit rows are retained: the compaction copy remains distinct and marked compacted.
+		// Raw audit rows are retained, with later compaction copies hidden.
 		expect(events[6]).toMatchObject({ source: { record_id: "5" } });
 		expect(events[15]).toMatchObject({
 			source: { record_id: "12" },
-			semantics: { lifecycle: "compacted" },
+			semantics: { lifecycle: "compacted", display: "hidden" },
 		});
 		expect(events[14]).toMatchObject({
 			type: "tool_result",
@@ -203,6 +442,60 @@ describe("HermesAdapter.collectSessions", () => {
 		}
 	});
 
+	it.each([
+		["plain-model", "plain-model"],
+		['{"default":"json-model","api_key":"sk-json-secret"}', "json-model"],
+		// T-02-26: a blob that is not valid JSON still yields only its bare model name (the same
+		// extraction as `clean_model_value` in backend/app/schemas/session.py), never the blob.
+		[
+			"{'default': 'repr-model', 'headers': {'Authorization': 'Bearer sk-repr-secret'}}",
+			"repr-model",
+		],
+		['{"default":"broken-model","api_key":"sk-broken-secret"', "broken-model"],
+	])("never surfaces more than the model name from a model blob (%s)", async (stored, expected) => {
+		const db = new Database(join(tmpHome, ".hermes", "state.db"));
+		try {
+			db.run(
+				"INSERT INTO sessions (id, source, model, started_at) VALUES ('model-fixture', 'cli', ?, 1776247200)",
+				stored,
+			);
+			db.run(
+				"INSERT INTO messages (session_id, role, content, timestamp) VALUES ('model-fixture', 'assistant', 'Safe answer', 1776247201)",
+			);
+		} finally {
+			db.close();
+		}
+		const session = await new HermesAdapter().sessions.resolve("model-fixture");
+		expect(session?.model).toBe(expected);
+		expect(JSON.stringify(session)).not.toContain("sk-");
+	});
+
+	it("falls back to a non-empty call id for empty tool call ids", async () => {
+		const db = new Database(join(tmpHome, ".hermes", "state.db"));
+		db.run(
+			"INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp, active, compacted) VALUES (?, ?, ?, ?, ?, ?, 1, 0)",
+			"s-modern",
+			"tool",
+			"Tool output with an empty call id",
+			"",
+			"read_file",
+			1776247230,
+		);
+		db.close();
+
+		const session = await new HermesAdapter().sessions.resolve("s-modern");
+		if (!session) throw new Error("Expected Hermes session fixture");
+		const events = session.events ?? [];
+		const toolResult = events.find((event) => event.source.record_seq === 13);
+		expect(toolResult).toMatchObject({
+			type: "tool_result",
+			call_id: "hermes:s-modern:13:tool-result",
+		});
+		if (toolResult?.type !== "tool_result") throw new Error("Expected Hermes tool result");
+		expect(toolResult.call_id.length).toBeGreaterThan(0);
+		await prepareSessionUpload(session, "events-v1");
+	});
+
 	it("keeps prior identities as an append-only prefix when a row is added", async () => {
 		const adapter = new HermesAdapter();
 		const before = (await adapter.sessions.resolve("s-modern"))?.events ?? [];
@@ -225,6 +518,20 @@ describe("HermesAdapter.collectSessions", () => {
 			type: "message",
 			source: { adapter: "hermes", record_id: "13", record_seq: 13 },
 		});
+	});
+
+	it("reprojects unchanged source rows after the shared projection revision changes", async () => {
+		// Captured with projection revision 4; only the mapper version changed.
+		const previous = "6ce040ade9bbc99c25a517446b1789db7036860f01f801da3299b58927e82453";
+		const scan = await scanSessionModule(
+			new HermesAdapter().sessions,
+			{ kind: "complete" },
+			new Map([["s-modern", previous]]),
+		);
+		const sessions = [];
+		for await (const batch of scan.batches) sessions.push(...batch.sessions);
+		expect(sessions).toHaveLength(1);
+		expect(sessions[0]?.sourceRevision).not.toBe(previous);
 	});
 
 	it("scans large stores in bounded batches and expands only revised sessions", async () => {
@@ -260,7 +567,7 @@ describe("HermesAdapter.collectSessions", () => {
 				revisions.set(session.localSessionId, session.sourceRevision);
 			}
 		}
-		expect(initialBatchSizes).toEqual([32, 9]);
+		expect(initialBatchSizes.reduce((sum, size) => sum + size, 0)).toBe(41);
 		expect(revisions.size).toBe(41);
 
 		const unchanged = await scanSessionModule(adapter.sessions, { kind: "complete" }, revisions);
@@ -282,6 +589,7 @@ describe("HermesAdapter.collectSessions", () => {
 			 WHERE session_id = 'bulk-02'`,
 		);
 		changedDb.run("UPDATE messages SET content = 'M' WHERE session_id = 'bulk-03'");
+		changedDb.run("UPDATE messages SET content = 'message 5' WHERE session_id = 'bulk-05'");
 		changedDb.run(
 			`UPDATE messages
 			 SET content = CASE role WHEN 'user' THEN 'Short' ELSE 'Message 4' END
@@ -293,10 +601,119 @@ describe("HermesAdapter.collectSessions", () => {
 		for await (const batch of changed.batches) {
 			changedIds.push(...batch.sessions.map((session) => session.localSessionId));
 		}
-		expect(changedIds.sort()).toEqual(["bulk-00", "bulk-01", "bulk-02", "bulk-03", "bulk-04"]);
+		expect(changedIds.sort()).toEqual([
+			"bulk-00",
+			"bulk-01",
+			"bulk-02",
+			"bulk-03",
+			"bulk-04",
+			"bulk-05",
+		]);
 	});
 
-	it("classifies user rows from Hermes conversations, including compression splits", async () => {
+	it("bounds loaded Unicode content by bytes and isolates an unreadable session", async () => {
+		const db = new Database(join(tmpHome, ".hermes", "state.db"));
+		for (let index = 0; index < 40; index++) {
+			const id = `medium-${index}`;
+			db.run("INSERT INTO sessions (id, source, started_at) VALUES (?, 'discord', 1776247000)", id);
+			db.run(
+				"INSERT INTO messages (session_id, role, content, timestamp) VALUES (?, 'user', ?, 1776247000)",
+				id,
+				"中😀éabc".repeat(20_000),
+			);
+		}
+		db.run(
+			"INSERT INTO sessions (id, source, started_at) VALUES ('bad-row', 'discord', 1776247000)",
+		);
+		db.run(
+			"INSERT INTO messages (session_id, role, content, timestamp) VALUES ('bad-row', 'user', zeroblob(9000000), 1776247000)",
+		);
+		db.close();
+		const scan = await new HermesAdapter().sessions.scan({ kind: "complete" }, new Map());
+		let batches = 0;
+		const ids: string[] = [];
+		const issues = [];
+		for await (const batch of scan.batches) {
+			batches++;
+			const bytes = batch.sessions.reduce(
+				(size, session) =>
+					size + Buffer.byteLength(JSON.stringify([session.events, session.messages])),
+				0,
+			);
+			expect(bytes).toBeLessThanOrEqual(8 * 1024 * 1024);
+			ids.push(...batch.sessions.map((session) => session.localSessionId));
+			issues.push(...(batch.scanIssues ?? []));
+		}
+		expect(batches).toBeGreaterThan(1);
+		expect(ids).toHaveLength(41);
+		expect(issues).toHaveLength(1);
+		expect(issues[0]?.path).toEndWith("state.db#bad-row");
+		expect(scan.userActivity?.complete).toBe(true);
+	});
+
+	it("streams a large history without losing sequence, summary, activity or revision fencing", async () => {
+		const path = join(tmpHome, ".hermes", "state.db");
+		const db = new Database(path);
+		db.run(
+			"INSERT INTO sessions (id, source, started_at, message_count) VALUES ('large', 'discord', 1776247000, 600)",
+		);
+		const insert = db.prepare(
+			"INSERT INTO messages (session_id, role, content, timestamp) VALUES ('large', 'user', ?, ?)",
+		);
+		db.transaction(() => {
+			for (let index = 0; index < 600; index++)
+				insert.run(`Message ${index} ${"x".repeat(8192)}`, 1776247000 + index);
+		})();
+		db.close();
+		const adapter = new HermesAdapter();
+		const session = await adapter.sessions.resolve("large");
+		if (!session?.readEvents) throw new Error("expected bounded reader");
+		expect(session.events).toBeUndefined();
+		expect(session.messages).toEqual([]);
+		expect(session.summary).toStartWith("Message 0 ");
+		expect(session.messageCount).toBe(600);
+		expect(computeLastActivityIso(session)).toBe(new Date(1776247599 * 1000).toISOString());
+		let count = 0;
+		for await (const event of session.readEvents()) {
+			expect(event.seq).toBe(count++);
+		}
+		expect(count).toBe(600);
+		const plan = await prepareSessionUpload(session, "events-v1");
+		expect(plan.eventCount).toBe(600);
+		expect(plan.events).toBeUndefined();
+		expect((await prepareSessionUpload(session, "events-v1")).localHash).toBe(plan.localHash);
+		const append = new Database(path);
+		append.run(
+			"INSERT INTO messages (session_id, role, content, timestamp) VALUES ('large', 'user', 'Appended during sync', 1776247600)",
+		);
+		append.run("UPDATE sessions SET message_count = 601 WHERE id = 'large'");
+		append.close();
+		expect((await prepareSessionUpload(session, "events-v1")).localHash).toBe(plan.localHash);
+		const latest = await adapter.sessions.resolve("large");
+		if (!latest) throw new Error("expected appended session");
+		expect((await prepareSessionUpload(latest, "events-v1")).eventCount).toBe(601);
+		const changed = new Database(path);
+		changed.run(
+			"UPDATE messages SET active = 0 WHERE session_id = 'large' AND id = (SELECT min(id) FROM messages WHERE session_id = 'large')",
+		);
+		changed.close();
+		await expect(prepareSessionUpload(session, "events-v1")).rejects.toThrow("changed during sync");
+		expect(await adapter.sessions.resolve("large")).not.toBeNull();
+	});
+
+	it("rejects an oversized source row without materializing its payload", async () => {
+		const db = new Database(join(tmpHome, ".hermes", "state.db"));
+		db.run(
+			"INSERT INTO sessions (id, source, started_at) VALUES ('oversized', 'discord', 1776247000)",
+		);
+		db.run(
+			"INSERT INTO messages (session_id, role, content, timestamp) VALUES ('oversized', 'user', zeroblob(9000000), 1776247000)",
+		);
+		db.close();
+		await expect(new HermesAdapter().sessions.resolve("oversized")).rejects.toThrow("source bytes");
+	});
+
+	it("counts recent Hermes user rows, including compression splits and excluding internal sources", async () => {
 		const db = new Database(join(tmpHome, ".hermes", "state.db"));
 		for (const [id, source, parentSessionId, modelConfig, timestamp] of [
 			["activity-root", "telegram", null, null, 2_000_000_000],
@@ -304,6 +721,7 @@ describe("HermesAdapter.collectSessions", () => {
 			["activity-subagent", "subagent", null, null, 2_000_000_700],
 			["activity-curator", "curator", null, null, 2_000_000_800],
 			["activity-kanban", "kanban", null, null, 2_000_000_900],
+			["activity-tool", "tool", null, null, 2_000_001_100],
 			[
 				"activity-delegate",
 				"telegram",
@@ -313,6 +731,7 @@ describe("HermesAdapter.collectSessions", () => {
 			],
 			// A compression split continues the same conversation under a new session row.
 			["activity-split", "telegram", "activity-root", null, 2_000_000_400],
+			["activity-old", "telegram", null, null, 1_999_999_999],
 		] as const) {
 			db.run(
 				"INSERT INTO sessions (id, source, parent_session_id, model_config, title, started_at, message_count) VALUES (?, ?, ?, ?, ?, ?, 1)",
@@ -329,12 +748,29 @@ describe("HermesAdapter.collectSessions", () => {
 				timestamp,
 			);
 		}
+		db.run(
+			"INSERT INTO messages (session_id, role, content, timestamp, active, compacted) VALUES (?, 'user', ?, ?, 1, 0)",
+			"activity-split",
+			"Continue from the compressed conversation context above. This marker exists because no human user turn was available.",
+			2_000_001_200,
+		);
 		db.close();
 
-		const scan = await scanSessionModule(new HermesAdapter().sessions, { kind: "complete" });
+		const scan = await scanSessionModule(
+			new HermesAdapter().sessions,
+			{ kind: "complete" },
+			new Map(),
+			{
+				signal: new AbortController().signal,
+				userActivityObservedAt: (2_000_000_000 + 7 * 24 * 60 * 60) * 1000,
+			},
+		);
+		for await (const _batch of scan.batches) {
+		}
 
 		expect(scan.userActivity).toEqual({
 			lastUserInputAt: new Date(2_000_000_400 * 1000).toISOString(),
+			recentUserInputCount: 2,
 			complete: true,
 		});
 	});
@@ -347,14 +783,19 @@ describe("HermesAdapter.collectSessions", () => {
 		db.close();
 
 		const scan = await scanSessionModule(new HermesAdapter().sessions, { kind: "complete" });
-		expect(scan.userActivity).toEqual({ lastUserInputAt: null, complete: false });
-		// Session batches need the same column. Upstream surfaces that schema error from the drain;
-		// the fork pools every profile store (D-12), and its per-store guard skips a store it cannot
-		// read and reports the scan `partial` instead, so its sessions are never treated as absent.
-		for await (const _batch of scan.batches) {
-			// Drain so the read-only SQLite handle closes.
-		}
-		expect(scan.coverage).toBe("partial");
+		expect(scan.userActivity).toEqual({
+			lastUserInputAt: null,
+			recentUserInputCount: null,
+			complete: false,
+		});
+		// Session batches need the same column; draining them surfaces the schema error.
+		await expect(
+			(async () => {
+				for await (const _batch of scan.batches) {
+					// Drain so the read-only SQLite handle closes.
+				}
+			})(),
+		).rejects.toThrow("no such column: source");
 	});
 
 	it("uses events-v1 with stable ids when newer optional message columns are absent", async () => {
@@ -605,56 +1046,54 @@ function makeHermesStore(dbPath: string, sessions: HermesFixtureSession[]): stri
 	return dbPath;
 }
 
-describe("HermesAdapter — profile stores (D-12)", () => {
-	it("yields the union of the root store and a profile store", async () => {
-		makeHermesStore(join(tmpHome, ".hermes", "profiles", "work", "state.db"), [
-			{ id: "p-work-1", startedAt: 1776247400 },
-		]);
+// 06.5 step 1 (#1683): upstream gives `HermesAdapter` a constructor `home` and discovers profiles
+// itself (`adapters/profiles.ts`), one adapter per profile. That supersedes the fork's 02-02 D-12
+// design, where one adapter pooled `<home>/state.db` and every `<home>/profiles/*/state.db`;
+// keeping both would upload every profile twice. These cases keep the properties D-12 pinned
+// (rawFilePath anchoring, D-19/D-02 stay IronHermes-only, colon ids untouched, every store's WAL
+// sidecars watched) on the per-profile adapters.
+describe("HermesAdapter — per-profile stores (superseded D-12 pooling)", () => {
+	const profileHome = (name = "work") => join(tmpHome, ".hermes", "profiles", name);
 
-		const { sessions } = await new HermesAdapter().sessions.collect({ kind: "complete" });
+	it("reads only its own store: the root adapter does not pool profile stores", async () => {
+		makeHermesStore(join(profileHome(), "state.db"), [{ id: "p-work-1", startedAt: 1776247400 }]);
+
+		const root = await new HermesAdapter().sessions.collect({ kind: "complete" });
 		// The root fixture (upstream's modern store since #1229) contributes s-modern.
-		expect(sessions.map((s) => s.localSessionId).sort()).toEqual(["p-work-1", "s-modern"]);
+		expect(root.sessions.map((s) => s.localSessionId)).toEqual(["s-modern"]);
+		const profile = await new HermesAdapter(profileHome()).sessions.collect({ kind: "complete" });
+		expect(profile.sessions.map((s) => s.localSessionId)).toEqual(["p-work-1"]);
 	});
 
-	it("skips a profile directory that carries no store", async () => {
-		mkdirSync(join(tmpHome, ".hermes", "profiles", "abandoned"), { recursive: true });
-		makeHermesStore(join(tmpHome, ".hermes", "profiles", "work", "state.db"), [
+	it("detect() is true for a profile home that carries a store and false for one that does not", async () => {
+		mkdirSync(profileHome("abandoned"), { recursive: true });
+		makeHermesStore(join(profileHome(), "state.db"), [{ id: "p-work-1", startedAt: 1776247400 }]);
+
+		expect(await new HermesAdapter(profileHome()).detect()).toBe(true);
+		expect(await new HermesAdapter(profileHome("abandoned")).detect()).toBe(false);
+	});
+
+	it("anchors rawFilePath to the store that produced the row", async () => {
+		const store = makeHermesStore(join(profileHome(), "state.db"), [
 			{ id: "p-work-1", startedAt: 1776247400 },
 		]);
 
-		const { sessions } = await new HermesAdapter().sessions.collect({ kind: "complete" });
-		expect(sessions.map((s) => s.localSessionId).sort()).toEqual(["p-work-1", "s-modern"]);
-	});
-
-	it("detect() is true when the only store lives under profiles/", async () => {
-		rmSync(join(tmpHome, ".hermes", "state.db"), { force: true });
-		makeHermesStore(join(tmpHome, ".hermes", "profiles", "work", "state.db"), [
-			{ id: "p-work-1", startedAt: 1776247400 },
-		]);
-
-		expect(await new HermesAdapter().detect()).toBe(true);
-	});
-
-	it("anchors rawFilePath to the profile store that produced the row", async () => {
-		const store = makeHermesStore(join(tmpHome, ".hermes", "profiles", "work", "state.db"), [
-			{ id: "p-work-1", startedAt: 1776247400 },
-		]);
-
-		const { sessions } = await new HermesAdapter().sessions.collect({ kind: "complete" });
-		const fromProfile = sessions.find((s) => s.localSessionId === "p-work-1");
+		const fromProfile = (
+			await new HermesAdapter(profileHome()).sessions.collect({ kind: "complete" })
+		).sessions.find((s) => s.localSessionId === "p-work-1");
 		expect(fromProfile?.rawFilePath).toBe(`${store}#p-work-1`);
 
-		const fromRoot = sessions.find((s) => s.localSessionId === "s-modern");
+		const fromRoot = (
+			await new HermesAdapter().sessions.collect({ kind: "complete" })
+		).sessions.find((s) => s.localSessionId === "s-modern");
 		expect(fromRoot?.rawFilePath).toBe(`${join(tmpHome, ".hermes", "state.db")}#s-modern`);
 	});
 
 	it("finds the store when HERMES_HOME points directly at a profiles/<name> dir", async () => {
-		// Upstream supports this configuration. The enumerator's root-store branch
-		// already produces the right answer — no walk-back branch needed.
-		const profileDir = join(tmpHome, ".hermes", "profiles", "work");
-		makeHermesStore(join(profileDir, "state.db"), [{ id: "p-work-1", startedAt: 1776247400 }]);
+		// Upstream supports this configuration.
+		makeHermesStore(join(profileHome(), "state.db"), [{ id: "p-work-1", startedAt: 1776247400 }]);
 
-		process.env.HERMES_HOME = profileDir;
+		process.env.HERMES_HOME = profileHome();
 		try {
 			const a = new HermesAdapter();
 			expect(await a.detect()).toBe(true);
@@ -666,22 +1105,24 @@ describe("HermesAdapter — profile stores (D-12)", () => {
 	});
 
 	it("still emits projectPath null for profile-store sessions — D-02 is IronHermes-only", async () => {
-		makeHermesStore(join(tmpHome, ".hermes", "profiles", "work", "state.db"), [
-			{ id: "p-work-1", startedAt: 1776247400 },
-		]);
+		makeHermesStore(join(profileHome(), "state.db"), [{ id: "p-work-1", startedAt: 1776247400 }]);
 
-		const { sessions } = await new HermesAdapter().sessions.collect({ kind: "complete" });
+		const { sessions } = await new HermesAdapter(profileHome()).sessions.collect({
+			kind: "complete",
+		});
 		expect(sessions).not.toHaveLength(0);
 		for (const s of sessions) expect(s.projectPath).toBeNull();
 	});
 
 	it("still skips message-less profile sessions — D-19 is IronHermes-only", async () => {
-		makeHermesStore(join(tmpHome, ".hermes", "profiles", "work", "state.db"), [
+		makeHermesStore(join(profileHome(), "state.db"), [
 			{ id: "p-work-1", startedAt: 1776247400 },
 			{ id: "p-work-empty", startedAt: 1776247500, withMessages: false },
 		]);
 
-		const { sessions } = await new HermesAdapter().sessions.collect({ kind: "complete" });
+		const { sessions } = await new HermesAdapter(profileHome()).sessions.collect({
+			kind: "complete",
+		});
 		expect(sessions.find((s) => s.localSessionId === "p-work-empty")).toBeUndefined();
 		expect(sessions.find((s) => s.localSessionId === "p-work-1")).toBeDefined();
 	});
@@ -689,57 +1130,31 @@ describe("HermesAdapter — profile stores (D-12)", () => {
 	it("does not sanitize colon-bearing ids — that transform is IronHermes-only", async () => {
 		// Applying it here would change the object-store key of every already
 		// synced Hermes session.
-		makeHermesStore(join(tmpHome, ".hermes", "profiles", "work", "state.db"), [
+		makeHermesStore(join(profileHome(), "state.db"), [
 			{ id: "agent:main:web", startedAt: 1776247400 },
 		]);
 
-		const { sessions } = await new HermesAdapter().sessions.collect({ kind: "complete" });
+		const { sessions } = await new HermesAdapter(profileHome()).sessions.collect({
+			kind: "complete",
+		});
 		expect(sessions.map((s) => s.localSessionId)).toContain("agent:main:web");
 	});
 
-	it("watches every store's WAL sidecars, root store included", () => {
-		makeHermesStore(join(tmpHome, ".hermes", "profiles", "work", "state.db"), [
-			{ id: "p-work-1", startedAt: 1776247400 },
-		]);
+	it("watches the store's WAL sidecars, and a profile adapter watches its own store", () => {
+		makeHermesStore(join(profileHome(), "state.db"), [{ id: "p-work-1", startedAt: 1776247400 }]);
 
-		const paths = new HermesAdapter().getSessionsWatchPaths();
-		const root = join(tmpHome, ".hermes", "state.db");
-		const profile = join(tmpHome, ".hermes", "profiles", "work", "state.db");
-		for (const store of [root, profile]) {
-			expect(paths).toContain(store);
-			// The sidecars Hermes already returned must not be dropped.
-			expect(paths).toContain(`${store}-wal`);
-			expect(paths).toContain(`${store}-journal`);
-			expect(paths).toContain(`${store}-shm`);
+		const rootStore = join(tmpHome, ".hermes", "state.db");
+		const profileStore = join(profileHome(), "state.db");
+		for (const [adapter, store] of [
+			[new HermesAdapter(), rootStore],
+			[new HermesAdapter(profileHome()), profileStore],
+		] as const) {
+			const paths = adapter.getSessionsWatchPaths();
+			// One quartet per adapter at any install size: nothing caps or pools the fan-out.
+			expect(paths.sort()).toEqual(
+				["", "-wal", "-shm", "-journal"].map((suffix) => `${store}${suffix}`).sort(),
+			);
 		}
-		expect(new Set(paths).size).toBe(paths.length);
-	});
-
-	it("returns every store's quartet for a large install, with nothing truncated", () => {
-		// Same fd-budget property IronHermes is pinned on: the fan-out is exactly
-		// 4 paths per store at any size, and a large install comes back whole.
-		// Nothing between here and `watchSessions` caps the path count, so a cap
-		// introduced later would silently stop watching the tail stores and
-		// `clawdi push` would quietly miss their sessions.
-		const profileNames = Array.from({ length: 9 }, (_, i) => `p${String(i).padStart(2, "0")}`);
-		for (const name of profileNames) {
-			makeHermesStore(join(tmpHome, ".hermes", "profiles", name, "state.db"), [
-				{ id: `p-${name}-1`, startedAt: 1776247400 },
-			]);
-		}
-
-		const paths = new HermesAdapter().getSessionsWatchPaths();
-		// The fixture install already carries a root store, so 9 profiles = 10.
-		const stores = [
-			join(tmpHome, ".hermes", "state.db"),
-			...profileNames.map((name) => join(tmpHome, ".hermes", "profiles", name, "state.db")),
-		];
-		const suffixes = ["", "-wal", "-shm", "-journal"];
-
-		expect(paths).toHaveLength(stores.length * suffixes.length);
-		expect(paths.sort()).toEqual(
-			stores.flatMap((store) => suffixes.map((suffix) => `${store}${suffix}`)).sort(),
-		);
 	});
 });
 
@@ -758,17 +1173,6 @@ describe("HermesAdapter.collectSkills", () => {
 		expect(skills[0]?.content).toContain("description: A nested demo skill");
 	});
 
-	it("discovers safe top-level directory symlinks and isolates unsafe ones", async () => {
-		const root = join(tmpHome, ".hermes", "skills");
-		const linked = addSkillDirectorySymlinkCases(root, join(tmpHome, "outside-hermes-skill"));
-		const adapter = new HermesAdapter();
-		const skills = await adapter.skills.collect();
-		const keys = skills.map((skill) => skill.skillKey).sort();
-		expect(keys).toEqual(["core/demo", "linked", "source/linked-source"]);
-		expect(skills.find((skill) => skill.skillKey === "linked")?.directoryPath).toBe(linked);
-		expect((await adapter.skills.listKeys()).sort()).toEqual(keys);
-	});
-
 	it("skips archived dot-directories and invalid skill keys at every depth", async () => {
 		const skillsRoot = join(tmpHome, ".hermes", "skills");
 		mkdirSync(join(skillsRoot, ".archive", "old-skill"), { recursive: true });
@@ -778,17 +1182,29 @@ describe("HermesAdapter.collectSkills", () => {
 			join(skillsRoot, "apple", ".archive", "old-reminders", "SKILL.md"),
 			"---\nname: old reminders\n---\n",
 		);
-		mkdirSync(join(skillsRoot, "bad key"), { recursive: true });
-		writeFileSync(join(skillsRoot, "bad key", "SKILL.md"), "---\nname: bad key\n---\n");
-		mkdirSync(join(skillsRoot, "apple", "_private"), { recursive: true });
-		writeFileSync(join(skillsRoot, "apple", "_private", "SKILL.md"), "---\nname: private\n---\n");
+		for (const key of [
+			"bad key",
+			"apple/_private",
+			"中文",
+			"a/b/c/d/e",
+			"a".repeat(201),
+			"team/download",
+			"demo\n",
+		]) {
+			mkdirSync(join(skillsRoot, key), { recursive: true });
+			writeFileSync(join(skillsRoot, key, "SKILL.md"), "# Invalid key fixture\n");
+		}
+		for (const key of ["Team.tools/Demo_v1", "valid/nested/at/limit"]) {
+			mkdirSync(join(skillsRoot, key), { recursive: true });
+			writeFileSync(join(skillsRoot, key, "SKILL.md"), "# Valid key fixture\n");
+		}
 
 		const a = new HermesAdapter();
 		const skills = await a.skills.collect();
 		const keys = skills.map((s) => s.skillKey).sort();
 
-		expect(keys).toEqual(["core/demo"]);
-		expect(await a.skills.listKeys()).toEqual(["core/demo"]);
+		expect(keys).toEqual(["Team.tools/Demo_v1", "core/demo", "valid/nested/at/limit"]);
+		expect((await a.skills.listKeys()).sort()).toEqual(keys);
 	});
 
 	it("returns empty when skills dir is missing", async () => {
@@ -816,14 +1232,14 @@ describe("HermesAdapter.writeSkillArchive + getSkillPath", () => {
 		expect(readFileSync(extracted, "utf-8")).toContain("description: A nested demo skill");
 	});
 
-	it("refuses to write shared content through a managed shared namespace", async () => {
+	it("refuses to write shared content over the reserved shared target", async () => {
 		const skillsRoot = join(tmpHome, ".hermes", "skills");
-		const sharedRoot = join(skillsRoot, "shared");
+		const sharedRoot = join(skillsRoot, "shared", "demo__owner");
 		mkdirSync(sharedRoot, { recursive: true });
 		writeFileSync(join(sharedRoot, "SKILL.md"), "# Managed shared namespace\n");
 		reserveManagedSkill({
 			targetDir: sharedRoot,
-			id: "shared",
+			id: "demo__owner",
 			version: 1,
 			digest: "a".repeat(64),
 			manager: "local-setup",
@@ -832,10 +1248,9 @@ describe("HermesAdapter.writeSkillArchive + getSkillPath", () => {
 
 		const adapter = new HermesAdapter();
 		await expect(adapter.skills.writeSharedArchive("demo", "owner", tarBytes)).rejects.toThrow(
-			"Skill shared is reserved by a managed Skill owner",
+			"Skill demo__owner is reserved by a managed Skill owner",
 		);
 		expect(readFileSync(join(sharedRoot, "SKILL.md"), "utf8")).toBe("# Managed shared namespace\n");
-		expect(existsSync(join(sharedRoot, "demo__owner"))).toBe(false);
 	});
 
 	it("getSkillPath returns the canonical SKILL.md anchor under skills/", () => {

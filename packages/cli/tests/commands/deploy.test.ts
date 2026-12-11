@@ -19,7 +19,6 @@ import type {
 	HostedSavedAiProvider,
 } from "@iforge/shared/api";
 import {
-	DEFAULT_DEPLOY_POLL_LIMIT,
 	type DeployPromptAdapter,
 	deployCommand,
 	type HostedDeployGateway,
@@ -278,7 +277,7 @@ describe("deploy option parsing", () => {
 		]);
 		expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: "" });
 		const normalizedHelp = stdout.replace(/\s+/g, " ");
-		expect(normalizedHelp).toContain("managed, unmanaged, or an exact saved provider id");
+		expect(normalizedHelp).toContain("managed, unmanaged, or an exact saved provider ID");
 		expect(normalizedHelp).toContain("--request-id <uuid>");
 		expect(normalizedHelp).toContain("--compute basic --request-id <uuid> --yes --json");
 		expect(normalizedHelp).toContain("--payment wallet --request-id <uuid> --yes --json");
@@ -338,7 +337,7 @@ describe("deploy option parsing", () => {
 });
 
 describe("deploy orchestration", () => {
-	test("uses one JSON stdout object for non-TTY success, failure, and parse errors", async () => {
+	test("writes JSON success to stdout and JSON errors to stderr", async () => {
 		const cases: Array<{
 			options: Parameters<typeof deployCommand>[0];
 			client: FakeDeployGateway;
@@ -351,18 +350,19 @@ describe("deploy orchestration", () => {
 					compute: "basic",
 					requestId: "123e4567-e89b-42d3-a456-426614174000",
 					yes: true,
+					json: true,
 				},
 				client: new FakeDeployGateway(),
 				status: "succeeded",
 			},
 			{
-				options: { provider: "managed", compute: "basic", yes: true },
+				options: { provider: "managed", compute: "basic", yes: true, json: true },
 				client: new FakeDeployGateway(),
 				status: "error",
 				code: "request_id_required",
 			},
 			{
-				options: { runtime: "invalid" },
+				options: { runtime: "invalid", json: true },
 				client: new FakeDeployGateway(),
 				status: "error",
 				code: "invalid_runtime",
@@ -379,14 +379,15 @@ describe("deploy orchestration", () => {
 				writeStdout: (value) => stdout.push(value),
 				writeStderr: (value) => stderr.push(value),
 			});
-			expect(stdout).toHaveLength(1);
-			const result: unknown = JSON.parse(stdout[0] ?? "");
+			const output = testCase.status === "succeeded" ? stdout : stderr;
+			expect(stdout).toHaveLength(testCase.status === "succeeded" ? 1 : 0);
+			expect(stderr).toHaveLength(testCase.status === "succeeded" ? 0 : 1);
+			const result: unknown = JSON.parse(output[0] ?? "");
 			expect(result).toMatchObject({
-				schema_version: "clawdi.deploy.v1",
+				schemaVersion: "clawdi.deploy.v2",
 				status: testCase.status,
 				...(testCase.code ? { error: { code: testCase.code } } : {}),
 			});
-			expect(stderr.join("\n")).not.toContain("schema_version");
 		}
 		process.exitCode = 0;
 	});
@@ -712,7 +713,7 @@ describe("deploy orchestration", () => {
 				client,
 				interactive: false,
 			}),
-		).rejects.toThrow("exact provider id");
+		).rejects.toThrow("exact provider ID");
 		await expect(
 			runDeployFlow(parseDeployCommandOptions({ ...base, provider: "needs-key" }), {
 				client,
@@ -1040,7 +1041,7 @@ describe("deploy orchestration", () => {
 		}
 		expect(safeDeployError(secretError)).toEqual({
 			code: "invalid_checkout_response",
-			message: "Hosted returned a browser-only checkout secret that the CLI will not handle.",
+			message: "iforge returned a browser-only checkout secret that the CLI won't handle.",
 		});
 		expect(JSON.stringify(safeDeployError(secretError))).not.toContain("must-not-leak");
 
@@ -1063,7 +1064,7 @@ describe("deploy orchestration", () => {
 		});
 		await expect(
 			runDeployFlow(options, { client: mismatchClient, interactive: false }),
-		).rejects.toThrow("requested deployment intent");
+		).rejects.toThrow("requested Cloud Agent");
 	});
 
 	test("reuses the request id and logical Stripe intent across recovery runs", async () => {
@@ -1298,7 +1299,6 @@ describe("deploy orchestration", () => {
 
 		expect(client.requestPolls).toBe(2);
 		expect(result).toMatchObject({ status: "accepted", deployment_id: "hdep_paid" });
-		expect(DEFAULT_DEPLOY_POLL_LIMIT).toBe(1_200);
 	});
 
 	test("uses only projected public terminal failures and hides unknown errors", async () => {
@@ -1334,15 +1334,15 @@ describe("deploy orchestration", () => {
 
 		expect(safeDeployError(terminalError)).toEqual({
 			code: "deployment_failed",
-			message: "Hosted could not complete this deployment.",
+			message: "iforge couldn't create this Cloud Agent.",
 		});
 		expect(safeDeployError(new Error("database password leaked"))).toEqual({
 			code: "deploy_failed",
-			message: "Deployment could not be completed. Retry with the same --request-id.",
+			message: "The Cloud Agent couldn't be created. Retry with the same --request-id.",
 		});
 		expect(safeDeployError(new HostedDeployApiError(400, "database password leaked"))).toEqual({
 			code: "hosted_invalid_request",
-			message: "Hosted rejected the deployment input. Review the selected options and retry.",
+			message: "iforge rejected the deploy options. Review them and retry.",
 		});
 		expect(safeDeployError(new HostedDeployApiError(402, "internal wallet detail"))).toEqual({
 			code: "insufficient_wallet_balance",

@@ -1,5 +1,13 @@
 "use client";
 
+import { connectorsSurfaceClasses } from "@iforge/shared/ui";
+import {
+	connectorsActiveLabel,
+	connectorsAvailableLabel,
+	connectorsEmptyCopy,
+	getProjectResourceDefinition,
+	LIBRARY_COPY,
+} from "@iforge/shared/view";
 import { ChevronLeft, ChevronRight, Plug } from "lucide-react";
 import { parseAsString, useQueryState } from "nuqs";
 import { type ReactNode, Suspense, useEffect, useMemo } from "react";
@@ -27,7 +35,6 @@ import {
 	useAvailableApps,
 	useConnectedAppCards,
 } from "@/lib/connectors-data";
-import { getProjectResourceDefinition } from "@/lib/project-resource-model";
 import { shouldBlockQueryError } from "@/lib/query-state";
 import {
 	connectorDetailHrefForScope,
@@ -75,8 +82,8 @@ function ConnectorsListSkeleton({ embedded }: { embedded: boolean }) {
 			{embedded ? null : (
 				<PageHeader title="Connectors" description={CONNECTORS_RESOURCE.managementDescription} />
 			)}
-			<Skeleton className="h-10 w-full max-w-xl" />
-			<section className="space-y-3">
+			<ListToolbar search={<Skeleton className="h-9 w-full" />} />
+			<section className={connectorsSurfaceClasses.section}>
 				<SectionLabel>Your connections</SectionLabel>
 				<div className={CONNECTOR_GRID_CLASS}>
 					{Array.from({ length: 4 }).map((_, i) => (
@@ -84,8 +91,8 @@ function ConnectorsListSkeleton({ embedded }: { embedded: boolean }) {
 					))}
 				</div>
 			</section>
-			<section className="space-y-3">
-				<SectionLabel>All Connectors</SectionLabel>
+			<section className={connectorsSurfaceClasses.section}>
+				<SectionLabel>All connectors</SectionLabel>
 				<div className={CONNECTOR_GRID_CLASS}>
 					{Array.from({ length: 16 }).map((_, i) => (
 						<ConnectorCardSkeleton key={i} />
@@ -176,10 +183,10 @@ function ConnectorsList({
 		(connected.isLoading || connected.connections.length > 0 || !!connectedError);
 	const headerStatus =
 		total > 0 || connected.activeConnections.length > 0 ? (
-			<div className="flex flex-wrap items-center gap-2">
-				{total > 0 ? <Badge variant="secondary">{total.toLocaleString()} available</Badge> : null}
+			<div className={connectorsSurfaceClasses.filters}>
+				{total > 0 ? <Badge variant="secondary">{connectorsAvailableLabel(total)}</Badge> : null}
 				{connected.activeConnections.length > 0 ? (
-					<Badge>{connected.activeConnections.length} active</Badge>
+					<Badge>{connectorsActiveLabel(connected.activeConnections.length)}</Badge>
 				) : null}
 			</div>
 		) : null;
@@ -196,10 +203,8 @@ function ConnectorsList({
 			{scope.kind === "agent" ? (
 				<Alert>
 					<Plug />
-					<AlertTitle>Shared across all agents</AlertTitle>
-					<AlertDescription>
-						Connections belong to this account. Connecting or disconnecting here affects all agents.
-					</AlertDescription>
+					<AlertTitle>{LIBRARY_COPY.sharedAcrossAgents}</AlertTitle>
+					<AlertDescription>{LIBRARY_COPY.connectorsSharedAcrossAgents}</AlertDescription>
 				</Alert>
 			) : null}
 
@@ -208,7 +213,7 @@ function ConnectorsList({
 					<SearchInput
 						value={query}
 						onChange={handleQueryChange}
-						placeholder="Search connectors…"
+						placeholder={LIBRARY_COPY.searchConnectors}
 					/>
 				}
 			/>
@@ -265,7 +270,7 @@ function ConnectedRail({
 	const byName = new Map(apps.map((app) => [app.name, app]));
 	const appCount = appNames.length;
 	return (
-		<section className="space-y-3">
+		<section className={connectorsSurfaceClasses.section}>
 			<SectionLabel
 				count={appCount > 0 ? `${appCount} ${appCount === 1 ? "app" : "apps"}` : undefined}
 			>
@@ -325,7 +330,7 @@ function CatalogSection({
 	onNext: () => void;
 	scope: ResourceNavigationScope;
 }) {
-	const count = !isLoading && total > 0 ? `${total.toLocaleString()} available` : undefined;
+	const count = !isLoading && total > 0 ? connectorsAvailableLabel(total) : undefined;
 	let content: ReactNode;
 	if (error) {
 		content = <ApiErrorPanel error={error} onRetry={onRetry} title="Couldn't load connectors" />;
@@ -341,12 +346,8 @@ function CatalogSection({
 		content = (
 			<EmptyState
 				icon={Plug}
-				title={query ? "No matches" : "No connectors available"}
-				description={
-					query
-						? `Nothing matches "${query}".`
-						: "Connectors aren't available for this account yet."
-				}
+				title={connectorsEmptyCopy(query).title}
+				description={connectorsEmptyCopy(query).description}
 			/>
 		);
 	} else {
@@ -372,7 +373,7 @@ function CatalogSection({
 					))}
 				</div>
 				{totalPages > 1 ? (
-					<div className="flex items-center justify-center gap-2 pt-3">
+					<div className={connectorsSurfaceClasses.pagination}>
 						<Button
 							variant="outline"
 							size="icon-sm"
@@ -380,9 +381,9 @@ function CatalogSection({
 							disabled={page <= 1}
 							aria-label="Previous page"
 						>
-							<ChevronLeft className="size-4" />
+							<ChevronLeft className={connectorsSurfaceClasses.icon} />
 						</Button>
-						<span className="px-3 text-xs tabular-nums text-muted-foreground">
+						<span className={connectorsSurfaceClasses.pageCount}>
 							{(page - 1) * PAGE_SIZE + 1}–{Math.min(page * PAGE_SIZE, total)} of{" "}
 							{total.toLocaleString()}
 						</span>
@@ -393,7 +394,7 @@ function CatalogSection({
 							disabled={page >= totalPages}
 							aria-label="Next page"
 						>
-							<ChevronRight className="size-4" />
+							<ChevronRight className={connectorsSurfaceClasses.icon} />
 						</Button>
 					</div>
 				) : null}
@@ -401,8 +402,8 @@ function CatalogSection({
 		);
 	}
 	return (
-		<section className="space-y-3">
-			<SectionLabel count={count}>All Connectors</SectionLabel>
+		<section className={connectorsSurfaceClasses.section}>
+			<SectionLabel count={count}>All connectors</SectionLabel>
 			{content}
 		</section>
 	);

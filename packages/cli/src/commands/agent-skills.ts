@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { ApiClient, ApiError, unwrap } from "../lib/api-client";
-import { isLoggedIn } from "../lib/config";
+import { isUuid, requireUuid } from "../lib/cli-options";
+import { emit, wantsJson } from "../lib/command-output";
 import { HostedDeployClient } from "../lib/hosted-deploy-client";
+import { confirmOrRequireYes } from "../lib/prompts";
+import { requireAuth } from "../lib/require-auth";
 import { sanitizeMetadata, stripTerminalEscapes } from "../lib/sanitize";
 
 function requireAgentId(agentId: string): void {
-	if (!isLoggedIn()) throw new Error("Not logged in. Run `iforge auth login` first.");
-	if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(agentId)) {
+	requireAuth();
+	if (!isUuid(agentId)) {
 		throw new Error("Use the full remote Cloud Agent UUID, not a local --agent type.");
 	}
 }
@@ -22,7 +25,7 @@ async function inventory(agentId: string) {
 	} catch (error) {
 		if (error instanceof ApiError && error.body.includes("hosted_skill_runtime_required")) {
 			throw new Error(
-				"Remote Skills require a Hosted Hermes or OpenClaw Agent. Use `skill --agent <type>` for local Skills.",
+				"Remote skills require a Hermes or OpenClaw Cloud Agent. Use `iforge skill --agent <type>` for Connected Agent skills.",
 			);
 		}
 		throw error;
@@ -37,8 +40,8 @@ async function hostedWorkspace(agentId: string) {
 	return { client, deploymentId, workspace };
 }
 
-function print(value: unknown): void {
-	console.log(JSON.stringify(value, null, 2));
+function print(schemaVersion: string, value: Record<string, unknown>): void {
+	emit({ schemaVersion, ...value });
 }
 
 export async function agentSkillsList(agentId: string, opts: { json?: boolean } = {}) {
@@ -49,8 +52,8 @@ export async function agentSkillsList(agentId: string, opts: { json?: boolean } 
 		Boolean(desired.removal_failures?.length) ||
 		workspace.items?.some((item) => item.status === "failed");
 	if (failed) process.exitCode = 1;
-	if (opts.json || !process.stdout.isTTY) {
-		print({ ...desired, workspace });
+	if (wantsJson(opts)) {
+		print("clawdi.agentSkillsList.v2", { desired, workspace });
 		return;
 	}
 	for (const skill of desired.skills) {
@@ -70,7 +73,7 @@ export async function agentSkillsList(agentId: string, opts: { json?: boolean } 
 		);
 	}
 	if (!workspace.capability.available)
-		console.log(`GitHub Skills unavailable: ${workspace.capability.reason}`);
+		console.log(`GitHub skills unavailable: ${workspace.capability.reason}`);
 	console.log(
 		"Only installed convergence confirms runtime application; requested/managed state does not.",
 	);
@@ -89,16 +92,16 @@ export async function agentSkillsRead(
 				params: { path: { project_id: skill.project_id, skill_key: skill.source_skill_key } },
 			}),
 		);
-		if (opts.json || !process.stdout.isTTY) print({ ...skill, detail });
+		if (wantsJson(opts)) print("clawdi.agentSkillsRead.v2", { skill, detail });
 		else console.log(stripTerminalEscapes(detail.content ?? "Skill content is unavailable."));
 		return;
 	}
 	if (skill?.source === "bundled") {
-		throw new Error("Bundled Skill content is not exposed by the remote Skill API.");
+		throw new Error("Bundled skill content is not exposed by the remote skill API.");
 	}
 	const { client, deploymentId } = await hostedWorkspace(agentId);
 	const detail = await client.getWorkspaceSkill(deploymentId, skillKey);
-	if (opts.json || !process.stdout.isTTY) print({ ...skill, detail });
+	if (wantsJson(opts)) print("clawdi.agentSkillsRead.v2", { skill, detail });
 	else console.log(stripTerminalEscapes(detail.content));
 }
 
@@ -126,10 +129,10 @@ export async function agentSkillsInstall(agentId: string, opts: InstallOptions) 
 				params: { path: { agent_id: agentId, skill_id: opts.library } },
 			}),
 		);
-		if (opts.json || !process.stdout.isTTY) print({ status: "accepted", ...result });
+		if (wantsJson(opts)) print("clawdi.agentSkillsInstall.v2", { status: "accepted", ...result });
 		else
 			console.log(
-				`Library Skill ${result.desired_state} request accepted. Run \`agent skills list ${agentId}\` to check application.`,
+				`Library skill ${result.desired_state} request accepted. Run \`iforge agent skills list ${agentId}\` to check application.`,
 			);
 		return;
 	}
@@ -146,14 +149,22 @@ export async function agentSkillsInstall(agentId: string, opts: InstallOptions) 
 export async function agentSkillsRemove(
 	agentId: string,
 	skillKey: string,
-	opts: { requestId?: string; resourceVersion?: string; json?: boolean } = {},
+	opts: { requestId?: string; resourceVersion?: string; json?: boolean; yes?: boolean } = {},
 ) {
 	const desired = await inventory(agentId);
 	const skill = desired.skills.find((item) => item.skill_key === skillKey);
 	if (skill?.read_only)
 		throw new Error(
-			"This Skill is managed by its linked Project or runtime and cannot be removed here.",
+			"This skill is managed by its linked project or runtime and cannot be removed here.",
 		);
+	if (
+		!(await confirmOrRequireYes(`Remove remote skill ${sanitizeMetadata(skillKey)}?`, {
+			yes: opts.yes,
+			action: "remove this remote skill",
+		}))
+	) {
+		return;
+	}
 	if (skill?.authority === "cloud" && skill.skill_id) {
 		if (opts.requestId || opts.resourceVersion)
 			throw new Error("--request-id and --resource-version apply only to GitHub removals.");
@@ -162,10 +173,10 @@ export async function agentSkillsRemove(
 				params: { path: { agent_id: agentId, skill_id: skill.skill_id } },
 			}),
 		);
-		if (opts.json || !process.stdout.isTTY) print({ status: "accepted", ...result });
+		if (wantsJson(opts)) print("clawdi.agentSkillsRemove.v2", { status: "accepted", ...result });
 		else
 			console.log(
-				`Library Skill ${result.desired_state} request accepted. Run \`agent skills list ${agentId}\` to check application.`,
+				`Library skill ${result.desired_state} request accepted. Run \`iforge agent skills list ${agentId}\` to check application.`,
 			);
 		return;
 	}
@@ -189,7 +200,9 @@ async function mutateGithubSkill(
 	json?: boolean,
 ) {
 	const requestId = requestedId ?? randomUUID();
-	if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(requestId)) {
+	try {
+		requireUuid(requestId, "--request-id");
+	} catch {
 		throw new Error("--request-id must be a UUID; reuse it only for the same request.");
 	}
 	if (
@@ -206,7 +219,7 @@ async function mutateGithubSkill(
 	const resourceVersion = requestedVersion ?? workspace.deployment_resource_version;
 	if (!workspace.capability.available) {
 		throw new Error(
-			`Remote GitHub Skills are unavailable: ${workspace.capability.reason}. Upgrade the Agent and wait for capability observation.`,
+			`Remote GitHub skills are unavailable: ${workspace.capability.reason}. Upgrade the agent and wait for capability observation.`,
 		);
 	}
 	if (
@@ -215,15 +228,15 @@ async function mutateGithubSkill(
 		!workspace.items?.some((item) => item.skill_key === skillKey)
 	) {
 		throw new Error(
-			"GitHub Skill not found in the Hosted desired inventory; no change was requested.",
+			"GitHub skill not found in this Cloud Agent's desired skills; no change was requested.",
 		);
 	}
 	try {
 		const result = source
 			? await client.installWorkspaceSkill(deploymentId, source, resourceVersion, requestId)
 			: await client.removeWorkspaceSkill(deploymentId, skillKey ?? "", resourceVersion, requestId);
-		if (json || !process.stdout.isTTY) {
-			print({
+		if (wantsJson({ json })) {
+			print("clawdi.agentSkillsMutation.v2", {
 				acceptance: "accepted",
 				request_id: requestId,
 				request_resource_version: resourceVersion,
@@ -235,13 +248,13 @@ async function mutateGithubSkill(
 			);
 			if (result.failure_message) console.log(sanitizeMetadata(result.failure_message));
 			console.log(`Request ID: ${requestId}; resource version: ${resourceVersion}`);
-			console.log(`Run \`agent skills list ${agentId}\` to check runtime application.`);
+			console.log(`Run \`iforge agent skills list ${agentId}\` to check runtime application.`);
 		}
 		if (result.status === "failed") process.exitCode = 1;
 	} catch (error) {
-		const message = error instanceof Error ? error.message : "Remote Skill request failed.";
+		const message = error instanceof Error ? error.message : "Remote skill request failed.";
 		throw new Error(
-			`${message} Request ID: ${requestId}; resource version: ${resourceVersion}. Replay only with the same --request-id and --resource-version. Inspect \`agent skills list ${agentId}\` before retrying; acceptance does not prove application.`,
+			`${message}\nRequest ID: ${requestId}\nResource version: ${resourceVersion}\nAn accepted request may not be applied yet. Check \`iforge agent skills list ${agentId}\` before retrying, and reuse the same --request-id and --resource-version.`,
 		);
 	}
 }

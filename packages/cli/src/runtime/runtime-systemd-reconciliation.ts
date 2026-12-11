@@ -11,6 +11,8 @@ import {
 	rmSync,
 } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { parseEnv } from "node:util";
+import { canonicalApiOrigin, normalizeCloudApiBaseUrl } from "../lib/api-origin";
 import { BRAND_ENV_ALIASES } from "../lib/brand-env";
 import { writePrivateFileAtomic } from "../lib/private-file";
 import { ensureDirectoryWithinTrustedRoot } from "../lib/trusted-directory";
@@ -58,6 +60,18 @@ import {
 } from "./manifest-install";
 import { runtimeRecoverableSecretValues } from "./manifest-secrets";
 import type { RuntimeMitmproxyEnsureResult } from "./mitmproxy-fetch";
+import {
+	gatewayOomProtectionLines,
+	platformOomProtectionLines,
+	runtimeMemoryBudget,
+} from "./oom-protection";
+import { openClawFileSecretEnvironmentKeys } from "./openclaw-file-secrets";
+import {
+	forgetOpenClawPreinstalledService,
+	openClawPreinstalledServiceNeedsRefresh,
+	recordOpenClawPreinstalledService,
+} from "./openclaw-preinstalled-service";
+import { openClawConfigCanHotReload, openClawHotApplyEnabled } from "./openclaw-warm-gateway";
 import {
 	DEFAULT_RUN_ROOT,
 	DEFAULT_SERVICE_STATE_ROOT,
@@ -120,7 +134,6 @@ function runtimeAuthTokenEnvNames(): readonly string[] {
 	if (internalName === undefined) throw new Error(`${publicName} has no internal register name`);
 	return [internalName, publicName];
 }
-
 export interface RuntimeSystemdUserProgram {
 	programKind: "runtime" | "file-browser";
 	runtime: RuntimeName;
@@ -148,6 +161,7 @@ export interface OfficialRuntimeServicePlan {
 		unitName: string;
 		program: RuntimeSystemdUserProgram;
 		serviceRevision: string | null;
+		replacePreinstalledService?: boolean;
 	}>;
 	serviceRevisions: Record<string, string>;
 }
@@ -344,7 +358,7 @@ function runtimeSystemdPath(paths: RuntimePaths): string {
 	].join(":");
 }
 
-function systemdUnitFileName(name: string): string {
+export function systemdUnitFileName(name: string): string {
 	return `${systemdUnitNameSegment(name)}.service`;
 }
 
@@ -352,7 +366,7 @@ export function runtimeSystemdUserUnitName(program: RuntimeSystemdUserProgram): 
 	return systemdUnitFileName(runtimeSystemdProgramName(program));
 }
 
-function systemdDropInFilePath(paths: RuntimePaths, unitName: string): string {
+export function systemdDropInFilePath(paths: RuntimePaths, unitName: string): string {
 	return join(
 		paths.systemdUserRoot,
 		`${systemdUnitFileName(unitName)}.d`,
@@ -516,6 +530,28 @@ function officialRuntimeServiceRevision(
 	return createHash("sha256").update(commandRevision).update("\0").update(contents).digest("hex");
 }
 
+/** The official writer removes retired SecretRef env keys during reinstall.
+ * Refresh only when this apply moved a managed credential to a file ref. */
+function openClawGatewayHasRetiredEnvironment(
+	paths: RuntimePaths,
+	unitName: string,
+	program: RuntimeSystemdUserProgram,
+): boolean {
+	const content = readFileSync(join(paths.systemdUserRoot, unitName), "utf8");
+	const keys = openClawFileSecretEnvironmentKeys(paths.userHome);
+	// A managed token is authored in native config; an older unit must not keep
+	// overriding it through a captured value. Native-only tokens remain user-owned.
+	if (program.resolvedSecretEnv.OPENCLAW_GATEWAY_TOKEN) keys.add("OPENCLAW_GATEWAY_TOKEN");
+	if (keys.size === 0) return false;
+	const managed = content.match(/OPENCLAW_SERVICE_MANAGED_ENV_KEYS=([^"\s]*)/);
+	return [...keys].some(
+		(key) =>
+			managed?.[1].split(",").includes(key) ||
+			content.includes(`Environment=${key}=`) ||
+			content.includes(`Environment="${key}=`),
+	);
+}
+
 export function planOfficialRuntimeServices(
 	programs: RuntimeSystemdUserProgram[],
 	paths: RuntimePaths,
@@ -529,8 +565,17 @@ export function planOfficialRuntimeServices(
 		const serviceRevision = officialRuntimeServiceRevision(program, paths);
 		if (serviceRevision) serviceRevisions[unitName] = serviceRevision;
 		// Native updaters own service refresh. Fingerprint drift alone is not a repair request.
-		if (!serviceRevision) {
-			pending.push({ unitName, program, serviceRevision });
+		const migrateCredentials =
+			program.runtime === "openclaw" &&
+			openClawHotApplyEnabled() &&
+			serviceRevision !== null &&
+			openClawGatewayHasRetiredEnvironment(paths, unitName, program);
+		const replacePreinstalledService =
+			program.runtime === "openclaw" &&
+			serviceRevision !== null &&
+			openClawPreinstalledServiceNeedsRefresh(paths, serviceRevision);
+		if (!serviceRevision || migrateCredentials || replacePreinstalledService) {
+			pending.push({ unitName, program, serviceRevision, replacePreinstalledService });
 		}
 	}
 	return { pending, serviceRevisions };
@@ -538,9 +583,6 @@ export function planOfficialRuntimeServices(
 
 const OFFICIAL_SERVICE_INSTALL_TIMEOUT_MS = 600_000;
 const OFFICIAL_SERVICE_UNINSTALL_TIMEOUT_MS = 120_000;
-const HERMES_DASHBOARD_INSTALL_TIMEOUT_MS = 600_000;
-const HERMES_DASHBOARD_BUILD_TIMEOUT_MS = 900_000;
-export const HERMES_DASHBOARD_BUILD_REVISION_FILE = ".clawdi-runtime-revision";
 
 function writeSystemdEnvironmentFile(input: {
 	paths: RuntimePaths;
@@ -725,6 +767,7 @@ function writeSystemdSystemUnit(
 ): string {
 	return writeSystemdUnit({
 		...input,
+		extraServiceLines: [...(input.extraServiceLines ?? []), ...platformOomProtectionLines()],
 		root: input.paths.systemdSystemRoot,
 		owner: "root",
 		wantedBy: "multi-user.target",
@@ -747,6 +790,7 @@ function writeSystemdUserEnvironmentDropIn(input: {
 	name: string;
 	env: Record<string, string>;
 	unsetEnvironment?: readonly string[];
+	oomProtectionLines?: readonly string[];
 }): string {
 	const unitName = systemdUnitFileName(input.name);
 	const envFile = writeSystemdProgramEnvironment({
@@ -765,6 +809,7 @@ function writeSystemdUserEnvironmentDropIn(input: {
 		`ConditionPathExists=${systemdPath(envFile)}`,
 		"",
 		"[Service]",
+		...(input.oomProtectionLines ?? []),
 		...(input.unsetEnvironment?.length
 			? [`UnsetEnvironment=${input.unsetEnvironment.join(" ")}`]
 			: []),
@@ -808,79 +853,6 @@ function officialRuntimeServiceInstallArgs(program: RuntimeSystemdUserProgram): 
 }
 
 const OFFICIAL_INSTALLER_MAX_BUFFER_BYTES = 64 * 1024;
-
-export function prepareOfficialRuntimeServiceDependencies(
-	programs: RuntimeSystemdUserProgram[],
-	plan: OfficialRuntimeServicePlan,
-	paths: RuntimePaths,
-	egressSystemCaFile?: string,
-): string | null {
-	// Hermes includes the dashboard's node_modules/.bin in its gateway unit.
-	// Finish the cold build first so gateway startup cannot rewrite the installed unit.
-	const preparesHermesGateway = plan.pending.some((item) => item.program.runtime === "hermes");
-	const hasHermesDashboard = programs.some(
-		(program) => program.runtime === "hermes" && program.service === "dashboard",
-	);
-	if (!preparesHermesGateway || !hasHermesDashboard) return null;
-
-	const appRoot = join(paths.userHome, ".hermes", "hermes-agent");
-	const index = join(appRoot, "hermes_cli", "web_dist", "index.html");
-	const revisionFile = join(dirname(index), HERMES_DASHBOARD_BUILD_REVISION_FILE);
-	const descriptor = OFFICIAL_RUNTIME_SERVICE_DESCRIPTORS.find(
-		(candidate) => candidate.runtime === "hermes" && candidate.service === "gateway",
-	);
-	const commandRevision = descriptor
-		? runtimeCommandCurrentRevision(
-				officialRuntimeServiceCommand(descriptor, paths),
-				paths.userHome,
-				paths.userHome,
-			)
-		: null;
-	if (
-		commandRevision &&
-		existsSync(index) &&
-		existsSync(revisionFile) &&
-		readFileSync(revisionFile, "utf8").trim() === commandRevision
-	) {
-		return null;
-	}
-	const commands = [
-		{
-			args: ["ci", "--include=dev", "--workspace", "web"],
-			cwd: appRoot,
-			timeoutMs: HERMES_DASHBOARD_INSTALL_TIMEOUT_MS,
-		},
-		{
-			args: ["run", "build"],
-			cwd: join(appRoot, "web"),
-			timeoutMs: HERMES_DASHBOARD_BUILD_TIMEOUT_MS,
-		},
-	] as const;
-	for (const command of commands) {
-		let result: ReturnType<typeof spawnRuntimeUserCommand>;
-		try {
-			result = spawnRuntimeUserCommand("npm", [...command.args], paths.userHome, command.cwd, {
-				egressSystemCaFile,
-				maxBufferBytes: OFFICIAL_INSTALLER_MAX_BUFFER_BYTES,
-				timeoutMs: command.timeoutMs,
-			});
-		} catch (error) {
-			const logPath = writeRuntimeInstallerLog(paths, "hermes-dashboard-prerequisite", { error });
-			return `Hermes dashboard prerequisite failed; see ${logPath}`;
-		}
-		if (result.status !== 0 || result.error) {
-			const logPath = writeRuntimeInstallerLog(paths, "hermes-dashboard-prerequisite", result);
-			return `Hermes dashboard prerequisite failed; see ${logPath}`;
-		}
-	}
-	if (!existsSync(index)) return `Hermes dashboard prerequisite did not produce ${index}`;
-	if (commandRevision) {
-		withRuntimeUserFileAccess(() =>
-			writePrivateFileAtomic(revisionFile, `${commandRevision}\n`, { mode: 0o600 }),
-		);
-	}
-	return null;
-}
 
 function installOfficialRuntimeUserService(
 	program: RuntimeSystemdUserProgram,
@@ -941,11 +913,94 @@ function installOfficialRuntimeUserService(
 	}
 }
 
+/**
+ * Anonymous preparation and warm-up: reuse or install OpenClaw's official gateway unit with the same
+ * arguments and environment overrides as tenant convergence, plus the iforge
+ * drop-in and an environment file carrying no tenant values.
+ */
+export function installAnonymousOpenClawGatewayService(
+	paths: RuntimePaths,
+	runtimeIdentity: { uid: number; gid: number },
+	env: Record<string, string>,
+): string {
+	const descriptor = OFFICIAL_RUNTIME_SERVICE_DESCRIPTORS.find(
+		(candidate) => candidate.runtime === "openclaw",
+	);
+	if (!descriptor) throw new Error("OpenClaw official service descriptor is missing");
+	const program: RuntimeSystemdUserProgram = {
+		programKind: "runtime",
+		runtime: "openclaw",
+		service: null,
+		command: officialRuntimeServiceCommand(descriptor, paths),
+		args: ["gateway", "run"],
+		cwd: paths.userHome,
+		env: {},
+		resolvedSecretEnv: {},
+	};
+	const serviceRevision = officialRuntimeServiceRevision(program, paths);
+	const replacePreinstalledService =
+		serviceRevision !== null && openClawPreinstalledServiceNeedsRefresh(paths, serviceRevision);
+	if (replacePreinstalledService) {
+		const error = uninstallOfficialRuntimeUserService({
+			unitName: systemdUnitFileName(descriptor.programName),
+			paths,
+			workspaceRoot: paths.userHome,
+		});
+		if (error) throw new Error(error);
+	}
+	if (!serviceRevision || replacePreinstalledService) {
+		const result = spawnRuntimeUserCommand(
+			officialRuntimeServiceCommand(descriptor, paths),
+			descriptor.installArgs,
+			paths.userHome,
+			paths.userHome,
+			{
+				environmentOverrides: {
+					OPENCLAW_HOME: undefined,
+					OPENCLAW_STATE_DIR: undefined,
+					OPENCLAW_CONFIG_PATH: undefined,
+				},
+				maxBufferBytes: OFFICIAL_INSTALLER_MAX_BUFFER_BYTES,
+				runtimeGid: runtimeIdentity.gid,
+				runtimeUid: runtimeIdentity.uid,
+				timeoutMs: OFFICIAL_SERVICE_INSTALL_TIMEOUT_MS,
+			},
+		);
+		if (result.status !== 0 || result.error) {
+			throw new Error(`official OpenClaw gateway install failed (${result.status ?? "error"})`);
+		}
+		const installedRevision = officialRuntimeServiceRevision(program, paths);
+		if (!installedRevision)
+			throw new Error("anonymous OpenClaw gateway unit could not be verified");
+		recordOpenClawPreinstalledService(paths, installedRevision);
+	}
+	writeSystemdUserEnvironmentDropIn({
+		paths,
+		name: descriptor.programName,
+		env,
+		unsetEnvironment: RUNTIME_AUTH_TOKEN_ENV_NAMES,
+		oomProtectionLines: gatewayOomProtectionLines("openclaw", runtimeMemoryBudget()),
+	});
+	return systemdUnitFileName(descriptor.programName);
+}
+
 export function installOfficialRuntimeService(
 	item: OfficialRuntimeServicePlan["pending"][number],
 	paths: RuntimePaths,
 	runtimeIdentity: { uid: number; gid: number },
 ): string | null {
+	if (item.replacePreinstalledService) {
+		if (officialRuntimeServiceRevision(item.program, paths) !== item.serviceRevision)
+			return "preinstalled OpenClaw service changed before capacity refresh";
+		// The official installer preserves existing heap argv. Remove only our exact
+		// anonymous unit first so its install-time sizing is recomputed for this guest.
+		const error = uninstallOfficialRuntimeUserService({
+			unitName: item.unitName,
+			paths,
+			workspaceRoot: paths.userHome,
+		});
+		if (error) return error;
+	}
 	const error = installOfficialRuntimeUserService(
 		{ ...item.program, cwd: paths.userHome },
 		paths,
@@ -956,6 +1011,7 @@ export function installOfficialRuntimeService(
 	if (!item.serviceRevision) {
 		return `official ${runtimeSystemdProgramName(item.program)} service install could not be verified`;
 	}
+	if (item.program.runtime === "openclaw") forgetOpenClawPreinstalledService(paths);
 	return null;
 }
 
@@ -1171,6 +1227,7 @@ export function runtimeSystemdCommonEnvironment(paths: RuntimePaths): Record<str
 		CLAWDI_HOME: paths.clawdiHome,
 		IFORGE_RUNTIME_MODE: "hosted",
 		CLAWDI_RUNTIME_USER: HOSTED_RUNTIME_USER,
+		...(openClawHotApplyEnabled() ? { IFORGE_RUNTIME_OPENCLAW_HOT_APPLY: "1" } : {}),
 		PATH: runtimeSystemdPath(paths),
 		...(paths.serviceStateRoot === DEFAULT_SERVICE_STATE_ROOT
 			? {}
@@ -1205,6 +1262,14 @@ function runtimeSystemdUserProgramEnvironment(
 	for (const envName of installerOnlySecretEnv) {
 		delete runtimeEnv[envName];
 	}
+	const hotOpenClaw =
+		descriptor?.runtime === "openclaw" &&
+		openClawHotApplyEnabled() &&
+		openClawConfigCanHotReload(input.paths.userHome);
+	if (hotOpenClaw) {
+		for (const key of openClawFileSecretEnvironmentKeys(input.paths.userHome))
+			delete runtimeEnv[key];
+	}
 	if (descriptor) delete runtimeEnv.PATH;
 	// Both spellings: a native service that spawns `iforge` (its MCP server) would re-derive the
 	// internal register from the public name (T-03.1G-01).
@@ -1223,7 +1288,7 @@ function runtimeSystemdUserProgramEnvironment(
 		? {
 				...(isHermesDashboard ? { HOME: input.paths.userHome } : {}),
 				...runtimeEnv,
-				CLAWDI_MANAGED_CONTENT_DIGEST: revision,
+				...(hotOpenClaw ? {} : { CLAWDI_MANAGED_CONTENT_DIGEST: revision }),
 			}
 		: {
 				...input.commonEnvironment,
@@ -1247,16 +1312,35 @@ export function publishRetainedOpenClawEnvironment(
 		return;
 	const name = runtimeSystemdProgramName(program);
 	if (!isGeneratedRuntimeSystemdPath(systemdDropInFilePath(paths, name))) return;
-	// Warm updates keep their environment publication in the final apply phase.
-	if (existsSync(systemdEnvironmentFilePath(paths, name))) return;
 	// New/legacy installs retain the normal installer and drop-in publication order.
 	if (planOfficialRuntimeServices([program], paths, true).pending.length !== 0) return;
 	runtimeRecoverableSecretValues(manifest, input.secretValues);
+	const environmentPath = systemdEnvironmentFilePath(paths, name);
+	const desiredEnvironment = runtimeSystemdUserProgramEnvironment(input);
+	if (existsSync(environmentPath)) {
+		const current = parseEnv(readFileSync(environmentPath, "utf8"));
+		const managedCredentialEnvironment = Object.entries(desiredEnvironment).filter(
+			([key]) => key === "CLAWDI_AI_API_KEY" || key.startsWith("CLAWDI_CHANNEL_"),
+		);
+		const desiredManagedEnvironment = Object.fromEntries(managedCredentialEnvironment);
+		const currentManagedEnvironment = Object.fromEntries(
+			Object.entries(current).filter(
+				([key]) => key === "CLAWDI_AI_API_KEY" || key.startsWith("CLAWDI_CHANNEL_"),
+			),
+		);
+		const managedEnvironmentIsConsistent =
+			Object.keys(desiredManagedEnvironment).length ===
+				Object.keys(currentManagedEnvironment).length &&
+			Object.entries(desiredManagedEnvironment).every(
+				([key, value]) => currentManagedEnvironment[key] === value,
+			);
+		if (managedEnvironmentIsConsistent) return;
+	}
 	writeSystemdProgramEnvironment({
 		paths,
 		name,
 		owner: "runtime-user",
-		env: runtimeSystemdUserProgramEnvironment(input),
+		env: desiredEnvironment,
 	});
 }
 
@@ -1271,6 +1355,10 @@ function writeRuntimeSystemdUserProgram(input: RuntimeSystemdUserProgramEnvironm
 			name,
 			env,
 			unsetEnvironment: RUNTIME_AUTH_TOKEN_ENV_NAMES,
+			oomProtectionLines:
+				program.runtime === "hermes" || program.runtime === "openclaw"
+					? gatewayOomProtectionLines(program.runtime, runtimeMemoryBudget())
+					: [],
 		});
 	}
 	return writeSystemdUserUnit({
@@ -1530,6 +1618,9 @@ function writeFileBrowserSystemdUnit(input: {
 			FILEBROWSER_DATABASE: join(input.paths.fileBrowserStateRoot, "filebrowser.db"),
 			CLAWDI_MANAGED_CONTENT_DIGEST: runtimeImpactRevision({
 				companion: input.manifest.companions?.filebrowser ?? null,
+				configSha256: createHash("sha256")
+					.update(readFileSync(input.paths.fileBrowserConfig))
+					.digest("hex"),
 			}),
 		},
 		extraUnitLines: ["After=network-online.target", "Wants=network-online.target"],
@@ -1799,11 +1890,13 @@ function officialRuntimeSystemdPrograms(
 export function writeRuntimeSidecarSystemdUnit(input: {
 	program: RuntimeEgressSystemdProgram;
 	identity: RuntimeEgressIdentity;
-	manifest: RuntimeManifest;
+	manifest?: RuntimeManifest;
 	paths: RuntimePaths;
 	workspaceRoot: string;
 	commonEnvironment: Record<string, string>;
 }): string {
+	const environment = { ...input.commonEnvironment };
+	delete environment.IFORGE_RUNTIME_OPENCLAW_HOT_APPLY;
 	return writeSystemdSystemUnit({
 		paths: input.paths,
 		name: RUNTIME_SYSTEM_UNIT_SIDECAR,
@@ -1812,11 +1905,13 @@ export function writeRuntimeSidecarSystemdUnit(input: {
 		args: ["runtime", "sidecar"],
 		cwd: input.workspaceRoot,
 		env: {
-			...input.commonEnvironment,
+			...environment,
 			IFORGE_AUTH_TOKEN: "",
 			CLAWDI_EGRESS_ENV_FILE: input.program.envFilePath,
 			CLAWDI_MANAGED_CONTENT_DIGEST: runtimeImpactRevision({
-				program: runtimeSidecarProgramRevision(input.manifest, input.program, input.identity),
+				program: input.manifest
+					? runtimeSidecarProgramRevision(input.manifest, input.program, input.identity)
+					: runtimeImpactRevision({ program: input.program, identity: input.identity }),
 				secretFile: input.program.secretFilePath
 					? readFileSync(input.program.secretFilePath, "utf8")
 					: null,
@@ -1921,6 +2016,9 @@ export function writeRuntimeSystemdState(input: {
 		desiredUserUnitNames,
 		unrecognisedCompanionKinds(manifest),
 	);
+	const daemonAuthTokenOrigin = daemonAuthTokenFile
+		? canonicalApiOrigin(normalizeCloudApiBaseUrl(manifest.controlPlane.apiUrl))
+		: undefined;
 	if (daemonAuthTokenFile) {
 		systemUnits.push(
 			writeSystemdSystemUnit({
@@ -1964,6 +2062,7 @@ export function writeRuntimeSystemdState(input: {
 					// write the PUBLIC spelling and let the daemon re-derive the register.
 					IFORGE_STATE_DIR: paths.daemonStateRoot,
 					IFORGE_API_URL: manifest.controlPlane.apiUrl,
+					IFORGE_AUTH_TOKEN_ORIGIN: daemonAuthTokenOrigin ?? "",
 					IFORGE_NO_AUTO_UPDATE: "1",
 					IFORGE_NO_UPDATE_CHECK: "1",
 					CLAWDI_MANAGED_CONTENT_DIGEST: runtimeImpactRevision({
@@ -2042,4 +2141,35 @@ export function validateRuntimeSystemdPlan(programs: RuntimeSystemdUserProgram[]
 			systemdEnvironmentFileQuote(value);
 		}
 	}
+}
+
+/**
+ * Pool warm-up only: install Hermes' official gateway unit with the same command,
+ * arguments and environment as tenant convergence (Hermes passes no install-time
+ * secrets). Convergence later finds the official unit and does not reinstall it.
+ */
+export function installAnonymousHermesGatewayService(
+	paths: RuntimePaths,
+	runtimeIdentity: { uid: number; gid: number },
+): string {
+	const descriptor = OFFICIAL_RUNTIME_SERVICE_DESCRIPTORS.find(
+		(candidate) => candidate.runtime === "hermes" && candidate.service === "gateway",
+	);
+	if (!descriptor) throw new Error("Hermes official service descriptor is missing");
+	const result = spawnRuntimeUserCommand(
+		officialRuntimeServiceCommand(descriptor, paths),
+		descriptor.installArgs,
+		paths.userHome,
+		paths.userHome,
+		{
+			maxBufferBytes: OFFICIAL_INSTALLER_MAX_BUFFER_BYTES,
+			runtimeGid: runtimeIdentity.gid,
+			runtimeUid: runtimeIdentity.uid,
+			timeoutMs: OFFICIAL_SERVICE_INSTALL_TIMEOUT_MS,
+		},
+	);
+	if (result.status !== 0 || result.error) {
+		throw new Error(`official Hermes gateway install failed (${result.status ?? "error"})`);
+	}
+	return systemdUnitFileName(descriptor.programName);
 }

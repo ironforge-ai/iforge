@@ -19,6 +19,7 @@ const turboConfig = readRepoFile("turbo.json");
 const rootScripts = readPackageScripts("package.json");
 const webScripts = readPackageScripts("apps/web/package.json");
 const cliScripts = readPackageScripts("packages/cli/package.json");
+const mobileScripts = readPackageScripts("apps/mobile/package.json");
 const sharedScripts = readPackageScripts("packages/shared/package.json");
 const sidecarScripts = readPackageScripts("packages/whatsapp-baileys-sidecar/package.json");
 
@@ -95,7 +96,7 @@ describe("clean runner suite contract", () => {
 		expect(runner).toContain(`if [[ "\${1:-}" == "--in-container" ]]`);
 		expect(runner).toContain('test-runner bash /repo/scripts/test.sh --in-container "$suite" "$@"');
 		expect(runner).toContain(
-			"all|backend|ci|js|cli|cli-native|desktop|shared|sidecar|web|runtime-vaults|runtime-systemd|provider-recovery-fixture)",
+			"all|backend|backend-lint|ci|js|mobile|cli|cli-lint|cli-native|preinstallation-artifact|desktop|shared|sidecar|web|runtime-vaults|runtime-systemd|provider-recovery-fixture|hermes-upstream-contract|hermes-sync-memory|session-sync-memory)",
 		);
 		expect(runnerDockerfile).not.toContain("docker/test-runner.sh");
 		expect(runnerDockerfile).not.toContain("ENTRYPOINT");
@@ -125,6 +126,10 @@ describe("clean runner suite contract", () => {
 		expect(sharedScripts).toMatchObject({
 			test: "../../scripts/test.sh shared",
 			"test:internal": "bun test src",
+		});
+		expect(mobileScripts).toMatchObject({
+			test: "../../scripts/test.sh mobile",
+			"test:internal": "bun test --isolate src",
 		});
 		expect(sidecarScripts).toMatchObject({
 			test: "../../scripts/test.sh sidecar",
@@ -340,9 +345,10 @@ describe("private Postgres image authentication contract", () => {
 		expect(runner).toContain("ironforge-ai");
 		expect(runner).not.toMatch(/\bread -[a-z]*[ps]/);
 		expect(runner).not.toContain("--password-stdin");
-		expect(runner.indexOf("require_postgres_image")).toBeLessThan(
-			runner.indexOf("compose build test-runner"),
-		);
+		// The build line carries the optional NODE_VERSION build args, so match the command, not a literal.
+		const build = runner.search(/compose build [^\n]*test-runner/);
+		expect(build).toBeGreaterThan(0);
+		expect(runner.indexOf("require_postgres_image")).toBeLessThan(build);
 	});
 });
 

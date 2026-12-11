@@ -16,8 +16,13 @@ async def test_session_token_mint_uses_json_and_refreshes_the_same_session(
 
     def clerk(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        assert request.method == "POST"
         assert request.headers["Authorization"] == "Bearer test-secret"
+        if request.url.path == "/v1/sessions" and request.method == "GET":
+            # The helper first looks for the user's active session (ed2bb2ea7); none exists here,
+            # so it falls through to creating one.
+            assert dict(request.url.params) == {"user_id": "user_test", "status": "active"}
+            return httpx.Response(200, json={"data": []})
+        assert request.method == "POST"
         if request.url.path == "/v1/sessions":
             assert json.loads(request.content) == {"user_id": "user_test"}
             return httpx.Response(200, json={"id": "sess_test"})
@@ -38,9 +43,10 @@ async def test_session_token_mint_uses_json_and_refreshes_the_same_session(
 
     assert await auth._current_token() == "first-token"
     assert await auth._current_token() == "first-token"
-    assert len(requests) == 2
+    assert len(requests) == 3  # list active sessions, create one, mint
 
     auth._minted_at -= contract.CLERK_TOKEN_MAX_AGE_SECONDS + 1
     assert await auth._current_token() == "refreshed-token"
-    assert len(requests) == 3
-    assert sum(request.url.path == "/v1/sessions" for request in requests) == 1
+    assert len(requests) == 4  # the refresh re-mints on the same session; no second lookup
+    assert sum(request.url.path == "/v1/sessions" for request in requests) == 2
+    assert sum(request.url.path == "/v1/sessions/sess_test/tokens" for request in requests) == 2

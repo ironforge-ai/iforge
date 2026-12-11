@@ -29,6 +29,8 @@ secret_keys=(
 	PGBACKREST_REPO1_S3_KEY_SECRET
 	PGBACKREST_REPO1_CIPHER_PASS
 	ADMIN_API_KEY
+	METRICS_BEARER_TOKEN
+	POSTHOG_API_KEY
 	CLERK_JWT_ISSUER
 	SENTRY_DSN
 	CLERK_SECRET_KEY
@@ -44,6 +46,8 @@ secret_keys=(
 	MEMORY_EMBEDDING_BASE_URL
 	VAULT_ENCRYPTION_KEY
 	DEPLOY_API_KEY
+	METRICS_BEARER_TOKEN
+	POSTHOG_API_KEY
 )
 
 for key in "${secret_keys[@]}"; do
@@ -140,6 +144,19 @@ expected_logging_args = [ "--log-driver", '"journald"' ]
 raise "top-level logging did not render journald" unless config.logging_args == expected_logging_args
 config.roles.each do |role|
   raise "#{role.name} logging drifted" unless role.logging_args == expected_logging_args
+end
+
+%w[web channels-worker].each do |name|
+  role = config.role(name)
+  role_env = role.env(role.primary_host)
+  unless role_env.secret_keys.include?("METRICS_BEARER_TOKEN") &&
+      role_env.secrets["METRICS_BEARER_TOKEN"] == "fake-render-value"
+    raise "#{name} lost metrics bearer protection"
+  end
+  unless role_env.secret_keys.include?("POSTHOG_API_KEY") &&
+      role_env.secrets["POSTHOG_API_KEY"] == "fake-render-value"
+    raise "#{name} lost optional PostHog configuration"
+  end
 end
 config.accessories.each do |accessory|
   command = Kamal::Commands::Accessory.new(config, name: accessory.name).run

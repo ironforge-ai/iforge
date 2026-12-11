@@ -141,11 +141,6 @@ export const RUNTIME_SYSTEMD_DROP_IN_FILE = "10-iforge-hosted.conf";
 /** Every drop-in filename a reader accepts: this product's one spelling. */
 export const RUNTIME_SYSTEMD_DROP_IN_FILE_NAMES = [RUNTIME_SYSTEMD_DROP_IN_FILE] as const;
 
-/** True for this product's generated drop-in filename. */
-export function isRuntimeSystemdDropInFileName(name: string): boolean {
-	return (RUNTIME_SYSTEMD_DROP_IN_FILE_NAMES as readonly string[]).includes(name);
-}
-
 /**
  * The hosted runtime OS user this process acts for. The fallback is `HOSTED_RUNTIME_USER`'s value,
  * restated because this module is imported below `hosted-runtime-contract.ts`; the two are pinned

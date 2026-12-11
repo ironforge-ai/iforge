@@ -35,6 +35,20 @@ Install dependencies once:
 bun install
 ```
 
+Install Git hooks once from the main checkout, after installing dependencies:
+
+```bash
+bunx lefthook install
+```
+
+Do not run that command from a worktree: all worktrees share `.git/hooks`.
+Dependency installation leaves hooks untouched; the explicit
+`trustedDependencies` list excludes lefthook's automatic postinstall.
+See [Bun lifecycle scripts](https://bun.com/docs/install/lifecycle) and
+[Lefthook installation](https://lefthook.dev/installation/node.html).
+
+Done: `bun install` in a worktree preserves the shared hook files.
+
 Terminal 1, backend:
 
 ```bash
@@ -54,7 +68,10 @@ Set those three generated values in `backend/.env`. Also set:
 ```dotenv
 DEV_AUTH_BYPASS=true
 DEV_AUTH_TOKEN=dev-bypass
+CLERK_JWT_ISSUER=https://dev-local.clerk.accounts.dev
 ```
+
+Local development needs an issuer value for admin-created keys; any HTTPS issuer works locally.
 
 Run backend:
 
@@ -224,7 +241,8 @@ legacy paths.
 
 ## Toolchain
 
-- JavaScript and TypeScript commands use the declared `bun@1.4.0` toolchain.
+- JavaScript and TypeScript commands use the root `packageManager` toolchain
+  (`bun@1.4.2`).
 - JavaScript and TypeScript formatting and linting use Biome.
 - Backend dependency management uses `uv`; operational commands use the PDM
   scripts in `backend/pyproject.toml`.

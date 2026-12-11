@@ -25,6 +25,18 @@ export const IFORGE_DESKTOP_ENV_ALIASES: Readonly<Record<string, string>> = Obje
 });
 
 /**
+ * The two dev-shell overrides (06.5-25, D-16): the dashboard web URL and the Clerk origin list.
+ * A packaged app ignores both (`desktopDashboardConfig`), so no user or CI sets them and they are
+ * not members of `config/rebrand-env-contract.txt`; they follow the same rule as the six above
+ * (the public spelling is the only one read, a bare internal spelling is dropped), and the
+ * internal names stay behind them (D-02).
+ */
+export const IFORGE_DESKTOP_SHELL_ENV_ALIASES: Readonly<Record<string, string>> = Object.freeze({
+	IFORGE_DESKTOP_CLERK_ORIGINS: "CLAWDI_DESKTOP_CLERK_ORIGINS",
+	IFORGE_DESKTOP_WEB_URL: "CLAWDI_DESKTOP_WEB_URL",
+});
+
+/**
  * Return a copy of `env` with the desktop contract applied. Pure: `env` is never mutated.
  *
  * An empty public value counts as unset, so it neither reaches the register nor rescues a
@@ -34,7 +46,10 @@ export function withDesktopBrandEnv(
 	env: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
 	const result: Record<string, string | undefined> = { ...env };
-	for (const [publicName, internalName] of Object.entries(IFORGE_DESKTOP_ENV_ALIASES)) {
+	for (const [publicName, internalName] of Object.entries({
+		...IFORGE_DESKTOP_ENV_ALIASES,
+		...IFORGE_DESKTOP_SHELL_ENV_ALIASES,
+	})) {
 		const value = env[publicName];
 		if (typeof value === "string" && value !== "") {
 			result[internalName] = value;
@@ -43,6 +58,21 @@ export function withDesktopBrandEnv(
 		}
 	}
 	return result;
+}
+
+/**
+ * The dev-shell overrides, read through the boundary: the public value or `undefined`. A bare
+ * `CLAWDI_DESKTOP_*` value is never returned.
+ */
+export function desktopShellEnv(env: Record<string, string | undefined>): {
+	webUrl: string | undefined;
+	clerkOrigins: string | undefined;
+} {
+	const mapped = withDesktopBrandEnv(env);
+	return {
+		webUrl: mapped[IFORGE_DESKTOP_SHELL_ENV_ALIASES.IFORGE_DESKTOP_WEB_URL],
+		clerkOrigins: mapped[IFORGE_DESKTOP_SHELL_ENV_ALIASES.IFORGE_DESKTOP_CLERK_ORIGINS],
+	};
 }
 
 /**

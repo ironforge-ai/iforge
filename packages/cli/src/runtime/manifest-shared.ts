@@ -1,8 +1,12 @@
-import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { writePrivateFileAtomic } from "../lib/private-file";
-import type { RuntimeProviderConflict, RuntimeServiceWithdrawal } from "./applied-state";
+import type {
+	RuntimeMcpConflict,
+	RuntimeProviderConflict,
+	RuntimeServiceWithdrawal,
+} from "./applied-state";
 import type { HostedSkillEvidence } from "./hosted-skill-evidence";
 import type { RuntimeManifest } from "./manifest-contract";
+import type { HostedSkillGuardRefusal } from "./manifest-skills-apply";
 import type { RuntimeManifestLoad } from "./manifest-source";
 import type { RuntimeMitmproxyEnsureResult } from "./mitmproxy-fetch";
 import type { RuntimePaths } from "./paths";
@@ -31,6 +35,14 @@ export interface RuntimeConvergenceResult {
 	unsupportedCompanionKinds: string[];
 	/** Connections left to native configuration; they never fail the apply. */
 	providerConflicts?: RuntimeProviderConflict[];
+	/** Native MCP servers preserved without failing apply; reported only in local status. */
+	mcpConflicts?: RuntimeMcpConflict[];
+	/** Guard refusals never fail the apply and are not persisted in strict applied state. */
+	skillGuardRefusals?: HostedSkillGuardRefusal[];
+	/** Hermes native environment values kept by user ownership; they never fail the apply. */
+	hermesNativeEnvConflicts: string[];
+	/** Locale marker conflicts that could not be repaired never fail the apply. */
+	managedLocaleConflicts: string[];
 	/** Optional services withdrawn from this generation; the runtime itself still runs. */
 	serviceWithdrawals?: RuntimeServiceWithdrawal[];
 	agentPluginFailedNames: string[];
@@ -68,6 +80,8 @@ interface RuntimeSystemdApplySignal {
 }
 export interface RuntimeSystemdApplyHooks {
 	assertIdle?: () => void;
+	/** First apply may overlap the sidecar's startup with native config projection. */
+	beginEgressPrerequisite?: () => void;
 	activateEgressPrerequisite: (signal: RuntimeSystemdApplySignal) => RuntimeSystemdApplyResult;
 	activate: (signal: RuntimeSystemdApplySignal) => RuntimeSystemdApplyResult;
 }
@@ -85,11 +99,6 @@ export function writeRuntimePrivateFileAtomic(
 	const trustedRoot = runtimePlatformRootForPath(paths, path);
 	if (trustedRoot) writeRuntimePlatformFileAtomic(paths, path, content, options);
 	else writePrivateFileAtomic(path, content, options);
-}
-export function writeJsonFile(path: string, payload: unknown, paths?: RuntimePaths): void {
-	const content = `${JSON.stringify(payload, null, 2)}\n`;
-	if (paths) writeRuntimePrivateFileAtomic(paths, path, content);
-	else writePrivateFileAtomic(path, content);
 }
 export function recordValue(value: unknown): Record<string, unknown> | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
@@ -123,30 +132,4 @@ export function canonicalJsonValue(value: unknown): unknown {
 }
 export function isPlainRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-export function mutationAncestorMetadataTargets(
-	targets: readonly string[],
-	boundaries: readonly string[],
-): string[] {
-	const resolvedBoundaries = boundaries.map((boundary) => resolve(boundary));
-	const metadata = new Set<string>();
-	for (const target of targets) {
-		const resolvedTarget = resolve(target);
-		const resolvedBoundary = resolvedBoundaries.find((boundary) => {
-			const relativeTarget = relative(boundary, resolvedTarget);
-			return (
-				relativeTarget === "" || (!relativeTarget.startsWith("..") && !isAbsolute(relativeTarget))
-			);
-		});
-		if (!resolvedBoundary) {
-			throw new Error(`runtime mutation target is outside managed user roots: ${resolvedTarget}`);
-		}
-		if (resolvedTarget === resolvedBoundary) continue;
-		let parent = dirname(resolvedTarget);
-		while (parent !== resolvedBoundary) {
-			metadata.add(parent);
-			parent = dirname(parent);
-		}
-	}
-	return [...metadata];
 }

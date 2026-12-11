@@ -2,13 +2,30 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseEnv } from "node:util";
+import { log } from "../serve/log";
 import { readRuntimeAppliedState } from "./applied-state";
+import { egressSnapshotEnabled } from "./egress-snapshot";
+import { hermesWasWarmed } from "./hermes-warm-state";
+import { withoutOomProtection } from "./oom-protection";
+import { openClawHotApplyEnabled } from "./openclaw-warm-gateway";
 import type { getRuntimePaths } from "./paths";
+import { profileRuntimeStep } from "./profile";
 import { buildRuntimeUserCommand, runtimeUserUid } from "./runtime-user-command";
-import { managedRuntimeSystemdUnitEntries, parseSystemctlShow, systemctlPath } from "./systemd";
+import {
+	managedRuntimeSystemdUnitEntries,
+	parseSystemctlShow,
+	RUNTIME_SYSTEMD_DROP_IN_FILE,
+	systemctlPath,
+} from "./systemd";
+import {
+	readSystemdActivationJournal,
+	recordSystemdActivationIntent,
+} from "./systemd-activation-journal";
 import {
 	RUNTIME_SYSTEM_UNIT_SIDECAR,
 	RUNTIME_SYSTEM_UNIT_WATCH,
+	RUNTIME_SYSTEMD_OWNED_NAME_PREFIX,
 	runtimeUserName,
 	runtimeUserSystemdEnvironment,
 } from "./systemd-user";
@@ -21,6 +38,22 @@ function readFileIfExists(path: string): string | null {
 export interface SystemdUnitSnapshot {
 	system: Map<string, string>;
 	user: Map<string, string>;
+	/** Full file revisions, including policies that need reload but no activation. */
+	reload?: { system: Map<string, string>; user: Map<string, string> };
+	/** Released receipt formats for exact revision comparisons during migration. */
+	legacy?: readonly { system: Map<string, string>; user: Map<string, string> }[];
+	/** Diagnostic revisions only; environment values never leave the reader. */
+	files?: {
+		system: Map<string, SystemdUnitFileRevisions>;
+		user: Map<string, SystemdUnitFileRevisions>;
+	};
+}
+
+interface SystemdUnitFileRevisions {
+	unit: string | null;
+	dropIn: string | null;
+	environment: string | null;
+	environmentKeys: Map<string, string>;
 }
 
 type SystemdRuntimeScope = "system" | "user";
@@ -71,9 +104,61 @@ export function shouldRecoverFailedSystemdUnit(input: {
 export function readSystemdUnitSnapshot(
 	paths: ReturnType<typeof getRuntimePaths>,
 ): SystemdUnitSnapshot {
+	const files = new Map<string, string | null>();
+	const read = (path: string): string | null => {
+		if (!files.has(path)) files.set(path, readFileIfExists(path));
+		return files.get(path) ?? null;
+	};
+	const reload = {
+		system: readManagedSystemdUnits(paths, paths.systemdSystemRoot, undefined, "files", read),
+		user: readManagedSystemdUnits(paths, paths.systemdUserRoot, undefined, "files", read),
+	};
+	const fileRevisions = (root: string, units: Map<string, string>) => {
+		const digest = (contents: string | null) =>
+			contents === null ? null : createHash("sha256").update(contents).digest("hex");
+		return new Map(
+			[...units.keys()].map((unit) => {
+				const environment = read(join(paths.systemdEnvRoot, `${unit}.env`));
+				return [
+					unit,
+					{
+						unit: digest(read(join(root, unit))),
+						dropIn: digest(read(join(root, `${unit}.d`, RUNTIME_SYSTEMD_DROP_IN_FILE))),
+						environment: digest(environment),
+						environmentKeys: new Map(
+							Object.entries(parseEnv(environment ?? "")).flatMap(([key, value]) =>
+								value === undefined
+									? []
+									: [[key, createHash("sha256").update(value).digest("hex")] as const],
+							),
+						),
+					},
+				] as const;
+			}),
+		);
+	};
 	return {
-		system: readManagedSystemdUnits(paths, paths.systemdSystemRoot),
-		user: readManagedSystemdUnits(paths, paths.systemdUserRoot),
+		system: readManagedSystemdUnits(paths, paths.systemdSystemRoot, undefined, "activation", read),
+		user: readManagedSystemdUnits(paths, paths.systemdUserRoot, undefined, "activation", read),
+		reload,
+		files: {
+			system: fileRevisions(paths.systemdSystemRoot, reload.system),
+			user: fileRevisions(paths.systemdUserRoot, reload.user),
+		},
+		legacy: [
+			// 0.14.101 hashed all bytes, including any already-published OOM block.
+			reload,
+			{
+				system: readManagedSystemdUnits(paths, paths.systemdSystemRoot, undefined, "cli102", read),
+				user: readManagedSystemdUnits(paths, paths.systemdUserRoot, undefined, "cli102", read),
+			},
+			{
+				// 0.14.103 through 0.16.16 included official base bytes
+				// in the activation fingerprint, but stripped the OOM policy block.
+				system: readManagedSystemdUnits(paths, paths.systemdSystemRoot, undefined, "cli103", read),
+				user: readManagedSystemdUnits(paths, paths.systemdUserRoot, undefined, "cli103", read),
+			},
+		],
 	};
 }
 
@@ -92,33 +177,60 @@ export function assertSystemdRuntimeIdle(
 }
 
 function systemdUnitFingerprint(
-	paths: ReturnType<typeof getRuntimePaths>,
-	unit: string,
 	contents: string,
+	environment: string,
+	includeOomProtection = false,
 ): string {
-	const environment = readFileIfExists(join(paths.systemdEnvRoot, `${unit}.env`)) ?? "";
-	return createHash("sha256").update(contents).update(environment).digest("hex");
+	return createHash("sha256")
+		.update(includeOomProtection ? contents : withoutOomProtection(contents))
+		.update(environment)
+		.digest("hex");
+}
+
+function cli102DropInReceiptContents(contents: string): string {
+	// Reproduce the released 0.14.102 digest for receipt migration only. New
+	// fingerprints retain exact bytes; this is not a systemd directive parser.
+	return contents
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0 && !line.startsWith("#"))
+		.join("\n");
 }
 
 function readManagedSystemdUnits(
 	paths: ReturnType<typeof getRuntimePaths>,
 	root: string,
 	selectedUnits?: ReadonlySet<string>,
+	format: "activation" | "files" | "cli102" | "cli103" = "activation",
+	read: (path: string) => string | null = readFileIfExists,
 ): Map<string, string> {
 	const units = new Map<string, string>();
-	for (const entry of managedRuntimeSystemdUnitEntries(root, readFileIfExists, selectedUnits)) {
+	for (const entry of managedRuntimeSystemdUnitEntries(root, read, selectedUnits)) {
+		const environment = read(join(paths.systemdEnvRoot, `${entry.unitName}.env`)) ?? "";
 		if (entry.kind === "base-unit") {
-			const contents = entry.generatedContents ?? readFileIfExists(entry.path);
+			const contents = entry.generatedContents ?? read(entry.path);
 			if (contents !== null) {
-				units.set(entry.unitName, systemdUnitFingerprint(paths, entry.unitName, contents));
+				units.set(
+					entry.unitName,
+					systemdUnitFingerprint(contents, environment, format === "files"),
+				);
 			}
 			continue;
 		}
-		const base = readFileIfExists(join(root, entry.unitName)) ?? "";
-		units.set(
-			entry.unitName,
-			systemdUnitFingerprint(paths, entry.unitName, `${base}\n${entry.generatedContents}`),
-		);
+		const base = read(join(root, entry.unitName)) ?? "";
+		let contents: string;
+		if (format === "activation") {
+			contents = withoutOomProtection(entry.generatedContents);
+		} else if (format === "cli102") {
+			contents = `${base}\n${cli102DropInReceiptContents(
+				withoutOomProtection(entry.generatedContents),
+			)}`;
+		} else if (format === "cli103") {
+			contents = `${base}\n${withoutOomProtection(entry.generatedContents)}`;
+		} else {
+			contents = `${base}\n${entry.generatedContents}`;
+		}
+		units.set(entry.unitName, systemdUnitFingerprint(contents, environment, format === "files"));
 	}
 	return units;
 }
@@ -168,11 +280,53 @@ export function withoutStaleSystemdUnits(
 	staleSystemUnits: readonly string[],
 	staleUserUnits: readonly string[],
 ): SystemdUnitSnapshot {
-	const system = new Map(snapshot.system);
-	const user = new Map(snapshot.user);
-	for (const unit of staleSystemUnits) system.delete(unit);
-	for (const unit of staleUserUnits) user.delete(unit);
-	return { system, user };
+	const prune = <Value>(revision: { system: Map<string, Value>; user: Map<string, Value> }) => {
+		const system = new Map(revision.system);
+		const user = new Map(revision.user);
+		for (const unit of staleSystemUnits) system.delete(unit);
+		for (const unit of staleUserUnits) user.delete(unit);
+		return { system, user };
+	};
+	return {
+		...prune(snapshot),
+		reload: prune(snapshot.reload ?? snapshot),
+		legacy: snapshot.legacy?.map(prune),
+		files: snapshot.files ? prune(snapshot.files) : undefined,
+	};
+}
+
+/** Submit only a new first-apply sidecar job; final activation still proves it. */
+export function beginFirstApplyEgress(
+	paths: ReturnType<typeof getRuntimePaths>,
+	before: SystemdUnitSnapshot,
+): (() => void) | null {
+	if (
+		!egressSnapshotEnabled(paths) ||
+		!shouldApplySystemdRuntimeUpdate(paths) ||
+		readRuntimeAppliedState(paths) ||
+		before.system.has(RUNTIME_SIDECAR_SYSTEM_UNIT)
+	)
+		return null;
+	const unit = RUNTIME_SIDECAR_SYSTEM_UNIT;
+	const candidate = readSystemdUnitSnapshot(paths).system.get(unit);
+	if (!candidate) return null;
+	const state = requiredSystemdUnitState(
+		readSystemdRuntimeUnits(paths, "system", [unit]),
+		"system",
+		unit,
+	);
+	if (state.activeState !== "inactive") return null;
+	systemctl(["daemon-reload"]);
+	systemctl(systemUnitFileMutationArgs(paths, "enable", [unit]));
+	systemctl(["start", "--no-block", unit]);
+	return () => {
+		if (readSystemdUnitSnapshot(paths).system.get(unit) !== candidate)
+			throw new SystemdReobservationRequiredError(
+				"early egress candidate changed; fresh observation is required",
+			);
+		// Joining the same job preserves Type=notify readiness and command failures.
+		systemctl(["start", unit]);
+	};
 }
 
 export function applySystemdRuntimeUpdate(
@@ -181,6 +335,8 @@ export function applySystemdRuntimeUpdate(
 	after: SystemdUnitSnapshot,
 	opts: {
 		recoverFailedUnits?: boolean;
+		/** First apply only, after anonymous egress identity and snapshot ACK. */
+		earlyFreshHermes?: boolean;
 		restartChangedUnits?: boolean;
 		invalidatedUserUnits?: readonly string[];
 		activationScope?: {
@@ -188,6 +344,9 @@ export function applySystemdRuntimeUpdate(
 			userUnits: readonly string[];
 		};
 		skipActivatedSystemUnits?: readonly string[];
+		/** Active user units whose running process already matches the candidate. */
+		adoptUserUnits?: readonly string[];
+		desiredIdentity?: { generation: number; sourceRevision: string | null };
 	},
 ): {
 	applied: boolean;
@@ -216,27 +375,103 @@ export function applySystemdRuntimeUpdate(
 	const user = opts.activationScope
 		? filterChanges(allUser, opts.activationScope.userUnits)
 		: allUser;
+	const reloadSystem = filterChanges(
+		changedSystemdUnits(
+			before.reload?.system ?? before.system,
+			after.reload?.system ?? after.system,
+		),
+		systemScope,
+	);
+	const reloadUser = opts.activationScope
+		? filterChanges(
+				changedSystemdUnits(before.reload?.user ?? before.user, after.reload?.user ?? after.user),
+				opts.activationScope.userUnits,
+			)
+		: changedSystemdUnits(before.reload?.user ?? before.user, after.reload?.user ?? after.user);
 	const systemUnitsChanged = new Set([...system.added, ...system.removed]);
 	const userUnitsChanged = new Set([...user.added, ...user.removed]);
-	const committedActivated = readRuntimeAppliedState(paths)?.activated ?? {};
+	const committedState = readRuntimeAppliedState(paths);
+	const committedActivated = committedState?.activated ?? {};
+	const activationJournal = readSystemdActivationJournal(paths);
+	const committedFingerprint = (scope: SystemdRuntimeScope, unit: string): string | undefined => {
+		const committed = committedActivated[unit];
+		if (
+			committed !== undefined &&
+			before.legacy?.some((snapshot) => snapshot[scope].get(unit) === committed)
+		) {
+			// Exact proof of the pre-mutation revision permits a format migration.
+			// Comparing the candidate to this revision still detects real changes,
+			// including an interrupted apply. Credential/drop-in changes and
+			// Clawdi-owned unit changes still activate; official base-unit refreshes
+			// are represented only by the full-file reload fingerprint.
+			return before[scope].get(unit);
+		}
+		return committed;
+	};
+	const restartDiagnostics = (scope: SystemdRuntimeScope, unit: string) => {
+		const beforeFiles = before.files?.[scope].get(unit);
+		const candidateFiles = after.files?.[scope].get(unit);
+		const root = scope === "system" ? paths.systemdSystemRoot : paths.systemdUserRoot;
+		return {
+			beforeFingerprint: before[scope].get(unit) ?? null,
+			candidateFingerprint: after[scope].get(unit) ?? null,
+			committedFingerprint: committedActivated[unit] ?? null,
+			committedActivationFingerprint: committedFingerprint(scope, unit) ?? null,
+			committedGeneration: committedState?.generation,
+			committedSourceRevision: committedState?.sourceRevision,
+			committedAppliedAt: committedState?.appliedAt,
+			desiredGeneration: opts.desiredIdentity?.generation,
+			desiredSourceRevision: opts.desiredIdentity?.sourceRevision,
+			uncommittedActivationFingerprint: scope === "user" ? (activationJournal[unit] ?? null) : null,
+			changedFiles: (["unit", "dropIn", "environment"] as const)
+				.filter((file) => (beforeFiles?.[file] ?? null) !== (candidateFiles?.[file] ?? null))
+				.map((file) =>
+					file === "unit"
+						? join(root, unit)
+						: file === "dropIn"
+							? join(root, `${unit}.d`, RUNTIME_SYSTEMD_DROP_IN_FILE)
+							: join(paths.systemdEnvRoot, `${unit}.env`),
+				),
+			changedEnvironmentKeys: [
+				...new Set([
+					...(beforeFiles?.environmentKeys.keys() ?? []),
+					...(candidateFiles?.environmentKeys.keys() ?? []),
+				]),
+			]
+				.filter(
+					(key) =>
+						beforeFiles?.environmentKeys.get(key) !== candidateFiles?.environmentKeys.get(key),
+				)
+				.sort(),
+		};
+	};
 	const pendingSystemActivation = new Set(
 		system.present.filter(
 			(unit) =>
 				!NON_TRANSACTIONAL_SYSTEM_UNITS.has(unit) &&
-				after.system.get(unit) !== committedActivated[unit],
+				after.system.get(unit) !== committedFingerprint("system", unit),
 		),
 	);
+	// Matching intent avoids restarting committed content on every failed retry.
+	// It records an attempt, not command completion: a crash after journaling
+	// rollback A but before restarting can leave B running until a desired change
+	// or explicit invalidation activates the service again.
 	const pendingUserActivation = new Set(
-		user.present.filter((unit) => after.user.get(unit) !== committedActivated[unit]),
+		user.present.filter(
+			(unit) =>
+				(activationJournal[unit] !== undefined &&
+					activationJournal[unit] !== after.user.get(unit)) ||
+				after.user.get(unit) !== committedFingerprint("user", unit),
+		),
 	);
 	const recoverFailedUnits = opts.recoverFailedUnits !== false;
 	const activationChanged =
-		system.added.length > 0 ||
-		system.changed.length > 0 ||
-		system.removed.length > 0 ||
-		user.added.length > 0 ||
-		user.changed.length > 0 ||
-		user.removed.length > 0 ||
+		reloadSystem.added.length > 0 ||
+		reloadSystem.changed.length > 0 ||
+		reloadSystem.removed.length > 0 ||
+		reloadUser.added.length > 0 ||
+		reloadUser.changed.length > 0 ||
+		reloadUser.removed.length > 0 ||
 		pendingSystemActivation.size > 0 ||
 		pendingUserActivation.size > 0;
 	if (!shouldApplySystemdRuntimeUpdate(paths)) {
@@ -256,17 +491,17 @@ export function applySystemdRuntimeUpdate(
 	const userStates = readSystemdRuntimeUnits(paths, "user", [...user.present, ...user.removed]);
 	// Native updates and interrupted applies can predate the filesystem snapshot.
 	if (
-		system.added.length > 0 ||
-		system.changed.length > 0 ||
-		system.removed.length > 0 ||
+		reloadSystem.added.length > 0 ||
+		reloadSystem.changed.length > 0 ||
+		reloadSystem.removed.length > 0 ||
 		[...systemStates.values()].some((state) => state.needDaemonReload)
 	) {
 		systemctl(["daemon-reload"]);
 	}
 	if (
-		user.added.length > 0 ||
-		user.changed.length > 0 ||
-		user.removed.length > 0 ||
+		reloadUser.added.length > 0 ||
+		reloadUser.changed.length > 0 ||
+		reloadUser.removed.length > 0 ||
 		[...userStates.values()].some((state) => state.needDaemonReload)
 	) {
 		runtimeUserSystemctl(paths, ["daemon-reload"]);
@@ -324,13 +559,22 @@ export function applySystemdRuntimeUpdate(
 	if (resetFailedSystemUnits.length > 0) {
 		systemctl(["reset-failed", ...resetFailedSystemUnits]);
 	}
-	if (startSystemUnits.length > 0) {
-		systemctl(["start", ...startSystemUnits]);
-	}
-	if (restartSystemUnits.length > 0) {
-		systemctl(["restart", ...restartSystemUnits]);
-	}
-
+	const activateSystemUnits = () => {
+		if (startSystemUnits.length > 0) systemctl(["start", ...startSystemUnits]);
+		if (restartSystemUnits.length > 0) {
+			for (const unit of restartSystemUnits) {
+				log.info("runtime.systemd_restart", {
+					scope: "system",
+					unit,
+					changed: system.changed.includes(unit),
+					pendingActivation: pendingSystemActivation.has(unit),
+					...restartDiagnostics("system", unit),
+				});
+			}
+			systemctl(["restart", ...restartSystemUnits]);
+		}
+	};
+	if (!egressSnapshotEnabled(paths) && !openClawHotApplyEnabled()) activateSystemUnits();
 	const enableUserUnits: string[] = [];
 	const resetFailedUserUnits: string[] = [];
 	const startUserUnits: string[] = [];
@@ -354,7 +598,11 @@ export function applySystemdRuntimeUpdate(
 			continue;
 		}
 		if (state.activeState !== "active") continue;
-		if (user.changed.includes(unit) || pendingUserActivation.has(unit)) {
+		if (opts.adoptUserUnits?.includes(unit)) continue;
+		// File repair is reload work. Restart only when the candidate differs
+		// from the committed activation, a prior activation is uncommitted,
+		// or native state explicitly invalidates it.
+		if (opts.invalidatedUserUnits?.includes(unit) || pendingUserActivation.has(unit)) {
 			restartUserUnits.push(unit);
 			userUnitsChanged.add(unit);
 		}
@@ -365,10 +613,61 @@ export function applySystemdRuntimeUpdate(
 	if (resetFailedUserUnits.length > 0) {
 		runtimeUserSystemctl(paths, ["reset-failed", ...resetFailedUserUnits]);
 	}
+	const dashboard = `${RUNTIME_SYSTEMD_OWNED_NAME_PREFIX}hermes-dashboard.service`;
+	const gateway = "hermes-gateway.service";
+	const earlyDashboard =
+		opts.earlyFreshHermes &&
+		hermesWasWarmed(paths) &&
+		!existsSync(paths.appliedState) &&
+		startUserUnits.includes(dashboard) &&
+		startUserUnits.includes(gateway) &&
+		requiredSystemdUnitState(userStates, "user", dashboard).activeState === "inactive" &&
+		requiredSystemdUnitState(userStates, "user", gateway).activeState === "inactive";
+	const activatingUserUnits = new Set([...startUserUnits, ...restartUserUnits]);
+	recordSystemdActivationIntent(
+		paths,
+		Object.fromEntries([...after.user].filter(([unit]) => activatingUserUnits.has(unit))),
+	);
+	if (earlyDashboard) {
+		// Verified anonymous egress is already ready. Overlap the dashboard's
+		// Python imports with platform activation, then start the gateway after
+		// HTTP readiness to avoid competing Python startup trees on two CPUs.
+		if (readSystemdComponentFingerprint(paths, "user", dashboard) !== after.user.get(dashboard))
+			throw new SystemdReobservationRequiredError("early dashboard candidate changed");
+		runtimeUserSystemctl(paths, ["start", dashboard]);
+	}
+	if (egressSnapshotEnabled(paths) || openClawHotApplyEnabled()) activateSystemUnits();
 	if (startUserUnits.length > 0) {
-		runtimeUserSystemctl(paths, ["start", ...startUserUnits]);
+		if (
+			hermesWasWarmed(paths) &&
+			!existsSync(paths.appliedState) &&
+			startUserUnits.includes(dashboard) &&
+			startUserUnits.includes(gateway)
+		) {
+			// On a small tenant shape, both Python startup trees compete for the
+			// same CPUs. Establish the interactive dashboard first; gateway and
+			// channel readiness still pass the normal observation proof afterward.
+			if (!earlyDashboard) runtimeUserSystemctl(paths, ["start", dashboard]);
+			profileRuntimeStep("systemd.hermes-dashboard-ready", waitForHermesDashboard);
+			runtimeUserSystemctl(paths, [
+				"start",
+				...startUserUnits.filter((unit) => unit !== dashboard),
+			]);
+		} else {
+			runtimeUserSystemctl(paths, ["start", ...startUserUnits]);
+		}
 	}
 	if (restartUserUnits.length > 0) {
+		for (const unit of restartUserUnits) {
+			log.info("runtime.systemd_restart", {
+				scope: "user",
+				unit,
+				changed: user.changed.includes(unit),
+				pendingActivation: pendingUserActivation.has(unit),
+				invalidated: opts.invalidatedUserUnits?.includes(unit) ?? false,
+				...restartDiagnostics("user", unit),
+			});
+		}
 		runtimeUserSystemctl(paths, ["restart", ...restartUserUnits]);
 	}
 	if (
@@ -407,8 +706,23 @@ export function applySystemdRuntimeUpdate(
 		};
 	}
 
+	const poolPath = egressSnapshotEnabled(paths) || openClawHotApplyEnabled();
+	const finalSystemStates = poolPath
+		? readSystemdRuntimeUnits(paths, "system", [...system.present, ...system.removed])
+		: null;
+	const finalUserStates = poolPath
+		? readSystemdRuntimeUnits(paths, "user", [...user.present, ...user.removed])
+		: null;
+	const finalState = (scope: SystemdRuntimeScope, unit: string) => {
+		const states = scope === "system" ? finalSystemStates : finalUserStates;
+		return requiredSystemdUnitState(
+			states ?? readSystemdRuntimeUnits(paths, scope, [unit]),
+			scope,
+			unit,
+		);
+	};
 	const systemConverged = system.present.every((unit) => {
-		const state = systemdUnitManagerState(paths, "system", unit);
+		const state = finalState("system", unit);
 		return (
 			state.loadState !== "not-found" &&
 			state.activeState === "active" &&
@@ -417,7 +731,7 @@ export function applySystemdRuntimeUpdate(
 		);
 	});
 	const userConverged = user.present.every((unit) => {
-		const state = systemdUnitManagerState(paths, "user", unit);
+		const state = finalState("user", unit);
 		return !(
 			state.loadState === "not-found" ||
 			state.activeState !== "active" ||
@@ -426,11 +740,11 @@ export function applySystemdRuntimeUpdate(
 		);
 	});
 	const removedSystemConverged = system.removed.every((unit) => {
-		const state = systemdUnitManagerState(paths, "system", unit);
+		const state = finalState("system", unit);
 		return systemdUnitAbsentOrInactive(state) && systemdUnitAbsentOrDisabled(state);
 	});
 	const removedUserConverged = user.removed.every((unit) => {
-		const state = systemdUnitManagerState(paths, "user", unit);
+		const state = finalState("user", unit);
 		return systemdUnitAbsentOrInactive(state) && systemdUnitAbsentOrDisabled(state);
 	});
 	const applied =
@@ -453,6 +767,21 @@ export function applySystemdRuntimeUpdate(
 			.sort(),
 		userUnitsChanged: [...userUnitsChanged].sort(),
 	};
+}
+
+function waitForHermesDashboard(): void {
+	const result = spawnSync(
+		"bash",
+		[
+			"-c",
+			"for i in $(seq 1 120); do " +
+				"code=$(curl --max-time 1 -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9119/ || true); " +
+				"case $code in 200|302|401) exit 0;; esac; sleep 0.25; done; exit 1",
+		],
+		{ stdio: "ignore", timeout: 45_000 },
+	);
+	if (result.status !== 0)
+		throw new Error("Hermes dashboard did not become ready before gateway start");
 }
 
 function readSystemdRuntimeUnits(
@@ -498,14 +827,6 @@ function requiredSystemdUnitState(
 	const state = states.get(unit);
 	if (!state) throw new Error(`systemd ${scope} unit ${unit} was not preflighted`);
 	return state;
-}
-
-function systemdUnitManagerState(
-	paths: ReturnType<typeof getRuntimePaths>,
-	scope: "system" | "user",
-	unit: string,
-): SystemdUnitManagerState {
-	return requiredSystemdUnitState(readSystemdRuntimeUnits(paths, scope, [unit]), scope, unit);
 }
 
 function parseSystemdUnitManagerState(
@@ -623,11 +944,31 @@ function systemUnitFileMutationArgs(
 }
 
 function systemctl(args: string[]): string {
-	return runCommand(systemctlPath(), args);
+	const result = systemctlResult(args);
+	assertCommandSucceeded(systemctlPath(), args, result);
+	return [result.stdout, result.stderr].filter(Boolean).join("\n").trim();
 }
 
 function systemctlResult(args: string[]): CommandResult {
-	return runCommandResult(systemctlPath(), args);
+	return profileRuntimeStep(systemdProfileLabel("system", args), () =>
+		runCommandResult(systemctlPath(), args),
+	);
+}
+
+function systemdProfileLabel(scope: SystemdRuntimeScope, args: string[]): string {
+	const verb = args[0] ?? "";
+	const actions = [
+		"show",
+		"is-enabled",
+		"enable",
+		"disable",
+		"start",
+		"restart",
+		"stop",
+		"daemon-reload",
+		"reset-failed",
+	];
+	return `systemd.${scope}.${actions.includes(verb) ? verb : "command"}`;
 }
 
 function runtimeUserSystemctl(paths: ReturnType<typeof getRuntimePaths>, args: string[]): string {
@@ -650,9 +991,13 @@ function runtimeUserSystemctlResult(
 			["--user", ...args],
 			{ environment: runtimeUserSystemdEnvironment(uid), preserveSession: true },
 		);
-		return runCommandResult(child.command, child.args, child.env);
+		return profileRuntimeStep(systemdProfileLabel("user", args), () =>
+			runCommandResult(child.command, child.args, child.env),
+		);
 	}
-	return runCommandResult(systemctlPath(), ["--user", ...args]);
+	return profileRuntimeStep(systemdProfileLabel("user", args), () =>
+		runCommandResult(systemctlPath(), ["--user", ...args]),
+	);
 }
 
 export function assertRuntimeUserCanRead(path: string, home: string): void {

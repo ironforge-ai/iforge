@@ -1,7 +1,8 @@
+import { createAccountSuspensionStore } from "@iforge/shared/view";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { AccountSuspensionContext, createAccountSuspensionStore } from "@/lib/account-suspension";
+import { AccountSuspensionContext } from "@/lib/account-suspension";
 import { useRouteAuth } from "@/lib/auth-client";
 // iforge (06.3 G-06.3-1b): one billing-required signal per identity scope.
 import {
@@ -25,7 +26,6 @@ export function AuthRouterBridge({ children }: { children: React.ReactNode }) {
 	const previousAuthKey = useRef(
 		admittedMatch?.status === "success" ? admittedMatch.context.authIdentity : undefined,
 	);
-	const previouslySignedIn = useRef(false);
 	const [scope, setScope] = useState(() => ({
 		identity,
 		queryClient: createAppQueryClient(),
@@ -46,16 +46,7 @@ export function AuthRouterBridge({ children }: { children: React.ReactNode }) {
 	useLayoutEffect(() => {
 		if (auth.status === "loading" || auth.status === "unavailable") return;
 		if (previousAuthKey.current === authKey) return;
-		const hadSession = previouslySignedIn.current;
-		if (auth.status === "signed-in" || auth.status === "signed-out") {
-			previouslySignedIn.current = auth.status === "signed-in";
-		}
 		previousAuthKey.current = authKey;
-		if (hadSession && auth.status === "signed-out" && window.clawdiDesktop) {
-			void window.clawdiDesktop
-				.retryDashboard()
-				.catch(() => console.error("Failed to restore Desktop sign-in"));
-		}
 		router.clearCache({ filter: isProtectedMatch });
 		// iforge (06.3 G-06.3-R2-2): Clerk's setActive navigation already loaded _protected for this identity.
 		if (protectedMatchAdmits(router.state.matches, identity)) return; // iforge (06.3 G-06.3-R2-2)

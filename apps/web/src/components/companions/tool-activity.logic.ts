@@ -372,9 +372,3 @@ export const activityColumns: readonly ActivityColumn[] = [
 	{ id: "session_id", header: "Session", size: 180, hideable: false },
 	{ id: "cap_debit", header: "Cap debit", size: 120, hideable: false },
 ];
-
-/** The minimum table width the seven columns need before the container scrolls. */
-export const ACTIVITY_TABLE_MIN_WIDTH = activityColumns.reduce(
-	(total, column) => total + column.size,
-	0,
-);

@@ -2,11 +2,9 @@
  * Installer unit tests — assert the generated plist / systemd
  * unit content is well-formed and references the right binary.
  *
- * We intentionally do NOT exercise launchctl / systemctl here.
- * Those side effects depend on the host's user session, log
- * out / log in state, etc. — flaky in CI. The integration test
- * (running `clawdi daemon install` against a real shell) lives
- * in /tmp manual smoke tests, not in `bun test`.
+ * Supervisor commands are stubbed here. Modern launchctl argv has a
+ * separate cross-platform fixture; daemon-systemd-user.e2e.test.ts covers
+ * a real user manager in the disposable privileged systemd container.
  */
 
 import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
@@ -17,6 +15,8 @@ import {
 	mkdtempSync,
 	readFileSync,
 	rmSync,
+	statSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -123,56 +123,66 @@ describe("installer.install (macOS plist)", () => {
 		}
 	});
 
-	it("captures daemon credentials, endpoint, and update ownership under their public names", async () => {
-		const os = await import("node:os");
-		if (os.platform() !== "darwin") return;
+	it.each(["https://example.test", undefined])(
+		"stores daemon credentials in an owner-only file and captures endpoint with token origin %s",
+		async (origin) => {
+			const os = await import("node:os");
+			if (os.platform() !== "darwin") return;
 
-		// Stub launchctl as before.
-		const stubBin = join(process.env.HOME ?? tmp, "stub-bin");
-		const { mkdirSync, chmodSync } = await import("node:fs");
-		mkdirSync(stubBin, { recursive: true });
-		const stubLaunchctl = join(stubBin, "launchctl");
-		writeFileSync(stubLaunchctl, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-		chmodSync(stubLaunchctl, 0o755);
-		const oldPath = process.env.PATH;
-		process.env.PATH = `${stubBin}:${oldPath}`;
+			// Stub launchctl as before.
+			const stubBin = join(process.env.HOME ?? tmp, "stub-bin");
+			const { mkdirSync, chmodSync } = await import("node:fs");
+			mkdirSync(stubBin, { recursive: true });
+			const stubLaunchctl = join(stubBin, "launchctl");
+			writeFileSync(stubLaunchctl, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+			chmodSync(stubLaunchctl, 0o755);
+			const oldPath = process.env.PATH;
+			process.env.PATH = `${stubBin}:${oldPath}`;
 
-		const oldToken = process.env.CLAWDI_AUTH_TOKEN;
-		const oldApiUrl = process.env.CLAWDI_API_URL;
-		const oldNoAutoUpdate = process.env.CLAWDI_NO_AUTO_UPDATE;
-		process.env.CLAWDI_AUTH_TOKEN = "clawdi_test_capture_token_value";
-		process.env.CLAWDI_API_URL = "https://example.test/api";
-		process.env.CLAWDI_NO_AUTO_UPDATE = "1";
+			const oldToken = process.env.CLAWDI_AUTH_TOKEN;
+			const oldOrigin = process.env.CLAWDI_AUTH_TOKEN_ORIGIN;
+			const oldApiUrl = process.env.CLAWDI_API_URL;
+			const oldNoAutoUpdate = process.env.CLAWDI_NO_AUTO_UPDATE;
+			process.env.CLAWDI_AUTH_TOKEN = "clawdi_test_capture_token_value";
+			if (origin === undefined) delete process.env.CLAWDI_AUTH_TOKEN_ORIGIN;
+			else process.env.CLAWDI_AUTH_TOKEN_ORIGIN = origin;
+			process.env.CLAWDI_API_URL = "https://example.test/api";
+			process.env.CLAWDI_NO_AUTO_UPDATE = "1";
 
-		try {
-			const { install } = await import("./installer");
-			const result = install();
-			const content = readFileSync(result.unit, "utf-8");
-			// Both keys baked into the plist so the daemon spawned by
-			// launchd after reboot still sees them. Without this, env-
-			// only auth (`IFORGE_AUTH_TOKEN=… iforge daemon install`)
-			// silently lost the token after the next login.
-			//
-			// The KEY is the public spelling — the plist environment is inherited by an
-			// `iforge` process whose boundary refuses a bare internal register name. The
-			// VALUE is still read out of the internal register, which is what this test
-			// sets above, so `--auth-token-file` (which writes only the internal name) is
-			// still captured.
-			expect(content).toContain("<key>IFORGE_AUTH_TOKEN</key>");
-			expect(content).toContain("clawdi_test_capture_token_value");
-			expect(content).toContain("<key>IFORGE_API_URL</key>");
-			expect(content).toContain("https://example.test/api");
-			expect(content).toContain("<key>IFORGE_NO_AUTO_UPDATE</key>");
-		} finally {
-			process.env.PATH = oldPath;
-			if (oldToken === undefined) delete process.env.CLAWDI_AUTH_TOKEN;
-			else process.env.CLAWDI_AUTH_TOKEN = oldToken;
-			if (oldApiUrl === undefined) delete process.env.CLAWDI_API_URL;
-			else process.env.CLAWDI_API_URL = oldApiUrl;
-			if (oldNoAutoUpdate === undefined) delete process.env.CLAWDI_NO_AUTO_UPDATE;
-			else process.env.CLAWDI_NO_AUTO_UPDATE = oldNoAutoUpdate;
-		}
-	});
+			try {
+				const { install } = await import("./installer");
+				const result = install();
+				const content = readFileSync(result.unit, "utf-8");
+				const tokenFile = join(process.env.HOME ?? tmp, ".iforge", "auth-token");
+				expect(content).toContain("<string>--auth-token-file</string>");
+				expect(content).toContain(tokenFile);
+				expect(content).not.toContain("clawdi_test_capture_token_value");
+				expect(readFileSync(tokenFile, "utf-8").trim()).toBe("clawdi_test_capture_token_value");
+				expect(statSync(tokenFile).mode & 0o777).toBe(0o600);
+				if (origin === undefined) {
+					expect(content).not.toContain("<key>IFORGE_AUTH_TOKEN_ORIGIN</key>");
+				} else {
+					expect(content).toContain(
+						`<key>IFORGE_AUTH_TOKEN_ORIGIN</key>\n    <string>${origin}</string>`,
+					);
+				}
+				expect(content).toContain("<key>IFORGE_API_URL</key>");
+				expect(content).toContain("https://example.test/api");
+				expect(content).toContain("<key>IFORGE_NO_AUTO_UPDATE</key>");
+				expect(statSync(result.unit).mode & 0o777).toBe(0o600);
+			} finally {
+				process.env.PATH = oldPath;
+				if (oldToken === undefined) delete process.env.CLAWDI_AUTH_TOKEN;
+				else process.env.CLAWDI_AUTH_TOKEN = oldToken;
+				if (oldOrigin === undefined) delete process.env.CLAWDI_AUTH_TOKEN_ORIGIN;
+				else process.env.CLAWDI_AUTH_TOKEN_ORIGIN = oldOrigin;
+				if (oldApiUrl === undefined) delete process.env.CLAWDI_API_URL;
+				else process.env.CLAWDI_API_URL = oldApiUrl;
+				if (oldNoAutoUpdate === undefined) delete process.env.CLAWDI_NO_AUTO_UPDATE;
+				else process.env.CLAWDI_NO_AUTO_UPDATE = oldNoAutoUpdate;
+			}
+		},
+	);
 
 	it("does NOT capture process.env.CLAWDI_ENVIRONMENT_ID into the plist EnvironmentVariables", async () => {
 		// Round 30 P2 regression: a shell-set CLAWDI_ENVIRONMENT_ID
@@ -214,13 +224,7 @@ describe("installer.install (macOS plist)", () => {
 		}
 	});
 
-	it("writes the plist with 0o600 (owner-only) since it inlines the bearer token", async () => {
-		// Round-40 P2 regression: launchd plist contains
-		// `<key>IFORGE_AUTH_TOKEN</key>` under
-		// EnvironmentVariables. Pre-fix the file was 0o644 so any
-		// other local user on a multi-user host could read the
-		// API token. launchd reads the file as the owner, so
-		// 0o600 still loads correctly.
+	it("writes the plist and token file with owner-only permissions", async () => {
 		const os = await import("node:os");
 		if (os.platform() !== "darwin") return;
 
@@ -317,6 +321,139 @@ describe("installer.install (macOS plist)", () => {
 });
 
 describe("installer.install (Linux systemd)", () => {
+	it("writes a minimal PATH with the shell's OpenClaw and Node directories", async () => {
+		const os = await import("node:os");
+		if (os.platform() !== "linux") return;
+		const home = process.env.HOME ?? tmp;
+		const bin = join(home, "supervisor");
+		const openclawBin = join(home, "openclaw % tools");
+		const nodeBin = join(home, "nvm", "versions", "node", "v24", "bin");
+		for (const dir of [
+			bin,
+			openclawBin,
+			nodeBin,
+			join(home, ".volta/bin"),
+			join(home, ".npm-global/bin"),
+		]) {
+			mkdirSync(dir, { recursive: true });
+		}
+		writeFileSync(join(bin, "systemctl"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+		const openclawShim = join(home, "openclaw.mjs");
+		writeFileSync(openclawShim, "#!/usr/bin/env node\n", { mode: 0o755 });
+		symlinkSync(openclawShim, join(openclawBin, "openclaw"));
+		writeFileSync(join(nodeBin, "node"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+		const oldPath = process.env.PATH;
+		process.env.PATH = `:${bin}:${openclawBin}:${nodeBin}:${openclawBin}:relative/bin`;
+		try {
+			const { install } = await import("./installer");
+			const unit = readFileSync(install().unit, "utf8");
+			const pathLine = unit.split("\n").find((line) => line.startsWith('Environment="PATH='));
+			expect(pathLine).toStartWith(`Environment="PATH=${home}/openclaw %% tools:${nodeBin}:`);
+			expect(pathLine).toContain(`:${home}/.npm-global/bin:`);
+			expect(pathLine).toContain(`:${home}/.volta/bin`);
+			expect(pathLine?.split(`${home}/openclaw %% tools`)).toHaveLength(2);
+			expect(pathLine).not.toContain(bin);
+			expect(pathLine).not.toContain("relative/bin");
+		} finally {
+			process.env.PATH = oldPath;
+		}
+	});
+
+	it("skips project bins and their aliases when saving the daemon PATH", async () => {
+		const os = await import("node:os");
+		if (os.platform() !== "linux") return;
+		const home = process.env.HOME ?? tmp;
+		const repo = join(home, "repo");
+		const repoBin = join(repo, "node_modules", ".bin");
+		const alias = join(home, "workspace-bin-link");
+		const stableBin = join(home, "stable-tools");
+		const laterBin = join(home, "later-tools");
+		for (const dir of [repoBin, stableBin, laterBin]) mkdirSync(dir, { recursive: true });
+		symlinkSync(repoBin, alias);
+		for (const [dir, file] of [
+			[repoBin, "openclaw"],
+			[repo, "node"],
+			[stableBin, "openclaw"],
+			[stableBin, "node"],
+			[stableBin, "systemctl"],
+			[laterBin, "openclaw"],
+		]) {
+			writeFileSync(join(dir, file), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+		}
+
+		const cwd = process.cwd();
+		const oldPath = process.env.PATH;
+		process.env.PATH = `/proc/self/root${stableBin}:${alias}:${repoBin}:${repo}:${stableBin}:${laterBin}`;
+		try {
+			const { install } = await import("./installer");
+			process.chdir(repo);
+			const unit = readFileSync(install().unit, "utf8");
+			const pathLine = unit.split("\n").find((line) => line.startsWith('Environment="PATH='));
+			expect(pathLine).toStartWith(`Environment="PATH=${stableBin}:`);
+			expect(pathLine).not.toContain(repo);
+			expect(pathLine).not.toContain(alias);
+			expect(pathLine).not.toContain("/proc/");
+			expect(pathLine).not.toContain(laterBin);
+
+			process.chdir(home);
+			const installedFromHome = readFileSync(install().unit, "utf8");
+			expect(installedFromHome).toContain(`Environment="PATH=${alias}:${repo}:`);
+		} finally {
+			process.chdir(cwd);
+			process.env.PATH = oldPath;
+		}
+	});
+
+	it.each(["https://example.test", undefined])(
+		"stores daemon credentials in an owner-only file and captures endpoint with token origin %s",
+		async (origin) => {
+			const os = await import("node:os");
+			if (os.platform() !== "linux") return;
+
+			const stubBin = join(process.env.HOME ?? tmp, "stub-bin");
+			mkdirSync(stubBin, { recursive: true });
+			const stubSystemctl = join(stubBin, "systemctl");
+			writeFileSync(stubSystemctl, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+			chmodSync(stubSystemctl, 0o755);
+			const oldPath = process.env.PATH;
+			const oldToken = process.env.CLAWDI_AUTH_TOKEN;
+			const oldOrigin = process.env.CLAWDI_AUTH_TOKEN_ORIGIN;
+			const oldApiUrl = process.env.CLAWDI_API_URL;
+			process.env.PATH = `${stubBin}:${oldPath}`;
+			process.env.CLAWDI_AUTH_TOKEN = "clawdi_test_capture_token_value";
+			if (origin === undefined) delete process.env.CLAWDI_AUTH_TOKEN_ORIGIN;
+			else process.env.CLAWDI_AUTH_TOKEN_ORIGIN = origin;
+			process.env.CLAWDI_API_URL = "https://example.test/api";
+
+			try {
+				const { install } = await import("./installer");
+				const result = install();
+				const content = readFileSync(result.unit, "utf-8");
+				const tokenFile = join(process.env.HOME ?? tmp, ".iforge", "auth-token");
+				expect(content).toContain("--auth-token-file");
+				expect(content).toContain(tokenFile);
+				expect(content).not.toContain("clawdi_test_capture_token_value");
+				expect(readFileSync(tokenFile, "utf-8").trim()).toBe("clawdi_test_capture_token_value");
+				expect(statSync(tokenFile).mode & 0o777).toBe(0o600);
+				if (origin === undefined) {
+					expect(content).not.toContain("IFORGE_AUTH_TOKEN_ORIGIN=");
+				} else {
+					expect(content).toContain(`Environment="IFORGE_AUTH_TOKEN_ORIGIN=${origin}"`);
+				}
+				expect(content).toContain('Environment="IFORGE_API_URL=https://example.test/api"');
+				expect(statSync(result.unit).mode & 0o777).toBe(0o600);
+			} finally {
+				process.env.PATH = oldPath;
+				if (oldToken === undefined) delete process.env.CLAWDI_AUTH_TOKEN;
+				else process.env.CLAWDI_AUTH_TOKEN = oldToken;
+				if (oldOrigin === undefined) delete process.env.CLAWDI_AUTH_TOKEN_ORIGIN;
+				else process.env.CLAWDI_AUTH_TOKEN_ORIGIN = oldOrigin;
+				if (oldApiUrl === undefined) delete process.env.CLAWDI_API_URL;
+				else process.env.CLAWDI_API_URL = oldApiUrl;
+			}
+		},
+	);
+
 	it("stops without removing the unit and restart cold-starts it", async () => {
 		const os = await import("node:os");
 		if (os.platform() !== "linux") return;
@@ -384,7 +521,11 @@ describe("installer.install (Linux systemd)", () => {
 		const stubBin = join(process.env.HOME ?? tmp, "stub-bin");
 		mkdirSync(stubBin, { recursive: true });
 		const stubSystemctl = join(stubBin, "systemctl");
-		writeFileSync(stubSystemctl, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+		writeFileSync(
+			stubSystemctl,
+			'#!/bin/sh\n[ "$*" = "--user show-environment" ] && exit 0\nexit 1\n',
+			{ mode: 0o755 },
+		);
 		chmodSync(stubSystemctl, 0o755);
 		const oldPath = process.env.PATH;
 		process.env.PATH = `${stubBin}:${oldPath}`;
@@ -407,6 +548,45 @@ describe("installer.install (Linux systemd)", () => {
 			process.env.PATH = oldPath;
 		}
 	});
+
+	it.each(["no", "yes", "unknown"])(
+		"reports the linger hint only when disabled: %s",
+		async (linger) => {
+			if (process.platform !== "linux") return;
+			const stubBin = join(process.env.HOME ?? tmp, "stub-bin");
+			mkdirSync(stubBin, { recursive: true });
+			const calls = join(stubBin, "loginctl-calls");
+			writeFileSync(join(stubBin, "systemctl"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+			writeFileSync(
+				join(stubBin, "loginctl"),
+				`#!/bin/sh
+printf '%s\\n' "$*" >> '${calls}'
+${linger === "unknown" ? "exit 1" : `printf '${linger}\\n'`}
+`,
+				{ mode: 0o755 },
+			);
+			const oldPath = process.env.PATH;
+			process.env.PATH = `${stubBin}:${oldPath}`;
+			try {
+				const { install } = await import("./installer");
+				const result = install();
+				const content = readFileSync(result.unit, "utf8");
+				expect(content).not.toContain("network-online.target");
+				expect(content).toContain("Restart=always\nRestartSec=10");
+				if (linger === "no") {
+					expect(result.instructions).toContain("loginctl enable-linger $USER");
+					expect(result.instructions).toContain("Sync stops at logout");
+				} else {
+					expect(result.instructions).not.toContain("enable-linger");
+				}
+				expect(readFileSync(calls, "utf8").trim()).toBe(
+					`show-user ${process.getuid?.()} --property=Linger --value`,
+				);
+			} finally {
+				process.env.PATH = oldPath;
+			}
+		},
+	);
 });
 
 describe("installer.readHealth", () => {

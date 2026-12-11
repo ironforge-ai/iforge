@@ -4,8 +4,10 @@ import { join } from "node:path";
 import chalk from "chalk";
 import type { AgentType } from "../adapters/registry";
 import { getClawdiDir } from "./config";
+import { getCliVersion } from "./version";
 
 export interface SessionFence {
+	profileKey?: string;
 	apiOrigin: string;
 	environmentId: string;
 	adapter: AgentType;
@@ -25,14 +27,26 @@ export interface PendingEventUpload {
 }
 
 export interface SessionUploadBlock {
-	code: "legacy_session_too_large" | "event_too_large";
+	code: "legacy_session_too_large" | "event_too_large" | "event_schema_invalid";
 	content_hash: string;
-	size_bytes: number;
+	size_bytes?: number;
 	message: string;
 	blocked_at: string;
+	cli_version?: string;
+}
+
+export function isSessionBlockCurrent(block: SessionUploadBlock, now = Date.now()): boolean {
+	const blockedAt = Date.parse(block.blocked_at);
+	return (
+		block.cli_version === getCliVersion() &&
+		Number.isFinite(blockedAt) &&
+		blockedAt <= now &&
+		now - blockedAt <= 24 * 60 * 60 * 1000
+	);
 }
 
 export interface FencedSessionLockEntry {
+	profile_key?: string;
 	api_origin: string;
 	environment_id: string;
 	adapter: AgentType;
@@ -65,23 +79,12 @@ export interface FencedSessionSourceRevisionUpdate {
 	sourceRevision: string;
 }
 
-export interface LegacySessionLockEntry {
-	hash: string;
-}
+export type SessionLockEntry = FencedSessionLockEntry;
 
-export type SessionLockEntry = FencedSessionLockEntry | LegacySessionLockEntry;
-
-export type SessionsLock =
-	| { version: 1; sessions: Record<string, LegacySessionLockEntry> }
-	| { version: 2; sessions: Record<string, SessionLockEntry> };
+export type SessionsLock = { version: 2; sessions: Record<string, SessionLockEntry> };
 
 const LOCK_FILE = "sessions-lock.json";
 const CURRENT_VERSION = 2;
-
-/** Legacy v1 cache key retained only so deployed lock files remain readable. */
-export function cacheKey(agentType: AgentType, localSessionId: string): string {
-	return `${agentType}:${localSessionId}`;
-}
 
 export function sessionFenceKey(fence: SessionFence): string {
 	const identity = JSON.stringify([
@@ -130,6 +133,7 @@ export function writeFencedSessionEntry(
 			? { usage_event_set_hash: previous.usage_event_set_hash }
 			: {}),
 		...entry,
+		...(fence.profileKey !== undefined ? { profile_key: fence.profileKey } : {}),
 	};
 	return current;
 }
@@ -150,12 +154,6 @@ export function recordFencedUsageEventSetHash(
 	writeSessionsLock(lock);
 }
 
-export function removeFencedSessionEntry(lock: SessionsLock, fence: SessionFence): SessionsLock {
-	const current = toCurrentLock(lock);
-	delete current.sessions[sessionFenceKey(fence)];
-	return current;
-}
-
 export function persistFencedSessionEntry(
 	fence: SessionFence,
 	entry: Omit<
@@ -164,10 +162,6 @@ export function persistFencedSessionEntry(
 	>,
 ): void {
 	writeSessionsLock(writeFencedSessionEntry(readSessionsLock(), fence, entry));
-}
-
-export function clearFencedSessionEntry(fence: SessionFence): void {
-	writeSessionsLock(removeFencedSessionEntry(readSessionsLock(), fence));
 }
 
 export function persistFencedSessionSourceRevisions(
@@ -193,24 +187,17 @@ export function persistFencedSessionSourceRevisions(
 	if (changed) writeSessionsLock(lock);
 }
 
-/** Read the current lock while accepting v1 without trusting its unfenced hash. */
+/** Read the current v2 lock; older layouts are discarded without migration. */
 export function readSessionsLock(): SessionsLock {
 	const path = join(getClawdiDir(), LOCK_FILE);
 	if (!existsSync(path)) return emptyLock();
 	try {
 		const raw: unknown = JSON.parse(readFileSync(path, "utf-8"));
 		if (!isObject(raw) || !isObject(raw.sessions)) return emptyLock();
-		if (raw.version === 1) {
-			const sessions: Record<string, LegacySessionLockEntry> = {};
-			for (const [key, value] of Object.entries(raw.sessions)) {
-				if (isLegacyEntry(value)) sessions[key] = value;
-			}
-			return { version: 1, sessions };
-		}
 		if (raw.version === CURRENT_VERSION) {
 			const sessions: Record<string, SessionLockEntry> = {};
 			for (const [key, value] of Object.entries(raw.sessions)) {
-				if (isLegacyEntry(value) || isFencedSessionLockEntry(value)) sessions[key] = value;
+				if (isFencedSessionLockEntry(value)) sessions[key] = value;
 			}
 			return { version: CURRENT_VERSION, sessions };
 		}
@@ -243,7 +230,7 @@ export function writeSessionsLock(lock: SessionsLock): void {
 }
 
 function toCurrentLock(lock: SessionsLock): Extract<SessionsLock, { version: 2 }> {
-	return lock.version === 2 ? lock : { version: CURRENT_VERSION, sessions: { ...lock.sessions } };
+	return lock;
 }
 
 function emptyLock(): Extract<SessionsLock, { version: 2 }> {
@@ -254,10 +241,6 @@ function isObject(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isLegacyEntry(value: unknown): value is LegacySessionLockEntry {
-	return isObject(value) && typeof value.hash === "string";
-}
-
 export function isFencedSessionLockEntry(value: unknown): value is FencedSessionLockEntry {
 	if (!isObject(value)) return false;
 	return (
@@ -265,6 +248,7 @@ export function isFencedSessionLockEntry(value: unknown): value is FencedSession
 		typeof value.environment_id === "string" &&
 		typeof value.adapter === "string" &&
 		typeof value.source_session_key === "string" &&
+		(value.profile_key === undefined || typeof value.profile_key === "string") &&
 		(value.protocol === "snapshot-v1" || value.protocol === "events-v1") &&
 		(value.source_revision === undefined || typeof value.source_revision === "string") &&
 		(value.usage_event_set_hash === undefined || typeof value.usage_event_set_hash === "string")

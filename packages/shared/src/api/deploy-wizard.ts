@@ -1,5 +1,10 @@
 import { CLAWDI_MANAGED_PROVIDER_ID } from "../ai-provider";
 import type { components as DeployComponents } from "./deploy.generated";
+import {
+	buildHostedAiBindingFields,
+	HostedAiBindingError,
+	type HostedSavedAiProvider,
+} from "./hosted-ai-binding";
 
 type Schemas = DeployComponents["schemas"];
 
@@ -13,6 +18,7 @@ export type HostedDeployAiFields = Pick<HostedDeployRequest, "ai_provider_auth_k
 	>;
 export type HostedDeployComputePlanSlug = HostedDeployRequest["compute_plan_slug"];
 export type HostedDeployRuntime = HostedDeployRequest["runtime"];
+export type HostedDeployPluginBundle = NonNullable<HostedDeployRequest["plugin_bundle"]>;
 export type HostedDeployLanguage = NonNullable<HostedDeployRequest["language"]>;
 export type HostedDeployPlan = Schemas["V2PlanResponse"];
 export type HostedIncludedBasicAvailability = Schemas["V2ComputeIncludedBasicAvailabilityResponse"];
@@ -123,11 +129,13 @@ export function buildHostedDeployRequest({
 	runtime,
 	persona,
 	aiFields,
+	pluginBundle,
 }: {
 	computePlanSlug: HostedDeployComputePlanSlug;
 	runtime: HostedDeployRuntime;
 	persona: HostedDeployPersona;
 	aiFields: HostedDeployAiFields;
+	pluginBundle?: HostedDeployPluginBundle | null;
 }): HostedDeployRequest {
 	const agentName = persona.agentName.trim();
 	const language = normalizeHostedDeployLanguage(persona.language);
@@ -146,12 +154,15 @@ export function buildHostedDeployRequest({
 		timezone,
 		ai_provider_auth_kind,
 		...restAiFields,
+		...(pluginBundle ? { plugin_bundle: pluginBundle } : {}),
 	};
 }
 
 export type HostedDeployWizardAiSelection =
 	| { mode: "managed"; model: string }
-	| { mode: "unmanaged" };
+	| { mode: "unmanaged" }
+	/** A saved AI provider; `model` is empty when the provider manages its own models. */
+	| { mode: "configured"; providerId: string; model: string };
 
 export type HostedDeployWizardDraft = {
 	runtime: HostedDeployRuntime;
@@ -160,10 +171,12 @@ export type HostedDeployWizardDraft = {
 	language: string;
 	timezone: string;
 	ai: HostedDeployWizardAiSelection;
+	/** Store plugin bundle preinstalled from a deploy channel link. */
+	pluginBundle?: HostedDeployPluginBundle;
 };
 
 export type HostedDeployValidationIssue = {
-	field: "runtime" | "compute" | "agentName" | "language" | "timezone" | "ai.model";
+	field: "runtime" | "compute" | "agentName" | "language" | "timezone" | "ai.model" | "ai.provider";
 	message: string;
 };
 
@@ -194,10 +207,14 @@ export function validateHostedDeployPersona(
 	return issues;
 }
 
-/** Validate the CLI/Web wizard boundary and build the generated request type. */
+/**
+ * Validate the CLI/Web wizard boundary and build the generated request type.
+ * A configured (saved) provider needs the current secret-free provider inventory.
+ */
 export function validateAndBuildHostedDeployRequest(
 	draft: HostedDeployWizardDraft,
 	managedModels: readonly HostedDeployManagedModel[] = [],
+	providers: readonly HostedSavedAiProvider[] = [],
 ): HostedDeployValidationResult {
 	const agentName = draft.agentName.trim();
 	const issues = validateHostedDeployPersona({
@@ -209,6 +226,22 @@ export function validateAndBuildHostedDeployRequest(
 	let aiFields: HostedDeployAiFields;
 	if (draft.ai.mode === "unmanaged") {
 		aiFields = { ai_provider_auth_kind: "unmanaged" };
+	} else if (draft.ai.mode === "configured") {
+		try {
+			aiFields = buildHostedAiBindingFields({
+				managedModels,
+				mode: "create",
+				providers,
+				selection: { mode: "saved", providerId: draft.ai.providerId, model: draft.ai.model },
+			});
+		} catch (error) {
+			if (!(error instanceof HostedAiBindingError)) throw error;
+			issues.push({
+				field: error.code === "model_required" ? "ai.model" : "ai.provider",
+				message: error.message,
+			});
+			aiFields = { ai_provider_auth_kind: "unmanaged" };
+		}
 	} else {
 		const model = draft.ai.model.trim();
 		if (!model) {
@@ -239,6 +272,7 @@ export function validateAndBuildHostedDeployRequest(
 				timezone: draft.timezone,
 			},
 			aiFields,
+			pluginBundle: draft.pluginBundle,
 		}),
 	};
 }

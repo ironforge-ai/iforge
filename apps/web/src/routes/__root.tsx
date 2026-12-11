@@ -7,11 +7,10 @@ import { AuthProvider } from "@/components/auth-provider";
 import { Providers } from "@/components/providers";
 import RootError from "@/components/root-error";
 import { APP_TITLE } from "@/lib/document-title";
-import { env } from "@/lib/env";
 import "@/styles/globals.css";
 
 const DESCRIPTION =
-	"Cloud control plane for AI agents - manage sessions, skills, memories, and secrets across the machines you connect.";
+	"Cloud control plane for AI agents — manage sessions, skills, memories, and secrets across the machines you connect.";
 
 export const Route = createRootRoute({
 	head: () => ({
@@ -60,19 +59,14 @@ function RootComponent() {
 function RootDocument({ children }: Readonly<{ children: ReactNode }>) {
 	const nonce = useRouter().options.ssr?.nonce;
 	return (
-		<html
-			lang="en"
-			className="h-full"
-			data-iforge-desktop={env.VITE_IFORGE_DESKTOP_BUILD ? "true" : undefined}
-			suppressHydrationWarning
-		>
+		<html lang="en" className="h-full" suppressHydrationWarning>
 			<head>
 				{nonce ? <meta name="csp-nonce" content={nonce} /> : null}
 				<script
 					nonce={nonce}
 					dangerouslySetInnerHTML={{
 						__html:
-							'if(window.clawdiDesktop){document.documentElement.dataset.clawdiDesktop="true"}try{var t=localStorage.getItem("clawdi-theme")||"system";var d=t==="dark"||(t==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d)}catch(e){}',
+							'try{var t=localStorage.getItem("clawdi-theme")||"system";var d=t==="dark"||(t==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d)}catch(e){}',
 					}}
 				/>
 				<HeadContent />

@@ -32,7 +32,8 @@ export interface paths {
         get: operations["me_v1_me_get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Account */
+        delete: operations["delete_account_v1_me_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -229,6 +230,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/deployments/{deployment_id}/files/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create V2 Files Handoff */
+        post: operations["create_v2_files_handoff_v2_deployments__deployment_id__files_handoff_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/deployments/{deployment_id}/hermes-oidc/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create V2 Hermes Dashboard Handoff */
+        post: operations["create_v2_hermes_dashboard_handoff_v2_deployments__deployment_id__hermes_oidc_handoff_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/deployments/{deployment_id}/terminal": {
         parameters: {
             query?: never;
@@ -401,6 +436,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v2/store/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Store Bootstrap */
+        get: operations["get_store_bootstrap_v2_store_bootstrap_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/store/purchase-attempts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Store Purchase Attempts */
+        get: operations["list_store_purchase_attempts_v2_store_purchase_attempts_get"];
+        put?: never;
+        /** Create Store Purchase Attempt */
+        post: operations["create_store_purchase_attempt_v2_store_purchase_attempts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/store/purchase-attempts/{attempt_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Store Purchase Attempt */
+        get: operations["get_store_purchase_attempt_v2_store_purchase_attempts__attempt_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/store/purchase-attempts/{attempt_id}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Store Purchase Attempt */
+        post: operations["confirm_store_purchase_attempt_v2_store_purchase_attempts__attempt_id__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/store/compute-subscriptions/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reconcile Store Compute Subscriptions */
+        post: operations["reconcile_store_compute_subscriptions_v2_store_compute_subscriptions_reconcile_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v2/subscription": {
         parameters: {
             query?: never;
@@ -429,6 +550,23 @@ export interface paths {
         put?: never;
         /** Checkout V2 Subscription */
         post: operations["checkout_v2_subscription_v2_subscription_checkout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v2/subscription/trial-offer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get V2 Trial Offer */
+        get: operations["get_v2_trial_offer_v2_subscription_trial_offer_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -858,6 +996,11 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
+        /** AccountNotificationReadAllRequest */
+        AccountNotificationReadAllRequest: {
+            /** Up To Id */
+            up_to_id?: string | null;
+        };
         /** AccountNotificationReadAllResponse */
         AccountNotificationReadAllResponse: {
             /** Updated Count */
@@ -885,7 +1028,10 @@ export interface components {
             severity: "info" | "warning" | "destructive";
             /** Action Label */
             action_label?: string | null;
-            /** Action Url */
+            /**
+             * Action Url
+             * @description Canonical HTTPS click target. Same-origin URLs are in-app routes on the Hosted app; other hosts are allowlisted external links.
+             */
             action_url?: string | null;
             /**
              * Created At
@@ -1596,6 +1742,11 @@ export interface components {
              */
             models: string[];
         };
+        /**
+         * RuntimeUiServingReason
+         * @enum {string}
+         */
+        RuntimeUiServingReason: "RouteNotApplied" | "EdgeUnreachable" | "HttpStatus" | "AuthHandoffUnavailable" | "Ok";
         /** SecretReference */
         SecretReference: {
             /**
@@ -1620,6 +1771,200 @@ export interface components {
              * @enum {string}
              */
             current_state: "creating" | "starting" | "running" | "stopping" | "stopped" | "restarting" | "updating" | "deleting" | "deleted" | "failed";
+        };
+        /** StoreBootstrapResponse */
+        StoreBootstrapResponse: {
+            /** Purchases Enabled */
+            purchases_enabled: boolean;
+            /** Reason */
+            reason?: string | null;
+            /** App User Id */
+            app_user_id?: string | null;
+            /** Catalogue Revision */
+            catalogue_revision?: number | null;
+            /** Products */
+            products?: components["schemas"]["StoreCatalogueProductResponse"][] | null;
+            wallet?: components["schemas"]["StoreWalletResponse"] | null;
+            /**
+             * Compute Subscriptions Enabled
+             * @default false
+             */
+            compute_subscriptions_enabled: boolean;
+            compute_slot?: components["schemas"]["StoreComputeSlot"] | null;
+        };
+        /** StoreCatalogueProductResponse */
+        StoreCatalogueProductResponse: {
+            /** Store Product Id */
+            store_product_id: string;
+            /** Credit Usd */
+            credit_usd: string;
+            /**
+             * Effect
+             * @constant
+             */
+            effect: "wallet_credit";
+        };
+        /** StoreComputeReconcileResponse */
+        StoreComputeReconcileResponse: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "reconciled" | "reconciliation_pending" | "owned_by_other_account";
+            compute_slot?: components["schemas"]["StoreComputeSlot"] | null;
+            /** Results */
+            results?: components["schemas"]["StoreComputeSubscriptionReconcileResult"][];
+        };
+        /**
+         * StoreComputeSlot
+         * @description Caller-owned slot; map subscription rows via store_management.contract_id.
+         *
+         *     compute_subscription_id retains its raw integer representation for compatibility.
+         */
+        StoreComputeSlot: {
+            /** Available */
+            available: boolean;
+            /** Contract Id */
+            contract_id?: string | null;
+            /** Compute Subscription Id */
+            compute_subscription_id?: number | null;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Reserved Deploy Request Id */
+            reserved_deploy_request_id?: string | null;
+            store_management?: components["schemas"]["StoreManagement"] | null;
+        };
+        /** StoreComputeSubscriptionReconcileResult */
+        StoreComputeSubscriptionReconcileResult: {
+            /** Subscription Id */
+            subscription_id?: string | null;
+            /** Contract Id */
+            contract_id?: string | null;
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "reconciled" | "reconciliation_pending" | "owned_by_other_account";
+        };
+        /** StoreManagement */
+        StoreManagement: {
+            /**
+             * Contract Id
+             * Format: uuid
+             */
+            contract_id: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "app_store" | "play_store" | "test_store";
+            /** Product Id */
+            product_id: string;
+            /** Management Url */
+            management_url: string | null;
+            /** Auto Renews */
+            auto_renews: boolean;
+            /** Renews Or Ends At */
+            renews_or_ends_at: string | null;
+            /** State */
+            state: string;
+        };
+        /** StorePurchaseAttemptRequest */
+        StorePurchaseAttemptRequest: {
+            /**
+             * Platform
+             * @enum {string}
+             */
+            platform: "app_store" | "play_store";
+            /** Catalogue Revision */
+            catalogue_revision: number;
+            /**
+             * Purpose
+             * @enum {string}
+             */
+            purpose: "standalone_topup" | "deploy_continuation" | "compute_subscription";
+            /** Store Product Id */
+            store_product_id?: string | null;
+            /** Target Contract Id */
+            target_contract_id?: string | null;
+            /** Target Deployment Id */
+            target_deployment_id?: string | null;
+            /** Pending Deploy Request Id */
+            pending_deploy_request_id?: string | null;
+        };
+        /** StorePurchaseAttemptResponse */
+        StorePurchaseAttemptResponse: {
+            /**
+             * Attempt Id
+             * Format: uuid
+             */
+            attempt_id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "prepared" | "awaiting_store_result" | "verification_pending" | "funding_applied" | "canceled" | "expired" | "rejected" | "reconciliation_required";
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Store Product Id */
+            store_product_id?: string | null;
+            /**
+             * Platform
+             * @enum {string}
+             */
+            platform: "app_store" | "play_store";
+            /**
+             * Purpose
+             * @enum {string}
+             */
+            purpose: "standalone_topup" | "deploy_continuation" | "compute_subscription";
+            /** Catalogue Revision */
+            catalogue_revision: number;
+            /** Pending Deploy Request Id */
+            pending_deploy_request_id?: string | null;
+            /** Transaction Id */
+            transaction_id?: string | null;
+            /** Target Contract Id */
+            target_contract_id?: string | null;
+            /** Target Deployment Id */
+            target_deployment_id?: string | null;
+            /** Requested Store Product Id */
+            requested_store_product_id?: string | null;
+            /** Replacement Mode */
+            replacement_mode?: ("CHARGE_PRORATED_PRICE" | "CHARGE_FULL_PRICE" | "DEFERRED") | null;
+        };
+        /** StorePurchaseConfirmRequest */
+        StorePurchaseConfirmRequest: {
+            /** Store Transaction Id */
+            store_transaction_id?: string | null;
+        };
+        /** StorePurchaseConfirmResponse */
+        StorePurchaseConfirmResponse: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "prepared" | "awaiting_store_result" | "verification_pending" | "funding_applied" | "canceled" | "expired" | "rejected" | "reconciliation_required";
+            /** Credit Usd */
+            credit_usd?: string | null;
+            /** Wallet Balance Usd */
+            wallet_balance_usd?: string | null;
+            /** Correlation Id */
+            correlation_id: string;
+            /** Code */
+            code?: ("prepared" | "awaiting_store_result" | "verification_pending" | "funding_applied" | "canceled" | "expired" | "rejected" | "reconciliation_required") | "reconciliation_pending" | null;
+        };
+        /** StoreWalletResponse */
+        StoreWalletResponse: {
+            /** Balance Usd */
+            balance_usd: string | null;
+            /** Balance Available */
+            balance_available: boolean;
+            /** Open Debt */
+            open_debt: boolean;
         };
         /**
          * SubscriptionInfo
@@ -1872,7 +2217,7 @@ export interface components {
              * @default custom
              * @enum {string}
              */
-            ui_mode: "custom" | "hosted";
+            ui_mode: "custom" | "embedded" | "hosted";
             /** Locale */
             locale?: string | null;
             quote?: components["schemas"]["V2ComputeSubscriptionQuoteResponse-Input"] | null;
@@ -1929,7 +2274,7 @@ export interface components {
             /** Subscription Id */
             subscription_id: number;
             /** Funding Source */
-            funding_source?: ("stripe" | "wallet") | null;
+            funding_source?: ("stripe" | "wallet" | "store") | null;
             /** Current Plan Slug */
             current_plan_slug: string;
             /** Target Plan Slug */
@@ -2002,9 +2347,14 @@ export interface components {
              * @enum {string}
              */
             return_context: "compute" | "wallet";
+            /** Deployment Id */
+            deployment_id?: string | null;
+            /** Subscription Id */
+            subscription_id?: string | null;
         };
         /** V2ComputeReusableSubscriptionItem */
         V2ComputeReusableSubscriptionItem: {
+            store_management?: components["schemas"]["StoreManagement"] | null;
             /**
              * Subscription Id
              * Format: sqid
@@ -2025,12 +2375,12 @@ export interface components {
              * Funding Source
              * @enum {string}
              */
-            funding_source: "stripe" | "wallet";
+            funding_source: "stripe" | "wallet" | "store";
             /**
              * Status
              * @enum {string}
              */
-            status: "trialing" | "active" | "canceling";
+            status: "trialing" | "active" | "canceling" | "past_due";
             /** Price Cents */
             price_cents?: number | null;
             /** Currency */
@@ -2062,7 +2412,7 @@ export interface components {
             /** Status */
             status: string;
             /** Funding Source */
-            funding_source?: ("stripe" | "wallet") | null;
+            funding_source?: ("stripe" | "wallet" | "store") | null;
             /** Billing Term Months */
             billing_term_months: number;
             /** Cancel At Period End */
@@ -2074,7 +2424,7 @@ export interface components {
             /** Invoice Due At */
             invoice_due_at?: string | null;
             /** Recovery Action */
-            recovery_action?: ("top_up" | "fix_payment" | "start_new") | null;
+            recovery_action?: ("top_up" | "fix_payment" | "start_new" | "manage_store_subscription") | null;
             /** Pending Plan Slug */
             pending_plan_slug?: string | null;
             /** Action State */
@@ -2091,6 +2441,7 @@ export interface components {
         };
         /** V2ComputeSubscriptionListItem */
         V2ComputeSubscriptionListItem: {
+            store_management?: components["schemas"]["StoreManagement"] | null;
             /**
              * Subscription Id
              * Format: sqid
@@ -2105,7 +2456,7 @@ export interface components {
             /** Plan Slug */
             plan_slug: string;
             /** Funding Source */
-            funding_source: ("stripe" | "wallet") | null;
+            funding_source: ("stripe" | "wallet" | "store") | null;
             /**
              * Status
              * @enum {string}
@@ -2143,7 +2494,7 @@ export interface components {
             /** Next Payment Attempt At */
             next_payment_attempt_at: string | null;
             /** Recovery Action */
-            recovery_action: ("top_up" | "fix_payment" | "start_new") | null;
+            recovery_action: ("top_up" | "fix_payment" | "start_new" | "manage_store_subscription") | null;
             /** Pending Plan Slug */
             pending_plan_slug: string | null;
             /** Lifecycle Status */
@@ -2182,6 +2533,8 @@ export interface components {
              * @enum {string}
              */
             funding_source: "stripe" | "wallet";
+            /** Upgrade Deployment Id */
+            upgrade_deployment_id?: string | null;
         };
         /** V2ComputeSubscriptionQuoteResponse */
         "V2ComputeSubscriptionQuoteResponse-Input": {
@@ -2318,6 +2671,15 @@ export interface components {
         };
         /** V2HermesRuntimeUiEndpointInfo */
         V2HermesRuntimeUiEndpointInfo: {
+            /**
+             * Serving Ready
+             * @default false
+             */
+            serving_ready: boolean;
+            /** Serving Checked At */
+            serving_checked_at?: string | null;
+            /** @default RouteNotApplied */
+            serving_reason: components["schemas"]["RuntimeUiServingReason"];
             /** Component Readiness */
             component_readiness?: 1 | null;
             /**
@@ -2364,7 +2726,7 @@ export interface components {
             /** Compute Plan Slug */
             compute_plan_slug?: string | null;
             /** Funding Source */
-            funding_source?: ("stripe" | "wallet") | null;
+            funding_source?: ("stripe" | "wallet" | "store") | null;
             /** Reason */
             reason?: ("payment_failure" | "canceled" | "refunded" | "disputed" | "admin_forced") | null;
             /** Prior Plan Slug */
@@ -2401,12 +2763,13 @@ export interface components {
         };
         /** V2HostedComputeSubscriptionInfo */
         V2HostedComputeSubscriptionInfo: {
+            store_management?: components["schemas"]["StoreManagement"] | null;
             /** Subscription Id */
             subscription_id?: number | null;
             /** Status */
             status: string;
             /** Funding Source */
-            funding_source?: ("stripe" | "wallet") | null;
+            funding_source?: ("stripe" | "wallet" | "store") | null;
             /**
              * Payment State
              * @default ok
@@ -2440,7 +2803,7 @@ export interface components {
             /** Next Payment Attempt At */
             next_payment_attempt_at?: string | null;
             /** Recovery Action */
-            recovery_action?: ("top_up" | "fix_payment" | "start_new") | null;
+            recovery_action?: ("top_up" | "fix_payment" | "start_new" | "manage_store_subscription") | null;
             /** Pending Plan Slug */
             pending_plan_slug?: string | null;
             /** Recovery Blocked Reason */
@@ -2488,6 +2851,8 @@ export interface components {
              * @enum {string}
              */
             compute_plan_slug: "compute_basic" | "compute_performance";
+            /** Compute Source */
+            compute_source?: "store" | null;
             /** Plugin Bundle */
             plugin_bundle?: "sui" | null;
             /** Primary Model */
@@ -2580,7 +2945,7 @@ export interface components {
             compute_subscription?: components["schemas"]["V2HostedComputeSubscriptionInfo"] | null;
             latest_funding_fact?: components["schemas"]["V2HostedCommercialFundingFactInfo"] | null;
             /** Recovery Action */
-            recovery_action?: ("top_up" | "fix_payment" | "start_new") | null;
+            recovery_action?: ("top_up" | "fix_payment" | "start_new" | "manage_store_subscription") | null;
         };
         /** V2HostedDeploymentReadResponse */
         V2HostedDeploymentReadResponse: {
@@ -2632,6 +2997,13 @@ export interface components {
              * @description Clawdi AI providers the current runtime did not apply because its native Hermes/OpenClaw configuration already owns them. Populated only while the deployment serves with a current-generation advisory Degraded condition (reason ProviderConflict or RuntimeUiUnavailable).
              */
             provider_conflicts?: components["schemas"]["V2HostedProviderConflict"][];
+            /**
+             * Provisioning Path
+             * @description Display hint only. warm when this deployment's runtime claimed a prepared warm instance, which usually becomes ready within a minute; standard when the runtime is provisioned and installed from scratch.
+             * @default standard
+             * @enum {string}
+             */
+            provisioning_path: "warm" | "standard";
         };
         /** V2HostedFilesEndpointInfo */
         V2HostedFilesEndpointInfo: {
@@ -2639,6 +3011,30 @@ export interface components {
             component_readiness?: 1 | null;
             /** Url */
             url: string;
+        };
+        /** V2HostedFilesHandoff */
+        V2HostedFilesHandoff: {
+            /** Url */
+            url: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Deployment Resource Version */
+            deployment_resource_version: string;
+        };
+        /** V2HostedHermesDashboardHandoff */
+        V2HostedHermesDashboardHandoff: {
+            /** Url */
+            url: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Deployment Resource Version */
+            deployment_resource_version: string;
         };
         /**
          * V2HostedProviderConflict
@@ -2810,6 +3206,15 @@ export interface components {
         };
         /** V2OpenClawRuntimeUiEndpointInfo */
         V2OpenClawRuntimeUiEndpointInfo: {
+            /**
+             * Serving Ready
+             * @default false
+             */
+            serving_ready: boolean;
+            /** Serving Checked At */
+            serving_checked_at?: string | null;
+            /** @default RouteNotApplied */
+            serving_reason: components["schemas"]["RuntimeUiServingReason"];
             /** Component Readiness */
             component_readiness?: 1 | null;
             /**
@@ -2934,6 +3339,11 @@ export interface components {
             current_period_end: string | null;
             /** Entitled Until */
             entitled_until: string | null;
+        };
+        /** V2TrialOfferResponse */
+        V2TrialOfferResponse: {
+            /** Cardless Trial */
+            cardless_trial: boolean;
         };
         /** V2UpdateDeploymentRequest */
         V2UpdateDeploymentRequest: {
@@ -3456,6 +3866,24 @@ export interface operations {
             };
         };
     };
+    delete_account_v1_me_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     list_notifications_v1_me_notifications_get: {
         parameters: {
             query?: {
@@ -3495,7 +3923,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["AccountNotificationReadAllRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -3504,6 +3936,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountNotificationReadAllResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -3832,6 +4273,18 @@ export interface operations {
                     "application/json": components["schemas"]["V2HostedDeployRequestReadResponse"];
                 };
             };
+            /** @description No deploy request exists for this owner and ID: a typed problem with code deploy_request_not_found. Principal owner failures return the existing detail envelope without this code. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["LifecycleProblemDetails"];
+                    "application/json": {
+                        detail: string;
+                    };
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -4101,6 +4554,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EventCursorExpiredProblem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_v2_files_handoff_v2_deployments__deployment_id__files_handoff_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["V2HostedFilesHandoff"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_v2_hermes_dashboard_handoff_v2_deployments__deployment_id__hermes_oidc_handoff_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                deployment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["V2HostedHermesDashboardHandoff"];
                 };
             };
             /** @description Validation Error */
@@ -4678,6 +5197,189 @@ export interface operations {
             };
         };
     };
+    get_store_bootstrap_v2_store_bootstrap_get: {
+        parameters: {
+            query: {
+                platform: "app_store" | "play_store";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreBootstrapResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_store_purchase_attempts_v2_store_purchase_attempts_get: {
+        parameters: {
+            query?: {
+                state?: "pending" | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorePurchaseAttemptResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_store_purchase_attempt_v2_store_purchase_attempts_post: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorePurchaseAttemptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorePurchaseAttemptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_store_purchase_attempt_v2_store_purchase_attempts__attempt_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorePurchaseAttemptResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_store_purchase_attempt_v2_store_purchase_attempts__attempt_id__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                attempt_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorePurchaseConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorePurchaseConfirmResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reconcile_store_compute_subscriptions_v2_store_compute_subscriptions_reconcile_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoreComputeReconcileResponse"];
+                };
+            };
+        };
+    };
     get_subscription_v2_subscription_get: {
         parameters: {
             query: {
@@ -4740,6 +5442,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["V2CheckoutResponse"];
+                };
+            };
+            /** @description An ineligible Wallet upgrade target returns a typed problem with code upgrade_target_unavailable before dispatch placement. Other invalid requests retain the existing detail envelope. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["LifecycleProblemDetails"];
+                };
+            };
+            /** @description An expired Wallet quote returns a typed problem with code wallet_quote_expired before dispatch placement. Other conflicts retain the existing detail envelope. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["LifecycleProblemDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_v2_trial_offer_v2_subscription_trial_offer_get: {
+        parameters: {
+            query?: {
+                channel?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["V2TrialOfferResponse"];
                 };
             };
             /** @description Validation Error */

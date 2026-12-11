@@ -1,32 +1,24 @@
-import { type Dirent, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { safeTruncate } from "../lib/sanitize";
 import { durationSecondsBetween } from "../lib/session-duration";
+import { type SessionEventDraft, sequenceSessionEvents } from "../lib/session-events";
 import {
-	projectEventsToMessages,
-	type SessionEventDraft,
-	sequenceSessionEvents,
-} from "../lib/session-events";
-import { replaceSkillArchiveTarGz } from "../lib/tar";
-import { managedSkillDirectoryDigest } from "../runtime/hosted-bundled-skill";
-import {
-	migrateLegacyLocalSetupSkill,
-	mutateUserSkillTarget,
-	shouldIgnoreUserSkill,
-} from "../runtime/managed-skill-reservation";
-import type {
-	AgentAdapterCore,
-	RawSession,
-	RawSkill,
-	SessionScanRequest,
-	SessionScanResult,
-	SyncReadContext,
+	type AgentAdapterCore,
+	collectFromScan,
+	type RawSession,
+	type SessionScanBatch,
+	type SessionScanIssue,
+	type SessionScanRequest,
+	type SessionScanResult,
+	type SyncReadContext,
+	scanFromCollect,
 } from "./base";
-import { getCodexHome, isPathWithinRoots, SKIP_DIRS, safeSkillDirectoryPath } from "./paths";
+import { getCodexHome, matchesProjectFilter } from "./paths";
 import {
 	canonicalStructuredString,
-	completeJsonlRecords,
 	type JsonObject,
 	jsonObject,
 	jsonString,
@@ -35,7 +27,19 @@ import {
 	toolResultContent,
 	visibleContentParts,
 } from "./rich-event-mapping";
+import { jsonlPathsWithin, listJsonlFiles } from "./session-files";
+import {
+	addSessionModel,
+	describeSessionContent,
+	JsonlSessionSource,
+	jsonlStatRevision,
+	SessionSourceBlockedError,
+} from "./session-source";
+import { flatSkillModule } from "./skill-dir";
 import { readCommandVersion } from "./version";
+
+// bump when this adapter's identity/metadata parsing changes
+const CODEX_PARSER_VERSION = "codex-v2";
 
 function codexDir() {
 	return getCodexHome();
@@ -128,11 +132,12 @@ function codexEventDrafts(
 		const callId = jsonString(payload.call_id) ?? jsonString(payload.id);
 		const name = jsonString(payload.name);
 		if (!callId || !name) return [];
+		const namespace = jsonString(payload.namespace);
 		return [
 			{
 				type: "tool_call",
 				call_id: callId,
-				name,
+				name: namespace && namespace !== "functions" ? `${namespace}${name}` : name,
 				arguments_json: canonicalStructuredString(
 					payloadType === "function_call" ? payload.arguments : payload.input,
 				),
@@ -295,63 +300,38 @@ function bindAssistantModel(draft: SessionEventDraft, model: string | null): Ses
 	return { ...draft, model };
 }
 
-function collectJsonlFiles(root: string): string[] {
-	const results: string[] = [];
-	if (!existsSync(root)) return results;
-
-	// Directory layout: YYYY/MM/DD/rollout-*.jsonl. Complete inventory
-	// collection walks every file; watcher and queue paths use the bounded
-	// collectors below.
-	const walk = (dir: string) => {
-		let entries: Dirent[];
-		try {
-			entries = readdirSync(dir, { withFileTypes: true }) as Dirent[];
-		} catch {
-			return;
-		}
-
-		for (const entry of entries) {
-			if (entry.name.startsWith(".")) continue;
-			const full = join(dir, entry.name);
-			if (entry.isDirectory()) {
-				walk(full);
-			} else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-				results.push(full);
-			}
-		}
-	};
-
-	walk(root);
-	return results;
-}
-
 function resolveProjectFilter(projectFilter?: string): string | null {
 	return projectFilter ? resolve(projectFilter) : null;
 }
 
-function parseSessionFile(filePath: string, absFilter: string | null): RawSession | null {
-	let content: string;
+async function parseSessionFile(
+	filePath: string,
+	absFilter: string | null,
+	context?: SyncReadContext,
+): Promise<RawSession | null> {
+	let source: JsonlSessionSource;
 	try {
-		content = readFileSync(filePath, "utf-8");
-	} catch {
-		return null;
+		source = await JsonlSessionSource.open(filePath, context);
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+		throw error;
 	}
-	const records = completeJsonlRecords(content);
-	if (records.length === 0) return null;
 
 	let sessionId: string | null = null;
+	let seenSessionMeta = false;
 	let projectPath: string | null = null;
 	let startedAt: Date | null = null;
 	let endedAt: Date | null = null;
 	let lastModel: string | null = null;
 	const modelsUsed = new Set<string>();
-	const rawEntries: Array<{ raw: JsonObject; recordSeq: number; model: string | null }> = [];
 	let inputTokens = 0;
 	let outputTokens = 0;
 	let cacheReadTokens = 0;
 
-	for (const { data: raw, recordSeq } of records) {
+	for await (const { data: raw } of source.records()) {
 		const parsed = raw as SessionLine;
+		// Upstream rollout/list.rs: the first SessionMeta owns the file; later ones are fork history.
+		if (parsed.type === "session_meta" && seenSessionMeta) continue;
 
 		const ts = parsed.timestamp ? new Date(parsed.timestamp) : null;
 		if (ts && !Number.isNaN(ts.getTime())) {
@@ -360,8 +340,9 @@ function parseSessionFile(filePath: string, absFilter: string | null): RawSessio
 		}
 
 		if (parsed.type === "session_meta") {
-			sessionId = parsed.payload?.id ?? sessionId;
-			projectPath = parsed.payload?.cwd ?? projectPath;
+			seenSessionMeta = true;
+			sessionId = parsed.payload?.id ?? null;
+			projectPath = parsed.payload?.cwd ?? null;
 			if (parsed.payload?.timestamp) {
 				const headerTs = new Date(parsed.payload.timestamp);
 				if (!Number.isNaN(headerTs.getTime())) startedAt = headerTs;
@@ -373,7 +354,7 @@ function parseSessionFile(filePath: string, absFilter: string | null): RawSessio
 			const model = parsed.payload?.model;
 			if (model) {
 				lastModel = model;
-				modelsUsed.add(model);
+				addSessionModel(modelsUsed, model);
 			}
 			continue;
 		}
@@ -386,35 +367,47 @@ function parseSessionFile(filePath: string, absFilter: string | null): RawSessio
 				cacheReadTokens = total.cached_input_tokens ?? cacheReadTokens;
 			}
 		}
-		rawEntries.push({ raw, recordSeq, model: lastModel });
 	}
+	if (source.blockedReason) throw new SessionSourceBlockedError(source.path);
 	if (!sessionId) return null;
-	if (absFilter) {
-		if (typeof projectPath !== "string") return null;
-		if (projectPath !== absFilter && !projectPath.startsWith(`${absFilter}/`)) return null;
-	}
-	const events = sequenceSessionEvents(
-		rawEntries.flatMap(({ raw, recordSeq, model }) =>
-			codexEventDrafts(raw, sessionId as string, recordSeq).map((draft) =>
-				bindAssistantModel(draft, model),
-			),
-		),
+	if (!matchesProjectFilter(projectPath, absFilter)) return null;
+	const sessionKey = sessionId;
+	const readEvents = async function* () {
+		let model: string | null = null;
+		let seq = 0;
+		for await (const { data: raw, recordSeq } of source.records()) {
+			const parsed = raw as SessionLine;
+			if (parsed.type === "session_meta") continue;
+			if (parsed.type === "turn_context") {
+				model = parsed.payload?.model ?? model;
+				continue;
+			}
+			const events = sequenceSessionEvents(
+				codexEventDrafts(raw, sessionKey, recordSeq).map((draft) =>
+					bindAssistantModel(draft, model),
+				),
+				seq,
+			);
+			seq += events.length;
+			yield* events;
+		}
+	};
+	const description = await describeSessionContent(
+		readEvents,
+		source.eager,
+		(message) => !message.content.startsWith("<environment_context>"),
 	);
-	const messages = projectEventsToMessages(events);
-
-	if (messages.length === 0 || !startedAt) return null;
+	if (description.messageCount === 0 || !startedAt) return null;
 
 	endedAt ??= startedAt;
-	const firstRealUser = messages.find(
-		(message) => message.role === "user" && !message.content.startsWith("<environment_context>"),
-	);
+	const firstRealUser = description.firstUser;
 
 	return {
 		localSessionId: sessionId,
 		projectPath,
 		startedAt,
 		endedAt,
-		messageCount: messages.length,
+		messageCount: description.messageCount,
 		inputTokens,
 		outputTokens,
 		cacheReadTokens,
@@ -422,8 +415,8 @@ function parseSessionFile(filePath: string, absFilter: string | null): RawSessio
 		modelsUsed: [...modelsUsed],
 		durationSeconds: durationSecondsBetween(startedAt, endedAt),
 		summary: firstRealUser ? safeTruncate(firstRealUser.content, 200) : null,
-		messages,
-		events,
+		...description.content,
+		sourceRevision: source.revision(CODEX_PARSER_VERSION),
 		rawFilePath: filePath,
 	};
 }
@@ -436,24 +429,19 @@ export class CodexAdapter implements AgentAdapterCore {
 			context?.signal.throwIfAborted();
 			return "events-v1" as const;
 		},
-		collect: (request: SessionScanRequest, context?: SyncReadContext) =>
-			this.collectSessions(request, context),
+		collect: collectFromScan((request, revisions, context) =>
+			this.scanSessions(request, revisions, context),
+		),
+		scan: (
+			request: SessionScanRequest,
+			knownSourceRevisions: ReadonlyMap<string, string>,
+			context?: SyncReadContext,
+		) => this.scanSessions(request, knownSourceRevisions, context),
 		resolve: (localSessionId: string, context?: SyncReadContext) =>
 			this.resolveSession(localSessionId, context),
 		watchPaths: () => this.getSessionsWatchPaths(),
 	};
-	readonly skills = {
-		collect: (context?: SyncReadContext) => this.collectSkills(context),
-		listKeys: (context?: SyncReadContext) => this.listSkillKeys(context),
-		path: (key: string) => this.getSkillPath(key),
-		rootDir: () => this.getSkillsRootDir(),
-		sharedPath: (skillKey: string, ownerHandle: string) =>
-			this.getSharedSkillPath(skillKey, ownerHandle),
-		writeArchive: (key: string, tarGzBytes: Buffer) => this.writeSkillArchive(key, tarGzBytes),
-		writeSharedArchive: (key: string, ownerHandle: string, tarGzBytes: Buffer) =>
-			this.writeSharedSkillArchive(key, ownerHandle, tarGzBytes),
-		remove: (key: string) => this.removeLocalSkill(key),
-	};
+	readonly skills = flatSkillModule({ root: skillsDir });
 
 	async detect(): Promise<boolean> {
 		// Bare `~/.codex/` could be a leftover. Require either the sessions
@@ -471,67 +459,76 @@ export class CodexAdapter implements AgentAdapterCore {
 		return readCommandVersion("codex", ["--version"]);
 	}
 
+	private readonly scanSessions = scanFromCollect((request, revisions, context) =>
+		this.collectSessions(request, revisions, context),
+	);
+
 	private async collectSessions(
 		request: SessionScanRequest,
+		knownSourceRevisions: ReadonlyMap<string, string>,
 		context?: SyncReadContext,
-	): Promise<SessionScanResult> {
+	): Promise<SessionScanResult & Pick<SessionScanBatch, "observedLocalSessionIds">> {
 		context?.signal.throwIfAborted();
 		const absFilter = resolveProjectFilter(request.projectFilter);
-		if (request.kind === "paths") {
-			if (request.paths.length === 0) {
-				return this.collectSessions(
-					{ kind: "complete", projectFilter: request.projectFilter },
-					context,
-				);
-			}
-			const roots = sessionRoots().map((root) => resolve(root));
-			const files = new Set<string>();
-			for (const path of request.paths.map((candidate) => resolve(candidate))) {
-				if (!isPathWithinRoots(path, roots) || !path.endsWith(".jsonl")) {
-					return this.collectSessions(
-						{ kind: "complete", projectFilter: request.projectFilter },
-						context,
-					);
-				}
-				for (const [sessionId, knownPath] of this.sessionPaths) {
-					if (knownPath === path && !existsSync(path)) this.sessionPaths.delete(sessionId);
-				}
-				if (existsSync(path)) files.add(path);
-			}
-			const sessionsById = new Map<string, RawSession>();
-			for (const filePath of files) {
-				if (context) await setImmediate(undefined, { signal: context.signal });
-				const session = parseSessionFile(filePath, absFilter);
-				if (session) {
-					sessionsById.set(session.localSessionId, session);
-					this.sessionPaths.set(session.localSessionId, filePath);
-				}
-			}
-			return { sessions: [...sessionsById.values()], dedupedCount: 0, coverage: "partial" };
-		}
-
-		const sessionsById = new Map<string, RawSession>();
+		const paths = jsonlPathsWithin(request, sessionRoots());
+		const coverage = paths ? "partial" : "complete";
+		const files = paths
+			? [...new Set(paths)]
+			: sessionRoots().flatMap((root) => listJsonlFiles(root, { skipHidden: true }));
+		const byRevision = new Map([...knownSourceRevisions].map(([id, revision]) => [revision, id]));
+		const observed = new Set<string>();
+		const sessions: RawSession[] = [];
 		const pathsById = new Map<string, string>();
-		for (const root of sessionRoots()) {
-			for (const filePath of collectJsonlFiles(root)) {
-				if (context) await setImmediate(undefined, { signal: context.signal });
-				const session = parseSessionFile(filePath, absFilter);
-				if (session && !sessionsById.has(session.localSessionId)) {
-					sessionsById.set(session.localSessionId, session);
+		const scanIssues: SessionScanIssue[] = [];
+		for (const filePath of files) {
+			if (context) await setImmediate(undefined, { signal: context.signal });
+			try {
+				if (!request.projectFilter) {
+					const revision = jsonlStatRevision(
+						await stat(filePath, { bigint: true }),
+						CODEX_PARSER_VERSION,
+					);
+					const id = revision === undefined ? undefined : byRevision.get(revision);
+					if (id !== undefined) {
+						if (!observed.has(id)) {
+							observed.add(id);
+							pathsById.set(id, filePath);
+						}
+						continue;
+					}
+				}
+				const session = await parseSessionFile(filePath, absFilter, context);
+				if (session && !observed.has(session.localSessionId)) {
+					observed.add(session.localSessionId);
+					sessions.push(session);
 					pathsById.set(session.localSessionId, filePath);
 				}
+			} catch (error) {
+				context?.signal.throwIfAborted();
+				if (error instanceof SessionSourceBlockedError) {
+					scanIssues.push(error.toScanIssue());
+					continue;
+				}
+				if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
 			}
 		}
-		if (request.projectFilter) {
-			for (const [sessionId, path] of pathsById) this.sessionPaths.set(sessionId, path);
+		if (coverage === "partial" || request.projectFilter) {
+			for (const filePath of paths ?? []) {
+				for (const [id, knownPath] of this.sessionPaths) {
+					if (knownPath === filePath && !existsSync(filePath)) this.sessionPaths.delete(id);
+				}
+			}
+			for (const [id, path] of pathsById) this.sessionPaths.set(id, path);
 		} else {
 			this.sessionPaths = pathsById;
 		}
-
-		// Codex stores long-conversation history via in-file `compacted`
-		// entries rather than spawning new sessionId files, so it cannot
-		// produce the resume-chain duplication that ClaudeCodeAdapter dedupes.
-		return { sessions: [...sessionsById.values()], dedupedCount: 0, coverage: "complete" };
+		return {
+			sessions,
+			observedLocalSessionIds: [...observed],
+			dedupedCount: 0,
+			coverage,
+			scanIssues,
+		};
 	}
 
 	private async resolveSession(
@@ -541,123 +538,25 @@ export class CodexAdapter implements AgentAdapterCore {
 		context?.signal.throwIfAborted();
 		const knownPath = this.sessionPaths.get(localSessionId);
 		if (knownPath) {
-			const current = parseSessionFile(knownPath, null);
+			let current: RawSession | null;
+			try {
+				current = await parseSessionFile(knownPath, null, context);
+			} catch (error) {
+				if (error instanceof SessionSourceBlockedError) return null;
+				throw error;
+			}
 			if (current?.localSessionId === localSessionId) return current;
 			this.sessionPaths.delete(localSessionId);
 		}
 		return (
-			(await this.collectSessions({ kind: "complete" }, context)).sessions.find(
+			(await this.sessions.collect({ kind: "complete" }, context)).sessions.find(
 				(session) => session.localSessionId === localSessionId,
 			) ?? null
 		);
 	}
 
-	private async collectSkills(context?: SyncReadContext): Promise<RawSkill[]> {
-		context?.signal.throwIfAborted();
-		// Upstream's own local-setup-skill migration: `migrateLegacyLocalSetupSkill` pins the
-		// `clawdi` directory and id.
-		migrateLegacyLocalSetupSkill({
-			targetDir: join(skillsDir(), "clawdi"),
-			id: "clawdi",
-			version: 1,
-			digest: managedSkillDirectoryDigest,
-		});
-		if (!existsSync(skillsDir())) return [];
-
-		const skills: RawSkill[] = [];
-		for (const entry of readdirSync(skillsDir(), { withFileTypes: true })) {
-			// Skip dot-dirs (e.g. `.system/` holds Codex's built-in skills, not user-authored ones).
-			if (entry.name.startsWith(".")) continue;
-			if (SKIP_DIRS.has(entry.name)) continue;
-			const dirPath = safeSkillDirectoryPath(skillsDir(), entry);
-			if (!dirPath) continue;
-			try {
-				if (shouldIgnoreUserSkill(dirPath, entry.name)) continue;
-				const skillMd = join(dirPath, "SKILL.md");
-				if (!existsSync(skillMd)) continue;
-				const content = readFileSync(skillMd, "utf-8");
-				const fileCount = readdirSync(dirPath, { recursive: true }).length;
-				skills.push({
-					skillKey: entry.name,
-					name: entry.name,
-					content,
-					filePath: skillMd,
-					directoryPath: dirPath,
-					isDirectory: fileCount > 1,
-				});
-			} catch {}
-		}
-		return skills;
-	}
-
-	private getSkillPath(key: string): string {
-		return join(skillsDir(), key, "SKILL.md");
-	}
-
-	private async listSkillKeys(context?: SyncReadContext): Promise<string[]> {
-		context?.signal.throwIfAborted();
-		// Flat layout. Mirrors `collectSkills` filtering so the
-		// daemon's rescan and the bulk push see the same set.
-		migrateLegacyLocalSetupSkill({
-			targetDir: join(skillsDir(), "clawdi"),
-			id: "clawdi",
-			version: 1,
-			digest: managedSkillDirectoryDigest,
-		});
-		if (!existsSync(skillsDir())) return [];
-		const out: string[] = [];
-		for (const entry of readdirSync(skillsDir(), { withFileTypes: true })) {
-			if (entry.name.startsWith(".")) continue;
-			if (SKIP_DIRS.has(entry.name)) continue;
-			const dirPath = safeSkillDirectoryPath(skillsDir(), entry);
-			if (!dirPath) continue;
-			try {
-				if (shouldIgnoreUserSkill(dirPath, entry.name)) continue;
-				if (!existsSync(join(dirPath, "SKILL.md"))) continue;
-				out.push(entry.name);
-			} catch {}
-		}
-		return out;
-	}
-
-	private getSkillsRootDir(): string {
-		return skillsDir();
-	}
-
-	private getSharedSkillPath(skillKey: string, ownerHandle: string): string {
-		return join(skillsDir(), `${skillKey}__${ownerHandle}`);
-	}
-
 	private getSessionsWatchPaths(): string[] {
 		const existingRoots = sessionRoots().filter((root) => existsSync(root));
 		return existingRoots.length > 0 ? existingRoots : [sessionsDir()];
-	}
-
-	private async removeLocalSkill(key: string): Promise<void> {
-		const dir = join(skillsDir(), key);
-		mutateUserSkillTarget(dir, key, () => {
-			if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
-		});
-	}
-
-	private async writeSkillArchive(key: string, tarGzBytes: Buffer): Promise<void> {
-		const root = skillsDir();
-		const targetDir = join(root, key);
-		await replaceSkillArchiveTarGz(key, root, targetDir, tarGzBytes, undefined, (mutation) =>
-			mutateUserSkillTarget(targetDir, key, mutation),
-		);
-	}
-
-	private async writeSharedSkillArchive(
-		key: string,
-		ownerHandle: string,
-		tarGzBytes: Buffer,
-	): Promise<void> {
-		await replaceSkillArchiveTarGz(
-			key,
-			this.getSkillsRootDir(),
-			this.getSharedSkillPath(key, ownerHandle),
-			tarGzBytes,
-		);
 	}
 }

@@ -21,8 +21,25 @@ import {
 	verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { DESTINATIONS } from "@iforge/shared";
 import type { components } from "@iforge/shared/api";
+import { GITHUB_MARK_PATH } from "@iforge/shared/consts";
+import { initialDeploymentClasses } from "@iforge/shared/ui";
+import {
+	type AgentCardStatusProjection,
+	type AgentTile,
+	agentDisplayName,
+	agentSectionAvailableDuringSetup,
+	agentSourceKindLabel,
+	agentTypeLabel,
+	CLAWDI_HELP_MENU,
+	compareAgentTiles,
+	type DaemonStatusSource,
+	errorMessage,
+	INITIAL_DEPLOYMENT_COMPLETE_PAUSE_MS,
+	initialDeploymentCopy,
+	relativeTime,
+	selfManagedAgentTiles,
+} from "@iforge/shared/view";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useRouter, useSearch } from "@tanstack/react-router";
 import {
@@ -35,32 +52,25 @@ import {
 	LayoutDashboard,
 	type LucideIcon,
 	Mail,
+	MessageCircle,
 	Search,
 } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useAccountDataIdentity } from "@/components/account-suspension-boundary";
 import { useSetBreadcrumbSegmentTitle } from "@/components/breadcrumb-title";
+import { ClawdiLogo } from "@/components/clawdi-logo";
 import { useCommandPalette } from "@/components/command-palette";
 import { AgentIcon } from "@/components/dashboard/agent-icon";
 import {
 	AgentSourceBadge,
 	AgentSourceBadgeForEnvironment,
-	agentDisplayName,
-	agentSourceKindLabel,
-	agentTypeLabel,
 	LegacyAgentBadge,
 } from "@/components/dashboard/agent-label";
 import { useAgentProjectBindings } from "@/components/dashboard/agent-project-bindings-query";
 import { resolveAgentDefaultProject } from "@/components/dashboard/agent-project-scope";
-import {
-	type AgentCardStatusProjection,
-	type AgentTile,
-	agentTileMatchesRouteId,
-	compareAgentTiles,
-	selfManagedAgentTiles,
-} from "@/components/dashboard/agents-card";
-import { DaemonStatusBadge, type DaemonStatusSource } from "@/components/dashboard/daemon-status";
+import { agentTileMatchesRouteId } from "@/components/dashboard/agents-card";
+import { DaemonStatusBadge } from "@/components/dashboard/daemon-status";
 import { NewAgentButton } from "@/components/dashboard/new-agent-button";
 import { IconChip } from "@/components/icon-chip";
 import { SettingsDialog } from "@/components/settings-dialog";
@@ -114,6 +124,7 @@ import {
 	CONNECTOR_CATALOG_PAGE_SIZE,
 	connectionsQueryOptions,
 } from "@/lib/connectors-data";
+import { env } from "@/lib/env";
 import { IS_HOSTED } from "@/lib/hosted";
 import type { AgentNavigationVariant } from "@/lib/navigation-model";
 import {
@@ -121,17 +132,17 @@ import {
 	agentNavigationGroups,
 	CANONICAL_NAVIGATION_IDENTITIES,
 	consoleNavigationGroups,
+	consoleNavigationItemIsActive,
 	hostedAgentVisibleSectionIds,
 } from "@/lib/navigation-model";
 import { useProductAccess } from "@/lib/product-access";
 import { RESOURCE_TINT_CLASSES } from "@/lib/resource-identity";
 import { DEFAULT_SETTINGS_SECTION, type SettingsSectionId } from "@/lib/settings-routes";
 import { useHydrated } from "@/lib/use-hydrated";
-import { cn, errorMessage, relativeTime } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 type AgentChromeKind = AgentOwnershipKind;
 const IS_HOSTED_BUILD = import.meta.env.VITE_IFORGE_HOSTED === "true";
-const IS_DESKTOP_BUILD = import.meta.env.VITE_IFORGE_DESKTOP_BUILD === "true";
 const HAS_CHATWOOT_CONFIG = Boolean(
 	import.meta.env.VITE_CHATWOOT_BASE_URL && import.meta.env.VITE_CHATWOOT_WEBSITE_TOKEN,
 );
@@ -144,7 +155,7 @@ const HostedUnifiedAgentListSensor = IS_HOSTED_BUILD
 	: null;
 
 const ChatwootLiveChatMenuItem = IS_HOSTED_BUILD
-	? IS_DESKTOP_BUILD || !HAS_CHATWOOT_CONFIG
+	? !HAS_CHATWOOT_CONFIG
 		? null
 		: lazy(() =>
 				import("@/hosted/chatwoot-live-chat-menu-item").then((m) => ({
@@ -178,6 +189,10 @@ type SidebarNavItem = {
 	active: boolean;
 	external?: boolean;
 	prefetch?: () => void;
+	/** Shown instead of navigating while the item is unavailable. */
+	disabledReason?: string;
+	/** Just became available: fades in from its muted state on the setup reveal timeline. */
+	revealing?: boolean;
 };
 
 type AgentPrimaryProjectNavigation = {
@@ -287,6 +302,29 @@ function SidebarNavSection({
 					{before}
 					{items.map((item) => {
 						const Icon = item.icon;
+						const content = (
+							<>
+								<IconChip size="xs" tint={item.tint}>
+									<Icon />
+								</IconChip>
+								<span>{item.label}</span>
+							</>
+						);
+						if (item.disabledReason) {
+							// Disabled items are not focusable; the wrapper keeps the hover hint.
+							return (
+								<SidebarMenuItem key={item.id}>
+									<Tooltip>
+										<TooltipTrigger render={<div data-sidebar-item-disabled={item.id} />}>
+											<SidebarMenuButton disabled>{content}</SidebarMenuButton>
+										</TooltipTrigger>
+										<TooltipContent side="right" align="center">
+											{item.disabledReason}
+										</TooltipContent>
+									</Tooltip>
+								</SidebarMenuItem>
+							);
+						}
 						return (
 							<SidebarMenuItem key={item.id}>
 								<SidebarMenuButton
@@ -311,11 +349,9 @@ function SidebarNavSection({
 									}
 									isActive={item.active}
 									tooltip={item.tooltip}
+									className={item.revealing ? initialDeploymentClasses.navReveal : undefined}
 								>
-									<IconChip size="xs" tint={item.tint}>
-										<Icon />
-									</IconChip>
-									<span>{item.label}</span>
+									{content}
 									{item.external ? (
 										<ExternalLink className="ml-auto size-3 text-muted-foreground" />
 									) : null}
@@ -361,10 +397,7 @@ function ConsoleNavigationSections({
 			label={group.label}
 			items={group.items.map((item) => ({
 				...item,
-				active:
-					item.href === "/"
-						? pathname === item.href
-						: pathname === item.href || pathname.startsWith(`${item.href}/`),
+				active: consoleNavigationItemIsActive(pathname, item.href),
 				prefetch: item.id === "connectors" ? prefetchConnectorsCatalog : undefined,
 			}))}
 			separated={group.separated}
@@ -372,6 +405,41 @@ function ConsoleNavigationSections({
 			onNavigate={onNavigate}
 		/>
 	));
+}
+
+/**
+ * When this agent's setup completes in view, its sections stay disabled through the
+ * completed-state pause (the same moment the overview shows it), then fade in with
+ * the reveal instead of popping.
+ */
+function useSectionsLeavingSetup(
+	agentId: string,
+	setupInProgress: boolean,
+): "idle" | "pausing" | "revealing" {
+	const [observed, setObserved] = useState({
+		agentId,
+		setupInProgress,
+		phase: "idle" as "idle" | "pausing" | "revealing",
+	});
+	if (observed.agentId !== agentId || observed.setupInProgress !== setupInProgress) {
+		setObserved({
+			agentId,
+			setupInProgress,
+			phase:
+				observed.agentId === agentId && observed.setupInProgress && !setupInProgress
+					? "pausing"
+					: "idle",
+		});
+	}
+	useEffect(() => {
+		if (observed.phase !== "pausing") return;
+		const timeout = window.setTimeout(
+			() => setObserved((current) => ({ ...current, phase: "revealing" })),
+			INITIAL_DEPLOYMENT_COMPLETE_PAUSE_MS,
+		);
+		return () => window.clearTimeout(timeout);
+	}, [observed.phase]);
+	return observed.phase;
 }
 
 function AgentSectionList({
@@ -384,6 +452,7 @@ function AgentSectionList({
 	allowWorkspaceSkills = true,
 	extraPrimaryItems = [],
 	loading = false,
+	setupInProgress = false,
 	onNavigate,
 }: {
 	agentId: string;
@@ -395,6 +464,8 @@ function AgentSectionList({
 	allowWorkspaceSkills?: boolean;
 	extraPrimaryItems?: SidebarNavItem[];
 	loading?: boolean;
+	/** First start in progress: sections that need the runtime are disabled. */
+	setupInProgress?: boolean;
 	onNavigate?: () => void;
 }) {
 	const { pathname, searchStr } = useLocation({
@@ -428,8 +499,14 @@ function AgentSectionList({
 		activeAgentRoute?.section !== "vaults" &&
 		(scopedResourceTarget?.kind === "projects" ||
 			(isFlatProjectResourceRoute && !activePrimaryProjectResource));
+	const setupExit = useSectionsLeavingSetup(agentId, setupInProgress);
+	const revealingSections = setupExit === "revealing";
+	const sectionDisabled = (section: AgentSectionId) =>
+		(setupInProgress || setupExit === "pausing") && !agentSectionAvailableDuringSetup(section);
 	const normalizedActiveSection =
-		loading || groups.some((group) => group.items.some((item) => item.id === activeSection))
+		loading ||
+		(groups.some((group) => group.items.some((item) => item.id === activeSection)) &&
+			!sectionDisabled(activeSection))
 			? activeSection
 			: "overview";
 	const primaryProjectItems = primaryProject
@@ -446,7 +523,11 @@ function AgentSectionList({
 								: agentProjectResourceHref(agentId, primaryProject.id, section),
 						icon: item.icon,
 						tint: item.tint,
-						tooltip: section === "vaults" ? "Available Vaults" : `${item.label} in Workspace`,
+						tooltip: section === "vaults" ? "Available vaults" : `${item.label} in workspace`,
+						disabledReason: sectionDisabled(section)
+							? initialDeploymentCopy.unavailableUntilReady
+							: undefined,
+						revealing: revealingSections,
 						active:
 							section === "vaults"
 								? activeAgentRoute?.section === "vaults" || activePrimaryProjectResource === section
@@ -476,6 +557,10 @@ function AgentSectionList({
 										!activeContextProjectResource &&
 										activeAgentRoute?.section !== "vaults",
 							prefetch: item.id === "connectors" ? prefetchConnectorsCatalog : undefined,
+							disabledReason: sectionDisabled(item.id)
+								? initialDeploymentCopy.unavailableUntilReady
+								: undefined,
+							revealing: revealingSections && !agentSectionAvailableDuringSetup(item.id),
 						};
 					}),
 					...(group.id === "workspace" ? primaryProjectItems : []),
@@ -507,6 +592,7 @@ function AgentFocusSections({
 	runtime,
 	adapterModules,
 	filesAvailable,
+	setupInProgress,
 	activeSection,
 	primaryProject,
 	onNavigate,
@@ -518,6 +604,7 @@ function AgentFocusSections({
 	runtime?: AgentTile["agentType"];
 	adapterModules?: SidebarEnvironment["adapter_modules"];
 	filesAvailable?: boolean;
+	setupInProgress?: boolean;
 	activeSection: AgentSectionId;
 	primaryProject?: AgentPrimaryProjectNavigation | null;
 	onNavigate?: () => void;
@@ -560,6 +647,7 @@ function AgentFocusSections({
 			primaryProject={primaryProject}
 			allowWorkspaceSkills={allowWorkspaceSkills}
 			extraPrimaryItems={extraPrimaryItems}
+			setupInProgress={resolved && kind === "cloud" && setupInProgress === true}
 			onNavigate={onNavigate}
 		/>
 	);
@@ -618,6 +706,7 @@ function SidebarMainNavigation({
 				runtime={activeAgentTile?.agentType}
 				adapterModules={activeAgentTile?.env?.adapter_modules}
 				filesAvailable={activeAgentTile?.filesAvailable}
+				setupInProgress={activeAgentTile?.setupInProgress}
 				activeSection={activeSection}
 				primaryProject={resolved ? primaryProject : null}
 				onNavigate={onNavigate}
@@ -1125,27 +1214,17 @@ function FocusRailContent({
 
 	return (
 		<>
-			<SidebarHeader
-				data-iforge-window-drag-region
-				className={cn(
-					"h-(--clawdi-rail-width) items-center justify-center p-0",
-					IS_DESKTOP_BUILD && "h-[calc(var(--clawdi-rail-width)+2rem)] pt-8",
-				)}
-			>
+			<SidebarHeader className="h-(--clawdi-rail-width) items-center justify-center p-0">
 				<SidebarMenu className="items-center">
 					<SidebarMenuItem>
 						<a
-							href={DESTINATIONS.webOrigin}
+							href={env.VITE_IFORGE_MARKETING_URL}
 							target="_blank"
 							rel="noopener noreferrer"
 							aria-label="Open iforge homepage"
 							className="flex size-11 items-center justify-center rounded-lg transition-colors hover:bg-sidebar-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
 						>
-							<img
-								src="/iforge-logo-transparent.png"
-								alt=""
-								className="size-9 shrink-0 rounded-md"
-							/>
+							<ClawdiLogo className="size-9 shrink-0" />
 							<span className="sr-only">iforge</span>
 						</a>
 					</SidebarMenuItem>
@@ -1437,53 +1516,50 @@ function GitHubIcon({ className, ...props }: React.ComponentProps<"svg">) {
 			className={className}
 			{...props}
 		>
-			<path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61-.546-1.387-1.333-1.757-1.333-1.757-1.09-.745.083-.729.083-.729 1.205.085 1.84 1.237 1.84 1.237 1.07 1.835 2.807 1.305 3.492.997.108-.775.418-1.305.762-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.468-2.382 1.235-3.222-.123-.303-.535-1.523.118-3.176 0 0 1.008-.322 3.3 1.23.957-.266 1.983-.399 3.003-.404 1.02.005 2.047.138 3.006.404 2.29-1.552 3.296-1.23 3.296-1.23.655 1.653.243 2.873.12 3.176.77.84 1.233 1.912 1.233 3.222 0 4.61-2.805 5.625-5.475 5.922.43.372.823 1.103.823 2.222 0 1.605-.015 2.898-.015 3.293 0 .322.216.694.825.576C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
+			<path d={GITHUB_MARK_PATH} />
 		</svg>
 	);
 }
 
+const HELP_MENU_ICONS = {
+	docs: BookOpen,
+	github: GitHubIcon,
+	email: Mail,
+	telegram: MessageCircle,
+} as const;
+
 function HelpMenuItems() {
 	return (
 		<DropdownMenuGroup>
-			{ChatwootLiveChatMenuItem ? (
-				<Suspense fallback={null}>
-					<ChatwootLiveChatMenuItem />
-				</Suspense>
-			) : null}
-			<DropdownMenuItem
-				render={
-					<a
-						href={DESTINATIONS.docsUrl}
-						target="_blank"
-						rel="noopener noreferrer"
-						aria-label="Open Docs"
-					/>
+			{CLAWDI_HELP_MENU.map((item) => {
+				if (item.id === "live-chat") {
+					return ChatwootLiveChatMenuItem ? (
+						<Suspense key={item.id} fallback={null}>
+							<ChatwootLiveChatMenuItem />
+						</Suspense>
+					) : null;
 				}
-			>
-				<BookOpen />
-				Docs
-				<ExternalLink className="ml-auto size-3.5 text-muted-foreground" />
-			</DropdownMenuItem>
-			<DropdownMenuItem
-				render={
-					<a
-						href={DESTINATIONS.githubUrl}
-						target="_blank"
-						rel="noopener noreferrer"
-						aria-label="Open GitHub"
-					/>
-				}
-			>
-				<GitHubIcon />
-				GitHub
-				<ExternalLink className="ml-auto size-3.5 text-muted-foreground" />
-			</DropdownMenuItem>
-			<DropdownMenuItem
-				render={<a href={`mailto:${DESTINATIONS.supportEmail}`} aria-label="Email support" />}
-			>
-				<Mail />
-				{DESTINATIONS.supportEmail}
-			</DropdownMenuItem>
+				const Icon = HELP_MENU_ICONS[item.id];
+				const newTab = item.href.startsWith("https:");
+				return (
+					<DropdownMenuItem
+						key={item.id}
+						render={
+							<a
+								href={item.href}
+								aria-label={item.accessibilityLabel}
+								{...(newTab ? { target: "_blank", rel: "noopener noreferrer" } : {})}
+							/>
+						}
+					>
+						<Icon />
+						{item.label}
+						{item.id === "docs" || item.id === "github" ? (
+							<ExternalLink className="ml-auto size-3.5 text-muted-foreground" />
+						) : null}
+					</DropdownMenuItem>
+				);
+			})}
 		</DropdownMenuGroup>
 	);
 }

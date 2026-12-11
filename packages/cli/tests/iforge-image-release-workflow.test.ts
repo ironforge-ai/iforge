@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { parse } from "yaml";
 
 interface WorkflowStep {
@@ -24,6 +25,7 @@ interface WorkflowJob {
 
 interface WorkflowDocument {
 	concurrency?: Record<string, unknown>;
+	env?: Record<string, unknown>;
 	jobs: Record<string, WorkflowJob>;
 	on?: {
 		pull_request?: { paths?: string[] };
@@ -242,7 +244,10 @@ describe("backend image release workflow contract", () => {
 		const sidecarKamalContract = backendCi.jobs.sidecar?.steps?.find(
 			(step) => step.name === "Kamal 2.12 render contract",
 		);
-		expect(sidecarKamalContract?.run).toContain('docker build --tag "$contract_image" --file - .');
+		// The Docker Hub mirror selects a docker-container builder, which needs an explicit --load.
+		expect(sidecarKamalContract?.run).toMatch(
+			/docker build[^\n]*--load[^\n]*--tag "\$contract_image"[^\n]*--file - \./,
+		);
 		expect(sidecarKamalContract?.run).toContain("COPY config/deploy.yml config/deploy.yml");
 		expect(sidecarKamalContract?.run).toContain(
 			"FROM ruby:3.4.10-bookworm@sha256:8ff02c55f0467a3d03bc6c41b7500f9f0b30086a1861c601cd4e9dc5b8536a66",
@@ -281,6 +286,109 @@ describe("backend image release workflow contract", () => {
 		);
 		expect(writeSecrets?.run).toContain('print "CLOUDFLARE_ORIGIN_CERT=$CLOUDFLARE_ORIGIN_CERT"');
 		expect(writeSecrets?.run).toContain('print "CLOUDFLARE_ORIGIN_KEY=$CLOUDFLARE_ORIGIN_KEY"');
+	});
+
+	test("requires a valid metrics token and writes it without exposing it", () => {
+		const step = imageRelease.jobs["deploy-vps"]?.steps?.find(
+			(candidate) => candidate.name === "Write Kamal secrets",
+		);
+		if (!step?.run) throw new Error("Missing Kamal secrets writer");
+		expect(step.env?.METRICS_BEARER_TOKEN).toBe(`\${{ secrets.METRICS_BEARER_TOKEN }}`);
+		const root = mkdtempSync(join(tmpdir(), "iforge-metrics-secrets-"));
+		try {
+			const cases: [string, boolean][] = [
+				["", false],
+				["m".repeat(42), false],
+				["m".repeat(43), true],
+				["A_z-0".repeat(10), true],
+				["m".repeat(128), true],
+				["m".repeat(129), false],
+				[`${"m".repeat(43)}=`, false],
+				[`${"m".repeat(43)}+`, false],
+				[`${"m".repeat(43)}\n`, false],
+			];
+			for (const [index, [token, valid]] of cases.entries()) {
+				const dir = join(root, String(index));
+				mkdirSync(dir);
+				const result = spawnSync("bash", ["-eu", "-c", step.run], {
+					cwd: dir,
+					env: {
+						PATH: process.env.PATH,
+						TMPDIR: dir,
+						KAMAL_SECRETS: "ADMIN_API_KEY=fake-render-value\nMETRICS_BEARER_TOKEN=stale",
+						CHANNEL_WHATSAPP_BAILEYS_SIDECAR_TOKEN: "s".repeat(43),
+						METRICS_BEARER_TOKEN: token,
+						POSTHOG_API_KEY: "",
+						WHATSAPP_TAILSCALE_EGRESS_ENABLED: "false",
+					},
+					encoding: "utf8",
+				});
+				expect(result.status).toBe(valid ? 0 : 1);
+				expect(result.stdout).toBe("");
+				expect(result.stderr).toBe("");
+				if (valid) {
+					const path = join(dir, ".kamal/secrets");
+					const values = readFileSync(path, "utf8")
+						.split("\n")
+						.filter((line) => line.startsWith("METRICS_BEARER_TOKEN="));
+					expect(values).toEqual([`METRICS_BEARER_TOKEN=${token}`]);
+					expect(statSync(path).mode & 0o777).toBe(0o600);
+				}
+			}
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	test("writes an optional PostHog key exactly once without exposing it", () => {
+		const step = imageRelease.jobs["deploy-vps"]?.steps?.find(
+			(candidate) => candidate.name === "Write Kamal secrets",
+		);
+		if (!step?.run) throw new Error("Missing Kamal secrets writer");
+		expect(step.env?.POSTHOG_API_KEY).toBe(`\${{ secrets.POSTHOG_API_KEY }}`);
+		const root = mkdtempSync(join(tmpdir(), "iforge-posthog-secrets-"));
+		try {
+			const cases: [string, boolean][] = [
+				["", true],
+				["phc_fixture-A_z0", true],
+				["phc_", false],
+				["personal_fixture", false],
+				["phc_fixture\nINJECTED=value", false],
+				["phc_fixture=", false],
+				["phc_fixture secret", false],
+				["phc_fixture$(command)", false],
+			];
+			for (const [index, [token, valid]] of cases.entries()) {
+				const dir = join(root, String(index));
+				mkdirSync(dir);
+				const result = spawnSync("bash", ["-eu", "-c", step.run], {
+					cwd: dir,
+					env: {
+						PATH: process.env.PATH,
+						TMPDIR: dir,
+						KAMAL_SECRETS: "ADMIN_API_KEY=fake-render-value\nPOSTHOG_API_KEY=stale",
+						CHANNEL_WHATSAPP_BAILEYS_SIDECAR_TOKEN: "s".repeat(43),
+						METRICS_BEARER_TOKEN: "m".repeat(43),
+						POSTHOG_API_KEY: token,
+						WHATSAPP_TAILSCALE_EGRESS_ENABLED: "false",
+					},
+					encoding: "utf8",
+				});
+				expect(result.status).toBe(valid ? 0 : 1);
+				expect(result.stdout).toBe("");
+				expect(result.stderr).toBe(valid ? "" : "POSTHOG_API_KEY has an invalid format\n");
+				if (valid) {
+					const path = join(dir, ".kamal/secrets");
+					const values = readFileSync(path, "utf8")
+						.split("\n")
+						.filter((line) => line.startsWith("POSTHOG_API_KEY="));
+					expect(values).toEqual([`POSTHOG_API_KEY=${token}`]);
+					expect(statSync(path).mode & 0o777).toBe(0o600);
+				}
+			}
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 
 	test("wires Docker health to API and channels-worker readiness", () => {
@@ -437,5 +545,121 @@ describe("backend image release workflow contract", () => {
 		expect(releaseRunbook).toContain("TS_OAUTH_SECRET");
 		expect(releaseRunbook).toContain("tag:iforge-ci");
 		expect(releaseRunbook).toMatch(/tailnet\s+address/);
+	});
+});
+
+describe("tenant runtime image (D-27)", () => {
+	const runtimePin = JSON.parse(
+		readFileSync(resolve(import.meta.dir, "../../../config/runtime-image.json"), "utf8"),
+	) as { base_image: string; repository: string; runtime: string; version: string };
+	const buildSteps = (): WorkflowStep[] => imageRelease.jobs.build?.steps ?? [];
+	const runtimeBuild = (): WorkflowStep | undefined =>
+		buildSteps().find((step) => step.name === "Build and push tenant runtime image");
+	const runtimeDockerfile = readFileSync(
+		resolve(import.meta.dir, "../../../docker/iforge-runtime-openclaw.Dockerfile"),
+		"utf8",
+	);
+
+	test("the pin is the OpenClaw release by digest, in the iforge repository", () => {
+		expect(runtimePin.runtime).toBe("openclaw");
+		expect(runtimePin.version).toBe("2026.11.3");
+		expect(runtimePin.base_image).toMatch(/^ghcr\.io\/openclaw\/openclaw@sha256:[0-9a-f]{64}$/);
+		expect(runtimePin.repository).toBe("ghcr.io/ironforge-ai/iforge-runtime-openclaw");
+	});
+
+	test("builds and pushes the runtime image from its Dockerfile, by commit sha only", () => {
+		const step = runtimeBuild();
+		expect(step?.uses).toStartWith("docker/build-push-action@");
+		expect(step?.with?.file).toBe("docker/iforge-runtime-openclaw.Dockerfile");
+		expect(step?.with?.context).toBe(".");
+		expect(step?.with?.platforms).toBe("linux/amd64");
+		expect(step?.with?.push).toBe(true);
+		expect(step?.with?.provenance).toBe(false);
+		expect(step?.if).toBeUndefined();
+		// Exactly one tag: the commit sha. The operator signs the digest and sets the release tag
+		// (cutover 06), so CI never moves a release tag, `dev` or `latest`.
+		expect(step?.with?.tags).toBe(`\${{ env.RUNTIME_IMAGE_NAME }}:\${{ steps.rev.outputs.sha }}`);
+		expect(String(step?.with?.tags).trim().split("\n")).toHaveLength(1);
+		expect(String(step?.with?.tags)).not.toMatch(/dev|latest|2026\./);
+		expect(imageRelease.env?.RUNTIME_IMAGE_NAME).toBe(runtimePin.repository);
+	});
+
+	test("feeds the pin and the CLI version through files, not expression interpolation", () => {
+		const resolveStep = buildSteps().find((step) => step.name === "Resolve runtime image inputs");
+		expect(resolveStep?.id).toBe("runtime-inputs");
+		expect(resolveStep?.run).toContain("config/runtime-image.json");
+		expect(resolveStep?.run).toContain("packages/cli/package.json");
+		expect(resolveStep?.run).not.toContain("${{");
+		const buildArgs = String(runtimeBuild()?.with?.["build-args"]);
+		for (const name of [
+			"OPENCLAW_BASE",
+			"OPENCLAW_VERSION",
+			"IFORGE_SOURCE_COMMIT",
+			"IFORGE_CLI_VERSION",
+		]) {
+			expect(buildArgs).toContain(`${name}=`);
+		}
+		expect(buildArgs).toContain("steps.runtime-inputs.outputs");
+		expect(buildArgs).toContain("steps.rev.outputs.sha");
+		const names = buildSteps().map((step) => step.name);
+		expect(names.indexOf("Resolve runtime image inputs")).toBeGreaterThanOrEqual(0);
+		expect(names.indexOf("Resolve runtime image inputs")).toBeLessThan(
+			names.indexOf("Build and push tenant runtime image"),
+		);
+	});
+
+	test("labels the image with the revision and the pinned versions", () => {
+		const labels = String(runtimeBuild()?.with?.labels);
+		expect(labels).toContain("org.opencontainers.image.revision=${{ steps.rev.outputs.sha }}");
+		expect(labels).toContain("org.opencontainers.image.source=");
+		// The Dockerfile labels the four contract labels itself from the build args.
+		for (const label of [
+			"org.opencontainers.image.revision",
+			"org.opencontainers.image.base.digest",
+			"dev.iforge.cli.version",
+			"dev.iforge.openclaw.version",
+		]) {
+			expect(runtimeDockerfile).toContain(label);
+		}
+	});
+
+	test("the final stage adds files and labels only, so the base's runtime contract is inherited", () => {
+		const finalStage = runtimeDockerfile.split(/^FROM \$\{OPENCLAW_BASE\}$/m)[1] ?? "";
+		expect(finalStage).not.toBe("");
+		const instructions = finalStage
+			.split("\n")
+			.filter((line) => /^[A-Z]+\s/.test(line))
+			.map((line) => line.split(/\s/)[0]);
+		for (const forbidden of ["RUN", "USER", "WORKDIR", "ENTRYPOINT", "CMD", "HEALTHCHECK"]) {
+			expect(instructions).not.toContain(forbidden);
+		}
+		expect(instructions).toContain("COPY");
+		expect(instructions).toContain("LABEL");
+	});
+
+	test("the release workflow never signs and never pushes a release tag", () => {
+		expect(imageReleaseSource).not.toMatch(/cosign/i);
+		expect(imageReleaseSource).not.toMatch(/imagetools create/);
+		expect(imageReleaseSource).not.toMatch(/clawdi/i);
+	});
+
+	test("Backend CI gates the image inputs on push and pull_request", () => {
+		for (const gate of [backendCi.on?.push?.paths, backendCi.on?.pull_request?.paths]) {
+			expect(gate).toEqual(
+				expect.arrayContaining([
+					"docker/iforge-runtime-openclaw.Dockerfile",
+					"config/runtime-image.json",
+				]),
+			);
+			expect(gate).not.toContain("**");
+			expect(gate).not.toContain("apps/web/src/**");
+		}
+		expect(backendCiSource).toMatch(/- "docker\/iforge-runtime-openclaw\.Dockerfile"/g);
+	});
+
+	test("the image summary names the runtime image", () => {
+		expect(imageReleaseSource).toContain(
+			"Tenant runtime: \\`${{ env.RUNTIME_IMAGE_NAME }}:${{ steps.rev.outputs.sha }}\\`",
+		);
 	});
 });

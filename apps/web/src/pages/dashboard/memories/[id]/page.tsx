@@ -1,5 +1,14 @@
 "use client";
 
+import { detailLayoutClasses, memoryDetailClasses } from "@iforge/shared/ui";
+
+import {
+	LIBRARY_COPY,
+	MEMORY_CATEGORY_COLORS,
+	memoryDisplayName,
+	memoryRecallLabel,
+	relativeTime,
+} from "@iforge/shared/view";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import { Brain, Laptop, Trash2 } from "lucide-react";
@@ -20,7 +29,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { agentSessionDetailLink } from "@/lib/agent-routes";
 import { useOpenApi } from "@/lib/api";
 import { isApiNotFoundError, normalizeApiError } from "@/lib/api-errors";
-import { MEMORY_CATEGORY_COLORS, memoryDisplayName } from "@/lib/memory-utils";
 import { shouldBlockQueryError } from "@/lib/query-state";
 import { RESOURCE_TINT_CLASSES } from "@/lib/resource-identity";
 import {
@@ -28,7 +36,7 @@ import {
 	type ResourceNavigationScope,
 	resourceCollectionTarget,
 } from "@/lib/resource-navigation";
-import { cn, relativeTime } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 
 export default function MemoryDetailPage({
 	memoryId,
@@ -71,15 +79,13 @@ export default function MemoryDetailPage({
 	const onDelete = () => deleteMemory.mutateAsync({ params: { path: { memory_id: memoryId } } });
 
 	return (
-		<div className={cn(CENTERED_PAGE_WIDTH_CLASS.page, "space-y-5 px-4 lg:px-6")}>
+		<div className={cn(CENTERED_PAGE_WIDTH_CLASS.page, detailLayoutClasses.detailPage)}>
 			<DetailBackLink href={collectionTarget.href} label={collectionTarget.label} />
 			{scope.kind === "agent" ? (
 				<Alert>
 					<Brain />
-					<AlertTitle>Shared across all agents</AlertTitle>
-					<AlertDescription>
-						This memory belongs to the account. Changes here affect all agents.
-					</AlertDescription>
+					<AlertTitle>{LIBRARY_COPY.sharedAcrossAgents}</AlertTitle>
+					<AlertDescription>{LIBRARY_COPY.memorySharedAcrossAgents}</AlertDescription>
 				</Alert>
 			) : null}
 			{blockingError && isApiNotFoundError(blockingError) ? (
@@ -93,10 +99,10 @@ export default function MemoryDetailPage({
 					title="Couldn't load memory"
 				/>
 			) : isLoading ? (
-				<div className="space-y-4 py-2">
+				<div className={memoryDetailClasses.loading}>
 					<PageHeaderSkeleton icon actions description={false} />
-					<Skeleton className="h-24 w-full" />
-					<Skeleton className="h-4 w-48" />
+					<Skeleton className={memoryDetailClasses.contentSkeleton} />
+					<Skeleton className={memoryDetailClasses.metaSkeleton} />
 				</div>
 			) : memory ? (
 				<>
@@ -127,10 +133,8 @@ export default function MemoryDetailPage({
 								{/* Whether agents actually USE a memory is the
 								    fact that decides keep-vs-delete — surface it. */}
 								<span>·</span>
-								<span className="tabular-nums">
-									{(memory.access_count ?? 0) > 0
-										? `Recalled ${memory.access_count} ${memory.access_count === 1 ? "time" : "times"}`
-										: "Never recalled yet"}
+								<span className={memoryDetailClasses.metadataValue}>
+									{memoryRecallLabel(memory.access_count)}
 								</span>
 							</DetailMeta>
 						}
@@ -151,7 +155,7 @@ export default function MemoryDetailPage({
 									variant="outline"
 									size="sm"
 									disabled={deleteMemory.isPending}
-									className="w-fit shrink-0 text-destructive hover:text-destructive"
+									className={memoryDetailClasses.deleteAction}
 								>
 									<Trash2 />
 									Delete
@@ -160,36 +164,36 @@ export default function MemoryDetailPage({
 						}
 					/>
 
-					<DetailPanel className="space-y-4">
-						<div className="space-y-1">
-							<h2 className="text-sm font-semibold">Recall Scope</h2>
-							<p className="text-xs text-muted-foreground">
+					<DetailPanel className={memoryDetailClasses.panel}>
+						<div className={memoryDetailClasses.headingStack}>
+							<h2 className={memoryDetailClasses.heading}>Recall Scope</h2>
+							<p className={memoryDetailClasses.subtitle}>
 								This is account-level context. Agents can recall it across runs; it is not shared
-								through Projects.
+								through projects.
 							</p>
 						</div>
 						{memory.tags?.length ? (
-							<div className="flex flex-wrap items-center gap-1.5">
-								<span className="text-xs text-muted-foreground">Tags:</span>
+							<div className={memoryDetailClasses.tags}>
+								<span className={memoryDetailClasses.subtitle}>Tags:</span>
 								{memory.tags.map((t) => (
-									<Badge key={t} variant="outline" className="font-normal">
+									<Badge key={t} variant="outline" className={memoryDetailClasses.tag}>
 										#{t}
 									</Badge>
 								))}
 							</div>
 						) : (
-							<p className="text-xs text-muted-foreground">No tags saved for this memory.</p>
+							<p className={memoryDetailClasses.subtitle}>No tags saved for this memory.</p>
 						)}
 
 						{/* Provenance renders whenever ANY of it is known — machine
 						    name alone is still useful without a session link. */}
 						{memory.source_session_id || memory.source_machine_name ? (
-							<div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-								<Laptop className="size-3" />
+							<div className={memoryDetailClasses.provenance}>
+								<Laptop className={memoryDetailClasses.sourceIcon} />
 								<span>
 									{memory.source_machine_name
 										? `Learned on ${memory.source_machine_name}`
-										: "Learned from a session"}
+										: LIBRARY_COPY.learnedFromSession}
 								</span>
 								{memory.source_session_id ? (
 									<>
@@ -198,7 +202,7 @@ export default function MemoryDetailPage({
 											{...(scope.kind === "agent"
 												? agentSessionDetailLink(scope.agentId, memory.source_session_id)
 												: { to: "/sessions/$id", params: { id: memory.source_session_id } })}
-											className="underline hover:text-foreground"
+											className={memoryDetailClasses.sessionLink}
 										>
 											View session
 										</Link>

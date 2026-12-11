@@ -254,6 +254,15 @@ KEEP_REASONS: dict[str, str] = {
 # not silently widen into a structural rule -- its occurrence becomes unclassified, the check
 # goes red, and somebody decides again. That is the intended behaviour, not a fragility.
 PINNED_KEEPS: tuple[tuple[str, str, str], ...] = (
+    # Upstream sync step 2 (06.5-10): the lifecycle schema id written as a template literal, with
+    # the action interpolated. Every literal sibling (`clawdi.agentList.v1`, ...) is a wire schema
+    # id the classifier keeps, and `cloud-resources.test.ts` expects the whole `clawdi.agent*`
+    # family, so the template stays a wire id too (D-01).
+    (
+        "packages/cli/src/commands/agent-lifecycle.ts",
+        "schemaVersion: `clawdi.agent${action[0]?.toUpperCase()}${action.slice(1)}.v1`,",
+        KEEP_WIRE_SCHEMA_IDENTIFIER,
+    ),
     # Upstream sync step 1 (06.1-03). The hosted tenant CLI is still the npm `clawdi` package
     # (`hostedCliPayloadPolicySchema` pins `npm:clawdi`), so these two errors name the binary on
     # PATH, not the product.

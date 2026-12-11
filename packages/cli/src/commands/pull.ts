@@ -1,14 +1,16 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import * as p from "@clack/prompts";
 import chalk from "chalk";
 import { type AgentType, adapterRegistry } from "../adapters/registry";
 import { ApiClient, unwrap } from "../lib/api-client";
 import type { SessionListItem, SkillSummary } from "../lib/api-schemas";
-import { getClawdiDir, isLoggedIn } from "../lib/config";
+import { emit } from "../lib/command-output";
+import { getClawdiDir } from "../lib/config";
 import { errMessage } from "../lib/errors";
+import { progress as p } from "../lib/progress";
 import { listProjects, resolveProjectId } from "../lib/project-resolver";
 import { parseModules } from "../lib/prompts";
+import { requireAuth } from "../lib/require-auth";
 import { sanitizeMetadata } from "../lib/sanitize";
 import { adapterForType, getEnvIdByAgent, resolveTargetAgentTypes } from "../lib/select-adapter";
 import {
@@ -26,6 +28,7 @@ import {
 	skillCacheKey,
 	writeSkillsLock,
 } from "../lib/skills-lock";
+import { emptySessionCounts, type SyncError } from "../lib/sync-result";
 
 const DOWN_MODULES = ["skills", "sessions"] as const;
 
@@ -36,6 +39,7 @@ interface PullOpts {
 	agent?: string;
 	allAgents?: boolean;
 	all?: boolean;
+	json?: boolean;
 }
 
 /**
@@ -67,6 +71,8 @@ interface AgentPullResult {
 	skillsImported: number;
 	sessionsNew: number;
 	sessionsUpdated: number;
+	sessionsFailed: number;
+	skillsFailed: number;
 }
 
 /** Whether a scan turned up an explicit import or session mirror to apply. */
@@ -75,14 +81,8 @@ function scanHasWork(scan: AgentPullScan): boolean {
 }
 
 export async function pull(opts: PullOpts) {
-	p.intro(chalk.bold("iforge pull"));
-
-	if (!isLoggedIn()) {
-		p.log.error("Not logged in. Run `iforge auth login` first.");
-		p.outro(chalk.red("Aborted."));
-		process.exitCode = 1;
-		return;
-	}
+	requireAuth();
+	p.intro(chalk.bold("iforge pull"), { output: process.stderr });
 
 	// `--all` widens every axis it can. Project selection only applies
 	// to skill pulls; explicit narrowing via --agent or --modules wins.
@@ -92,7 +92,7 @@ export async function pull(opts: PullOpts) {
 
 	const targetTypes = await resolveTargetAgentTypes(opts.agent, !!opts.allAgents);
 	if (targetTypes.length === 0) {
-		p.outro(chalk.red("Aborted."));
+		p.outro(chalk.red("Aborted."), { output: process.stderr });
 		process.exitCode = 1;
 		return;
 	}
@@ -101,15 +101,19 @@ export async function pull(opts: PullOpts) {
 	// never sourced from the implicit Agent Project. Without an explicit
 	// Cloud-owned Project, pull only mirrors sessions.
 	let modules = parseModules(opts.modules, DOWN_MODULES);
-	if (!modules) return;
+	if (!modules) {
+		process.exitCode = 1;
+		return;
+	}
 	const explicitlySelectedModules = opts.modules !== undefined;
 	const strictModuleSelection = explicitlySelectedModules && targetTypes.length === 1;
 	if (!opts.project && modules.includes("skills")) {
 		if (modules.length === 1) {
 			p.log.error(
-				"Skill import requires --project naming a Custom or personal Project. Agent Workspaces are filesystem-authoritative.",
+				"Skill import requires --project naming a Custom or personal project. Agent workspaces are filesystem-authoritative.",
+				{ output: process.stderr },
 			);
-			p.outro(chalk.red("Aborted."));
+			p.outro(chalk.red("Aborted."), { output: process.stderr });
 			process.exitCode = 1;
 			return;
 		}
@@ -117,8 +121,10 @@ export async function pull(opts: PullOpts) {
 	}
 
 	if (opts.project && modules.includes("sessions")) {
-		p.log.error("--project is supported for skill pulls only. Use --modules skills.");
-		p.outro(chalk.red("Aborted."));
+		p.log.error("--project is supported for skill pulls only. Use --modules skills.", {
+			output: process.stderr,
+		});
+		p.outro(chalk.red("Aborted."), { output: process.stderr });
 		process.exitCode = 1;
 		return;
 	}
@@ -126,8 +132,10 @@ export async function pull(opts: PullOpts) {
 		for (const agentType of targetTypes) {
 			const adapter = adapterForType(agentType);
 			if (!adapter?.skills) {
-				p.log.error(`${adapterRegistry[agentType].displayName} does not support skills.`);
-				p.outro(chalk.red("Aborted."));
+				p.log.error(`${adapterRegistry[agentType].displayName} does not support skills.`, {
+					output: process.stderr,
+				});
+				p.outro(chalk.red("Aborted."), { output: process.stderr });
 				process.exitCode = 1;
 				return;
 			}
@@ -169,6 +177,7 @@ export async function pull(opts: PullOpts) {
 	for (const skip of moduleSkips) {
 		p.log.warn(
 			`${adapterRegistry[skip.agentType].displayName} skipped unsupported ${skip.modules.join(", ")}.`,
+			{ output: process.stderr },
 		);
 	}
 
@@ -190,6 +199,14 @@ export async function pull(opts: PullOpts) {
 	const toApply = scans.filter(scanHasWork);
 
 	if (opts.dryRun) {
+		if (opts.json) {
+			printPullResult(
+				scans.map((scan) => ({ scan, result: emptyPullResult(scan) })),
+				true,
+				[],
+			);
+			return;
+		}
 		p.outro(
 			chalk.gray(
 				toApply.length > 0
@@ -207,31 +224,47 @@ export async function pull(opts: PullOpts) {
 		sessionsUpdated: 0,
 		sessionsUnchanged: 0,
 	};
-	for (const scan of scans) {
-		// "In sync" / "unchanged" are scan facts — fold them in regardless
-		// of whether this agent goes on to download anything.
-		totals.skillsInSync += scan.skillsInSync;
-		totals.sessionsUnchanged += scan.sessionsUnchanged;
-		if (!scanHasWork(scan)) continue;
-		// Header only when more than one agent actually applies work.
-		if (toApply.length > 1) {
-			p.log.step(chalk.bold(`▶ ${adapterRegistry[scan.agentType].displayName}`));
+	const outcomes = scans.map((scan) => ({ scan, result: emptyPullResult() }));
+	const errors: SyncError[] = [];
+	let activeAgent: AgentType | null = null;
+	try {
+		for (const { scan, result } of outcomes) {
+			// "In sync" / "unchanged" are scan facts — fold them in regardless
+			// of whether this agent goes on to download anything.
+			totals.skillsInSync += scan.skillsInSync;
+			totals.sessionsUnchanged += scan.sessionsUnchanged;
+			if (!scanHasWork(scan)) continue;
+			// Header only when more than one agent actually applies work.
+			if (toApply.length > 1) {
+				p.log.step(chalk.bold(`▶ ${adapterRegistry[scan.agentType].displayName}`));
+			}
+			activeAgent = scan.agentType;
+			await applyOneAgentPull(api, scan, skillsLock, result, errors);
+			totals.skillImports += result.skillsImported;
+			totals.sessionsNew += result.sessionsNew;
+			totals.sessionsUpdated += result.sessionsUpdated;
 		}
-		const result = await applyOneAgentPull(api, scan, skillsLock);
-		totals.skillImports += result.skillsImported;
-		totals.sessionsNew += result.sessionsNew;
-		totals.sessionsUpdated += result.sessionsUpdated;
-	}
 
-	if (skillsLock) {
-		// Pull keeps a long-lived hash baseline snapshot while per-Skill
-		// authority handoffs update claims/materializations transactionally.
-		// Merge only the baselines into fresh authority state so this stale
-		// snapshot cannot resurrect a projection claim retired above.
-		const latestSkillsLock = readSkillsLock();
-		latestSkillsLock.skills = { ...latestSkillsLock.skills, ...skillsLock.skills };
-		writeSkillsLock(latestSkillsLock);
+		activeAgent = null;
+		if (skillsLock) {
+			// Pull keeps a long-lived hash baseline snapshot while per-Skill
+			// authority handoffs update claims/materializations transactionally.
+			// Merge only the baselines into fresh authority state so this stale
+			// snapshot cannot resurrect a projection claim retired above.
+			const latestSkillsLock = readSkillsLock();
+			latestSkillsLock.skills = { ...latestSkillsLock.skills, ...skillsLock.skills };
+			writeSkillsLock(latestSkillsLock);
+		}
+	} catch (error) {
+		process.exitCode = 1;
+		if (!opts.json) throw error;
+		errors.push({ agent: activeAgent, module: null, key: null, message: errMessage(error) });
+		p.log.error(errMessage(error));
+		return;
+	} finally {
+		if (opts.json) printPullResult(outcomes, false, errors);
 	}
+	if (errors.length > 0) process.exitCode = 1;
 
 	const parts: string[] = [];
 	if (modules.includes("skills")) {
@@ -248,10 +281,63 @@ export async function pull(opts: PullOpts) {
 	}
 	if (opts.project && totals.skillImports > 0) {
 		p.log.info(
-			"Imported Skills remain Project-owned references and are not pushed back as Agent Skills. Explicit `iforge skill install <repo> --agent <type>` or `iforge skill add <path> --agent <type>` transfers that local key to Agent authority.",
+			"Imported skills stay owned by their project and aren't pushed back as agent skills. To make one an agent skill, run `iforge skill install <repo> --agent <type>` or `iforge skill add <path> --agent <type>`.",
+			{ output: process.stderr },
 		);
 	}
-	p.outro(chalk.green(`✓ Pull complete — ${parts.join(", ")}`));
+	if (!opts.json) {
+		p.outro(
+			errors.length > 0
+				? chalk.red(`Pull completed with errors — ${parts.join(", ")}`)
+				: chalk.green(`✓ Pull complete — ${parts.join(", ")}`),
+		);
+	}
+}
+
+function emptyPullResult(scan?: AgentPullScan): AgentPullResult {
+	return {
+		skillsImported: scan?.skills.length ?? 0,
+		sessionsNew: scan?.sessions.filter((session) => session.reason === "new").length ?? 0,
+		sessionsUpdated: scan?.sessions.filter((session) => session.reason === "updated").length ?? 0,
+		sessionsFailed: 0,
+		skillsFailed: 0,
+	};
+}
+
+function printPullResult(
+	outcomes: { scan: AgentPullScan; result: AgentPullResult }[],
+	dryRun: boolean,
+	errors: SyncError[],
+): void {
+	const totals = {
+		sessions: emptySessionCounts(),
+		skills: { downloaded: 0, unchanged: 0, failed: 0 },
+	};
+	const agents = outcomes.map(({ scan, result }) => {
+		const sessions = {
+			new: result.sessionsNew,
+			updated: result.sessionsUpdated,
+			unchanged: scan.sessionsUnchanged,
+			failed: result.sessionsFailed,
+		};
+		const skills = {
+			downloaded: result.skillsImported,
+			unchanged: scan.skillsInSync,
+			failed: result.skillsFailed,
+		};
+		for (const key of ["new", "updated", "unchanged", "failed"] as const) {
+			totals.sessions[key] += sessions[key];
+		}
+		for (const key of ["downloaded", "unchanged", "failed"] as const) {
+			totals.skills[key] += skills[key];
+		}
+		return {
+			agent: scan.agentType,
+			...(scan.modules.includes("sessions") ? { sessions } : {}),
+			...(scan.modules.includes("skills") ? { skills } : {}),
+		};
+	});
+	emit({ schemaVersion: "clawdi.pull.v1", dryRun, agents, totals, errors });
 }
 
 /**
@@ -286,11 +372,11 @@ async function scanOneAgent(
 				(p) => p.id === skillProjectId,
 			);
 			if (!project) {
-				throw new Error("The selected Project is no longer visible.");
+				throw new Error("The selected project is no longer visible.");
 			}
 			if (project.kind !== "workspace" && project.kind !== "personal") {
 				throw new Error(
-					"Skill import only accepts Custom or personal Projects; Agent Workspaces are filesystem-authoritative.",
+					"Skill import only accepts Custom or personal projects; agent workspaces are filesystem-authoritative.",
 				);
 			}
 			if (project.is_owner === false) {
@@ -376,8 +462,9 @@ async function applyOneAgentPull(
 	api: ApiClient,
 	scan: AgentPullScan,
 	skillsLock: SkillsLock | null,
-): Promise<AgentPullResult> {
-	let skillsImported = 0;
+	result: AgentPullResult,
+	errors: SyncError[],
+): Promise<void> {
 	if (scan.skills.length > 0 && scan.skillProjectId && skillsLock) {
 		const adapter = adapterForType(scan.agentType);
 		const skills = adapter?.skills;
@@ -427,45 +514,55 @@ async function applyOneAgentPull(
 							: skills.path(skill.skill_key),
 					);
 					p.log.success(`${safeKey} → ${skillDir}/ (${tarBytes.length} bytes)`);
-					skillsImported++;
+					result.skillsImported++;
 				} catch (e) {
-					p.log.warn(`${safeKey} failed: ${errMessage(e)}`);
+					result.skillsFailed++;
+					errors.push({
+						agent: scan.agentType,
+						module: "skills",
+						key: skill.skill_key,
+						message: errMessage(e),
+					});
+					p.log.warn(`${safeKey} failed: ${errMessage(e)}`, { output: process.stderr });
 				}
 			}
 		}
 	}
 
-	let sessionsNew = 0;
-	let sessionsUpdated = 0;
 	if (scan.sessions.length > 0) {
 		const mirrorDir = sessionMirrorDir(scan.agentType);
 		mkdirSync(mirrorDir, { recursive: true });
 		const dlSpinner = p.spinner();
 		dlSpinner.start(`Downloading content (0/${scan.sessions.length})...`);
-		let failed = 0;
 		for (const { remote, reason } of scan.sessions) {
 			try {
 				const body = await api.getSessionContent(remote.id);
 				writeMirrorAtomic(mirrorDir, remote, body);
-				if (reason === "new") sessionsNew++;
-				else sessionsUpdated++;
+				if (reason === "new") result.sessionsNew++;
+				else result.sessionsUpdated++;
 				dlSpinner.message(
-					`Downloading content (${sessionsNew + sessionsUpdated}/${scan.sessions.length})...`,
+					`Downloading content (${result.sessionsNew + result.sessionsUpdated}/${scan.sessions.length})...`,
 				);
 			} catch (e) {
-				failed++;
-				p.log.warn(`${remote.local_session_id} failed: ${errMessage(e)}`);
+				result.sessionsFailed++;
+				errors.push({
+					agent: scan.agentType,
+					module: "sessions",
+					key: remote.local_session_id,
+					message: errMessage(e),
+				});
+				p.log.warn(`${remote.local_session_id} failed: ${errMessage(e)}`, {
+					output: process.stderr,
+				});
 			}
 		}
-		const done = sessionsNew + sessionsUpdated;
+		const done = result.sessionsNew + result.sessionsUpdated;
 		dlSpinner.stop(
-			failed > 0
-				? `Downloaded ${done}, ${failed} failed`
+			result.sessionsFailed > 0
+				? `Downloaded ${done}, ${result.sessionsFailed} failed`
 				: `Downloaded ${done} session${done === 1 ? "" : "s"}`,
 		);
 	}
-
-	return { skillsImported, sessionsNew, sessionsUpdated };
 }
 
 /** Complete an Agent-to-Project authority handoff using only exact claims.

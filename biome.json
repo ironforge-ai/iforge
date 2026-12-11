@@ -10,6 +10,9 @@
 		"includes": [
 			"**",
 			"!.claude",
+			"!**/*.md",
+			"!**/*.yaml",
+			"!**/*.yml",
 			"!backend",
 			"!docs",
 			"!data",
@@ -17,6 +20,7 @@
 			"!apps/web/src/hooks/use-mobile.ts",
 			"!**/*.generated.*",
 			"!**/routeTree.gen.ts",
+			"!apps/mobile/uniwind-types.d.ts",
 			"!**/dist",
 			"!**/node_modules"
 		]
@@ -51,6 +55,16 @@
 		}
 	},
 	"overrides": [
+		{
+			"includes": ["apps/mobile/compatibility/fixture/**"],
+			"linter": {
+				"rules": {
+					"correctness": {
+						"noReactNativeRawText": "off"
+					}
+				}
+			}
+		},
 		{
 			"includes": ["**/tests/**", "**/*.test.ts", "**/*.test.tsx"],
 			"linter": {

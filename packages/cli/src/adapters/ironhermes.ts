@@ -5,12 +5,7 @@ import { safeTruncate } from "../lib/sanitize";
 import { durationSecondsBetween } from "../lib/session-duration";
 import { isValidSkillKey } from "../lib/skill-key";
 import { replaceSkillArchiveTarGz } from "../lib/tar";
-import { managedSkillDirectoryDigest } from "../runtime/hosted-bundled-skill";
-import {
-	migrateLegacyLocalSetupSkill,
-	mutateUserSkillTarget,
-	shouldIgnoreUserSkill,
-} from "../runtime/managed-skill-reservation";
+import { mutateUserSkillTarget, shouldIgnoreUserSkill } from "../runtime/managed-skill-reservation";
 import {
 	assertAgentRootContains,
 	assertAgentRootIsolated,
@@ -810,18 +805,7 @@ export class IronHermesAdapter implements AgentAdapterCore {
 	}
 
 	private async collectSkills(): Promise<RawSkill[]> {
-		// Before `migrateLegacyLocalSetupSkill`, not after: that call takes the
-		// ledger write lock and can write, so a guard placed below it would let a
-		// read path mutate the foreign tree on its way to refusing (WR-05).
 		assertIronHermesReadRoot("ironhermes Skill read");
-		// Upstream's own local-setup-skill migration: `migrateLegacyLocalSetupSkill` pins the
-		// `clawdi` directory and id.
-		migrateLegacyLocalSetupSkill({
-			targetDir: join(skillsDir(), "clawdi"),
-			id: "clawdi",
-			version: 1,
-			digest: managedSkillDirectoryDigest,
-		});
 		if (!existsSync(skillsDir())) return [];
 
 		const skills: RawSkill[] = [];
@@ -886,17 +870,7 @@ export class IronHermesAdapter implements AgentAdapterCore {
 		// right place under `getSkillsRootDir()`. The generic flat-walk would
 		// silently drop every nested skill from sync.
 		//
-		// Guarded before the migration for the same reason as `collectSkills`
-		// (WR-05): the migration can write, so the check has to precede it.
 		assertIronHermesReadRoot("ironhermes Skill read");
-		// Upstream's own local-setup-skill migration: `migrateLegacyLocalSetupSkill` pins the
-		// `clawdi` directory and id.
-		migrateLegacyLocalSetupSkill({
-			targetDir: join(skillsDir(), "clawdi"),
-			id: "clawdi",
-			version: 1,
-			digest: managedSkillDirectoryDigest,
-		});
 		if (!existsSync(skillsDir())) return [];
 		const out: string[] = [];
 		const walk = (dir: string): void => {

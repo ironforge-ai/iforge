@@ -189,7 +189,7 @@ describe("vaultResolveCommand", () => {
 		expect(out).not.toContain("sk-test");
 	});
 
-	it("explains shared Project backend drift when plaintext resolve returns project not found", async () => {
+	it("explains shared project backend drift when plaintext resolve returns project not found", async () => {
 		const { restore } = mockFetch([
 			{
 				method: "POST",
@@ -210,10 +210,37 @@ describe("vaultResolveCommand", () => {
 		}
 
 		expect(process.exitCode).toBe(1);
-		expect(err).toContain("Vault resolve could not access the selected Project.");
-		expect(err).toContain("shared Project");
+		expect(err).toContain("Vault resolve could not access the selected project.");
+		expect(err).toContain("shared project");
 		expect(err).toContain("update the iforge backend");
 		expect(err).not.toContain("No vault value found");
+	});
+
+	it("writes a versioned safe error envelope to stderr in JSON mode", async () => {
+		const { restore } = mockFetch([
+			{
+				method: "POST",
+				path: "/v1/vault/resolve",
+				response: () => jsonResponse({ detail: "private backend internals" }, 500),
+			},
+		]);
+		const origError = console.error;
+		let err = "";
+		console.error = (...args: unknown[]) => {
+			err += `${args.map(String).join(" ")}\n`;
+		};
+		try {
+			await vaultResolveCommand("OPENAI_API_KEY", { json: true });
+		} finally {
+			console.error = origError;
+			restore();
+		}
+		expect(JSON.parse(err)).toMatchObject({
+			schemaVersion: "clawdi.vaultResolve.v1",
+			status: "error",
+			error: { code: "vault_resolve_failed", status: 500 },
+		});
+		expect(err).not.toContain("private backend internals");
 	});
 
 	it("does not recommend allow-conflicts for an ambiguous Vault namespace", async () => {

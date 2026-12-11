@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -4223,7 +4224,7 @@ async def test_runtime_manifest_requires_exact_v2_media_type(admin_client, db_se
     app.dependency_overrides.clear()
     assert missing_accept.status_code == 406
     assert missing_accept.headers["cache-control"] == "no-store"
-    assert missing_accept.headers["vary"] == "Accept"
+    assert missing_accept.headers["vary"] == "Accept, Origin"
     body = bundle.json()
     assert bundle.status_code == 200
     assert set(body) == {
@@ -4242,7 +4243,7 @@ async def test_runtime_manifest_requires_exact_v2_media_type(admin_client, db_se
     }
     assert bundle.headers["content-type"] == RUNTIME_BUNDLE_V2_MEDIA_TYPE
     assert bundle.headers["cache-control"] == "no-store, no-transform"
-    expected_vary = f"Accept, {RUNTIME_CAPABILITIES_HEADER}"
+    expected_vary = f"Accept, {RUNTIME_CAPABILITIES_HEADER}, Origin"
     assert bundle.headers["vary"] == expected_vary
     assert bundle.headers["etag"] == expected_runtime_bundle_v2_etag(body["sourceRevision"])
     assert bundle_not_modified.status_code == 304
@@ -4251,7 +4252,7 @@ async def test_runtime_manifest_requires_exact_v2_media_type(admin_client, db_se
     assert bundle_not_modified.headers["vary"] == expected_vary
     assert unsupported.status_code == 406
     assert unsupported.headers["cache-control"] == "no-store"
-    assert unsupported.headers["vary"] == "Accept"
+    assert unsupported.headers["vary"] == "Accept, Origin"
 
 
 @pytest.mark.asyncio
@@ -4370,6 +4371,38 @@ async def test_runtime_state_write_persists_revision_before_next_manifest(
     app.dependency_overrides.clear()
     assert delivered.status_code == 200, delivered.text
     assert delivered.json()["sourceRevision"] == state.source_revision
+
+
+@pytest.mark.asyncio
+async def test_source_refresh_warns_once_when_codex_tool_provider_is_archived(
+    admin_client,
+    db_session,
+    seed_user,
+    caplog: pytest.LogCaptureFixture,
+):
+    env, provider, _, _, _ = await _create_bundle_runtime(admin_client, db_session, seed_user)
+    environment_id = env.id
+    state = await db_session.get(HostedRuntimeState, environment_id)
+    assert state is not None
+    assert state.source_revision is not None
+
+    provider.archived_at = datetime.now(UTC)
+    with caplog.at_level(logging.DEBUG, logger="app.services.runtime_source_revision"):
+        for _ in range(2):
+            revisions = await refresh_runtime_source_revisions(db_session, [environment_id])
+            assert revisions == {environment_id: None}
+            await db_session.commit()
+            await db_session.refresh(state)
+            assert state.source_revision is None
+
+    message = (
+        f"runtime source revision refresh failed environment_id={environment_id} "
+        "reason=Hosted Codex tool provider is missing or archived"
+    )
+    assert [record.levelno for record in caplog.records if record.getMessage() == message] == [
+        logging.WARNING,
+        logging.DEBUG,
+    ]
 
 
 @pytest.mark.asyncio
@@ -4697,7 +4730,7 @@ async def test_runtime_manifest_keeps_historical_reserved_plugin_inert(
     assert capable_client.json()["manifest"]["clawdiCli"]["packageSpec"] == state.cli_package_spec
     assert capable_not_modified.status_code == 304
     assert capable_not_modified.headers["etag"] == capable_client.headers["etag"]
-    assert capable_client.headers["vary"] == f"Accept, {RUNTIME_CAPABILITIES_HEADER}"
+    assert capable_client.headers["vary"] == f"Accept, {RUNTIME_CAPABILITIES_HEADER}, Origin"
 
 
 @pytest.mark.asyncio
@@ -5552,6 +5585,91 @@ async def test_runtime_manifest_rejects_unbound_cli_key(db_session, seed_user):
         response = await client.get("/v1/runtime/manifest")
     app.dependency_overrides.clear()
     assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_runtime_manifest_rejects_unbound_scoped_key_even_with_environment_id(
+    admin_client,
+    db_session,
+    seed_user,
+):
+    env = await create_env_with_project(
+        db_session,
+        user_id=seed_user.id,
+        machine_id=f"runtime-scoped-unbound-{uuid4().hex[:8]}",
+        machine_name="Runtime Scoped Unbound",
+        agent_type="openclaw",
+    )
+    await _write_runtime_state(admin_client, str(env.id))
+
+    api_key = ApiKey(user_id=seed_user.id, scopes=["runtime:read"], label="scoped-unbound")
+    async with await _runtime_client(db_session, seed_user, api_key) as client:
+        response = await client.get(
+            "/v1/runtime/manifest",
+            params={"environment_id": str(env.id)},
+        )
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_runtime_manifest_allows_environment_bound_scoped_key(
+    admin_client,
+    db_session,
+    seed_user,
+):
+    env = await create_env_with_project(
+        db_session,
+        user_id=seed_user.id,
+        machine_id=f"runtime-scoped-bound-{uuid4().hex[:8]}",
+        machine_name="Runtime Scoped Bound",
+        agent_type="openclaw",
+    )
+    await _write_runtime_state(admin_client, str(env.id))
+
+    # The fork requires vault:read on a scoped key because the manifest renders decrypted
+    # secretValues (6d9861745); environment binding is the second condition, not a replacement.
+    api_key = ApiKey(
+        user_id=seed_user.id,
+        environment_id=env.id,
+        scopes=["runtime:read", "vault:read"],
+        label="scoped-bound",
+    )
+    async with await _runtime_client(db_session, seed_user, api_key) as client:
+        response = await client.get("/v1/runtime/manifest")
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 200, response.text
+
+
+@pytest.mark.asyncio
+async def test_runtime_manifest_requires_vault_read_for_environment_bound_scoped_key(
+    admin_client,
+    db_session,
+    seed_user,
+):
+    env = await create_env_with_project(
+        db_session,
+        user_id=seed_user.id,
+        machine_id=f"runtime-scoped-bound-novault-{uuid4().hex[:8]}",
+        machine_name="Runtime Scoped Bound Without Vault",
+        agent_type="openclaw",
+    )
+    await _write_runtime_state(admin_client, str(env.id))
+
+    api_key = ApiKey(
+        user_id=seed_user.id,
+        environment_id=env.id,
+        scopes=["runtime:read"],
+        label="scoped-bound-no-vault",
+    )
+    async with await _runtime_client(db_session, seed_user, api_key) as client:
+        response = await client.get("/v1/runtime/manifest")
+    app.dependency_overrides.clear()
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "missing scope: vault:read"
 
 
 @pytest.mark.asyncio

@@ -100,6 +100,23 @@
 # (CLAWDI_DESKTOP_CLI, CLAWDI_DESKTOP_RUNTIME, CLAWDI_DESKTOP_SMOKE_*) are internal dev, runtime
 # and test plumbing that no user sets, so they are not members. The file now carries 53 pairs.
 #
+# ADDED AFTER THE FREEZE -- two pairs, phase 06.5 (upstream sync step 1, 06.5-06, R10):
+#   IFORGE_NO_MODIFY_PATH -> CLAWDI_NO_MODIFY_PATH
+#   VITE_IFORGE_MARKETING_URL -> VITE_CLAWDI_MARKETING_URL (a commented build-time key below)
+# Upstream #1681 made `install.sh` edit the user's shell profile to put the install prefix on
+# PATH and added `CLAWDI_NO_MODIFY_PATH` to opt out: a user-settable installer knob, so a
+# member under source 5. The same step added one Vite build-time key, the configurable marketing
+# link of the web app (apps/web `lib/env.ts`), which joins the four WEB BUILD-TIME KEYS at the
+# foot of this file. The file now carries 48 runtime pairs and 5 build-time keys.
+#
+# ADDED AFTER THE FREEZE -- two pairs, phase 06.5 (upstream sync step 2, 06.5-10, R10):
+#   IFORGE_RUNTIME_OPENCLAW_HOT_APPLY -> CLAWDI_RUNTIME_OPENCLAW_HOT_APPLY
+#   IFORGE_RUNTIME_PROFILE -> CLAWDI_RUNTIME_PROFILE
+# Upstream #1713 and the warm-gateway work added two operator switches: the OpenClaw hot-apply
+# switch (the CLI writes it into the child units under its public name) and the runtime step
+# profiler. Both are user-settable runtime knobs, so members under source 5. The file now
+# carries 50 runtime pairs and 5 build-time keys.
+#
 # The MEASURED paragraph above is left as it was written, because it records what the ONE-TIME
 # generation actually found; correcting it in place would erase that. Read it together with this
 # note: the union was 47 tokens and 3 exclusions left 44 pairs, and the file now carries 45
@@ -145,6 +162,7 @@ IFORGE_EGRESS_UID=CLAWDI_EGRESS_UID
 IFORGE_ENVIRONMENT_ID=CLAWDI_ENVIRONMENT_ID
 IFORGE_INSTALL_PREFIX=CLAWDI_INSTALL_PREFIX
 IFORGE_NO_AUTO_UPDATE=CLAWDI_NO_AUTO_UPDATE
+IFORGE_NO_MODIFY_PATH=CLAWDI_NO_MODIFY_PATH
 IFORGE_NO_UPDATE_CHECK=CLAWDI_NO_UPDATE_CHECK
 IFORGE_OPENCLAW_HOSTED_SOURCE=CLAWDI_OPENCLAW_HOSTED_SOURCE
 IFORGE_PROCESS_ROLE=CLAWDI_PROCESS_ROLE
@@ -152,6 +170,8 @@ IFORGE_RUN_DIR=CLAWDI_RUN_DIR
 IFORGE_RUNTIME_GID=CLAWDI_RUNTIME_GID
 IFORGE_RUNTIME_HOME=CLAWDI_RUNTIME_HOME
 IFORGE_RUNTIME_MODE=CLAWDI_RUNTIME_MODE
+IFORGE_RUNTIME_OPENCLAW_HOT_APPLY=CLAWDI_RUNTIME_OPENCLAW_HOT_APPLY
+IFORGE_RUNTIME_PROFILE=CLAWDI_RUNTIME_PROFILE
 IFORGE_RUNTIME_UID=CLAWDI_RUNTIME_UID
 IFORGE_SECRET_EXPORT_PASSPHRASE=CLAWDI_SECRET_EXPORT_PASSPHRASE
 IFORGE_SERVE_DEBUG=CLAWDI_SERVE_DEBUG
@@ -172,7 +192,7 @@ IFORGE_WINDOWS_TASK_TEST=CLAWDI_WINDOWS_TASK_TEST
 # ---------------------------------------------------------------------------
 # WEB BUILD-TIME KEYS (plan 07) -- COMMENTED BY DESIGN. NOT PART OF THE ALIAS MAP.
 # ---------------------------------------------------------------------------
-# The four Vite client keys, in the same `<public>=<internal>` line format as the pairs above
+# The five Vite client keys, in the same `<public>=<internal>` line format as the pairs above
 # but written as COMMENTS. That is the exclusion mechanism, not an oversight:
 #
 #   1. Both alias parsers -- packages/cli/src/lib/brand-env.ts and
@@ -185,10 +205,11 @@ IFORGE_WINDOWS_TASK_TEST=CLAWDI_WINDOWS_TASK_TEST
 #   3. The parity tests additionally assert every public name starts with `IFORGE_`. These
 #      start with `VITE_IFORGE_`, so an uncommented line would fail that assertion too.
 #
-# Plan 08's migration runbook reads BOTH sections: the 44 uncommented runtime pairs, and the
-# four below. A user renaming their environment has to move all 48.
+# Plan 08's migration runbook reads BOTH sections: the uncommented runtime pairs, and the
+# five below. A user renaming their environment has to move every one of them.
 #
 # VITE_IFORGE_API_URL=VITE_CLAWDI_API_URL
 # VITE_IFORGE_DEPLOY_API_URL=VITE_CLAWDI_DEPLOY_API_URL
 # VITE_IFORGE_HOSTED=VITE_CLAWDI_HOSTED
 # VITE_IFORGE_LEGACY_DASHBOARD_URL=VITE_CLAWDI_LEGACY_DASHBOARD_URL
+# VITE_IFORGE_MARKETING_URL=VITE_CLAWDI_MARKETING_URL

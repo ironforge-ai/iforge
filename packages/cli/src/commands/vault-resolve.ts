@@ -1,8 +1,12 @@
+import type { components, paths } from "@iforge/shared/api";
 import chalk from "chalk";
-import { readJson } from "../lib/api-client";
+import { ApiClient, apiErrorField, unwrap } from "../lib/api-client";
 import { getClawdiAccessToken } from "../lib/clerk-oauth";
-import { getAuth, getConfig } from "../lib/config";
+import { emit } from "../lib/command-output";
+import { getConfig } from "../lib/config";
+import { mapHttpError } from "../lib/errors";
 import { resolveProjectId } from "../lib/project-resolver";
+import { requireAuth } from "../lib/require-auth";
 import { getEnvIdByAgent } from "../lib/select-adapter";
 import {
 	isVaultProjectNotFoundBody,
@@ -10,31 +14,7 @@ import {
 	VAULT_PROJECT_ACCESS_HINT,
 } from "../lib/vault-errors";
 
-interface VaultResolveHit {
-	key: string;
-	value?: string;
-	source_project_id: string;
-	source_alias: string;
-	vault_slug?: string | null;
-	section?: string;
-	item_name?: string;
-	precedence?: Array<{
-		project_id: string;
-		alias: string;
-		hit: boolean;
-		reason: "match" | "not-found" | "skipped" | "conflict";
-		binding_type?: string;
-		priority?: number;
-	}>;
-	conflicts?: Array<{
-		project_id: string;
-		alias: string;
-		display?: string;
-		binding_type?: string;
-		priority?: number;
-		vault_slug?: string | null;
-	}>;
-}
+type VaultResolveHit = components["schemas"]["VaultResolveResponse"];
 
 export async function vaultResolveCommand(
 	key: string,
@@ -48,12 +28,7 @@ export async function vaultResolveCommand(
 	} = {},
 ): Promise<void> {
 	const { apiUrl } = getConfig();
-	const auth = getAuth();
-	if (!auth?.apiKey) {
-		console.error(chalk.red("Not logged in. Run `iforge auth login` first."));
-		process.exitCode = 1;
-		return;
-	}
+	requireAuth();
 	const accessToken = await getClawdiAccessToken(apiUrl);
 	if (opts.project && opts.agent) {
 		console.error(chalk.red("Pass either --project or --agent, not both."));
@@ -61,35 +36,49 @@ export async function vaultResolveCommand(
 		return;
 	}
 
-	const params = new URLSearchParams({
-		key,
-	});
+	const query: NonNullable<paths["/v1/vault/resolve"]["post"]["parameters"]["query"]> = { key };
 	if (opts.project) {
 		const projectId = await resolveProjectId(apiUrl, accessToken, opts.project);
-		params.set("project_id", projectId);
+		query.project_id = projectId;
 	}
 	if (opts.agent) {
-		params.set("agent_id", resolveAgentId(opts.agent));
+		query.agent_id = resolveAgentId(opts.agent);
 	}
-	if (opts.allowConflicts) params.set("allow_conflicts", "true");
-	if (opts.debug) params.set("debug", "true");
-	if (opts.dryRun) params.set("preview", "true");
+	if (opts.allowConflicts) query.allow_conflicts = true;
+	if (opts.debug) query.debug = true;
+	if (opts.dryRun) query.preview = true;
 
-	const r = await fetch(`${apiUrl}/v1/vault/resolve?${params.toString()}`, {
-		method: "POST",
-		headers: { Authorization: `Bearer ${accessToken}` },
-	});
-	let body: VaultResolveHit | { detail?: unknown };
-	try {
-		body = await readJson<VaultResolveHit | { detail?: unknown }>(r, "/v1/vault/resolve");
-	} catch (e) {
-		if (r.ok) throw e;
-		body = {};
-	}
-
+	const result = await new ApiClient({ baseUrl: apiUrl, authToken: accessToken }).POST(
+		"/v1/vault/resolve",
+		{ params: { query } },
+	);
+	const r = result.response;
+	const body = result.error;
 	if (!r.ok) {
+		const mapped = mapHttpError({ status: r.status });
+		if (mapped?.exitCode === 4) unwrap(result);
+		const code = apiErrorField(body, "code");
+		const safeMessage =
+			r.status === 404
+				? isVaultProjectNotFoundBody(body)
+					? VAULT_PROJECT_ACCESS_ERROR
+					: "No vault value was found for this key."
+				: r.status === 403
+					? "Vault resolve requires CLI authentication."
+					: r.status === 409
+						? code === "ambiguous_vault_reference_slug"
+							? "Vault namespace is ambiguous."
+							: "Vault conflict blocked."
+						: `Vault resolve failed (HTTP ${r.status}).`;
 		if (opts.json) {
-			console.log(JSON.stringify(body, null, 2));
+			emit(
+				{
+					schemaVersion: "clawdi.vaultResolve.v1",
+					status: "error",
+					error: { code: "vault_resolve_failed", status: r.status, message: safeMessage },
+				},
+				console.error,
+			);
 		} else if (r.status === 404) {
 			if (isVaultProjectNotFoundBody(body)) {
 				console.error(chalk.red(VAULT_PROJECT_ACCESS_ERROR));
@@ -100,18 +89,17 @@ export async function vaultResolveCommand(
 		} else if (r.status === 403) {
 			console.error(chalk.red("vault resolve requires CLI authentication."));
 		} else if (r.status === 409) {
-			const detail = (body as { detail?: { code?: string; message?: string } }).detail;
-			console.error(chalk.red(detail?.message ?? "Vault conflict blocked."));
-			if (detail?.code === "ambiguous_vault_reference_slug") {
+			console.error(chalk.red(safeMessage));
+			if (code === "ambiguous_vault_reference_slug") {
 				console.error(
 					chalk.gray(
-						"Repair or rename the conflicting Vault namespace before resolving this reference.",
+						"Repair or rename the conflicting vault namespace before resolving this reference.",
 					),
 				);
 			} else {
 				console.error(
 					chalk.gray(
-						"Re-run with --allow-conflicts to use the first project by Vault resolution priority.",
+						"Re-run with --allow-conflicts to use the first project by vault resolution priority.",
 					),
 				);
 			}
@@ -122,12 +110,12 @@ export async function vaultResolveCommand(
 		return;
 	}
 
+	const hit = unwrap(result);
 	if (opts.json) {
-		console.log(JSON.stringify(body, null, 2));
+		emit({ schemaVersion: "clawdi.vaultResolve.v1", ...hit });
 		return;
 	}
 
-	const hit = body as VaultResolveHit;
 	if (opts.dryRun) {
 		console.log(
 			`${chalk.green("✓")} ${key} resolves from ${hit.source_alias} ${chalk.gray("(redacted)")}`,
@@ -150,9 +138,11 @@ export async function vaultResolveCommand(
 }
 
 function printPrecedence(hit: VaultResolveHit): void {
-	if (!hit.precedence) return;
+	if (!Array.isArray(hit.precedence)) return;
 	console.log(chalk.gray("  searched:"));
-	for (const entry of hit.precedence) {
+	for (const value of hit.precedence) {
+		if (typeof value !== "object" || value === null) continue;
+		const entry: Record<string, unknown> = value;
 		const suffix =
 			entry.reason === "match"
 				? chalk.green("match")
@@ -162,7 +152,7 @@ function printPrecedence(hit: VaultResolveHit): void {
 						? chalk.yellow("skipped")
 						: chalk.gray("not found");
 		const agentUse = entry.binding_type
-			? chalk.gray(` ${formatAgentUse(entry.binding_type)}:${entry.priority}`)
+			? chalk.gray(` ${formatAgentUse(String(entry.binding_type))}:${entry.priority}`)
 			: "";
 		console.log(`    ${entry.alias} ${suffix}${agentUse}`);
 	}

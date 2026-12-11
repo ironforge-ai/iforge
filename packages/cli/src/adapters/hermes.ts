@@ -1,56 +1,59 @@
 import { createHash } from "node:crypto";
-import { type Dirent, existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, rmSync } from "node:fs";
+import { basename, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { safeTruncate } from "../lib/sanitize";
+import { RECENT_USER_INPUT_WINDOW_MS } from "../lib/session-activity";
 import { durationSecondsBetween } from "../lib/session-duration";
 import {
 	projectEventsToMessages,
 	type SessionEventDraft,
 	sequenceSessionEvents,
 } from "../lib/session-events";
-import { isValidSkillKey } from "../lib/skill-key";
+import { describeSkillKey, isValidSkillKey } from "../lib/skill-key";
 import { replaceSkillArchiveTarGz } from "../lib/tar";
-import { managedSkillDirectoryDigest } from "../runtime/hosted-bundled-skill";
-import {
-	migrateLegacyLocalSetupSkill,
-	mutateUserSkillTarget,
-	shouldIgnoreUserSkill,
-} from "../runtime/managed-skill-reservation";
+import { mutateUserSkillTarget } from "../runtime/managed-skill-reservation";
+import { log } from "../serve/log";
 import {
 	assertAgentRootContains,
 	assertAgentRootIsolated,
 	isAgentRootIsolated,
 } from "./agent-root-guard";
-import type {
-	AgentAdapterCore,
-	RawSession,
-	RawSkill,
-	SessionBatchScan,
-	SessionContentPart,
-	SessionEventDisplayMetadata,
-	SessionEventSemantics,
-	SessionMessage,
-	SessionScanRequest,
-	SessionScanResult,
-	SessionUserActivity,
-	SyncReadContext,
+import {
+	type AgentAdapterCore,
+	collectFromScan,
+	type RawSession,
+	type SessionBatchScan,
+	type SessionContentPart,
+	type SessionEvent,
+	type SessionEventDisplayMetadata,
+	type SessionEventSemantics,
+	type SessionMessage,
+	type SessionScanBatch,
+	type SessionScanRequest,
+	type SessionUserActivity,
+	type SkillModule,
+	type SyncReadContext,
 } from "./base";
-import { listAgentStoreCandidatePaths, listAgentStorePaths } from "./hermes-profiles";
-import { getHermesHome, getIronHermesHome, SKIP_DIRS, safeSkillDirectoryPath } from "./paths";
+import { getHermesHome, getIronHermesHome } from "./paths";
 import {
 	canonicalStructuredString,
 	jsonObject,
 	jsonString,
 	reasoningContent,
+	SESSION_PROJECTION_REVISION,
 	toolResultContent,
 	visibleContentParts,
 } from "./rich-event-mapping";
+import { byteBoundedSessionBatches } from "./session-batches";
+import {
+	EAGER_SESSION_MAX_BYTES,
+	SESSION_RECORD_MAX_BYTES,
+	SessionSourceBlockedError,
+} from "./session-source";
+import { flatSkillModule } from "./skill-dir";
 import { openReadonlySqlite, type ReadonlySqliteDatabase } from "./sqlite";
 import { readCommandVersion } from "./version";
-
-/** Bracketed prefix every store-walk warning carries for this runtime. */
-const STORE_OPTS = { label: "hermes" } as const;
 
 interface SessionRow {
 	id: string;
@@ -72,6 +75,7 @@ interface MessageRow {
 }
 
 interface ModernMessageRow extends MessageRow {
+	source_bytes: number;
 	id: number;
 	tool_call_id: string | null;
 	tool_calls: string | null;
@@ -93,13 +97,22 @@ interface TableInfoRow {
 	pk: number;
 }
 
-interface MessageRevisionRow {
-	presentation_state: string;
+interface SessionSizeRow {
+	row_count: number;
+	size_bytes: number;
+	last_id: number;
 }
 
 interface UserActivityRow {
 	last_user_input_at: number | string | null;
+	recent_user_input_count: number;
 }
+
+// Hermes context compression uses these reserved user-role placeholders for turns with no human input.
+const HERMES_COMPRESSION_CONTINUATIONS = [
+	"Continue from the compressed conversation context above. This marker exists because no human user turn was available.",
+	"Continue from the compressed conversation context above. This marker exists because the compacted transcript contained no preserved user turn.",
+] as const;
 
 const MODERN_MESSAGE_CORE_COLUMNS = ["session_id", "role", "content", "timestamp"] as const;
 
@@ -112,6 +125,7 @@ const MODERN_MESSAGE_OPTIONAL_COLUMNS = [
 	["compacted", "0"],
 	["display_kind", "NULL"],
 	["display_metadata", "NULL"],
+	["display_identity", "NULL"],
 	["reasoning", "NULL"],
 	["reasoning_content", "NULL"],
 	["reasoning_details", "NULL"],
@@ -120,8 +134,15 @@ const MODERN_MESSAGE_OPTIONAL_COLUMNS = [
 
 const HERMES_CONTENT_JSON_PREFIX = "\0json:";
 const HERMES_SESSION_SCAN_BATCH_SIZE = 32;
-// Bump when persisted Hermes rows map to different Session/Event bytes.
-const HERMES_SESSION_PROJECTION_REVISION = 2;
+const HERMES_EAGER_MAX_ROWS = 512;
+
+function messagePayloadSizeSql(columns: readonly TableInfoRow[]): string {
+	const names = new Set(columns.map((column) => column.name));
+	return ["role", "content", ...MODERN_MESSAGE_OPTIONAL_COLUMNS.map(([name]) => name)]
+		.filter((name) => names.has(name))
+		.map((name) => `coalesce(octet_length(${name}), 0)`)
+		.join(" + ");
+}
 
 function messageTableInfo(db: ReadonlySqliteDatabase): TableInfoRow[] {
 	return db.prepare("PRAGMA table_info(messages)").all() as TableInfoRow[];
@@ -138,67 +159,64 @@ function hasStableModernMessageIds(columns: readonly TableInfoRow[]): boolean {
 
 function modernMessageSelectColumns(columns: readonly TableInfoRow[]): string {
 	const names = new Set(columns.map((column) => column.name));
+	const size = messagePayloadSizeSql(columns);
+	const bounded = (name: string) =>
+		`CASE WHEN (${size}) <= ${SESSION_RECORD_MAX_BYTES} THEN ${name} ELSE NULL END AS ${name}`;
 	return [
 		"id",
 		"role",
-		"content",
+		bounded("content"),
 		...MODERN_MESSAGE_OPTIONAL_COLUMNS.map(([name, fallback]) =>
-			names.has(name) ? name : `${fallback} AS ${name}`,
+			names.has(name) ? bounded(name) : `${fallback} AS ${name}`,
 		),
 		"timestamp",
+		`(${size}) AS source_bytes`,
 	].join(", ");
 }
 
 function messageRevisionQuery(columns: readonly TableInfoRow[]): string {
-	const names = new Set(columns.map((column) => column.name));
-	const columnOr = (name: string, fallback: string) =>
-		names.has(name) ? name : `${fallback} AS ${name}`;
-	// Hermes appends and replaces rows with stable IDs, toggles lifecycle flags,
-	// updates presentation metadata in place, and may clear stale content. Keep
-	// that state exact while reducing large immutable payloads to byte lengths.
-	// SQLite can answer octet_length from the record header without reading the
-	// content payload from overflow pages.
+	// Equal-length edits and tool/reasoning changes must invalidate the scan cache.
 	return `
-		SELECT json_group_array(
-		         json_array(
-		           id, timestamp, active, compacted, display_kind, display_metadata,
-		           octet_length(content)
-		         ) ORDER BY id
-		       ) AS presentation_state
-		FROM (
-			SELECT id, timestamp, content,
-			       ${columnOr("active", "1")},
-			       ${columnOr("compacted", "0")},
-			       ${columnOr("display_kind", "NULL")},
-			       ${columnOr("display_metadata", "NULL")}
-			FROM messages
-			WHERE session_id = ?
-		)
+		SELECT ${modernMessageSelectColumns(columns)} FROM messages
+		WHERE session_id = ? AND id <= ?
+		ORDER BY id
 	`;
 }
 
-function sessionSourceRevision(row: SessionRow, messages: MessageRevisionRow): string {
-	return createHash("sha256")
-		.update(
-			JSON.stringify([
-				HERMES_SESSION_PROJECTION_REVISION,
-				row.id,
-				row.source,
-				row.model,
-				row.title,
-				row.started_at,
-				row.ended_at,
-				row.message_count,
-				row.input_tokens,
-				row.output_tokens,
-				row.cache_read_tokens,
-				messages.presentation_state,
-			]),
-		)
-		.digest("hex");
+async function sessionSourceRevision(
+	row: SessionRow,
+	statement: ReturnType<ReadonlySqliteDatabase["prepare"]>,
+	modelsUsed: readonly string[],
+	context?: SyncReadContext,
+	lastId = Number.MAX_SAFE_INTEGER,
+): Promise<string> {
+	const hash = createHash("sha256").update(
+		JSON.stringify([
+			SESSION_PROJECTION_REVISION,
+			row.id,
+			row.source,
+			row.model,
+			row.title,
+			row.started_at,
+			row.ended_at,
+			row.message_count,
+			row.input_tokens,
+			row.output_tokens,
+			row.cache_read_tokens,
+			modelsUsed,
+		]),
+	);
+	let count = 0;
+	for (const value of statement.iterate(row.id, lastId)) {
+		context?.signal.throwIfAborted();
+		hash.update(JSON.stringify(value)).update("\n");
+		if (++count % 128 === 0)
+			await setImmediate(undefined, context ? { signal: context.signal } : {});
+	}
+	return hash.digest("hex");
 }
 
-function hermesUserActivity(db: ReadonlySqliteDatabase): SessionUserActivity {
+function hermesUserActivity(db: ReadonlySqliteDatabase, observedAt: number): SessionUserActivity {
 	const sessionColumns = new Set(
 		(db.prepare("PRAGMA table_info(sessions)").all() as TableInfoRow[]).map(
 			(column) => column.name,
@@ -209,33 +227,48 @@ function hermesUserActivity(db: ReadonlySqliteDatabase): SessionUserActivity {
 		!["id", "source"].every((column) => sessionColumns.has(column)) ||
 		!["session_id", "role", "timestamp"].every((column) => messageColumns.has(column))
 	) {
-		return { lastUserInputAt: null, complete: false };
+		return { lastUserInputAt: null, recentUserInputCount: null, complete: false };
 	}
 	// parent_session_id chains are compression splits of the same conversation, so they
 	// count. Delegated subagents are tagged by source or by model_config._delegate_from.
 	const delegated = sessionColumns.has("model_config")
 		? "AND NOT (json_valid(s.model_config) AND json_extract(s.model_config, '$._delegate_from') IS NOT NULL)"
 		: "";
+	const continuationMarkers = messageColumns.has("content") ? HERMES_COMPRESSION_CONTINUATIONS : [];
+	const humanContent = continuationMarkers.length
+		? "AND trim(coalesce(m.content, '')) NOT IN (?, ?)"
+		: "";
 	try {
 		const row = db
 			.prepare(`
-				SELECT MAX(m.timestamp) AS last_user_input_at
+				SELECT MAX(m.timestamp) AS last_user_input_at,
+				       COUNT(CASE WHEN m.timestamp BETWEEN ? AND ? THEN 1 END) AS recent_user_input_count
 				FROM messages AS m
 				JOIN sessions AS s ON s.id = m.session_id
 				WHERE lower(m.role) = 'user'
-				  AND lower(coalesce(s.source, '')) NOT IN ('cron', 'subagent', 'curator', 'kanban')
+				  AND lower(coalesce(s.source, '')) NOT IN ('cron', 'subagent', 'curator', 'kanban', 'tool')
 				  ${delegated}
+				  ${humanContent}
 			`)
-			.get() as UserActivityRow | undefined;
-		const timestamp = row?.last_user_input_at ?? null;
-		if (timestamp === null) return { lastUserInputAt: null, complete: true };
-		const lastUserInputAt = timestampIso(Number(timestamp));
-		return lastUserInputAt
-			? { lastUserInputAt, complete: true }
-			: { lastUserInputAt: null, complete: false };
+			.get(
+				(observedAt - RECENT_USER_INPUT_WINDOW_MS) / 1000,
+				observedAt / 1000,
+				...continuationMarkers,
+			) as UserActivityRow | undefined;
+		if (row) {
+			const lastUserInputAt =
+				row.last_user_input_at === null ? null : timestampIso(Number(row.last_user_input_at));
+			if (lastUserInputAt !== undefined)
+				return {
+					lastUserInputAt,
+					recentUserInputCount: row.recent_user_input_count,
+					complete: true,
+				};
+		}
 	} catch {
-		return { lastUserInputAt: null, complete: false };
+		// Missing or unreadable activity data cannot establish a count.
 	}
+	return { lastUserInputAt: null, recentUserInputCount: null, complete: false };
 }
 
 function decodeHermesContent(content: string | null): unknown {
@@ -247,6 +280,9 @@ function decodeHermesContent(content: string | null): unknown {
 	}
 }
 
+// Legacy rows predate Hermes v2026.4.23 storage-time stripping. Keep the tag
+// set aligned with upstream THINK_TAG_NAMES in agent/think_scrubber.py:
+// https://github.com/NousResearch/hermes-agent/blob/main/agent/think_scrubber.py
 const CLOSED_REASONING_BLOCK =
 	/<(think|thinking|reasoning|thought|REASONING_SCRATCHPAD)>[\s\S]*?<\/\1>/gi;
 const OPEN_REASONING_TAG = /<(?:think|thinking|reasoning|thought|REASONING_SCRATCHPAD)>/gi;
@@ -385,7 +421,14 @@ function rowSemantics(row: ModernMessageRow): SessionEventSemantics {
 	const metadata = displayMetadata(row.display_metadata);
 	return {
 		lifecycle: row.active ? "active" : row.compacted ? "compacted" : "inactive",
-		display: displayKind === "hidden" ? "hidden" : displayKind ? "event" : "message",
+		display:
+			(!row.active && !row.compacted) ||
+			jsonObject(decodeOptionalJson(row.display_metadata))?.model_only ||
+			displayKind === "hidden"
+				? "hidden"
+				: displayKind
+					? "event"
+					: "message",
 		compressed_summary: Boolean(row._compressed_summary),
 		...(displayKind ? { display_kind: displayKind } : {}),
 		...(metadata ? { display_metadata: metadata } : {}),
@@ -408,8 +451,10 @@ function hermesEventDrafts(
 	row: ModernMessageRow,
 	sessionKey: string,
 	model: string | null,
+	hiddenDuplicate = false,
 ): SessionEventDraft[] {
 	const semantics = rowSemantics(row);
+	if (hiddenDuplicate) semantics.display = "hidden";
 	const timestamp = timestampIso(row.timestamp);
 	const source = (partIndex: number) => ({
 		adapter: "hermes" as const,
@@ -474,7 +519,7 @@ function hermesEventDrafts(
 	if (row.role === "tool") {
 		drafts.push({
 			type: "tool_result",
-			call_id: row.tool_call_id ?? `hermes:${sessionKey}:${row.id}:tool-result`,
+			call_id: jsonString(row.tool_call_id) ?? `hermes:${sessionKey}:${row.id}:tool-result`,
 			...(row.tool_name ? { name: row.tool_name } : {}),
 			status: "completed",
 			...toolResultContent(safeHermesContent(row.content, false)),
@@ -486,61 +531,13 @@ function hermesEventDrafts(
 	return drafts;
 }
 
-function hermesDir() {
-	return getHermesHome();
-}
-function stateDbPath() {
-	return join(hermesDir(), "state.db");
-}
-function skillsDir() {
-	return join(hermesDir(), "skills");
-}
-
-function shouldSkipHermesSkillDir(entryName: string): boolean {
-	return entryName.startsWith(".") || SKIP_DIRS.has(entryName);
-}
-
-/**
- * D-21: every upstream-Hermes mutation target, checked at RUNTIME.
- *
- * The mirror of `assertIronHermesWriteTarget`. Isolation is the load-bearing
- * half here: upstream supports `$HERMES_HOME` pointed directly at a profile
- * directory, so a user who points it into the IronHermes tree is not doing
- * anything upstream considers wrong — and containment alone cannot see it,
- * because the target is faithfully inside the (wrong) root.
- */
-function assertHermesWriteTarget(targetPath: string): void {
-	const root = hermesDir();
-	assertAgentRootIsolated(root, foreignRoots(), "hermes Skill write");
-	assertAgentRootContains(root, targetPath, "hermes Skill write");
-}
-
-/** The live runtimes this one must never resolve inside. */
-function foreignRoots(): string[] {
-	return [getIronHermesHome()];
-}
-
-/**
- * T-02-05: the READ half, mirrored from `ironhermes.ts`.
- *
- * Upstream Hermes reading an IronHermes tree is the same defect with the labels
- * swapped, and the guard is directional by design — it reports only "my root is
- * inside theirs" — so neither side's check substitutes for the other's. Both
- * halves must exist for either nesting arrangement to be caught.
- *
- * Throws, for the same reason the IronHermes copy does: collecting from the
- * wrong tree uploads another runtime's data under this identity, which is the
- * harm itself.
- */
-function assertHermesReadRoot(context: string): string {
-	const root = hermesDir();
-	assertAgentRootIsolated(root, foreignRoots(), context);
-	return root;
-}
-
-function hermesSkillKeyFromPath(fullPath: string): string | null {
-	const skillKey = relative(skillsDir(), fullPath).replaceAll("\\", "/");
-	return isValidSkillKey(skillKey) ? skillKey : null;
+function acceptHermesSkillKey(skillKey: string): boolean {
+	if (isValidSkillKey(skillKey)) return true;
+	log.warn("adapter.invalid_skill_key_skipped", {
+		adapter: "hermes",
+		key_shape: describeSkillKey(skillKey),
+	});
+	return false;
 }
 
 /**
@@ -573,11 +570,54 @@ function parseModelField(raw: string | null): string | null {
 }
 
 export class HermesAdapter implements AgentAdapterCore {
+	constructor(private readonly home: string = getHermesHome()) {}
+	private stateDbPath(): string {
+		return join(this.home, "state.db");
+	}
+	private skillsDir(): string {
+		return join(this.home, "skills");
+	}
+
+	/** The live runtimes this one must never resolve inside. */
+	private foreignRoots(): string[] {
+		return [getIronHermesHome()];
+	}
+
+	/**
+	 * D-21: every upstream-Hermes mutation target, checked at RUNTIME.
+	 *
+	 * The mirror of `assertIronHermesWriteTarget`. Isolation is the load-bearing
+	 * half here: upstream supports `$HERMES_HOME` pointed directly at a profile
+	 * directory, so a user who points it into the IronHermes tree is not doing
+	 * anything upstream considers wrong — and containment alone cannot see it,
+	 * because the target is faithfully inside the (wrong) root.
+	 */
+	private assertWriteTarget(targetPath: string): void {
+		assertAgentRootIsolated(this.home, this.foreignRoots(), "hermes Skill write");
+		assertAgentRootContains(this.home, targetPath, "hermes Skill write");
+	}
+
+	/**
+	 * T-02-05: the READ half, mirrored from `ironhermes.ts`.
+	 *
+	 * Upstream Hermes reading an IronHermes tree is the same defect with the labels
+	 * swapped, and the guard is directional by design — it reports only "my root is
+	 * inside theirs" — so neither side's check substitutes for the other's. Both
+	 * halves must exist for either nesting arrangement to be caught.
+	 *
+	 * Throws, for the same reason the IronHermes copy does: collecting from the
+	 * wrong tree uploads another runtime's data under this identity, which is the
+	 * harm itself.
+	 */
+	private assertReadRoot(context: string): void {
+		assertAgentRootIsolated(this.home, this.foreignRoots(), context);
+	}
 	readonly agentType = "hermes" as const;
 	readonly sessions = {
 		contentProtocol: (context?: SyncReadContext) => this.getContentProtocol(context),
-		collect: (request: SessionScanRequest, context?: SyncReadContext) =>
-			this.collectSessions(request, context),
+		collect: collectFromScan((request, revisions, context) =>
+			this.scanSessions(request, revisions, context),
+		),
 		scan: (
 			request: SessionScanRequest,
 			knownSourceRevisions: ReadonlyMap<string, string>,
@@ -587,37 +627,79 @@ export class HermesAdapter implements AgentAdapterCore {
 			this.resolveSession(localSessionId, context),
 		watchPaths: () => this.getSessionsWatchPaths(),
 	};
-	readonly skills = {
-		collect: (context?: SyncReadContext) => this.collectSkills(context),
-		listKeys: (context?: SyncReadContext) => this.listSkillKeys(context),
-		path: (key: string) => this.getSkillPath(key),
-		rootDir: () => this.getSkillsRootDir(),
-		sharedPath: (skillKey: string, ownerHandle: string) =>
-			this.getSharedSkillPath(skillKey, ownerHandle),
-		writeArchive: (key: string, tarGzBytes: Buffer) => this.writeSkillArchive(key, tarGzBytes),
-		writeSharedArchive: (key: string, ownerHandle: string, tarGzBytes: Buffer) =>
-			this.writeSharedSkillArchive(key, ownerHandle, tarGzBytes),
-		remove: (key: string) => this.removeLocalSkill(key),
+	private readonly directorySkills = flatSkillModule({
+		root: () => this.skillsDir(),
+		nested: true,
+		acceptKey: acceptHermesSkillKey,
+		sharedPath: (key, owner) => join(this.skillsDir(), "shared", `${key}__${owner}`),
+		write: {
+			// The root-isolation guard runs before the archive replace, not only inside the
+			// commit closure: the helper creates the skills root and the target's parent
+			// directories while staging, so a check deferred to commit time would already have
+			// left empty directories in the wrong tree.
+			writeArchive: async (key, bytes) => {
+				const root = this.skillsDir();
+				const target = join(root, key);
+				this.assertWriteTarget(target);
+				await replaceSkillArchiveTarGz(key, root, target, bytes, undefined, (mutation) =>
+					mutateUserSkillTarget(target, key, mutation, this.home),
+				);
+			},
+			// The mutation is scoped to the exact shared target, as upstream's flat module does, so a
+			// managed reservation on `<key>__<owner>` refuses the write (#1683). `ironhermes.ts`
+			// keeps its own shared-root hook.
+			writeSharedArchive: async (key, owner, bytes) => {
+				const root = this.skillsDir();
+				const target = join(root, "shared", `${key}__${owner}`);
+				this.assertWriteTarget(target);
+				await replaceSkillArchiveTarGz(key, root, target, bytes, undefined, (mutation) =>
+					mutateUserSkillTarget(target, basename(target), mutation),
+				);
+			},
+		},
+	});
+	readonly skills: SkillModule = {
+		...this.directorySkills,
+		// Guarded before the migration inside `collect`, which takes the ledger write lock and can
+		// write (WR-05). A guard below it would let a read path mutate the foreign tree on its way
+		// to refusing.
+		collect: async (context?: SyncReadContext) => {
+			this.assertReadRoot("hermes Skill read");
+			return this.directorySkills.collect(context);
+		},
+		listKeys: async (context?: SyncReadContext) => {
+			this.assertReadRoot("hermes Skill read");
+			return this.directorySkills.listKeys(context);
+		},
+		remove: async (key: string) => {
+			const dir = join(this.skillsDir(), key);
+			this.assertWriteTarget(dir);
+			mutateUserSkillTarget(
+				dir,
+				key,
+				() => {
+					if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+				},
+				this.home,
+			);
+		},
 	};
 
 	async detect(): Promise<boolean> {
-		// Hermes stores state in SQLite. The dir alone may exist as a leftover; a
-		// store is the only file every Hermes install creates. Any store in the
-		// install counts, including the profile-only case where `HERMES_HOME`
-		// points at a root that never ran with the default profile.
+		// Hermes stores state in a SQLite db. The dir alone may exist as a
+		// leftover; the db is the only file every Hermes install creates.
 		//
 		// Warns and answers `false` rather than throwing (T-02-05) — see the
 		// matching note in `ironhermes.ts`: `lib/select-adapter.ts` fans every
 		// adapter's detect() into one unguarded `Promise.all`, so a throw here
 		// would break adapter selection for every other runtime as well.
-		const root = hermesDir();
-		if (!isAgentRootIsolated(root, foreignRoots())) {
+		if (!isAgentRootIsolated(this.home, this.foreignRoots())) {
 			console.warn(
-				`[hermes] not detected: the install root ${root} resolves inside another runtime's install root (${foreignRoots().join(", ")}); check $HERMES_HOME and $IRONHERMES_HOME`,
+				`[hermes] not detected: the install root ${this.home} resolves inside another runtime's install root (${this.foreignRoots().join(", ")}); check $HERMES_HOME and $IRONHERMES_HOME`,
 			);
 			return false;
 		}
-		return (await listAgentStorePaths(root, STORE_OPTS)).length > 0;
+		return existsSync(this.stateDbPath());
 	}
 
 	async getVersion(): Promise<string | null> {
@@ -628,48 +710,15 @@ export class HermesAdapter implements AgentAdapterCore {
 		context?: SyncReadContext,
 	): Promise<"events-v1" | "snapshot-v1"> {
 		context?.signal.throwIfAborted();
-		// D-12: the protocol covers every profile store the scan pools, so events
-		// are offered only when EVERY store carries stable modern message ids. One
-		// legacy or unreadable store keeps the whole adapter on snapshots.
-		const storePaths = await listAgentStorePaths(
-			assertHermesReadRoot("hermes session read"),
-			STORE_OPTS,
-		);
-		if (storePaths.length === 0) return "snapshot-v1";
-		for (const storePath of storePaths) {
+		this.assertReadRoot("hermes session read");
+		if (!existsSync(this.stateDbPath())) return "snapshot-v1";
+		const db = await openReadonlySqlite(this.stateDbPath());
+		try {
 			context?.signal.throwIfAborted();
-			let db: ReadonlySqliteDatabase;
-			try {
-				db = await openReadonlySqlite(storePath);
-			} catch {
-				return "snapshot-v1";
-			}
-			try {
-				context?.signal.throwIfAborted();
-				if (!hasStableModernMessageIds(messageTableInfo(db))) return "snapshot-v1";
-			} catch (error) {
-				if (context?.signal.aborted) throw error;
-				return "snapshot-v1";
-			} finally {
-				db.close();
-			}
+			return hasStableModernMessageIds(messageTableInfo(db)) ? "events-v1" : "snapshot-v1";
+		} finally {
+			db.close();
 		}
-		return "events-v1";
-	}
-
-	private async collectSessions(
-		request: SessionScanRequest,
-		context?: SyncReadContext,
-	): Promise<SessionScanResult> {
-		context?.signal.throwIfAborted();
-		const scan = await this.scanSessions(request, new Map(), context);
-		const sessions: RawSession[] = [];
-		let dedupedCount = 0;
-		for await (const batch of scan.batches) {
-			sessions.push(...batch.sessions);
-			dedupedCount += batch.dedupedCount;
-		}
-		return { sessions, dedupedCount, coverage: scan.coverage };
 	}
 
 	private async scanSessions(
@@ -677,114 +726,36 @@ export class HermesAdapter implements AgentAdapterCore {
 		knownSourceRevisions: ReadonlyMap<string, string>,
 		context?: SyncReadContext,
 	): Promise<SessionBatchScan> {
-		// D-12: Hermes is profile-scoped exactly as IronHermes is —
-		// `<HERMES_HOME>/state.db` plus `<HERMES_HOME>/profiles/<name>/state.db`.
-		// Upstream reads only the root, so Hermes users with profiles would lose
-		// those sessions. The shared walk closes the gap. `projectFilter` has no
-		// analogue in Hermes' data model and is silently ignored.
-		const root = assertHermesReadRoot("hermes session read");
-		const storePaths = await listAgentStorePaths(root, STORE_OPTS);
-		if (storePaths.length === 0) {
+		this.assertReadRoot("hermes session read");
+		if (!existsSync(this.stateDbPath())) {
 			return {
 				coverage: "complete",
-				userActivity: { lastUserInputAt: null, complete: false },
+				userActivity: { lastUserInputAt: null, recentUserInputCount: null, complete: false },
 				batches: (async function* () {})(),
 			};
 		}
-		// Per-store guard: one corrupt, locked or mid-migration store must not
-		// abort the pool, and a skipped store is always surfaced (coverage
-		// `partial`) rather than folded into a successful zero-session push, so
-		// its sessions are never treated as absent. A cancelled sync (upstream's
-		// SyncReadContext) is not a store fault: it closes what was opened and
-		// propagates.
-		const stores: Array<{ path: string; db: ReadonlySqliteDatabase }> = [];
-		let complete = true;
-		let lastUserInputAt: string | null = null;
-		let activityComplete = true;
+		const db = await openReadonlySqlite(this.stateDbPath());
 		try {
-			for (const storePath of storePaths) {
-				context?.signal.throwIfAborted();
-				let db: ReadonlySqliteDatabase;
-				try {
-					db = await openReadonlySqlite(storePath);
-				} catch (e) {
-					complete = false;
-					activityComplete = false;
-					console.warn(
-						`[hermes] could not open ${storePath}: ${e instanceof Error ? e.message : String(e)}`,
-					);
-					continue;
-				}
-				stores.push({ path: storePath, db });
-				const activity = hermesUserActivity(db);
-				if (!activity.complete) activityComplete = false;
-				if (
-					activity.lastUserInputAt !== null &&
-					(lastUserInputAt === null || activity.lastUserInputAt > lastUserInputAt)
-				) {
-					lastUserInputAt = activity.lastUserInputAt;
-				}
-			}
+			context?.signal.throwIfAborted();
+			const activity = hermesUserActivity(db, context?.userActivityObservedAt ?? Date.now());
+			return {
+				coverage: "complete",
+				userActivity: activity,
+				batches: byteBoundedSessionBatches(
+					this.readSessionBatches(db, knownSourceRevisions, context),
+				),
+			};
 		} catch (error) {
-			for (const store of stores) store.db.close();
+			db.close();
 			throw error;
-		}
-		const scan: SessionBatchScan = {
-			coverage: complete ? "complete" : "partial",
-			userActivity: { lastUserInputAt, complete: activityComplete },
-			batches: this.readPooledSessionBatches(
-				stores,
-				knownSourceRevisions,
-				() => {
-					scan.coverage = "partial";
-				},
-				context,
-			),
-		};
-		return scan;
-	}
-
-	private async *readPooledSessionBatches(
-		stores: Array<{ path: string; db: ReadonlySqliteDatabase }>,
-		knownSourceRevisions: ReadonlyMap<string, string>,
-		markPartial: () => void,
-		context?: SyncReadContext,
-	): AsyncGenerator<{
-		sessions: RawSession[];
-		observedLocalSessionIds: readonly string[];
-		dedupedCount: number;
-	}> {
-		let index = 0;
-		try {
-			for (; index < stores.length; index++) {
-				const store = stores[index] as { path: string; db: ReadonlySqliteDatabase };
-				try {
-					yield* this.readSessionBatches(store.db, store.path, knownSourceRevisions, context);
-				} catch (e) {
-					if (context?.signal.aborted) throw e;
-					markPartial();
-					console.warn(
-						`[hermes] could not read ${store.path}: ${e instanceof Error ? e.message : String(e)}`,
-					);
-				}
-			}
-		} finally {
-			// A consumer that stops early leaves later stores unread; close them here
-			// (readSessionBatches closes each store it ran).
-			for (let rest = index + 1; rest < stores.length; rest++) stores[rest]?.db.close();
 		}
 	}
 
 	private async *readSessionBatches(
 		db: ReadonlySqliteDatabase,
-		storePath: string,
 		knownSourceRevisions: ReadonlyMap<string, string>,
 		context?: SyncReadContext,
-	): AsyncGenerator<{
-		sessions: RawSession[];
-		observedLocalSessionIds: readonly string[];
-		dedupedCount: number;
-	}> {
+	): AsyncGenerator<SessionScanBatch> {
 		try {
 			const readers = this.sessionReaders(db);
 			let cursor: Pick<SessionRow, "started_at" | "id"> | null = null;
@@ -806,23 +777,46 @@ export class HermesAdapter implements AgentAdapterCore {
 					) as SessionRow[];
 				if (rows.length === 0) return;
 
-				const observedLocalSessionIds = rows.map((row) => row.id);
-				const sessions: RawSession[] = [];
 				for (const row of rows) {
-					const sourceRevision = readers.revision
-						? sessionSourceRevision(row, readers.revision.get(row.id) as MessageRevisionRow)
-						: undefined;
-					if (sourceRevision && knownSourceRevisions.get(row.id) === sourceRevision) continue;
-					const session = this.materializeSession(
-						row,
-						sourceRevision,
-						readers.modern,
-						readers.messages,
-						storePath,
-					);
-					if (session) sessions.push(session);
+					const batch: SessionScanBatch = {
+						sessions: [],
+						observedLocalSessionIds: [row.id],
+						dedupedCount: 0,
+					};
+					try {
+						const size = readers.size.get(row.id) as SessionSizeRow;
+						const sourceRevision = readers.revision
+							? await sessionSourceRevision(
+									row,
+									readers.revision,
+									this.sessionModelsUsed(readers, row),
+									context,
+									size.last_id,
+								)
+							: undefined;
+						if (!sourceRevision || knownSourceRevisions.get(row.id) !== sourceRevision) {
+							const session = await this.materializeSession(
+								row,
+								sourceRevision,
+								readers,
+								size,
+								context,
+							);
+							if (session) batch.sessions.push(session);
+						}
+					} catch (error) {
+						context?.signal.throwIfAborted();
+						batch.scanIssues = [
+							error instanceof SessionSourceBlockedError
+								? error.toScanIssue()
+								: {
+										path: `${this.stateDbPath()}#${row.id}`,
+										reason: error instanceof Error ? error.message : String(error),
+									},
+						];
+					}
+					yield batch;
 				}
-				yield { sessions, observedLocalSessionIds, dedupedCount: 0 };
 				const last = rows.at(-1);
 				if (!last || rows.length < HERMES_SESSION_SCAN_BATCH_SIZE) return;
 				cursor = last;
@@ -837,65 +831,90 @@ export class HermesAdapter implements AgentAdapterCore {
 		context?: SyncReadContext,
 	): Promise<RawSession | null> {
 		context?.signal.throwIfAborted();
-		// D-12: the id may live in any profile store; the first store holding it wins, in the
-		// same order the scan pools them. An unreadable store is skipped with a warning.
-		const root = assertHermesReadRoot("hermes session read");
-		for (const storePath of await listAgentStorePaths(root, STORE_OPTS)) {
+		this.assertReadRoot("hermes session read");
+		if (!existsSync(this.stateDbPath())) return null;
+		const db = await openReadonlySqlite(this.stateDbPath());
+		try {
 			context?.signal.throwIfAborted();
-			let db: ReadonlySqliteDatabase;
-			try {
-				db = await openReadonlySqlite(storePath);
-			} catch (e) {
-				console.warn(
-					`[hermes] could not open ${storePath}: ${e instanceof Error ? e.message : String(e)}`,
-				);
-				continue;
-			}
-			try {
-				context?.signal.throwIfAborted();
-				const row = db
-					.prepare(`
-						SELECT id, source, model, title, started_at, ended_at,
-						       message_count, input_tokens, output_tokens, cache_read_tokens
-						FROM sessions
-						WHERE id = ?
-					`)
-					.get(localSessionId) as SessionRow | undefined;
-				if (!row) continue;
-				const readers = this.sessionReaders(db);
-				return this.materializeSession(
-					row,
-					readers.revision
-						? sessionSourceRevision(row, readers.revision.get(row.id) as MessageRevisionRow)
-						: undefined,
-					readers.modern,
-					readers.messages,
-					storePath,
-				);
-			} catch (e) {
-				if (context?.signal.aborted) throw e;
-				console.warn(
-					`[hermes] could not read ${storePath}: ${e instanceof Error ? e.message : String(e)}`,
-				);
-			} finally {
-				db.close();
-			}
+			const row = db
+				.prepare(`
+					SELECT id, source, model, title, started_at, ended_at,
+					       message_count, input_tokens, output_tokens, cache_read_tokens
+					FROM sessions
+					WHERE id = ?
+				`)
+				.get(localSessionId) as SessionRow | undefined;
+			if (!row) return null;
+			const readers = this.sessionReaders(db);
+			const size = readers.size.get(row.id) as SessionSizeRow;
+			return await this.materializeSession(
+				row,
+				readers.revision
+					? await sessionSourceRevision(
+							row,
+							readers.revision,
+							this.sessionModelsUsed(readers, row),
+							context,
+							size.last_id,
+						)
+					: undefined,
+				readers,
+				size,
+				context,
+			);
+		} finally {
+			db.close();
 		}
-		return null;
 	}
 
 	private sessionReaders(db: ReadonlySqliteDatabase) {
 		const messageColumns = messageTableInfo(db);
 		const modern = hasStableModernMessageIds(messageColumns);
+		const names = new Set(messageColumns.map((column) => column.name));
+		const displayScope = `(${names.has("active") ? "active" : "1"} = 1 OR ${names.has("compacted") ? "compacted" : "0"} = 1)`;
+		const hasIdentity = names.has("display_identity");
+		const hasModelUsage = Boolean(
+			db
+				.prepare(
+					"SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_model_usage'",
+				)
+				.get(),
+		);
 		return {
 			modern,
+			models: hasModelUsage
+				? db.prepare(
+						"SELECT model FROM session_model_usage WHERE session_id = ? GROUP BY model ORDER BY min(first_seen), model",
+					)
+				: null,
+			displayDuplicates:
+				modern && hasIdentity
+					? db.prepare(`
+				SELECT id FROM (
+					SELECT id, row_number() OVER (PARTITION BY display_identity ORDER BY id) AS generation
+					FROM messages WHERE session_id = ? AND id <= ? AND ${displayScope}
+					AND display_identity IS NOT NULL
+				) WHERE generation > 1
+			`)
+					: null,
+			displayFallback: modern
+				? db.prepare(`
+				SELECT ${modernMessageSelectColumns(messageColumns)} FROM messages
+				WHERE session_id = ? AND id <= ? AND ${displayScope}
+				${hasIdentity ? "AND display_identity IS NULL" : ""}
+				ORDER BY id
+			`)
+				: null,
+			size: db.prepare(
+				`SELECT count(*) AS row_count, coalesce(sum(${messagePayloadSizeSql(messageColumns)}), 0) AS size_bytes, ${modern ? "coalesce(max(id), 0)" : "0"} AS last_id FROM messages WHERE session_id = ?`,
+			),
 			revision: modern ? db.prepare(messageRevisionQuery(messageColumns)) : null,
 			messages: db.prepare(
 				modern
 					? `
 						SELECT ${modernMessageSelectColumns(messageColumns)}
 						FROM messages
-						WHERE session_id = ?
+						WHERE session_id = ? AND id <= ?
 						ORDER BY id ASC
 					`
 					: `
@@ -908,22 +927,120 @@ export class HermesAdapter implements AgentAdapterCore {
 		};
 	}
 
-	private materializeSession(
+	private sessionModelsUsed(
+		readers: ReturnType<HermesAdapter["sessionReaders"]>,
+		row: SessionRow,
+	): string[] {
+		if (!readers.models) {
+			const model = parseModelField(row.model);
+			return model ? [model] : [];
+		}
+		return (readers.models.all(row.id) as Array<{ model: string }>).flatMap((row) => {
+			const model = jsonString(row.model);
+			return model ? [model] : [];
+		});
+	}
+
+	private async hiddenDisplayRowIds(
+		readers: ReturnType<HermesAdapter["sessionReaders"]>,
+		sessionId: string,
+		lastId: number,
+		context?: SyncReadContext,
+	): Promise<ReadonlySet<number>> {
+		const hidden = new Set<number>();
+		let count = 0;
+		for (const value of readers.displayDuplicates?.iterate(sessionId, lastId) ?? []) {
+			context?.signal.throwIfAborted();
+			hidden.add((value as { id: number }).id);
+			if (++count % 128 === 0)
+				await setImmediate(undefined, context ? { signal: context.signal } : {});
+		}
+		const seen = new Set<string>();
+		// Match upstream _display_dedupe_key, with two deliberate differences:
+		// keep the lowest id instead of the newest active representative at the first
+		// position (only pruned tool arguments differ); do not normalize user handoff
+		// content through split_user_originated_turn.
+		for (const value of readers.displayFallback?.iterate(sessionId, lastId) ?? []) {
+			context?.signal.throwIfAborted();
+			const row = value as ModernMessageRow;
+			if (row.source_bytes > SESSION_RECORD_MAX_BYTES)
+				throw new SessionSourceBlockedError(
+					`${this.stateDbPath()}#${sessionId}`,
+					`Hermes message ${row.id} exceeds ${SESSION_RECORD_MAX_BYTES} source bytes`,
+				);
+			const decodedCalls = decodeOptionalJson(row.tool_calls);
+			const calls = Array.isArray(decodedCalls) ? decodedCalls : [];
+			const callIds = calls.map((value) => {
+				const call = jsonObject(value);
+				for (const raw of [call?.call_id, call?.id]) {
+					const id = jsonString(raw)?.trim();
+					if (id) return id.split("|", 1)[0]?.trim() || id;
+				}
+				return null;
+			});
+			const stableCalls = row.role === "assistant" && callIds.length > 0 && callIds.every(Boolean);
+			const key = createHash("sha256")
+				.update(
+					JSON.stringify([
+						row.role,
+						stableCalls ? null : row.content,
+						row.timestamp,
+						row.tool_call_id,
+						stableCalls ? callIds : row.tool_calls,
+						row.tool_name,
+					]),
+				)
+				.digest("hex");
+			if (seen.has(key)) hidden.add(row.id);
+			else seen.add(key);
+			if (++count % 128 === 0)
+				await setImmediate(undefined, context ? { signal: context.signal } : {});
+		}
+		return hidden;
+	}
+
+	private async materializeSession(
 		row: SessionRow,
 		sourceRevision: string | undefined,
-		modern: boolean,
-		messagesStatement: ReturnType<ReadonlySqliteDatabase["prepare"]>,
-		storePath: string,
-	): RawSession | null {
+		readers: ReturnType<HermesAdapter["sessionReaders"]>,
+		size: SessionSizeRow,
+		context?: SyncReadContext,
+	): Promise<RawSession | null> {
+		const { modern, messages: messagesStatement } = readers;
 		const model = parseModelField(row.model);
 		const startedAt = new Date(row.started_at * 1000);
 		const endedAt = row.ended_at ? new Date(row.ended_at * 1000) : null;
 		const durationSeconds = durationSecondsBetween(startedAt, endedAt);
-		const messageRows = messagesStatement.all(row.id) as Array<MessageRow | ModernMessageRow>;
+		const stream =
+			context?.streaming ||
+			size.size_bytes > EAGER_SESSION_MAX_BYTES ||
+			size.row_count > HERMES_EAGER_MAX_ROWS;
+		const path = this.stateDbPath();
+		const readEvents =
+			stream && modern
+				? () => this.readSessionEvents(path, row, sourceRevision, size.last_id, context)
+				: undefined;
+		const readMessages =
+			stream && !modern ? () => this.readLegacySessionMessages(path, row, context) : undefined;
+		const messageRows = stream
+			? []
+			: (messagesStatement.all(row.id, ...(modern ? [size.last_id] : [])) as Array<
+					MessageRow | ModernMessageRow
+				>);
+		for (const message of messageRows) {
+			if ("source_bytes" in message && message.source_bytes > SESSION_RECORD_MAX_BYTES)
+				throw new SessionSourceBlockedError(
+					`${path}#${row.id}`,
+					`Hermes message exceeds ${SESSION_RECORD_MAX_BYTES} source bytes`,
+				);
+		}
+		const hiddenRows = stream
+			? new Set<number>()
+			: await this.hiddenDisplayRowIds(readers, row.id, size.last_id, context);
 		const events = modern
 			? sequenceSessionEvents(
 					(messageRows as ModernMessageRow[]).flatMap((message) =>
-						hermesEventDrafts(message, row.id, model),
+						hermesEventDrafts(message, row.id, model, hiddenRows.has(message.id)),
 					),
 				)
 			: undefined;
@@ -937,11 +1054,40 @@ export class HermesAdapter implements AgentAdapterCore {
 						? { timestamp: timestampIso(message.timestamp) }
 						: {}),
 				}));
-		if (modern ? events?.length === 0 : messages.length === 0) return null;
+		let streamedMessageCount = 0;
+		let streamedEventCount = 0;
+		let firstUser: SessionMessage | undefined;
+		let lastMessageTimestamp: string | undefined;
+		const observeMessage = (message: SessionMessage) => {
+			streamedMessageCount++;
+			if (!firstUser && message.role === "user")
+				firstUser = { ...message, content: safeTruncate(message.content, 200) };
+			if (message.timestamp && (!lastMessageTimestamp || message.timestamp > lastMessageTimestamp))
+				lastMessageTimestamp = message.timestamp;
+		};
+		if (readEvents) {
+			for await (const event of readEvents()) {
+				streamedEventCount++;
+				for (const message of projectEventsToMessages([event])) {
+					observeMessage(message);
+				}
+			}
+		}
+		if (readMessages) for await (const message of readMessages()) observeMessage(message);
+		if (
+			modern
+				? stream
+					? streamedEventCount === 0
+					: events?.length === 0
+				: stream
+					? streamedMessageCount === 0
+					: messages.length === 0
+		)
+			return null;
 
 		let summary = row.title;
 		if (!summary || summary === "New Chat" || summary.startsWith("New Chat #")) {
-			const firstUser = messages.find((message) => message.role === "user");
+			firstUser ??= messages.find((message) => message.role === "user");
 			summary = firstUser ? safeTruncate(firstUser.content, 200) : null;
 		}
 		return {
@@ -956,161 +1102,118 @@ export class HermesAdapter implements AgentAdapterCore {
 			projectPath: null,
 			startedAt,
 			endedAt,
-			messageCount: row.message_count ?? messages.length,
+			messageCount: stream ? streamedMessageCount : messages.length,
 			inputTokens: row.input_tokens ?? 0,
 			outputTokens: row.output_tokens ?? 0,
 			cacheReadTokens: row.cache_read_tokens ?? 0,
 			model,
-			modelsUsed: model ? [model] : [],
+			modelsUsed: this.sessionModelsUsed(readers, row),
 			durationSeconds,
 			summary,
 			messages,
-			...(events ? { events } : {}),
-			// Anchored to THIS store rather than the root, so a pooled session still
-			// says which database produced it.
-			rawFilePath: `${storePath}#${row.id}`,
+			...(stream ? { readEvents, readMessages, lastMessageTimestamp } : events ? { events } : {}),
+			rawFilePath: `${this.stateDbPath()}#${row.id}`,
 			...(sourceRevision ? { sourceRevision } : {}),
 		};
 	}
 
-	private async collectSkills(context?: SyncReadContext): Promise<RawSkill[]> {
-		context?.signal.throwIfAborted();
-		// Before the migration, which takes the ledger write lock and can write
-		// (WR-05). A guard below it would let a read path mutate the foreign tree
-		// on its way to refusing.
-		assertHermesReadRoot("hermes Skill read");
-		// Upstream's own local-setup-skill migration: `migrateLegacyLocalSetupSkill` pins the
-		// `clawdi` directory and id.
-		migrateLegacyLocalSetupSkill({
-			targetDir: join(skillsDir(), "clawdi"),
-			id: "clawdi",
-			version: 1,
-			digest: managedSkillDirectoryDigest,
-		});
-		if (!existsSync(skillsDir())) return [];
-
-		const skills: RawSkill[] = [];
-		this._scanSkillsDir(skillsDir(), skills, new Set());
-		return skills;
-	}
-
-	/**
-	 * Recursively scan for directories containing SKILL.md.
-	 * Hermes skills can be nested: skills/category/skill-name/SKILL.md
-	 */
-	private _scanSkillsDir(dir: string, results: RawSkill[], visited: Set<string>): void {
-		let canonicalDir: string;
+	private async *readLegacySessionMessages(
+		path: string,
+		row: SessionRow,
+		context?: SyncReadContext,
+	): AsyncGenerator<SessionMessage> {
+		const db = await openReadonlySqlite(path);
 		try {
-			canonicalDir = realpathSync(dir);
-		} catch {
-			return;
+			let count = 0;
+			const statement = db.prepare(
+				`SELECT role, CASE WHEN octet_length(content) <= ${SESSION_RECORD_MAX_BYTES} THEN content ELSE NULL END AS content, octet_length(content) AS source_bytes, timestamp FROM messages WHERE session_id = ? AND role IN ('user', 'assistant') AND content IS NOT NULL ORDER BY timestamp ASC`,
+			);
+			for (const value of statement.iterate(row.id)) {
+				context?.signal.throwIfAborted();
+				const message = value as MessageRow & { source_bytes: number };
+				if (message.source_bytes > SESSION_RECORD_MAX_BYTES)
+					throw new SessionSourceBlockedError(
+						`${path}#${row.id}`,
+						`Hermes legacy message exceeds ${SESSION_RECORD_MAX_BYTES} source bytes`,
+					);
+				yield {
+					role: message.role as "user" | "assistant",
+					content: message.content ?? "",
+					model:
+						message.role === "assistant" ? (parseModelField(row.model) ?? undefined) : undefined,
+					...(timestampIso(message.timestamp)
+						? { timestamp: timestampIso(message.timestamp) }
+						: {}),
+				};
+				if (++count % 128 === 0)
+					await setImmediate(undefined, context ? { signal: context.signal } : {});
+			}
+		} finally {
+			db.close();
 		}
-		if (visited.has(canonicalDir)) return;
-		visited.add(canonicalDir);
-		let entries: Dirent[];
+	}
+
+	private async *readSessionEvents(
+		path: string,
+		row: SessionRow,
+		revision: string | undefined,
+		lastId: number,
+		context?: SyncReadContext,
+	): AsyncGenerator<SessionEvent> {
+		const db = await openReadonlySqlite(path);
 		try {
-			entries = readdirSync(dir, { withFileTypes: true });
-		} catch {
-			return;
+			context?.signal.throwIfAborted();
+			const readers = this.sessionReaders(db);
+			const verifyRevision = async () => {
+				const current = db
+					.prepare(
+						"SELECT id, source, model, title, started_at, ended_at, message_count, input_tokens, output_tokens, cache_read_tokens FROM sessions WHERE id = ?",
+					)
+					.get(row.id) as SessionRow | undefined;
+				if (
+					!current ||
+					!readers.revision ||
+					current.model !== row.model ||
+					(await sessionSourceRevision(
+						row,
+						readers.revision,
+						this.sessionModelsUsed(readers, row),
+						context,
+						lastId,
+					)) !== revision
+				)
+					throw new Error(`Hermes session ${row.id} changed during sync; retry with a fresh scan`);
+			};
+			await verifyRevision();
+			const hiddenRows = await this.hiddenDisplayRowIds(readers, row.id, lastId, context);
+			let seq = 0;
+			let count = 0;
+			for (const value of readers.messages.iterate(row.id, lastId)) {
+				context?.signal.throwIfAborted();
+				const message = value as ModernMessageRow;
+				if (message.source_bytes > SESSION_RECORD_MAX_BYTES)
+					throw new SessionSourceBlockedError(
+						`${path}#${row.id}`,
+						`Hermes message ${message.id} exceeds ${SESSION_RECORD_MAX_BYTES} source bytes`,
+					);
+				const events = sequenceSessionEvents(
+					hermesEventDrafts(
+						message,
+						row.id,
+						parseModelField(row.model),
+						hiddenRows.has(message.id),
+					),
+					seq,
+				);
+				seq += events.length;
+				yield* events;
+				if (++count % 128 === 0)
+					await setImmediate(undefined, context ? { signal: context.signal } : {});
+			}
+			await verifyRevision();
+		} finally {
+			db.close();
 		}
-		for (const entry of entries) {
-			if (shouldSkipHermesSkillDir(entry.name)) continue;
-			const fullPath = safeSkillDirectoryPath(skillsDir(), entry, dir);
-			if (!fullPath) continue;
-			try {
-				const skillMd = join(fullPath, "SKILL.md");
-				if (existsSync(skillMd)) {
-					const skillKey = hermesSkillKeyFromPath(fullPath);
-					if (!skillKey || shouldIgnoreUserSkill(fullPath, skillKey)) continue;
-					const content = readFileSync(skillMd, "utf-8");
-					const fileCount = readdirSync(fullPath, { recursive: true }).length;
-					results.push({
-						skillKey,
-						name: entry.name,
-						content,
-						filePath: skillMd,
-						directoryPath: fullPath,
-						isDirectory: fileCount > 1,
-					});
-				} else {
-					this._scanSkillsDir(fullPath, results, visited);
-				}
-			} catch {}
-		}
-	}
-
-	private getSkillPath(key: string): string {
-		return join(skillsDir(), key, "SKILL.md");
-	}
-
-	private getSkillsRootDir(): string {
-		return skillsDir();
-	}
-
-	private getSharedSkillPath(skillKey: string, ownerHandle: string): string {
-		// Hermes nests skills under category dirs; route shared
-		// project content into a dedicated `shared/` category so it
-		// doesn't intermix with user-authored categories.
-		return join(skillsDir(), "shared", `${skillKey}__${ownerHandle}`);
-	}
-
-	private async listSkillKeys(context?: SyncReadContext): Promise<string[]> {
-		context?.signal.throwIfAborted();
-		// Hermes nests skills under category dirs:
-		//   `~/.hermes/skills/category/foo/SKILL.md`
-		// Recurse — same logic `_scanSkillsDir` uses for the
-		// fully-loaded `collectSkills`, just without reading
-		// SKILL.md content. Returns relative paths so the
-		// daemon's hash + watch + push paths land at the right
-		// place under `getSkillsRootDir()`. Without this method,
-		// the generic flat-walk used to silently drop nested
-		// Hermes skills from sync.
-		//
-		// Guarded before the migration for the same reason as `collectSkills`
-		// (WR-05): the migration can write, so the check has to precede it.
-		assertHermesReadRoot("hermes Skill read");
-		// Upstream's own local-setup-skill migration: `migrateLegacyLocalSetupSkill` pins the
-		// `clawdi` directory and id.
-		migrateLegacyLocalSetupSkill({
-			targetDir: join(skillsDir(), "clawdi"),
-			id: "clawdi",
-			version: 1,
-			digest: managedSkillDirectoryDigest,
-		});
-		if (!existsSync(skillsDir())) return [];
-		const out: string[] = [];
-		const visited = new Set<string>();
-		const walk = (dir: string): void => {
-			let canonicalDir: string;
-			try {
-				canonicalDir = realpathSync(dir);
-			} catch {
-				return;
-			}
-			if (visited.has(canonicalDir)) return;
-			visited.add(canonicalDir);
-			let entries: Dirent[];
-			try {
-				entries = readdirSync(dir, { withFileTypes: true });
-			} catch {
-				return;
-			}
-			for (const entry of entries) {
-				if (shouldSkipHermesSkillDir(entry.name)) continue;
-				const fullPath = safeSkillDirectoryPath(skillsDir(), entry, dir);
-				if (!fullPath) continue;
-				try {
-					if (existsSync(join(fullPath, "SKILL.md"))) {
-						const skillKey = hermesSkillKeyFromPath(fullPath);
-						if (skillKey && !shouldIgnoreUserSkill(fullPath, skillKey)) out.push(skillKey);
-					} else {
-						walk(fullPath);
-					}
-				} catch {}
-			}
-		};
-		walk(skillsDir());
-		return out;
 	}
 
 	private getSessionsWatchPaths(): string[] {
@@ -1124,62 +1227,7 @@ export class HermesAdapter implements AgentAdapterCore {
 		// mode, and dropping a sidecar someone's setup depends on would be a silent
 		// regression. `-shm` is ADDED: WAL-mode stores create it, and it was
 		// unwatched (`manifest.ts` already gets this right for OpenClaw's database).
-		//
-		// Fan-out is per store, with the root store always present so the daemon can
-		// notice a first-ever install appearing. `getSessionsWatchPaths` is
-		// synchronous by contract, so this consumes the enumerator's synchronous
-		// candidate form; the watcher tolerates paths that are not (yet) valid.
-		const stores = new Set<string>([
-			stateDbPath(),
-			...listAgentStoreCandidatePaths(hermesDir(), STORE_OPTS),
-		]);
-		const paths: string[] = [];
-		for (const database of stores) {
-			paths.push(database, `${database}-wal`, `${database}-shm`, `${database}-journal`);
-		}
-		return paths;
-	}
-
-	private async removeLocalSkill(key: string): Promise<void> {
-		const dir = join(skillsDir(), key);
-		assertHermesWriteTarget(dir);
-		mutateUserSkillTarget(
-			dir,
-			key,
-			() => {
-				if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
-			},
-			hermesDir(),
-		);
-	}
-
-	private async writeSkillArchive(key: string, tarGzBytes: Buffer): Promise<void> {
-		const root = skillsDir();
-		const targetDir = join(root, key);
-		// Before `replaceSkillArchiveTarGz`, not only inside the commit closure:
-		// the helper creates the skills root and the target's parent directories
-		// while staging, so a check deferred to commit time would already have
-		// left empty directories in the wrong tree.
-		assertHermesWriteTarget(targetDir);
-		await replaceSkillArchiveTarGz(key, root, targetDir, tarGzBytes, undefined, (mutation) =>
-			mutateUserSkillTarget(targetDir, key, mutation, hermesDir()),
-		);
-	}
-
-	private async writeSharedSkillArchive(
-		key: string,
-		ownerHandle: string,
-		tarGzBytes: Buffer,
-	): Promise<void> {
-		// The root-isolation guard runs before the archive replace, as on the
-		// other write paths; the shared-root mutation hook is upstream's (#1114
-		// era). Mirrored in `ironhermes.ts`.
-		const root = this.getSkillsRootDir();
-		const sharedRoot = join(root, "shared");
-		const targetDir = this.getSharedSkillPath(key, ownerHandle);
-		assertHermesWriteTarget(targetDir);
-		await replaceSkillArchiveTarGz(key, root, targetDir, tarGzBytes, undefined, (mutation) =>
-			mutateUserSkillTarget(sharedRoot, "shared", mutation),
-		);
+		const database = this.stateDbPath();
+		return [database, `${database}-wal`, `${database}-shm`, `${database}-journal`];
 	}
 }

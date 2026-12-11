@@ -1,5 +1,14 @@
 "use client";
 
+import { projectVaultCatalogClasses } from "@iforge/shared/ui";
+import {
+	displayProjectName,
+	isCustomProject,
+	LIBRARY_COPY,
+	PROJECT_VAULT_COPY,
+	projectVaultCatalogDescription,
+	projectVaultCatalogRows,
+} from "@iforge/shared/view";
 import { useMutation } from "@tanstack/react-query";
 import { parseAsString, useQueryState } from "nuqs";
 import { useRef } from "react";
@@ -8,13 +17,11 @@ import { ApiErrorPanel } from "@/components/api-error-panel";
 import { EmptyState } from "@/components/empty-state";
 import { HERO_GRID_CLASS } from "@/components/entity-card";
 import { ListToolbar } from "@/components/list-toolbar";
-import { displayProjectName, isCustomProject } from "@/components/projects/project-metadata";
 import { SectionLabel } from "@/components/section-label";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/search-input";
 import { Spinner } from "@/components/ui/spinner";
 import { useVaultCatalog } from "@/components/vault/vault-catalog-query";
-import { compareVaultsForCatalog, vaultSearchRank } from "@/components/vault/vault-search";
 import { VaultCard, VaultCardSkeleton } from "@/components/vault/vaults-surface";
 import { unwrap, useApi, useOpenApi } from "@/lib/api";
 import { normalizeApiError } from "@/lib/api-errors";
@@ -76,29 +83,17 @@ export function ProjectVaultCatalog({
 	const locked = useRef(false);
 	const canAttach = isCustomProject(project) && project.is_owner !== false;
 	const catalog = useVaultCatalog({ enabled: canAttach });
-	const context = project.kind === "environment" ? "Workspace" : "Project";
+	const context = project.kind === "environment" ? "workspace" : "project";
 	const attachedIds = new Set(attachedVaults?.map((vault) => vault.id));
 	const attachmentsKnown = attachedVaults !== undefined;
-	const scopedSnapshotIsNewer = attachedVaultsUpdatedAt > catalog.dataUpdatedAt;
-	const vaultsById = new Map(attachedVaults?.map((vault) => [vault.id, vault]));
-	for (const vault of canAttach ? (catalog.data?.items ?? []) : []) {
-		const attached = vaultsById.get(vault.id);
-		// Metadata follows the latest snapshot; only the catalog knows other Project links.
-		const metadata = attached && scopedSnapshotIsNewer ? attached : vault;
-		const projectIds = scopedSnapshotIsNewer
-			? attached
-				? Array.from(new Set([...vault.project_ids, project.id]))
-				: vault.project_ids.filter((id) => id !== project.id)
-			: vault.project_ids;
-		vaultsById.set(vault.id, { ...metadata, project_ids: projectIds });
-	}
-	const rows = Array.from(vaultsById.values())
-		.filter((vault) => vaultSearchRank(vault, search) !== null)
-		.sort(
-			(a, b) =>
-				Number(a.is_owner === false) - Number(b.is_owner === false) ||
-				compareVaultsForCatalog(a, b, search),
-		);
+	const rows = projectVaultCatalogRows({
+		projectId: project.id,
+		attachedVaults,
+		attachedVaultsUpdatedAt,
+		catalogVaults: canAttach ? (catalog.data?.items ?? []) : [],
+		catalogUpdatedAt: catalog.dataUpdatedAt,
+		search,
+	});
 	const groups = attachmentsKnown
 		? [
 				{ label: `In this ${context}`, rows: rows.filter((vault) => attachedIds.has(vault.id)) },
@@ -114,7 +109,7 @@ export function ProjectVaultCatalog({
 				vault.is_owner === false ||
 				(!attached && (catalog.data === undefined || catalog.error))
 			)
-				throw new Error("Refresh Vault links and try again.");
+				throw new Error("Refresh vault links and try again.");
 			return attached
 				? unwrap(
 						await api.DELETE("/v1/vault/{slug}", {
@@ -136,42 +131,41 @@ export function ProjectVaultCatalog({
 			toast.success(`Vault ${attached ? "removed from" : "added to"} ${context}`);
 		},
 		onError: (error) =>
-			toast.error("Couldn't update Project Vaults", { description: normalizeApiError(error) }),
+			toast.error("Couldn't update project vaults", { description: normalizeApiError(error) }),
 		onSettled: () => {
 			locked.current = false;
 		},
 	});
 
 	return (
-		<div className="space-y-4" data-testid="project-vault-catalog">
+		<div className={projectVaultCatalogClasses.root} data-testid="project-vault-catalog">
 			<ListToolbar
 				search={
 					<SearchInput
 						value={search}
 						onChange={setSearch}
-						placeholder="Search Vaults…"
-						ariaLabel="Search Vaults"
+						placeholder={PROJECT_VAULT_COPY.searchPlaceholder}
+						ariaLabel={PROJECT_VAULT_COPY.searchLabel}
 					/>
 				}
 			/>
 			{canAttach ? (
-				<p className="text-sm text-muted-foreground">
-					Add Vaults from your Library to this {context}. Removing a Vault preserves its keys and
-					other Projects.
+				<p className={projectVaultCatalogClasses.description}>
+					{projectVaultCatalogDescription(context)}
 				</p>
 			) : null}
 			{error ? (
 				<ApiErrorPanel
 					error={error}
 					onRetry={onRetry}
-					title={`Couldn't load ${context} Vault links`}
+					title={`Couldn't load ${context} vault links`}
 				/>
 			) : null}
 			{canAttach && catalog.error ? (
 				<ApiErrorPanel
 					error={catalog.error}
 					onRetry={() => void catalog.refetch()}
-					title="Couldn't load Vault catalog"
+					title={LIBRARY_COPY.loadVaultCatalogFailed}
 				/>
 			) : null}
 			{rows.length ? (
@@ -179,10 +173,10 @@ export function ProjectVaultCatalog({
 					group.rows.length > 0 ? (
 						<section
 							key={group.label ?? "catalog"}
-							className="space-y-3"
+							className={projectVaultCatalogClasses.section}
 							aria-label={
 								group.label
-									? `${group.label}${group.label === "Available" ? ` ${context}` : ""} Vaults`
+									? `${group.label}${group.label === "Available" ? ` ${context}` : ""} vaults`
 									: undefined
 							}
 						>
@@ -210,7 +204,11 @@ export function ProjectVaultCatalog({
 											? agentResourceScope(scope.agentId)
 											: LIBRARY_RESOURCE_SCOPE;
 									return (
-										<div key={vault.id} data-testid="project-vault-card" className="min-w-0">
+										<div
+											key={vault.id}
+											data-testid="project-vault-card"
+											className={projectVaultCatalogClasses.card}
+										>
 											<VaultCard
 												vault={vault}
 												projectNameById={projectNames}
@@ -275,7 +273,7 @@ export function ProjectVaultCatalog({
 				(!canAttach || !shouldBlockQueryError(catalog.error, catalog.data)) ? (
 				<EmptyState
 					variant="inset"
-					description={search.trim() ? "No Vaults match that search." : "No Vaults available yet."}
+					description={search.trim() ? PROJECT_VAULT_COPY.noMatches : PROJECT_VAULT_COPY.empty}
 				/>
 			) : null}
 		</div>

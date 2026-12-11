@@ -12,9 +12,11 @@ import {
 	readFileSync,
 	realpathSync,
 	renameSync,
+	rmdirSync,
 	rmSync,
 	statSync,
 	symlinkSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -24,27 +26,31 @@ import { getClawdiDir } from "./config";
 import {
 	currentNativeCompiledIdentity,
 	type NativeCompiledIdentity,
+	nativeInstallManifestName,
+	nativeInstallManifestPath,
 	nativeVersionDirectoryName,
 	validateNativeInstallIdentity,
 	writeNativeInstallIdentity,
 } from "./native-distribution";
 import {
-	isNativeTarget,
+	isNativeBuildTarget,
 	MAX_NATIVE_MANIFEST_BYTES,
-	NATIVE_RELEASE_MANIFEST_NAME,
-	type NativeReleaseArtifact,
-	type NativeTarget,
-	parseNativeReleaseManifest,
+	NATIVE_BINARY_NAME,
+	NATIVE_WINDOWS_BINARY_NAME,
+	type NativeBuildTarget,
+	type NativeExecutableName,
+	type NativeReleaseArtifactV2,
+	nativeExecutableName,
+	parseNativeReleaseManifestV2,
 } from "./native-release-manifest";
 import {
 	type PrivateDirectoryLockLease,
 	type PrivateDirectoryLockOptions,
 	withPrivateDirectoryLock,
 } from "./private-directory-lock";
-import { isValidSemver } from "./semver";
+import { compareSemver, isValidSemver } from "./semver";
 
 const REQUIRED_NATIVE_FILES = [
-	"iforge",
 	"egress-addon/iforge_egress_addon.py",
 	"skills/iforge/SKILL.md",
 	"skills/hosted-versions/1/iforge/SKILL.md",
@@ -56,12 +62,57 @@ const MAX_NATIVE_UNPACKED_BYTES = 512 * 1024 * 1024;
 const NATIVE_SMOKE_TIMEOUT_MS = 20_000;
 const NATIVE_DOWNLOAD_TIMEOUT_MS = 3 * 60_000;
 const NATIVE_STAGE_STALE_MS = 24 * 60 * 60 * 1000;
+const NATIVE_RENAME_RETRY_MS = 10_000;
+
+export function renameNativeDirectory(
+	from: string,
+	to: string,
+	lease: PrivateDirectoryLockLease,
+	runtime: {
+		platform?: NodeJS.Platform;
+		rename?: (from: string, to: string) => void;
+		now?: () => number;
+		sleep?: (milliseconds: number) => void;
+	} = {},
+): void {
+	const rename = runtime.rename ?? renameSync;
+	if ((runtime.platform ?? process.platform) !== "win32") {
+		rename(from, to);
+		return;
+	}
+	const now = runtime.now ?? (() => performance.now());
+	const deadline = now() + NATIVE_RENAME_RETRY_MS;
+	const sleep =
+		runtime.sleep ??
+		((milliseconds: number) =>
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds));
+	let backoff = 10;
+	for (;;) {
+		try {
+			rename(from, to);
+			return;
+		} catch (error) {
+			const remaining = deadline - now();
+			if (
+				!(error instanceof Error) ||
+				!("code" in error) ||
+				(error.code !== "EPERM" && error.code !== "EACCES" && error.code !== "EBUSY") ||
+				remaining <= 0
+			) {
+				throw error;
+			}
+			sleep(Math.min(backoff, remaining));
+			lease.assertOwned();
+			backoff = Math.min(backoff + 10, 100);
+		}
+	}
+}
 
 export interface StagedNativeRelease {
 	stageDir: string;
 	manifest: string;
 	version: string;
-	target: NativeTarget;
+	target: NativeBuildTarget;
 }
 
 export function nativeIdentityOutput(): string {
@@ -73,7 +124,7 @@ export function nativeIdentityOutput(): string {
 export async function downloadAndStageNativeRelease(input: {
 	prefix: string;
 	version: string;
-	target: NativeTarget;
+	target: NativeBuildTarget;
 	releaseBaseUrl: string;
 	signal?: AbortSignal;
 	fetcher?: typeof fetch;
@@ -97,10 +148,18 @@ export async function downloadAndStageNativeRelease(input: {
 	);
 	const fetcher = input.fetcher ?? fetch;
 	try {
-		const manifestUrl = `${input.releaseBaseUrl}/${NATIVE_RELEASE_MANIFEST_NAME}`;
+		const manifestUrl = `${input.releaseBaseUrl}/${nativeInstallManifestName()}`;
 		const manifestResponse = await fetcher(manifestUrl, {
 			signal: downloadAbort.signal,
 			redirect: "follow",
+		}).catch((error: unknown) => {
+			if (
+				downloadAbort.signal.aborted ||
+				(error instanceof DOMException && error.name === "AbortError")
+			) {
+				throw error;
+			}
+			throw new Error("native manifest unreachable", { cause: error });
 		});
 		if (!manifestResponse.ok) {
 			throw new Error(`native manifest download failed (${manifestResponse.status})`);
@@ -108,7 +167,7 @@ export async function downloadAndStageNativeRelease(input: {
 		const manifestText = new TextDecoder("utf-8", { fatal: true }).decode(
 			await readBoundedResponse(manifestResponse, MAX_NATIVE_MANIFEST_BYTES, "native manifest"),
 		);
-		const manifest = parseNativeReleaseManifest(manifestText);
+		const manifest = parseNativeReleaseManifestV2(manifestText);
 		if (manifest.version !== input.version) {
 			throw new Error(
 				`native manifest version mismatch: expected ${input.version}, got ${manifest.version}`,
@@ -129,16 +188,19 @@ export async function downloadAndStageNativeRelease(input: {
 			"native artifact",
 		);
 		verifyNativeArchiveChecksum(archive, artifact);
-		await validateNativeArchive(archive);
+		const executableName = nativeExecutableName(input.target);
+		await validateNativeArchive(archive, executableName);
 
 		const nativeRoot = join(input.prefix, "share", "iforge");
 		mkdirSync(nativeRoot, { recursive: true, mode: 0o755 });
 		const stageDir = mkdtempSync(join(nativeRoot, ".stage-"));
 		try {
-			await extractNativeArchive(stageDir, archive);
+			await extractNativeArchive(stageDir, archive, executableName);
 			validateStagedResources(stageDir);
-			chmodSync(join(stageDir, "iforge"), 0o755);
-			writeFileSync(join(stageDir, NATIVE_RELEASE_MANIFEST_NAME), manifestText, { mode: 0o644 });
+			chmodSync(join(stageDir, executableName), 0o755);
+			writeFileSync(join(stageDir, nativeInstallManifestName()), manifestText, {
+				mode: 0o644,
+			});
 			return { stageDir, manifest: manifestText, version: input.version, target: input.target };
 		} catch (error) {
 			rmSync(stageDir, { recursive: true, force: true });
@@ -151,11 +213,18 @@ export async function downloadAndStageNativeRelease(input: {
 }
 
 export async function activateStagedNativeRelease(
-	input: { stageDir: string; prefix: string; version: string; target: NativeTarget },
+	input: {
+		stageDir: string;
+		prefix: string;
+		version: string;
+		target: NativeBuildTarget;
+		automatic?: boolean;
+		installedBy?: "desktop";
+	},
 	lockOptions?: PrivateDirectoryLockOptions,
-): Promise<{ launcher: string; previousVersion: string | null }> {
+): Promise<{ launcher: string; previousVersion: string | null; skipped?: boolean }> {
 	if (!evaluateHostPolicyForCommand("update").allowed) {
-		throw new Error("native CLI activation is disabled by Hosted policy");
+		throw new Error("native CLI activation is disabled inside Cloud Agents");
 	}
 	return await withPrivateDirectoryLock(
 		join(getClawdiDir(), "update.lock"),
@@ -165,9 +234,16 @@ export async function activateStagedNativeRelease(
 }
 
 async function activateStagedNativeReleaseWithLease(
-	input: { stageDir: string; prefix: string; version: string; target: NativeTarget },
+	input: {
+		stageDir: string;
+		prefix: string;
+		version: string;
+		target: NativeBuildTarget;
+		automatic?: boolean;
+		installedBy?: "desktop";
+	},
 	lease: PrivateDirectoryLockLease,
-): Promise<{ launcher: string; previousVersion: string | null }> {
+): Promise<{ launcher: string; previousVersion: string | null; skipped?: boolean }> {
 	if (!isAbsolute(input.prefix) || !isAbsolute(input.stageDir)) {
 		throw new Error("native activation paths must be absolute");
 	}
@@ -182,36 +258,57 @@ async function activateStagedNativeReleaseWithLease(
 	if (dirname(stageDir) !== nativeRoot || !stageDir.startsWith(`${nativeRoot}${sep}.stage-`)) {
 		throw new Error("native stage must be a private child of the selected prefix");
 	}
-	const stagedExecutable = join(stageDir, "iforge");
+	const executableName = nativeExecutableName(input.target);
+	const windows = process.platform === "win32";
+	const stagedExecutable = join(stageDir, executableName);
 	if (realpathSync.native(process.execPath) !== realpathSync.native(stagedExecutable)) {
 		throw new Error("native activation must run from the staged executable");
 	}
 	const manifestContent = validateVersionManifest(stageDir, compiled);
 	validateStagedResources(stageDir);
 	lease.assertOwned();
-	writeNativeInstallIdentity(stageDir, compiled, manifestContent);
-	lease.assertOwned();
-	normalizeNativeTreeModes(stageDir);
-
-	lease.assertOwned();
 	mkdirSync(versionsRoot, { recursive: true, mode: 0o755 });
-	const binDir = join(prefix, "bin");
+	const binDir = windows ? nativeRoot : join(prefix, "bin");
 	lease.assertOwned();
 	mkdirSync(binDir, { recursive: true, mode: 0o755 });
 	accessSync(binDir, constants.W_OK);
-	const launcher = join(binDir, "iforge");
+	const launcher = join(binDir, windows ? "current" : executableName);
+	// The previous active install carries ownership across normal updates.
 	const previous = readOwnedLauncher(launcher, versionsRoot);
+	const installedBy = previous
+		? validateNativeInstallIdentity(
+				dirname(previous.executable),
+				previous,
+				readFileSync(nativeInstallManifestPath(dirname(previous.executable)), "utf8"),
+			)
+		: input.installedBy;
+	writeNativeInstallIdentity(stageDir, compiled, manifestContent, installedBy);
+	lease.assertOwned();
+	normalizeNativeTreeModes(stageDir);
+
+	// Check the stable launcher while holding the same lock as manual activation.
+	if (input.automatic && previous && compareSemver(previous.version, input.version) >= 0) {
+		return {
+			launcher: windows ? join(launcher, executableName) : launcher,
+			previousVersion: previous.version,
+			skipped: true,
+		};
+	}
 
 	const finalDir = join(versionsRoot, nativeVersionDirectoryName(input.version, input.target));
-	const activeExecutable = join(finalDir, "iforge");
+	const activeExecutable = join(finalDir, executableName);
 	let installedNewDirectory = false;
 	if (existsSync(finalDir)) {
 		validateInstalledVersion(finalDir, compiled);
 		lease.assertOwned();
-		rmSync(stageDir, { recursive: true, force: true });
+		try {
+			rmSync(stageDir, { recursive: true, force: true });
+		} catch {
+			// The staged executable may be running on Windows; stale stages are pruned later.
+		}
 	} else {
 		lease.assertOwned();
-		renameSync(stageDir, finalDir);
+		renameNativeDirectory(stageDir, finalDir, lease);
 		installedNewDirectory = true;
 	}
 
@@ -237,8 +334,12 @@ async function activateStagedNativeReleaseWithLease(
 		versionsRoot,
 		[activeExecutable, previous?.executable ?? null],
 		lease,
+		{ pruneVersions: previous?.executable !== realpathSync.native(activeExecutable) },
 	);
-	return { launcher, previousVersion: previous?.version ?? null };
+	return {
+		launcher: windows ? join(launcher, executableName) : launcher,
+		previousVersion: previous?.version ?? null,
+	};
 }
 
 export function activateNativeLauncherTransaction(
@@ -248,11 +349,20 @@ export function activateNativeLauncherTransaction(
 		previous: (NativeCompiledIdentity & { executable: string }) | null;
 	},
 	lease: PrivateDirectoryLockLease,
+	runtime: {
+		platform?: NodeJS.Platform;
+		readIdentity?: (command: string) => NativeCompiledIdentity | null;
+	} = {},
 ): void {
+	const readIdentity = runtime.readIdentity ?? readNativeExecutableIdentity;
+	if ((runtime.platform ?? process.platform) === "win32") {
+		activateWindowsLauncherTransaction(input, lease, readIdentity);
+		return;
+	}
 	lease.assertOwned();
 	atomicLauncherSwap(input.launcher, input.active.executable);
 	try {
-		const activated = readNativeExecutableIdentity(input.launcher);
+		const activated = readIdentity(input.launcher);
 		if (activated?.version !== input.active.version || activated.target !== input.active.target) {
 			throw new Error("activated native launcher failed version verification");
 		}
@@ -260,7 +370,7 @@ export function activateNativeLauncherTransaction(
 		lease.assertOwned();
 		if (input.previous) {
 			atomicLauncherSwap(input.launcher, input.previous.executable);
-			const restored = readNativeExecutableIdentity(input.launcher);
+			const restored = readIdentity(input.launcher);
 			if (
 				restored?.version !== input.previous.version ||
 				restored.target !== input.previous.target
@@ -275,6 +385,56 @@ export function activateNativeLauncherTransaction(
 		}
 		throw error;
 	}
+}
+
+function activateWindowsLauncherTransaction(
+	input: Parameters<typeof activateNativeLauncherTransaction>[0],
+	lease: PrivateDirectoryLockLease,
+	readIdentity: (command: string) => NativeCompiledIdentity | null,
+): void {
+	const backup = `${input.launcher}.old-${randomUUID()}`;
+	let backedUp = false;
+	let created = false;
+	lease.assertOwned();
+	if (input.previous) {
+		renameNativeDirectory(input.launcher, backup, lease);
+		backedUp = true;
+	}
+	try {
+		lease.assertOwned();
+		symlinkSync(dirname(input.active.executable), input.launcher, "junction");
+		created = true;
+		const activated = readIdentity(join(input.launcher, "iforge.exe"));
+		if (activated?.version !== input.active.version || activated.target !== input.active.target) {
+			throw new Error("activated native launcher failed version verification");
+		}
+	} catch (error) {
+		lease.assertOwned();
+		if (created) removeLauncherJunction(input.launcher);
+		if (backedUp && input.previous) {
+			renameNativeDirectory(backup, input.launcher, lease);
+			const restored = readIdentity(join(input.launcher, "iforge.exe"));
+			if (
+				restored?.version !== input.previous.version ||
+				restored.target !== input.previous.target
+			) {
+				throw new Error("native activation failed and rollback verification also failed", {
+					cause: error,
+				});
+			}
+		}
+		throw error;
+	}
+	if (backedUp) {
+		lease.assertOwned();
+		removeLauncherJunction(backup);
+	}
+}
+
+function removeLauncherJunction(path: string): void {
+	// Remove only the reparse point; Unix fixtures use a directory symlink.
+	if (process.platform === "win32") rmdirSync(path);
+	else unlinkSync(path);
 }
 
 function readOwnedLauncher(
@@ -293,7 +453,9 @@ function readOwnedLauncher(
 	}
 	let executable: string;
 	try {
-		executable = realpathSync.native(launcher);
+		executable = realpathSync.native(
+			process.platform === "win32" ? join(launcher, "iforge.exe") : launcher,
+		);
 	} catch (error) {
 		throw new Error(
 			`refusing to replace broken native launcher at ${launcher}: ${error instanceof Error ? error.message : String(error)}`,
@@ -305,7 +467,8 @@ function readOwnedLauncher(
 		relativeTarget.startsWith("..") ||
 		isAbsolute(relativeTarget) ||
 		relativeTarget.split(sep).length !== 2 ||
-		basename(executable) !== "iforge"
+		basename(executable) !==
+			(process.platform === "win32" ? NATIVE_WINDOWS_BINARY_NAME : NATIVE_BINARY_NAME)
 	) {
 		throw new Error(`refusing to replace unowned symlink at ${launcher}; move it first`);
 	}
@@ -319,21 +482,23 @@ function validateInstalledVersion(directory: string, identity: NativeCompiledIde
 	const manifestContent = validateVersionManifest(directory, identity);
 	validateNativeInstallIdentity(directory, identity, manifestContent);
 	validateStagedResources(directory);
-	const actual = readNativeExecutableIdentity(join(directory, "iforge"));
+	const actual = readNativeExecutableIdentity(
+		join(directory, nativeExecutableName(identity.target)),
+	);
 	if (!actual || actual.version !== identity.version || actual.target !== identity.target) {
 		throw new Error(`native version directory has an invalid executable identity: ${directory}`);
 	}
 }
 
 function validateVersionManifest(directory: string, identity: NativeCompiledIdentity): string {
-	const path = join(directory, NATIVE_RELEASE_MANIFEST_NAME);
+	const path = nativeInstallManifestPath(directory);
 	const manifestFile = lstatSync(path);
 	if (!manifestFile.isFile()) throw new Error("native version manifest is not a regular file");
 	if (manifestFile.size > MAX_NATIVE_MANIFEST_BYTES) {
 		throw new Error("native version manifest exceeds the size limit");
 	}
 	const content = readFileSync(path, "utf8");
-	const manifest = parseNativeReleaseManifest(content);
+	const manifest = parseNativeReleaseManifestV2(content);
 	if (
 		manifest.version !== identity.version ||
 		!manifest.artifacts.some((artifact) => artifact.target === identity.target)
@@ -343,7 +508,7 @@ function validateVersionManifest(directory: string, identity: NativeCompiledIden
 	return content;
 }
 
-function readNativeExecutableIdentity(command: string): NativeCompiledIdentity | null {
+export function readNativeExecutableIdentity(command: string): NativeCompiledIdentity | null {
 	const result = spawnSync(command, ["update", "--native-identity"], {
 		encoding: "utf8",
 		stdio: ["ignore", "pipe", "ignore"],
@@ -357,9 +522,17 @@ function readNativeExecutableIdentity(command: string): NativeCompiledIdentity |
 		!version ||
 		!isValidSemver(version) ||
 		!target ||
-		!isNativeTarget(target)
+		!isNativeBuildTarget(target)
 	) {
 		return null;
+	}
+	if (target.startsWith("win32-")) {
+		const smoke = spawnSync(command, ["--version"], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: NATIVE_SMOKE_TIMEOUT_MS,
+		});
+		if (smoke.status !== 0 || smoke.stdout.trim() !== version) return null;
 	}
 	return { version, target };
 }
@@ -374,17 +547,20 @@ function atomicLauncherSwap(launcher: string, target: string): void {
 	}
 }
 
-function verifyNativeArchiveChecksum(archive: Buffer, artifact: NativeReleaseArtifact): void {
+function verifyNativeArchiveChecksum(archive: Buffer, artifact: NativeReleaseArtifactV2): void {
 	const actual = createHash("sha256").update(archive).digest("hex");
 	if (actual !== artifact.sha256) throw new Error("native artifact checksum mismatch");
 }
 
-export async function validateNativeArchive(archive: Buffer): Promise<void> {
+export async function validateNativeArchive(
+	archive: Buffer,
+	executableName: NativeExecutableName = NATIVE_BINARY_NAME,
+): Promise<void> {
 	const files = new Set<string>();
 	const entries = new Set<string>();
 	let unpackedBytes = 0;
 	await streamTar(archive, "list", (path, type, size) => {
-		assertAllowedNativeArchiveEntry(path, type, size);
+		assertAllowedNativeArchiveEntry(path, type, size, executableName);
 		const normalized = normalizeArchivePath(path);
 		if (entries.has(normalized))
 			throw new Error(`native archive contains duplicate entry: ${path}`);
@@ -398,19 +574,23 @@ export async function validateNativeArchive(archive: Buffer): Promise<void> {
 		}
 		if (type === "File") files.add(normalized);
 	});
-	for (const required of REQUIRED_NATIVE_FILES) {
+	for (const required of [executableName, ...REQUIRED_NATIVE_FILES]) {
 		if (!files.has(required)) throw new Error(`native archive is missing ${required}`);
 	}
 }
 
-async function extractNativeArchive(directory: string, archive: Buffer): Promise<void> {
+async function extractNativeArchive(
+	directory: string,
+	archive: Buffer,
+	executableName: NativeExecutableName,
+): Promise<void> {
 	let entries = 0;
 	let unpackedBytes = 0;
 	await streamTar(
 		archive,
 		"extract",
 		(path, type, size) => {
-			assertAllowedNativeArchiveEntry(path, type, size);
+			assertAllowedNativeArchiveEntry(path, type, size, executableName);
 			entries += 1;
 			unpackedBytes += size;
 			if (entries > MAX_NATIVE_ARCHIVE_ENTRIES || unpackedBytes > MAX_NATIVE_UNPACKED_BYTES) {
@@ -427,30 +607,31 @@ function streamTar(
 	onEntry: (path: string, type: string, size: number) => void,
 	cwd?: string,
 ): Promise<void> {
-	return new Promise((resolvePromise, reject) => {
-		const options = {
-			gzip: true,
-			...(cwd ? { cwd, preserveOwner: false } : {}),
-			filter: (path: string, entry: { type?: string; size?: number }) => {
-				onEntry(path, entry.type ?? "", entry.size ?? 0);
-				return true;
-			},
-		};
-		const stream = mode === "list" ? tar.list(options) : tar.extract(options);
-		stream.on("close", resolvePromise);
-		stream.on("error", reject);
-		stream.end(archive);
-	});
+	const options = {
+		input: archive,
+		filter: (path: string, entry: tar.ReadEntry) => {
+			onEntry(path, entry.type, entry.size);
+			return true;
+		},
+	};
+	return mode === "list"
+		? tar.list(options)
+		: tar.extract({ ...options, cwd, preserveOwner: false });
 }
 
-function assertAllowedNativeArchiveEntry(path: string, type: string, size: number): void {
+function assertAllowedNativeArchiveEntry(
+	path: string,
+	type: string,
+	size: number,
+	executableName: NativeExecutableName = NATIVE_BINARY_NAME,
+): void {
 	const normalized = normalizeArchivePath(path);
 	const segments = normalized.split("/");
 	if (
 		!normalized ||
 		path.startsWith("/") ||
 		segments.some((segment) => segment === "" || segment === ".." || segment === ".") ||
-		!(["iforge", "egress-addon", "skills"] as string[]).includes(segments[0] ?? "") ||
+		!([executableName, "egress-addon", "skills"] as string[]).includes(segments[0] ?? "") ||
 		(type !== "File" && type !== "Directory")
 	) {
 		throw new Error(`native archive contains unsafe entry: ${path}`);
@@ -458,7 +639,7 @@ function assertAllowedNativeArchiveEntry(path: string, type: string, size: numbe
 	if (!Number.isSafeInteger(size) || size < 0 || size > MAX_NATIVE_ENTRY_BYTES) {
 		throw new Error(`native archive entry exceeds the size limit: ${path}`);
 	}
-	if (segments[0] === "iforge" && (segments.length !== 1 || type !== "File")) {
+	if (segments[0] === executableName && (segments.length !== 1 || type !== "File")) {
 		throw new Error(`native archive contains unexpected executable entry: ${path}`);
 	}
 }
@@ -468,23 +649,35 @@ function pruneNativeInstall(
 	versionsRoot: string,
 	keepExecutables: Array<string | null>,
 	lease: PrivateDirectoryLockLease,
+	options: { pruneVersions: boolean },
 ): void {
-	const keepDirectories = new Set(
-		keepExecutables.filter((path): path is string => path !== null).map((path) => dirname(path)),
-	);
-	for (const entry of readdirSync(versionsRoot, { withFileTypes: true })) {
-		if (!entry.isDirectory()) continue;
-		const directory = join(versionsRoot, entry.name);
-		if (keepDirectories.has(directory)) continue;
-		const identity = readNativeExecutableIdentity(join(directory, "iforge"));
-		if (!identity) continue;
-		try {
-			validateInstalledVersion(directory, identity);
-		} catch {
-			continue;
+	if (options.pruneVersions) {
+		const keepDirectories = new Set(
+			keepExecutables.filter((path): path is string => path !== null).map((path) => dirname(path)),
+		);
+		for (const entry of readdirSync(versionsRoot, { withFileTypes: true })) {
+			if (!entry.isDirectory()) continue;
+			const directory = join(versionsRoot, entry.name);
+			if (keepDirectories.has(directory)) continue;
+			const identity = readNativeExecutableIdentity(
+				join(
+					directory,
+					process.platform === "win32" ? NATIVE_WINDOWS_BINARY_NAME : NATIVE_BINARY_NAME,
+				),
+			);
+			if (!identity) continue;
+			try {
+				validateInstalledVersion(directory, identity);
+			} catch {
+				continue;
+			}
+			lease.assertOwned();
+			try {
+				rmSync(directory, { recursive: true, force: true });
+			} catch {
+				// Retry locked or busy directories on a later install.
+			}
 		}
-		lease.assertOwned();
-		rmSync(directory, { recursive: true, force: true });
 	}
 	for (const entry of readdirSync(nativeRoot, { withFileTypes: true })) {
 		if (!entry.name.startsWith(".stage-") || !entry.isDirectory()) continue;
@@ -497,7 +690,12 @@ function pruneNativeInstall(
 			continue;
 		}
 		try {
-			const identity = readNativeExecutableIdentity(join(directory, "iforge"));
+			const identity = readNativeExecutableIdentity(
+				join(
+					directory,
+					process.platform === "win32" ? NATIVE_WINDOWS_BINARY_NAME : NATIVE_BINARY_NAME,
+				),
+			);
 			if (!identity) continue;
 			validateVersionManifest(directory, identity);
 		} catch {
@@ -513,7 +711,11 @@ function pruneNativeInstall(
 			continue;
 		}
 		lease.assertOwned();
-		rmSync(directory, { recursive: true, force: true });
+		try {
+			rmSync(directory, { recursive: true, force: true });
+		} catch {
+			// Retry locked or busy directories on a later install.
+		}
 	}
 }
 

@@ -6,7 +6,16 @@ import { fileURLToPath } from "node:url";
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = resolve(scriptDir, "..");
 
-if (!existsSync(join(desktopRoot, "resources", "native", "iforge"))) {
+if (
+	!existsSync(
+		join(
+			desktopRoot,
+			"resources",
+			"native",
+			process.platform === "win32" ? "iforge.exe" : "iforge",
+		),
+	)
+) {
 	await runToCompletion("bun", ["run", "prepare:native"]);
 }
 await runToCompletion("bun", ["run", "build"]);

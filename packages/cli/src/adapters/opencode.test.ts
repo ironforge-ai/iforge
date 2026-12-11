@@ -3,7 +3,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import syntheticTextFixture from "../../tests/fixtures/opencode-synthetic-text.json";
+import { projectEventsToMessages } from "../lib/session-events";
+import { prepareSessionUpload } from "../lib/session-upload";
 import { OpenCodeAdapter } from "./opencode";
+import { assertProjectionGolden, assertSessionGolden } from "./session-golden.test-support";
 
 const originalDb = process.env.OPENCODE_DB;
 const originalXdgData = process.env.XDG_DATA_HOME;
@@ -254,6 +258,159 @@ function fixtureDatabase(): { adapter: OpenCodeAdapter; databasePath: string } {
 }
 
 describe("OpenCode session adapter", () => {
+	test("hides synthetic reminders while retaining real user input", async () => {
+		const { adapter, databasePath } = fixtureDatabase();
+		const db = new Database(databasePath);
+		const created = Date.parse("2026-08-27T10:00:00.500Z");
+		try {
+			insertJson(db, "message", [
+				"msg_synthetic",
+				"ses_fixture",
+				created,
+				created,
+				JSON.stringify({ role: "user" }),
+			]);
+			insertJson(db, "part", [
+				"prt_synthetic",
+				"msg_synthetic",
+				"ses_fixture",
+				created,
+				created,
+				JSON.stringify(syntheticTextFixture),
+			]);
+		} finally {
+			db.close();
+		}
+		for (const streaming of [false, true]) {
+			const session = await adapter.sessions.resolve("opencode.ses_fixture", {
+				streaming,
+				signal: new AbortController().signal,
+			});
+			if (!session) throw new Error("expected OpenCode synthetic fixture");
+			expect(session.messageCount).toBe(2);
+			expect(session.summary).toBe("Inspect this workspace");
+			const upload = await prepareSessionUpload(session, "events-v1");
+			const events = [];
+			for await (const event of upload.readEvents?.() ?? upload.events ?? []) events.push(event);
+			expect(events.find((event) => event.source.record_id === "prt_synthetic")).toMatchObject({
+				semantics: { display: "hidden", display_kind: "synthetic_text", compressed_summary: false },
+			});
+			expect(projectEventsToMessages(events).map((message) => message.content)).toEqual([
+				"Inspect this workspace",
+				"Visible OpenCode answer",
+			]);
+			assertProjectionGolden("opencode-synthetic-text", events);
+		}
+	});
+	test.each([
+		["/repo/subdirectory", 1],
+		["/repo2", 0],
+	])("filters cwd %s by project and its descendants", async (cwd, count) => {
+		const { adapter, databasePath } = fixtureDatabase();
+		const writer = new Database(databasePath);
+		try {
+			writer.run("UPDATE session SET directory = ?", [cwd]);
+		} finally {
+			writer.close();
+		}
+		const scan = await adapter.sessions.collect({ kind: "complete", projectFilter: "/repo" });
+		expect(scan.sessions).toHaveLength(count);
+	});
+
+	test("preserves origin/main session bytes and localHash", async () => {
+		await assertSessionGolden("opencode", fixtureDatabase().adapter.sessions);
+	});
+	test.each([false, true])(
+		"counts projected messages rather than database rows (streaming=%s)",
+		async (streaming) => {
+			const { adapter, databasePath } = fixtureDatabase();
+			const db = new Database(databasePath);
+			try {
+				insertJson(db, "part", [
+					"prt_extra",
+					"msg_user",
+					"ses_fixture",
+					Date.parse("2026-08-27T10:00:01.500Z"),
+					Date.parse("2026-08-27T10:00:01.500Z"),
+					JSON.stringify({ type: "text", text: "Second user text part" }),
+				]);
+			} finally {
+				db.close();
+			}
+			const session = await adapter.sessions.resolve("opencode.ses_fixture", {
+				streaming,
+				signal: new AbortController().signal,
+			});
+			if (!session) throw new Error("Expected OpenCode session fixture");
+			const events = [];
+			for await (const event of session.readEvents?.() ?? session.events ?? []) events.push(event);
+			expect(session.messageCount).toBe(projectEventsToMessages(events).length);
+			expect(session.messageCount).toBe(3);
+		},
+	);
+
+	test("ignores unread columns in schema validation and source revisions", async () => {
+		const { adapter, databasePath } = fixtureDatabase();
+		const original = await adapter.sessions.resolve("opencode.ses_fixture");
+		const db = new Database(databasePath);
+		try {
+			db.run(
+				"UPDATE session SET version='unused', tokens_reasoning=999, tokens_cache_write=999, time_archived=1, agent='unused'",
+			);
+			db.run("UPDATE part SET time_updated=1");
+		} finally {
+			db.close();
+		}
+		const updated = await adapter.sessions.resolve("opencode.ses_fixture");
+		expect(updated?.sourceRevision).toBe(original?.sourceRevision);
+		expect(updated?.events).toEqual(original?.events);
+		const schema = new Database(databasePath);
+		try {
+			for (const column of [
+				"version",
+				"tokens_reasoning",
+				"tokens_cache_write",
+				"time_archived",
+				"agent",
+			])
+				schema.exec(`ALTER TABLE session DROP COLUMN ${column}`);
+			schema.exec("ALTER TABLE part DROP COLUMN time_updated");
+		} finally {
+			schema.close();
+		}
+		const narrowed = await adapter.sessions.resolve("opencode.ses_fixture");
+		expect(narrowed?.sourceRevision).toBe(original?.sourceRevision);
+		expect(narrowed?.events).toEqual(original?.events);
+	});
+
+	test("invalidates the source revision for metadata changes and refuses rewritten content", async () => {
+		const { adapter, databasePath } = fixtureDatabase();
+		const context = { streaming: true, signal: new AbortController().signal };
+		const original = await adapter.sessions.resolve("opencode.ses_fixture", context);
+		expect(original?.readEvents).toBeDefined();
+		const db = new Database(databasePath);
+		try {
+			db.run("UPDATE session SET title='Updated title', tokens_input=999 WHERE id='ses_fixture'");
+		} finally {
+			db.close();
+		}
+		const current = await adapter.sessions.resolve("opencode.ses_fixture", context);
+		expect(current?.sourceRevision).not.toBe(original?.sourceRevision);
+		expect(current?.summary).toBe("Updated title");
+		const writer = new Database(databasePath);
+		try {
+			writer.run("UPDATE part SET data=? WHERE id='prt_001'", [
+				JSON.stringify({ type: "text", text: "Rewritten" }),
+			]);
+		} finally {
+			writer.close();
+		}
+		const read = async () => {
+			for await (const _event of current?.readEvents?.() ?? []) {
+			}
+		};
+		await expect(read()).rejects.toThrow("OpenCode source changed");
+	});
 	test("follows the official XDG default and relative database override", () => {
 		const root = mkdtempSync(join(tmpdir(), "clawdi-opencode-paths-"));
 		temporaryRoots.push(root);

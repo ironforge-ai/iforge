@@ -1,3 +1,4 @@
+import { emit } from "../lib/command-output";
 /**
  * `iforge daemon` entry.
  *
@@ -24,26 +25,30 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import type { components } from "@iforge/shared/api";
 import { AGENT_TYPES, type AgentType } from "../adapters/registry";
+import { ApiClient, ApiError, unwrap } from "../lib/api-client";
 import { loadAuthTokenFile } from "../lib/auth-token-file";
 import {
+	ClerkOAuthError,
 	captureStoredCredentialIdentity,
 	clearPendingClerkOAuthLogin,
 	commitClawdiCredential,
-	createClerkOAuthAuthorization,
 	createCredentialEndpointBinding,
-	exchangeClerkOAuthCode,
 	fetchClerkOAuthClientConfig,
 	fetchClerkOAuthDiscovery,
 	isClerkOAuthAuth,
 	logoutClawdiCredentials,
+	persistClerkDeviceSlowDown,
 	persistPendingClerkOAuthLogin,
+	pollClerkDeviceTokenOnce,
 	type StoredCredentialIdentity,
+	startClerkDeviceAuthorization,
 	verifyAndPersistClerkOAuthLogin,
 } from "../lib/clerk-oauth";
 import { getAuth, getClawdiDir, getConfig, getPendingAuth, isLoggedIn } from "../lib/config";
+import { AuthorizationRequiredError, requireAuth } from "../lib/require-auth";
 import { adapterForType, getEnvIdByAgent, listRegisteredAgentTypes } from "../lib/select-adapter";
 import { getCliVersion } from "../lib/version";
 import { evaluateHostPolicyForCommand } from "../runtime/host-policy";
@@ -71,7 +76,6 @@ import {
 	install as installService,
 	isSingletonDaemonInstalled,
 	isSingletonDaemonRunning,
-	listInstalledAgents,
 	readHealth,
 	restart as restartService,
 	statusLines as serviceStatusLines,
@@ -96,11 +100,6 @@ interface RpcListenOpts {
 	host?: unknown;
 	port?: unknown;
 	allowRemote?: unknown;
-}
-
-interface LegacyRunOpts {
-	agent?: unknown;
-	environmentId?: unknown;
 }
 
 interface AuthTokenFileOpts {
@@ -131,13 +130,13 @@ interface DaemonStatusReport {
 }
 
 interface DaemonDoctorReport {
+	schemaVersion: "clawdi.daemonDoctor.v2";
 	entrypoint: string | null;
 	node: string;
 	cli_version: string;
 	registered_agents: number;
 	singleton_unit_installed: boolean;
 	singleton_unit_running: boolean;
-	legacy_daemon_units: AgentType[];
 	control_rpc: {
 		token_path: string;
 		http: { host: string; port: number; allow_remote: boolean };
@@ -172,13 +171,6 @@ interface RpcCommandResponse extends CommandResult {
 	json?: unknown;
 }
 
-/**
- * Reject legacy selector options that a singleton-daemon subcommand
- * does not support. Pre-fix `iforge daemon doctor --agent codex`
- * and `iforge daemon status --environment-id <id>` silently accepted
- * those flags but ignored them, leaving users with no signal that
- * their command had no effect.
- */
 export function rejectUnsupportedOpts(
 	cmdName: string,
 	opts: Record<string, unknown>,
@@ -203,16 +195,10 @@ function camelToFlag(name: string): string {
 }
 
 export async function serve(_opts: ServeOpts): Promise<void> {
-	const opts = _opts as RpcListenOpts & LegacyRunOpts & AuthTokenFileOpts;
+	const opts = _opts as RpcListenOpts & AuthTokenFileOpts;
 	const mode = (process.env.CLAWDI_SERVE_MODE ?? "host").toLowerCase();
 	const isContainer = mode === "container";
 	loadAuthTokenFile(optionalStringParam(opts.authTokenFile, "--auth-token-file"));
-	const legacyRun = resolveLegacyRunOpts(opts);
-
-	if (legacyRun && !isContainer) {
-		await migrateLegacyDaemonRun(legacyRun);
-		return;
-	}
 
 	const rpcListen = resolveRpcListenConfig(opts);
 
@@ -220,7 +206,9 @@ export async function serve(_opts: ServeOpts): Promise<void> {
 		log.error("serve.no_auth", {
 			hint: "Set IFORGE_AUTH_TOKEN env or run `iforge auth login`.",
 		});
-		process.exit(1);
+		throw new AuthorizationRequiredError(
+			"Not signed in. Set IFORGE_AUTH_TOKEN with IFORGE_AUTH_TOKEN_ORIGIN, or run `iforge auth login`.",
+		);
 	}
 
 	const hostedRuntime = detectRuntimeMode() === "hosted";
@@ -231,14 +219,12 @@ export async function serve(_opts: ServeOpts): Promise<void> {
 			} catch {
 				log.warn("serve.vault_cleanup_failed", {
 					agent: agentType,
-					message: "Owned Vault files need local repair.",
+					message: "Owned vault files need local repair.",
 				});
 			}
 		}
 	}
-	const targets = legacyRun
-		? [pickLegacyDaemonRunTarget(legacyRun)]
-		: pickDaemonRunTargets({ allowEmpty: hostedRuntime });
+	const targets = pickDaemonRunTargets({ allowEmpty: hostedRuntime });
 
 	log.info("serve.boot", {
 		mode,
@@ -344,10 +330,7 @@ type ServeInstallOpts = Record<string, unknown>;
 export async function serveInstall(opts: ServeInstallOpts): Promise<void> {
 	rejectUnsupportedOpts("install", opts as Record<string, unknown>, INSTALL_ALLOWED);
 	const rpcListen = resolveRpcListenConfig(opts as RpcListenOpts);
-	if (!isLoggedIn()) {
-		console.error("Not logged in. Run `iforge auth login` first — the daemon needs an api key.");
-		process.exit(1);
-	}
+	requireAuth();
 	const registered = listRegisteredAgentTypes();
 	if (registered.length === 0) {
 		console.error("No agents registered. Run `iforge setup` first.");
@@ -376,14 +359,12 @@ export async function serveInstall(opts: ServeInstallOpts): Promise<void> {
 		console.error(`Install failed: ${toErrorMessage(e)}`);
 		process.exit(1);
 	}
-	const failed = cleanupLegacyDaemonUnits();
-	if (failed > 0) process.exit(1);
 }
 
 const INSTALL_ALLOWED = new Set(["host", "port", "allowRemote"]);
 const UNINSTALL_ALLOWED = new Set<string>();
 const STOP_ALLOWED = new Set<string>();
-const STATUS_ALLOWED = new Set(["agent"]);
+const STATUS_ALLOWED = new Set(["agent", "json"]);
 const DOCTOR_ALLOWED = new Set(["json"]);
 const RPC_ALLOWED = new Set(["host", "port", "token"]);
 
@@ -403,7 +384,6 @@ export async function serveUninstall(opts: ServeInstallOpts): Promise<void> {
 		console.error(`✗ daemon: ${toErrorMessage(e)}`);
 		failed += 1;
 	}
-	failed += cleanupLegacyDaemonUnits();
 	if (removed === 0 && failed === 0) console.log("No daemon units installed.");
 	if (failed > 0) process.exit(1);
 }
@@ -434,6 +414,7 @@ export async function serveRestart(opts: ServeInstallOpts): Promise<void> {
 
 interface ServeStatusOpts {
 	agent?: string;
+	json?: boolean;
 }
 
 export async function serveStatus(opts: ServeStatusOpts): Promise<void> {
@@ -442,10 +423,14 @@ export async function serveStatus(opts: ServeStatusOpts): Promise<void> {
 		? [pickAgent(opts.agent).agentType]
 		: listRegisteredAgentTypes();
 	if (targets.length === 0) {
-		console.log("No agents registered yet — run `iforge setup` first.");
+		console.error("No agents registered yet — run `iforge setup` first.");
+	}
+	const agents = targets.map(buildStatusReport);
+	if (opts.json) {
+		emit({ schemaVersion: "clawdi.daemonStatus.v1", agents });
 		return;
 	}
-	for (const [i, report] of targets.map(buildStatusReport).entries()) {
+	for (const [i, report] of agents.entries()) {
 		if (i > 0) console.log("");
 		printAgentStatus(report);
 	}
@@ -531,7 +516,7 @@ export async function serveLogs(opts: ServeLogsOpts): Promise<void> {
 	} else if (platform === "win32") {
 		const path = windowsTaskLogPath(getClawdiDir());
 		if (!existsSync(path)) {
-			console.error("No daemon log file yet. Enable Sync first.");
+			console.error("No daemon log file yet. Run `iforge daemon install` first.");
 			process.exit(1);
 		}
 		cmd = "powershell.exe";
@@ -549,11 +534,20 @@ export async function serveLogs(opts: ServeLogsOpts): Promise<void> {
 		process.exit(1);
 	}
 	const proc = spawn(cmd, args, { stdio: "inherit", windowsHide: true });
-	proc.on("error", () => {
-		console.error("Could not open daemon logs.");
+	const reportFailure = (reason: string) => {
+		const command = platform === "linux" ? "journalctl --user -u iforge-serve.service" : cmd;
+		console.error(
+			`Couldn't run ${command} (${reason}). Is the daemon installed? Run \`iforge daemon status\`.`,
+		);
+	};
+	proc.once("error", (error) => {
+		reportFailure(error.message);
 		process.exitCode = 1;
 	});
-	proc.on("exit", (code) => process.exit(code ?? 0));
+	proc.once("exit", (code, signal) => {
+		if (code !== 0) reportFailure(signal ? `signal ${signal}` : `exit code ${code}`);
+		process.exitCode = code ?? 1;
+	});
 }
 
 interface ServeDoctorOpts {
@@ -571,7 +565,7 @@ export async function serveDoctor(opts: ServeDoctorOpts): Promise<void> {
 	// programmatic callers.
 	const summary = buildDoctorReport();
 	if (opts.json) {
-		console.log(JSON.stringify(summary, null, 2));
+		emit(summary);
 		return;
 	}
 	console.log(`entrypoint:  ${summary.entrypoint ?? "?"}`);
@@ -579,9 +573,6 @@ export async function serveDoctor(opts: ServeDoctorOpts): Promise<void> {
 	console.log(`cli version: ${summary.cli_version}`);
 	console.log(`agents:      ${summary.registered_agents}`);
 	console.log(`unit:        ${summary.singleton_unit_installed ? "installed" : "not installed"}`);
-	if (summary.legacy_daemon_units.length > 0) {
-		console.log(`legacy:      ${summary.legacy_daemon_units.join(", ")}`);
-	}
 	console.log(`rpc http:    ${summary.control_rpc.http.host}:${summary.control_rpc.http.port}`);
 	console.log("");
 	if (summary.registered_agents === 0) {
@@ -642,13 +633,13 @@ function buildDoctorReport(): DaemonDoctorReport {
 		};
 	});
 	return {
+		schemaVersion: "clawdi.daemonDoctor.v2",
 		entrypoint: process.argv[1] ?? null,
 		node: process.execPath,
 		cli_version: cliVersion,
 		registered_agents: registered.length,
 		singleton_unit_installed: isSingletonDaemonInstalled(),
 		singleton_unit_running: isSingletonDaemonRunning(),
-		legacy_daemon_units: listInstalledAgents(),
 		control_rpc: {
 			token_path: getDaemonControlTokenPath(),
 			http: activeControlRpcHttp ?? normalizeRpcHttpConfig(resolveRpcListenConfig({})),
@@ -673,7 +664,7 @@ export async function serveRpc(method: string, opts: ServeRpcOpts): Promise<void
 	);
 	const rpcTarget = resolveRpcClientConfig(opts);
 	const result = await callControlRpc(normalizedMethod, {}, rpcTarget);
-	console.log(JSON.stringify(result, null, 2));
+	emit({ schemaVersion: "clawdi.daemonRpc.v1", method: normalizedMethod, result });
 }
 
 function normalizeRpcMethod(method: string): string {
@@ -709,7 +700,6 @@ export function createControlRpcHandlers(opts: ControlRpcHandlerOptions = {}): C
 		const targets = agent ? [agent] : listRegisteredAgentTypes();
 		return {
 			singleton_unit_installed: isSingletonDaemonInstalled(),
-			legacy_daemon_units: listInstalledAgents(),
 			agents: targets.map(buildStatusReport),
 		};
 	};
@@ -729,7 +719,8 @@ export function createControlRpcHandlers(opts: ControlRpcHandlerOptions = {}): C
 	handlers["sync.pull_dry_run"] = (params) => syncPullDryRunRpc(params);
 	handlers["auth.status"] = (params) => authStatusRpc(params);
 	handlers["auth.login"] = (params) => authLoginRpc(params);
-	handlers["auth.complete"] = (params) => authCompleteRpc(params);
+	const devicePoll = { state: "", nextPollAt: 0 };
+	handlers["auth.complete"] = (params) => authCompleteRpc(params, devicePoll);
 	handlers["auth.logout"] = (params) => authLogoutRpc(params);
 	if (evaluateHostPolicyForCommand("update").allowed) {
 		handlers["update.check"] = (params) => updateCheckRpc(params);
@@ -849,14 +840,15 @@ function authStatusRpc(params: unknown): unknown {
 		user: auth ? { email: auth.email, id: auth.userId } : null,
 		credential_type: isClerkOAuthAuth(auth) ? "clerk-oauth" : auth ? "legacy-api-key" : null,
 		api_url: getConfig().apiUrl,
-		pending_auth: pending
-			? {
-					authorization_url: pending.authorizationUrl,
-					redirect_uri: pending.redirectUri,
-					expires_at: pending.expiresAt,
-					api_url: pending.apiUrl,
-				}
-			: null,
+		pending_auth:
+			pending?.authType === "clerk_oauth_device"
+				? {
+						verification_uri: pending.verificationUri,
+						user_code: pending.userCode,
+						expires_at: pending.expiresAt,
+						api_url: pending.apiUrl,
+					}
+				: null,
 	};
 }
 
@@ -876,7 +868,9 @@ async function authLoginRpc(params: unknown): Promise<unknown> {
 	const apiUrl = optionalStringParam(record.api_url, "api_url") ?? endpointConfig.apiUrl;
 	const apiKey = optionalStringParam(record.api_key, "api_key");
 	if (existing && replace && !apiKey) {
-		throw new Error("auth.login replace requires api_key, or call auth.logout before OAuth login.");
+		throw new Error(
+			"auth.login replace requires api_key, or call auth.logout before OAuth sign-in.",
+		);
 	}
 	if (apiKey) {
 		requireBooleanConfirmation(record, "confirm_secret_access", "auth.login API key import");
@@ -886,36 +880,80 @@ async function authLoginRpc(params: unknown): Promise<unknown> {
 	return startOAuthAuthRpc(apiUrl, endpointConfig.deployApiUrl, expectedCredential);
 }
 
-async function authCompleteRpc(params: unknown): Promise<unknown> {
+async function authCompleteRpc(
+	params: unknown,
+	poll: { state: string; nextPollAt: number },
+): Promise<unknown> {
 	const record = rpcParamsRecord(params);
-	rejectRpcParams(record, new Set(["callback_url", "confirm_secret_access"]));
-	if (getAuth()) return { status: "already_logged_in" };
+	rejectRpcParams(record, new Set());
+	const existing = getAuth();
+	if (existing)
+		return { status: "logged_in", user: { email: existing.email, id: existing.userId } };
 	const pending = getPendingAuth();
 	if (!pending) return { status: "no_pending_auth" };
-	if (Date.parse(pending.expiresAt) <= Date.now()) {
+	if (
+		!Number.isFinite(Date.parse(pending.expiresAt)) ||
+		Date.parse(pending.expiresAt) <= Date.now()
+	) {
 		await clearPendingClerkOAuthLogin(pending);
 		return { status: "expired" };
 	}
-	requireBooleanConfirmation(
-		record,
-		"confirm_secret_access",
-		"auth.complete OAuth callback import",
-	);
-	const callbackUrl = requiredStringParam(record, "callback_url");
-	const auth = await exchangeClerkOAuthCode(pending, callbackUrl);
-	const verification = await verifyAndPersistClerkOAuthLogin(pending.apiUrl, auth, {
-		expectedCredential: { kind: "none" },
-		pending,
-	});
-	if (verification.kind === "cloud_unverified") {
-		return {
-			status: "cloud_unverified",
-			cloud_verified: false,
-			reason: verification.reason,
-			...(verification.httpStatus ? { http_status: verification.httpStatus } : {}),
-		};
+	if (poll.state === pending.state && poll.nextPollAt > Date.now()) {
+		return { status: "pending", interval: pending.interval };
 	}
-	return { status: "logged_in", cloud_verified: true, user: verification.user };
+	poll.state = pending.state;
+	poll.nextPollAt = Date.now() + pending.interval * 1_000;
+	// Both token polling and Cloud verification share the RPC's ten-second budget.
+	const controller = new AbortController();
+	const timeout = setTimeout(() => controller.abort(), 9_000);
+	const fetcher = (request: Request) => fetch(request, { signal: controller.signal });
+	try {
+		const result = await pollClerkDeviceTokenOnce(pending, {
+			fetch: fetcher,
+			onSlowDown: persistClerkDeviceSlowDown,
+		});
+		if (result.status === "pending") {
+			poll.nextPollAt = Date.now() + pending.interval * (result.retryable ? 2 : 1) * 1_000;
+			return { status: "pending", interval: pending.interval };
+		}
+		let verification: Awaited<ReturnType<typeof verifyAndPersistClerkOAuthLogin>>;
+		try {
+			verification = await verifyAndPersistClerkOAuthLogin(pending.apiUrl, result.auth, {
+				expectedCredential: { kind: "none" },
+				pending,
+				fetch: fetcher,
+			});
+		} catch (error) {
+			const current = getAuth();
+			if (
+				error instanceof ClerkOAuthError &&
+				error.code === "credential_state_changed" &&
+				isClerkOAuthAuth(current) &&
+				current.userId === result.auth.userId
+			) {
+				return { status: "logged_in", user: { id: current.userId, email: current.email } };
+			}
+			throw error;
+		}
+		if (verification.kind === "cloud_unverified") {
+			return {
+				status: "logged_in",
+				cloud_verified: false,
+				reason: verification.reason,
+				...(verification.httpStatus ? { http_status: verification.httpStatus } : {}),
+			};
+		}
+		return { status: "logged_in", cloud_verified: true, user: verification.user };
+	} catch (error) {
+		await clearPendingClerkOAuthLogin(pending);
+		if (error instanceof ClerkOAuthError && error.code === "oauth_denied")
+			return { status: "denied" };
+		if (error instanceof ClerkOAuthError && error.code === "oauth_login_expired")
+			return { status: "expired" };
+		throw error;
+	} finally {
+		clearTimeout(timeout);
+	}
 }
 
 async function authLogoutRpc(params: unknown): Promise<unknown> {
@@ -997,11 +1035,7 @@ async function runCommandRpc(options: RpcCommandOptions): Promise<unknown> {
 	return response;
 }
 
-interface AuthMeResponse {
-	id: string;
-	email?: string;
-	name?: string;
-}
+type AuthMeResponse = components["schemas"]["CurrentUserResponse"];
 
 async function verifyAndSaveRpcAuth(
 	apiUrl: string,
@@ -1009,15 +1043,22 @@ async function verifyAndSaveRpcAuth(
 	expectedCredential: StoredCredentialIdentity,
 ): Promise<AuthMeResponse> {
 	const endpointBinding = createCredentialEndpointBinding(apiUrl);
-	const response = await fetch(`${endpointBinding.cloudApiOrigin}/v1/auth/me`, {
-		headers: { Authorization: `Bearer ${apiKey}` },
-	});
-	if (!response.ok) {
-		throw new Error(`API key verification failed with HTTP ${response.status}`);
+	let me: AuthMeResponse;
+	try {
+		me = unwrap(
+			await new ApiClient({
+				baseUrl: endpointBinding.cloudApiOrigin,
+				authToken: apiKey,
+			}).GET("/v1/auth/me"),
+		);
+	} catch (error) {
+		if (error instanceof ApiError) {
+			throw new Error(`API key verification failed with HTTP ${error.status}`);
+		}
+		throw error;
 	}
-	const me = await readJsonObject<AuthMeResponse>(response, isAuthMeResponse, "/v1/auth/me");
 	await commitClawdiCredential(
-		{ apiKey, userId: me.id, email: me.email, endpointBinding },
+		{ apiKey, userId: me.id, email: me.email ?? undefined, endpointBinding },
 		expectedCredential,
 	);
 	return me;
@@ -1030,11 +1071,11 @@ async function startOAuthAuthRpc(
 ): Promise<unknown> {
 	const endpointBinding = createCredentialEndpointBinding(apiUrl, hostedApiUrl);
 	if (!endpointBinding.hostedApiOrigin) {
-		throw new Error("Hosted endpoint binding is required for OAuth login.");
+		throw new Error("OAuth sign-in requires an IFORGE_DEPLOY_API_URL binding.");
 	}
 	const config = await fetchClerkOAuthClientConfig(endpointBinding.cloudApiOrigin);
 	const discovery = await fetchClerkOAuthDiscovery(config);
-	const pending = createClerkOAuthAuthorization({
+	const pending = await startClerkDeviceAuthorization({
 		config,
 		discovery,
 		apiUrl: endpointBinding.cloudApiOrigin,
@@ -1043,26 +1084,13 @@ async function startOAuthAuthRpc(
 	await persistPendingClerkOAuthLogin(pending, expectedCredential);
 	return {
 		status: "pending",
-		authorization_url: pending.authorizationUrl,
-		redirect_uri: pending.redirectUri,
+		verification_uri: pending.verificationUri,
+		verification_uri_complete: pending.verificationUriComplete,
+		user_code: pending.userCode,
+		interval: pending.interval,
 		expires_at: pending.expiresAt,
 		api_url: pending.apiUrl,
 	};
-}
-
-async function readJsonObject<T>(
-	response: Response,
-	guard: (value: unknown) => value is T,
-	label: string,
-): Promise<T> {
-	const value: unknown = await response.json();
-	if (!guard(value)) throw new Error(`Unexpected response body from ${label}`);
-	return value;
-}
-
-function isAuthMeResponse(value: unknown): value is AuthMeResponse {
-	if (!isRecord(value)) return false;
-	return typeof value.id === "string";
 }
 
 function daemonInstallRpc(params: unknown): unknown {
@@ -1099,27 +1127,23 @@ function daemonInstallRpc(params: unknown): unknown {
 function daemonUninstallRpc(params: unknown): unknown {
 	const record = rpcParamsRecord(params);
 	rejectRpcParams(record, new Set());
-	const targets = daemonUnitTargets();
-	if (targets.length === 0) {
+	if (!isSingletonDaemonInstalled()) {
 		return { accepted: false, reason: "no daemon units installed" };
 	}
 	return scheduleDaemonControlAction(
 		"uninstall",
 		() => {
-			for (const target of targets) {
-				try {
-					const opts = target === "daemon" ? undefined : { agent: target };
-					uninstallService(opts);
-				} catch (error) {
-					log.error("daemon.control_action_target_failed", {
-						action: "uninstall",
-						target,
-						error: toErrorMessage(error),
-					});
-				}
+			try {
+				uninstallService();
+			} catch (error) {
+				log.error("daemon.control_action_target_failed", {
+					action: "uninstall",
+					target: "daemon",
+					error: toErrorMessage(error),
+				});
 			}
 		},
-		{ targets },
+		{ target: "daemon" },
 	);
 }
 
@@ -1239,13 +1263,6 @@ function tailLogLines(lines: string[], limit: number): string[] {
 	return lines.slice(Math.max(0, lines.length - limit));
 }
 
-function daemonUnitTargets(): Array<"daemon" | AgentType> {
-	const targets: Array<"daemon" | AgentType> = [];
-	if (isSingletonDaemonInstalled()) targets.push("daemon");
-	targets.push(...listInstalledAgents());
-	return targets;
-}
-
 function rejectRpcParams(record: Record<string, unknown>, allowed: ReadonlySet<string>): void {
 	const offenders = Object.keys(record).filter((key) => !allowed.has(key));
 	if (offenders.length > 0) {
@@ -1259,10 +1276,6 @@ function rpcParamsRecord(params: unknown): Record<string, unknown> {
 		throw new Error("RPC params must be a JSON object");
 	}
 	return params as Record<string, unknown>;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function requiredStringParam(record: Record<string, unknown>, key: string): string {
@@ -1425,125 +1438,6 @@ function optionalPortParam(
 		throw new Error(message);
 	}
 	return port;
-}
-
-function cleanupLegacyDaemonUnits(): number {
-	return cleanupLegacyDaemonUnitsExceptLast();
-}
-
-function cleanupLegacyDaemonUnitsExceptLast(lastAgent?: AgentType): number {
-	let failed = 0;
-	const installedAgents = listInstalledAgents();
-	const orderedAgents = lastAgent
-		? [
-				...installedAgents.filter((agentType) => agentType !== lastAgent),
-				...installedAgents.filter((agentType) => agentType === lastAgent),
-			]
-		: installedAgents;
-	for (const agentType of orderedAgents) {
-		try {
-			const result = uninstallService({ agent: agentType });
-			if (result.removed) {
-				console.log(`✓ Removed legacy per-agent daemon unit for ${agentType}`);
-			}
-		} catch (e) {
-			console.error(`✗ Failed to remove legacy daemon unit for ${agentType}: ${toErrorMessage(e)}`);
-			failed += 1;
-		}
-	}
-	return failed;
-}
-
-interface LegacyDaemonRun {
-	agentType: AgentType;
-	environmentId?: string;
-}
-
-function resolveLegacyRunOpts(opts: LegacyRunOpts): LegacyDaemonRun | null {
-	const agentType = optionalAgentParam(opts.agent);
-	const environmentId = optionalStringParam(opts.environmentId, "--environment-id");
-	if (!agentType) {
-		if (environmentId) {
-			throw new Error("--environment-id requires --agent for legacy daemon run compatibility");
-		}
-		return null;
-	}
-	return { agentType, environmentId };
-}
-
-async function migrateLegacyDaemonRun(legacy: LegacyDaemonRun): Promise<void> {
-	if (!isLoggedIn()) {
-		log.error("serve.legacy_daemon_migration_no_auth", {
-			agent: legacy.agentType,
-			hint: "Set IFORGE_AUTH_TOKEN env or run `iforge auth login`, then run `iforge daemon install`.",
-		});
-		process.exit(1);
-	}
-	if (legacy.environmentId) {
-		persistLegacyEnvironmentId(legacy);
-	}
-	log.info("serve.legacy_daemon_migration_started", {
-		agent: legacy.agentType,
-		has_environment_id: legacy.environmentId !== undefined,
-	});
-	try {
-		const result = installService();
-		log.info("serve.legacy_daemon_migration_singleton_installed", {
-			unit: result.unit,
-			replaced: result.replaced,
-		});
-	} catch (error) {
-		log.error("serve.legacy_daemon_migration_install_failed", {
-			agent: legacy.agentType,
-			error: toErrorMessage(error),
-		});
-		process.exit(1);
-	}
-	const failed = cleanupLegacyDaemonUnitsExceptLast(legacy.agentType);
-	log.info("serve.legacy_daemon_migration_finished", {
-		agent: legacy.agentType,
-		failed,
-	});
-	process.exit(failed > 0 ? 1 : 0);
-}
-
-function persistLegacyEnvironmentId(legacy: LegacyDaemonRun): void {
-	if (!legacy.environmentId) return;
-	const envDir = join(getClawdiDir(), "environments");
-	mkdirSync(envDir, { recursive: true });
-	const envPath = join(envDir, `${legacy.agentType}.json`);
-	writeFileSync(
-		envPath,
-		`${JSON.stringify({ id: legacy.environmentId, agentType: legacy.agentType }, null, 2)}\n`,
-		{ mode: 0o600 },
-	);
-	try {
-		chmodSync(envPath, 0o600);
-	} catch {
-		/* best effort */
-	}
-}
-
-function pickLegacyDaemonRunTarget(legacy: LegacyDaemonRun): DaemonRunTarget {
-	const adapter = adapterForType(legacy.agentType);
-	if (!adapter) {
-		log.error("serve.no_agent_adapter", { agent: legacy.agentType });
-		console.error(`No adapter available for ${legacy.agentType}.`);
-		process.exit(1);
-	}
-	const environmentId = legacy.environmentId ?? resolveEnvironmentId(legacy.agentType, 1);
-	if (!environmentId) {
-		log.error("serve.no_environment", {
-			agent: legacy.agentType,
-			hint: "Pass --environment-id, set IFORGE_ENVIRONMENT_ID, or run `iforge setup`.",
-		});
-		process.exit(1);
-	}
-	return {
-		agentType: legacy.agentType,
-		adapter,
-		environmentId,
-	};
 }
 
 function isAgentType(s: string): s is AgentType {

@@ -20,6 +20,7 @@ import {
 	isSupportedSecretRef,
 	validateAiProviderCatalog,
 } from "@iforge/shared";
+import type { components } from "@iforge/shared/api";
 import chalk from "chalk";
 import { parse as parseYaml } from "yaml";
 import {
@@ -36,8 +37,15 @@ import {
 	probeAiProvider,
 	publicAiProviderAuthStatus,
 } from "../lib/ai-provider-test";
-import { ApiClient } from "../lib/api-client";
+import { ApiClient, unwrap } from "../lib/api-client";
+import { isClerkOAuthAuth } from "../lib/clerk-oauth";
+import { parsePositiveInteger } from "../lib/cli-options";
+import { emit } from "../lib/command-output";
+import { getAuth } from "../lib/config";
+import { HostedDeployApiError, HostedDeployClient } from "../lib/hosted-deploy-client";
 import { PRIVATE_FILE_MODE, writePrivateFileAtomic } from "../lib/private-file";
+import { confirmOrRequireYes } from "../lib/prompts";
+import { requireAuth } from "../lib/require-auth";
 import { collectAgentCredentialProfilePayload } from "./agent-credentials";
 
 interface AiProviderAddOptions {
@@ -74,6 +82,7 @@ interface AiProviderListOptions {
 interface AiProviderRemoveOptions {
 	force?: boolean;
 	json?: boolean;
+	yes?: boolean;
 }
 
 interface AiProviderValidateOptions {
@@ -86,6 +95,7 @@ interface AiProviderExportOptions {
 	includeSecrets?: boolean;
 	secretPassphrase?: boolean;
 	secretPassphraseEnv?: string;
+	json?: boolean;
 }
 
 interface AiProviderImportOptions {
@@ -100,9 +110,8 @@ interface AiProviderImportOptions {
 
 interface AiProviderTestOptions {
 	model?: string;
-	timeout?: string;
+	timeout?: string | number;
 	live?: boolean;
-	probe?: boolean;
 	json?: boolean;
 }
 
@@ -125,7 +134,7 @@ interface AiProviderConnectOptions {
 	tool?: string;
 	callback?: string;
 	redirectUri?: string;
-	timeout?: string;
+	timeout?: string | number;
 	open?: boolean;
 	dryRun?: boolean;
 	json?: boolean;
@@ -137,23 +146,6 @@ interface AiProviderCompleteOAuthOptions {
 	redirectUrl?: string;
 	redirectUri?: string;
 	json?: boolean;
-}
-
-interface AiProviderBackendResponse {
-	provider_id: string;
-	auth: AiProviderAuth;
-	models?: AiProvider["models"] | null;
-	runtime_env_name?: string | null;
-}
-
-interface AiProviderOAuthStartBackendResponse {
-	provider_id: string;
-	oauth_provider: string;
-	profile: string;
-	auth_url: string;
-	state: string;
-	redirect_uri: string;
-	expires_at: string;
 }
 
 interface OAuthLoopbackOptions {
@@ -172,22 +164,57 @@ const CODEX_OAUTH_LOOPBACK: OAuthLoopbackOptions = {
 
 export async function aiProviderListCommand(opts: AiProviderListOptions = {}): Promise<void> {
 	const catalog = readAiProviderCatalog({ allowNoAuthPublic: true });
+	const cloud = getAuth() ? unwrap(await new ApiClient().GET("/v1/ai-providers")).providers : [];
+	if (!getAuth())
+		console.error(
+			"Not signed in; showing local AI providers only. Run `iforge auth login` to include Cloud providers.",
+		);
+	const cloudIds = new Set(cloud.map((provider) => provider.provider_id));
+	const providers = [
+		...cloud.map((provider) => ({ ...cloudProviderToCatalog(provider), source: "cloud" })),
+		...catalog.providers
+			.filter((provider) => !cloudIds.has(provider.id))
+			.map((provider) => ({ ...provider, source: "local" })),
+	];
 	if (opts.json) {
-		console.log(JSON.stringify(catalog, null, 2));
+		emit({
+			schemaVersion: "clawdi.aiProviderList.v2",
+			providers,
+			defaults: catalog.defaults ?? null,
+		});
 		return;
 	}
-	if (catalog.providers.length === 0) {
-		console.log("No AI Providers configured.");
+	if (providers.length === 0) {
+		console.log("No AI providers configured.");
 		return;
 	}
-	const rows = catalog.providers.map((provider) => [
+	const rows = providers.map((provider) => [
 		provider.id,
+		provider.source,
 		provider.type,
 		hostOf(provider.base_url),
 		modelsSummary(provider),
 		describeAuth(provider.auth),
 	]);
-	printTable(["ID", "TYPE", "HOST", "MODELS", "AUTH"], rows);
+	printTable(["ID", "SOURCE", "TYPE", "HOST", "MODELS", "AUTH"], rows);
+}
+
+function cloudProviderToCatalog(provider: components["schemas"]["AiProviderResponse"]): AiProvider {
+	return {
+		id: provider.provider_id,
+		type: provider.type,
+		base_url: provider.base_url,
+		auth: provider.auth,
+		managed_by: provider.managed_by,
+		...(provider.label ? { label: provider.label } : {}),
+		...(provider.api_mode ? { api_mode: provider.api_mode } : {}),
+		...(provider.runtime_env_name ? { runtime_env_name: provider.runtime_env_name } : {}),
+		...(provider.models ? { models: provider.models } : {}),
+		...(provider.capabilities ? { capabilities: provider.capabilities } : {}),
+		...(provider.configuration_mode ? { configuration_mode: provider.configuration_mode } : {}),
+		...(provider.native_provider ? { native_provider: provider.native_provider } : {}),
+		...(provider.native_variant ? { native_variant: provider.native_variant } : {}),
+	};
 }
 
 export async function aiProviderAddCommand(
@@ -202,34 +229,148 @@ export async function aiProviderAddCommand(
 		opts,
 	);
 	writeAiProviderCatalog(next);
-	printMutationResult("added", provider, opts.json);
+	printMutationResult("added", provider, opts.json, "clawdi.aiProviderAdd.v1");
 }
 
 export async function aiProviderEditCommand(
 	providerId: string,
 	opts: AiProviderEditOptions,
 ): Promise<void> {
+	requireAuth();
+	if (!isAiProviderId(providerId)) throw new Error(`Invalid AI provider ID: ${providerId}`);
+	const api = new ApiClient();
+	const cloud = unwrap(await api.GET("/v1/ai-providers")).providers.find(
+		(provider) => provider.provider_id === providerId,
+	);
 	const catalog = readAiProviderCatalog({ allowNoAuthPublic: true });
-	const existing = catalog.providers.find((provider) => provider.id === providerId);
-	if (!existing) throw new Error(`AI Provider not found: ${providerId}`);
+	const local = catalog.providers.find((provider) => provider.id === providerId);
+	const existing = cloud ? cloudProviderToCatalog(cloud) : local;
+	if (!existing) throw new Error(`AI provider not found: ${providerId}`);
 	const updated = buildProvider(providerId, opts, existing);
-	const next = applyDefault(upsertAiProvider(catalog, updated, true), updated, opts);
-	writeAiProviderCatalog(next);
-	printMutationResult("updated", updated, opts.json);
+	if (cloud) {
+		if (opts.setDefault) throw new Error("--set-default applies to local catalog entries only.");
+		const patch: components["schemas"]["AiProviderPatch"] = {};
+		if (opts.type !== undefined) patch.type = updated.type;
+		if (opts.label !== undefined) patch.label = updated.label ?? "";
+		if (opts.baseUrl !== undefined) patch.base_url = updated.base_url;
+		if (opts.apiMode !== undefined) patch.api_mode = updated.api_mode;
+		if (opts.agentEnv !== undefined) patch.runtime_env_name = updated.runtime_env_name;
+		if (opts.auth !== undefined) {
+			if (updated.auth.type === "oauth_profile")
+				throw new Error("Use ai-provider connect to edit OAuth authentication.");
+			patch.auth = updated.auth;
+		}
+		if (opts.defaultModel)
+			patch.models = [
+				{ id: opts.defaultModel },
+				...(cloud.models ?? []).filter((model) => model.id !== opts.defaultModel),
+			];
+		if (opts.capability?.length)
+			patch.capabilities = Object.fromEntries(
+				Object.keys(updated.capabilities ?? {}).map((key) => [key, true]),
+			);
+		const saved = cloudProviderToCatalog(
+			unwrap(
+				await api.PATCH("/v1/ai-providers/{provider_id}", {
+					params: { path: { provider_id: providerId } },
+					body: patch,
+				}),
+			),
+		);
+		if (local) {
+			try {
+				writeAiProviderCatalog(upsertAiProvider(catalog, saved, true));
+			} catch {
+				throw new Error(
+					"Cloud provider updated, but the local catalog could not be saved. Check local catalog permissions and validity before retrying.",
+				);
+			}
+		}
+		if (opts.json)
+			emit({
+				schemaVersion: "clawdi.aiProviderEdit.v1",
+				updated: providerId,
+				provider: { ...saved, source: "cloud" },
+			});
+		else console.log(chalk.green(`✓ Updated Cloud AI provider ${providerId}`));
+		return;
+	}
+	writeAiProviderCatalog(applyDefault(upsertAiProvider(catalog, updated, true), updated, opts));
+	printMutationResult(
+		"updated",
+		{ ...updated, source: "local" },
+		opts.json,
+		"clawdi.aiProviderEdit.v1",
+	);
 }
 
 export async function aiProviderRemoveCommand(
 	providerId: string,
 	opts: AiProviderRemoveOptions = {},
 ): Promise<void> {
+	const auth = requireAuth();
+	if (!isAiProviderId(providerId)) throw new Error(`Invalid AI provider ID: ${providerId}`);
+	const api = new ApiClient();
+	const cloud = unwrap(await api.GET("/v1/ai-providers")).providers.some(
+		(provider) => provider.provider_id === providerId,
+	);
 	const catalog = readAiProviderCatalog({ allowNoAuthPublic: true });
-	const next = removeAiProvider(catalog, providerId, Boolean(opts.force));
-	writeAiProviderCatalog(next);
-	if (opts.json) {
-		console.log(JSON.stringify({ removed: providerId }, null, 2));
+	const local = catalog.providers.some((provider) => provider.id === providerId);
+	if (!cloud && !local) throw new Error(`AI provider not found: ${providerId}`);
+	const next = local ? removeAiProvider(catalog, providerId, Boolean(opts.force)) : catalog;
+	const hosted = new HostedDeployClient();
+	let impact: Awaited<ReturnType<HostedDeployClient["getAiProviderRemovalImpact"]>> | undefined;
+	if (cloud && isClerkOAuthAuth(auth)) {
+		try {
+			impact = await hosted.getAiProviderRemovalImpact(providerId);
+		} catch (error) {
+			if (!(error instanceof HostedDeployApiError) || ![404, 405, 501].includes(error.status))
+				throw error;
+		}
+	}
+	if (impact?.agents.length) {
+		console.error(`Removing ${providerId} will unset the provider for these Cloud Agents:`);
+		for (const agent of impact.agents) console.error(`  ${agent.deployment_id}  ${agent.name}`);
+		if (!opts.yes)
+			throw new Error(
+				"This provider is used by Cloud Agents. Re-run with --yes to confirm the removal impact.",
+			);
+	}
+	if (
+		!(await confirmOrRequireYes(`Remove AI provider ${providerId}?`, {
+			yes: opts.yes,
+			action: "remove this AI provider",
+		}))
+	) {
 		return;
 	}
-	console.log(chalk.green(`✓ Removed AI Provider ${providerId}`));
+	if (cloud) {
+		if (impact) await hosted.removeAiProvider(impact);
+		else
+			unwrap(
+				await api.DELETE("/v1/ai-providers/{provider_id}", {
+					params: { path: { provider_id: providerId } },
+				}),
+			);
+	}
+	if (local) {
+		try {
+			writeAiProviderCatalog(next);
+		} catch {
+			throw new Error(
+				`${cloud ? "Cloud provider removed, but the" : "The"} local catalog could not be saved. Check local catalog permissions and validity before retrying.`,
+			);
+		}
+	}
+	if (opts.json) {
+		emit({
+			schemaVersion: "clawdi.aiProviderRemove.v1",
+			removed: providerId,
+			source: cloud ? "cloud" : "local",
+		});
+		return;
+	}
+	console.log(chalk.green(`✓ Removed AI provider ${providerId}`));
 }
 
 export async function aiProviderValidateCommand(
@@ -242,20 +383,21 @@ export async function aiProviderValidateCommand(
 		allowNoAuthPublic: Boolean(opts.allowNoAuthPublic),
 	});
 	if (opts.json) {
-		console.log(JSON.stringify(result, null, 2));
+		emit(
+			{ schemaVersion: "clawdi.aiProviderValidate.v1", ...result },
+			result.valid ? console.log : console.error,
+		);
+		if (!result.valid) process.exitCode = 1;
+		return;
 	}
 	for (const warning of result.warnings) {
-		if (!opts.json) console.log(chalk.yellow(`warning: ${warning}`));
+		console.error(chalk.yellow(`warning: ${warning}`));
 	}
 	if (!result.valid) {
-		if (!opts.json) {
-			for (const error of result.errors) console.log(chalk.red(`error: ${error}`));
-		}
-		throw new Error("AI Provider validation failed.");
+		for (const error of result.errors) console.error(chalk.red(`error: ${error}`));
+		throw new Error("AI provider validation failed.");
 	}
-	if (!opts.json) {
-		console.log(chalk.green("✓ AI Provider catalog is valid"));
-	}
+	console.log(chalk.green("✓ AI provider catalog is valid"));
 }
 
 export async function aiProviderExportCommand(opts: AiProviderExportOptions = {}): Promise<void> {
@@ -280,13 +422,12 @@ export async function aiProviderExportCommand(opts: AiProviderExportOptions = {}
 		const passphrase = readSecretExportPassphrase(opts.secretPassphraseEnv);
 		exportPayload.encrypted_secrets = encryptSecretBundle(passphrase, collectEnvSecrets(catalog));
 	}
-	const output = `${JSON.stringify(exportPayload, null, 2)}\n`;
 	if (opts.out) {
-		writePrivateFile(opts.out, output);
-		console.log(chalk.green(`✓ Exported AI Provider catalog to ${opts.out}`));
+		writePrivateFile(opts.out, `${JSON.stringify(exportPayload, null, 2)}\n`);
+		console.log(chalk.green(`✓ Exported AI provider catalog to ${opts.out}`));
 		return;
 	}
-	process.stdout.write(output);
+	emit({ schemaVersion: "clawdi.aiProviderExport.v2", catalog: exportPayload });
 }
 
 export async function aiProviderImportCommand(
@@ -304,11 +445,11 @@ export async function aiProviderImportCommand(
 			? catalogFromOpenClawConfig(JSON.parse(readFileSync(opts.fromOpenclaw, "utf-8")) as unknown)
 			: coerceAiProviderCatalog(stripEncryptedSecrets(fileInput));
 	if (opts.importSecrets && !file) {
-		throw new Error("--import-secrets requires an AI Provider export file.");
+		throw new Error("--import-secrets requires an AI provider export file.");
 	}
 	const result = validateAiProviderCatalog(incoming);
 	if (!result.valid) {
-		throw new Error(`Imported AI Provider catalog is invalid:\n${result.errors.join("\n")}`);
+		throw new Error(`Imported AI provider catalog is invalid:\n${result.errors.join("\n")}`);
 	}
 	const catalog = readAiProviderCatalog({ allowNoAuthPublic: true });
 	let next = catalog;
@@ -330,10 +471,13 @@ export async function aiProviderImportCommand(
 	writeAiProviderCatalog(next);
 	if (secretImport) writePrivateFile(secretImport.out, secretImport.content);
 	if (opts.json) {
-		console.log(JSON.stringify({ imported: incoming.providers.length }, null, 2));
+		emit({
+			schemaVersion: "clawdi.aiProviderImport.v1",
+			imported: incoming.providers.length,
+		});
 		return;
 	}
-	console.log(chalk.green(`✓ Imported ${incoming.providers.length} AI Provider(s)`));
+	console.log(chalk.green(`✓ Imported ${incoming.providers.length} AI provider(s)`));
 }
 
 export async function aiProviderTestCommand(
@@ -342,15 +486,15 @@ export async function aiProviderTestCommand(
 ): Promise<void> {
 	const catalog = readAiProviderCatalog({ allowNoAuthPublic: true });
 	const provider = catalog.providers.find((entry) => entry.id === providerId);
-	if (!provider) throw new Error(`AI Provider not found: ${providerId}`);
+	if (!provider) throw new Error(`AI provider not found: ${providerId}`);
 	const validation = validateAiProviderCatalog(catalogForProvider(catalog, providerId), {
 		allowNoAuthPublic: false,
 	});
 	if (!validation.valid) {
-		throw new Error(`AI Provider is invalid:\n${validation.errors.join("\n")}`);
+		throw new Error(`AI provider is invalid:\n${validation.errors.join("\n")}`);
 	}
 	const authStatus = await inspectAiProviderAuth(provider);
-	const shouldProbe = opts.live === true || opts.probe === true;
+	const shouldProbe = opts.live === true;
 	const providerProbe = shouldProbe
 		? await probeAiProvider(provider, authStatus, parseAiProviderTestTimeout(opts.timeout))
 		: { status: "skipped", detail: "live probe disabled; pass --live to call provider" };
@@ -362,7 +506,7 @@ export async function aiProviderTestCommand(
 		provider_probe: providerProbe,
 	};
 	if (opts.json) {
-		console.log(JSON.stringify(result, null, 2));
+		emit({ schemaVersion: "clawdi.aiProviderTest.v1", ...result });
 		return;
 	}
 	console.log(`Provider: ${provider.id}`);
@@ -378,7 +522,7 @@ export async function aiProviderImportAuthCommand(
 	opts: AiProviderImportAuthOptions = {},
 ): Promise<void> {
 	if (opts.project) {
-		throw new Error("AI Provider auth is account-global; --project is not supported here.");
+		throw new Error("AI provider auth is account-global; --project is not supported here.");
 	}
 	const catalog = readAiProviderCatalog({ allowNoAuthPublic: true });
 	const provider = findProvider(catalog, providerId);
@@ -401,22 +545,17 @@ export async function aiProviderImportAuthCommand(
 		dryRun: opts.dryRun,
 		json: opts.json,
 		quiet: opts.json,
-		destinationLabel: "AI Provider auth",
+		destinationLabel: "AI provider auth",
 	});
 	if (!collected) return;
 	const nextProvider = await storeAgentProfileForProvider(provider, collected);
 	writeAiProviderCatalog(upsertAiProvider(catalog, nextProvider, true));
 	if (opts.json) {
-		console.log(
-			JSON.stringify(
-				{
-					provider_id: providerId,
-					auth: nextProvider.auth,
-				},
-				null,
-				2,
-			),
-		);
+		emit({
+			schemaVersion: "clawdi.aiProviderImportAuth.v1",
+			provider_id: providerId,
+			auth: nextProvider.auth,
+		});
 		return;
 	}
 	console.log(
@@ -434,7 +573,7 @@ export async function aiProviderConnectCommand(
 	const provider = findProvider(catalog, providerId);
 	const method = opts.method ?? "oauth";
 	if (method !== "oauth") {
-		throw new Error("AI Provider connect currently supports --method oauth.");
+		throw new Error("AI provider connect currently supports --method oauth.");
 	}
 	let callbackMode = parseOAuthCallbackMode(opts.callback ?? (opts.json ? "manual" : "loopback"));
 	if (opts.redirectUri && callbackMode === "loopback") {
@@ -455,7 +594,7 @@ export async function aiProviderConnectCommand(
 		} catch (error) {
 			callbackMode = "manual";
 			if (!opts.json) {
-				console.log(
+				console.error(
 					chalk.yellow(
 						`Could not start the local OAuth callback: ${(error as Error).message}. Falling back to manual completion.`,
 					),
@@ -474,25 +613,25 @@ export async function aiProviderConnectCommand(
 		dry_run: Boolean(opts.dryRun),
 	};
 	if (opts.dryRun) {
-		console.log(JSON.stringify(request, null, 2));
+		emit({ schemaVersion: "clawdi.aiProviderOAuthStart.v1", ...request });
 		return;
 	}
 	try {
 		const api = new ApiClient();
-		await api.postJsonBody<AiProviderBackendResponse>(
-			"/v1/ai-providers",
-			providerToBackendUpsert(provider),
-			{ replace: "true" },
+		unwrap(
+			await api.POST("/v1/ai-providers", {
+				body: providerToBackendUpsert(provider),
+				params: { query: { replace: true } },
+			}),
 		);
-		const started = await api.postJsonBody<AiProviderOAuthStartBackendResponse>(
-			`/v1/ai-providers/${encodeURIComponent(providerId)}/auth/oauth/start`,
-			{
-				provider: oauthProvider,
-				redirect_uri: request.redirect_uri,
-			},
+		const started = unwrap(
+			await api.POST("/v1/ai-providers/{provider_id}/auth/oauth/start", {
+				params: { path: { provider_id: providerId } },
+				body: { provider: oauthProvider, redirect_uri: request.redirect_uri },
+			}),
 		);
 		if (opts.json) {
-			console.log(JSON.stringify(started, null, 2));
+			emit({ schemaVersion: "clawdi.aiProviderOAuthStart.v1", ...started });
 			return;
 		}
 		console.log(chalk.green(`✓ Started OAuth for ${providerId}`));
@@ -524,7 +663,7 @@ export async function aiProviderConnectCommand(
 		console.log(chalk.green(`✓ Connected OAuth profile for ${updated.id}`));
 	} catch (error) {
 		if (loopback?.timedOut(error)) {
-			console.log(
+			console.error(
 				chalk.yellow(
 					"Timed out waiting for the browser callback. If the browser shows a localhost URL, paste it with:",
 				),
@@ -547,7 +686,7 @@ export async function aiProviderCompleteOAuthCommand(
 	const completion = parseOAuthCompletion(opts);
 	const updated = await completeProviderOAuth(providerId, completion);
 	if (opts.json) {
-		console.log(JSON.stringify(updated, null, 2));
+		emit({ schemaVersion: "clawdi.aiProviderOAuthComplete.v1", ...updated });
 		return;
 	}
 	console.log(chalk.green(`✓ Connected OAuth profile for ${providerId}`));
@@ -584,13 +723,15 @@ async function completeProviderOAuth(
 	completion: OAuthCompletionInput,
 ): Promise<AiProvider> {
 	const api = new ApiClient();
-	const response = await api.postJsonBody<AiProviderBackendResponse>(
-		`/v1/ai-providers/${encodeURIComponent(providerId)}/auth/oauth/complete`,
-		{
-			code: completion.code,
-			state: completion.state,
-			...(completion.redirectUri ? { redirect_uri: completion.redirectUri } : {}),
-		},
+	const response = unwrap(
+		await api.POST("/v1/ai-providers/{provider_id}/auth/oauth/complete", {
+			params: { path: { provider_id: providerId } },
+			body: {
+				code: completion.code,
+				state: completion.state,
+				...(completion.redirectUri ? { redirect_uri: completion.redirectUri } : {}),
+			},
+		}),
 	);
 	const catalog = readAiProviderCatalog({ allowNoAuthPublic: true });
 	const provider = findProvider(catalog, providerId);
@@ -812,9 +953,9 @@ function parseOAuthCallbackMode(input: string): "loopback" | "manual" {
 	throw new Error("Invalid --callback. Supported modes: loopback, manual.");
 }
 
-function parseOAuthTimeout(input: string | undefined): number {
-	const timeout = Number(input ?? 600);
-	if (!Number.isFinite(timeout) || timeout < 1 || timeout > 3600) {
+function parseOAuthTimeout(input: string | number | undefined): number {
+	const timeout = input === undefined ? 600 : parsePositiveInteger(input);
+	if (timeout > 3600) {
 		throw new Error("--timeout must be a number of seconds between 1 and 3600.");
 	}
 	return timeout;
@@ -848,24 +989,30 @@ async function storeAgentProfileForProvider(
 	collected: NonNullable<Awaited<ReturnType<typeof collectAgentCredentialProfilePayload>>>,
 ): Promise<AiProvider> {
 	const api = new ApiClient();
-	await api.postJsonBody<AiProviderBackendResponse>(
-		"/v1/ai-providers",
-		providerToBackendUpsert(provider),
-		{ replace: "true" },
+	unwrap(
+		await api.POST("/v1/ai-providers", {
+			body: providerToBackendUpsert(provider),
+			params: { query: { replace: true } },
+		}),
 	);
-	const response = await api.postJsonBody<AiProviderBackendResponse>(
-		`/v1/ai-providers/${encodeURIComponent(provider.id)}/auth/import`,
-		{
-			type: "agent_profile",
-			tool: collected.tool,
-			profile: collected.profile,
-			payload: collected.payload,
-		},
+	const response = unwrap(
+		await api.POST("/v1/ai-providers/{provider_id}/auth/import", {
+			params: { path: { provider_id: provider.id } },
+			body: {
+				type: "agent_profile",
+				tool: collected.tool,
+				profile: collected.profile,
+				payload: collected.payload,
+			},
+		}),
 	);
 	return providerFromBackendResponse(provider, response);
 }
 
-function providerToBackendUpsert(provider: AiProvider): Record<string, unknown> {
+function providerToBackendUpsert(provider: AiProvider): components["schemas"]["AiProviderUpsert"] {
+	if (provider.auth.type === "oauth_profile") {
+		throw new Error("Use ai-provider connect to edit OAuth authentication.");
+	}
 	return {
 		provider_id: provider.id,
 		type: provider.type,
@@ -875,14 +1022,14 @@ function providerToBackendUpsert(provider: AiProvider): Record<string, unknown> 
 		auth: provider.auth,
 		managed_by: provider.managed_by ?? "user",
 		runtime_env_name: provider.runtime_env_name,
-		capabilities: provider.capabilities,
+		capabilities: provider.capabilities ? { ...provider.capabilities } : undefined,
 		models: provider.models,
 	};
 }
 
 function providerFromBackendResponse(
 	provider: AiProvider,
-	response: AiProviderBackendResponse,
+	response: components["schemas"]["AiProviderResponse"],
 ): AiProvider {
 	const next: AiProvider = {
 		...provider,
@@ -902,7 +1049,7 @@ function buildProvider(
 	opts: AiProviderAddOptions | AiProviderEditOptions,
 	existing?: AiProvider,
 ): AiProvider {
-	if (!isAiProviderId(providerId)) throw new Error(`Invalid AI Provider id: ${providerId}`);
+	if (!isAiProviderId(providerId)) throw new Error(`Invalid AI provider ID: ${providerId}`);
 	const type = parseProviderType(opts.type ?? existing?.type);
 	const apiMode = parseApiMode(
 		opts.apiMode ?? existing?.api_mode ?? defaultAiProviderApiMode(type),
@@ -1009,14 +1156,14 @@ function defaultAuthTool(provider: AiProvider): string | undefined {
 function assertSupportedOAuthProvider(oauthProvider: string): void {
 	if (oauthProvider === CODEX_OAUTH_PROVIDER) return;
 	throw new Error(
-		`AI Provider OAuth currently supports Codex only. Use API key, env:, or iforge:// auth for ${oauthProvider}.`,
+		`AI provider OAuth currently supports Codex only. Use API key, env:, or iforge:// auth for ${oauthProvider}.`,
 	);
 }
 
 function assertSupportedAgentProfileTool(tool: string): void {
 	if (tool === CODEX_AGENT_PROFILE_TOOL) return;
 	throw new Error(
-		`AI Provider auth profiles currently support Codex only. Use API key, env:, iforge:// auth, or legacy agent credential commands for ${tool}.`,
+		`AI provider auth profiles currently support Codex only. Use API key, env:, iforge:// auth, or legacy agent credential commands for ${tool}.`,
 	);
 }
 
@@ -1119,7 +1266,7 @@ function exportableEnvRef(auth: AiProviderAuth): string | null {
 		if (auth.ref.startsWith("env:")) return auth.ref;
 		if (auth.ref.startsWith("iforge://")) {
 			throw new Error(
-				"Provider-only encrypted export does not resolve iforge:// refs. Export/import keeps those refs and leaves the Vault secret in Vault.",
+				"Provider-only encrypted export does not resolve iforge:// refs. Export/import keeps those refs and leaves the vault secret in vault.",
 			);
 		}
 	}
@@ -1233,7 +1380,7 @@ function prepareEncryptedSecretImport(
 		throw new Error("Only --import-secrets env-file is supported in the provider-only path.");
 	}
 	if (!out) throw new Error("--import-secrets env-file requires --out <file>.");
-	const root = asRecord(input, "AI Provider export");
+	const root = asRecord(input, "AI provider export");
 	const bundle = root.encrypted_secrets;
 	if (!bundle || typeof bundle !== "object" || Array.isArray(bundle)) {
 		throw new Error("Export file does not contain encrypted_secrets.");
@@ -1457,7 +1604,7 @@ function recordField(
 
 function findProvider(catalog: AiProviderCatalog, providerId: string): AiProvider {
 	const provider = catalog.providers.find((entry) => entry.id === providerId);
-	if (!provider) throw new Error(`AI Provider not found: ${providerId}`);
+	if (!provider) throw new Error(`AI provider not found: ${providerId}`);
 	return provider;
 }
 
@@ -1554,12 +1701,19 @@ function hostOf(input: string): string {
 	}
 }
 
-function printMutationResult(action: string, provider: AiProvider, json?: boolean): void {
+function printMutationResult(
+	action: string,
+	provider: AiProvider & { source?: string },
+	json?: boolean,
+	schemaVersion?: string,
+): void {
 	if (json) {
-		console.log(JSON.stringify({ [action]: provider.id, provider }, null, 2));
+		const version =
+			schemaVersion ?? `iforge.aiProvider${action[0]?.toUpperCase() ?? ""}${action.slice(1)}.v1`;
+		emit({ schemaVersion: version, [action]: provider.id, provider });
 		return;
 	}
-	console.log(chalk.green(`✓ ${capitalize(action)} AI Provider ${provider.id}`));
+	console.log(chalk.green(`✓ ${capitalize(action)} AI provider ${provider.id}`));
 	console.log(chalk.dim(`Catalog: ${aiProviderCatalogPath()}`));
 }
 

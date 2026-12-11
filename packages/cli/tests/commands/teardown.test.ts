@@ -259,6 +259,9 @@ describe("teardown — flag behavior", () => {
 		await teardown({ agent: "codex", yes: true, keepMcp: true });
 
 		expect(managedSkillReservationState(target, "iforge")).toBe("unreserved");
+		mkdirSync(target, { recursive: true });
+		writeFileSync(join(target, "SKILL.md"), "# Future user Skill\n");
+		expect(managedSkillReservationState(target, "iforge")).toBe("unreserved");
 	});
 
 	it("--all tears down every registered agent", async () => {

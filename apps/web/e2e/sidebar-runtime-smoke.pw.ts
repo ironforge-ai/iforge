@@ -762,6 +762,66 @@ test("connected primary Project navigation stays hidden until scope resolves", a
 	).not.toContain("Smoke Project");
 });
 
+for (const { theme, width, error } of [
+	{
+		theme: "light",
+		width: 1280,
+		error: "API error 409: session_origin_required",
+	},
+	{
+		theme: "dark",
+		width: 390,
+		error: "API error 422: Invalid skill_key (reason=invalid_component_start)",
+	},
+] as const) {
+	test(`connected sync error shows the CLI upgrade command in ${theme} mode`, async ({ page }) => {
+		await page.clock.setFixedTime(now);
+		await page.emulateMedia({ colorScheme: theme });
+		await page.setViewportSize({ width, height: 844 });
+		await stubDashboardApi(page);
+		const affectedAgent = { ...agents[0], last_sync_error: `permanent: ${error}` };
+		await page.route("**/v1/agents", (route) => fulfillJson(route, [affectedAgent, agents[1]]));
+		await page.route(`**/v1/agents/${affectedAgent.id}`, (route) =>
+			fulfillJson(route, affectedAgent),
+		);
+
+		const agentUrl = `/agents/${affectedAgent.id}`;
+		if (width < 768) {
+			const scripts = Promise.withResolvers<void>();
+			await page.route("**/assets/*.js", async (route) => {
+				await scripts.promise;
+				await route.continue();
+			});
+			const toggle = page.getByRole("button", { name: "Toggle Sidebar" });
+			try {
+				await page.goto(agentUrl, { waitUntil: "commit" });
+				await expect(toggle).toBeVisible();
+				expect(await toggle.isDisabled()).toBe(true);
+			} finally {
+				scripts.resolve();
+			}
+			await toggle.click();
+			await expect(page.getByRole("dialog", { name: "Sidebar" })).toBeVisible();
+		} else {
+			await page.goto(agentUrl);
+		}
+		await page
+			.getByTestId("app-sidebar-agent-status")
+			.getByRole("button", { name: "Error", exact: true })
+			.click();
+
+		const dialog = page.getByRole("dialog", { name: "Sync hit an error" });
+		await expect(dialog.getByText(error, { exact: true })).toBeVisible();
+		await expect(
+			dialog.getByText("Upgrade iforge CLI on the machine running this agent."),
+		).toBeVisible();
+		await expect(dialog.getByRole("button", { name: "iforge update Copy" })).toBeVisible();
+		expect(await page.locator("html").evaluate((html) => html.classList.contains("dark"))).toBe(
+			theme === "dark",
+		);
+	});
+}
+
 test("connected agent settings protects an unsaved display name", async ({ page }) => {
 	await stubDashboardApi(page);
 	await page.goto("/agents/11111111-1111-4111-8111-111111111111/settings");
@@ -862,7 +922,7 @@ test("nested account resources fail closed when the Agent does not exist", async
 		await page.goto(path);
 		await expect(main.getByText("Agent not found", { exact: true })).toBeVisible();
 		await expect(
-			main.getByText("This Agent does not exist or is no longer available."),
+			main.getByText("This agent does not exist or is no longer available."),
 		).toBeVisible();
 		await expect(page).toHaveURL(path);
 		await main.getByRole("button", { name: "Back to Agents" }).click();
@@ -1307,8 +1367,8 @@ test("connected agent shares the Project catalog and preserves scoped Skills and
 	const projectGrid = projectStack.getByTestId("agent-project-grid");
 	const projectCards = projectGrid.getByTestId("agent-project-card");
 	await expect(projectCards).toHaveCount(4);
-	const linkedProjects = projectStack.getByRole("region", { name: "Linked Projects", exact: true });
-	const availableProjects = projectStack.getByRole("region", { name: "Available Projects" });
+	const linkedProjects = projectStack.getByRole("region", { name: "Linked projects", exact: true });
+	const availableProjects = projectStack.getByRole("region", { name: "Available projects" });
 	await expect(linkedProjects.getByText("Linked", { exact: true }).locator("..")).toHaveText(
 		"Linked2",
 	);
@@ -1352,7 +1412,7 @@ test("connected agent shares the Project catalog and preserves scoped Skills and
 	await expect(linkedProjects).toHaveCount(0);
 	await expect(availableProjects.getByTestId("agent-project-card")).toHaveCount(1);
 	await search.fill("[]$");
-	await expect(projectStack.getByText("No matching Projects", { exact: true })).toBeVisible();
+	await expect(projectStack.getByText("No matching projects", { exact: true })).toBeVisible();
 	await expect(projectStack.getByRole("region")).toHaveCount(0);
 	await search.fill("");
 	await expect(projectCards).toHaveCount(4);
@@ -1483,7 +1543,7 @@ test("connected agent shares the Project catalog and preserves scoped Skills and
 	await expect(main.getByRole("heading", { name: "Agents", exact: true })).toHaveCount(0);
 	await expect(main.getByRole("button", { name: "Install skill", exact: true })).toBeVisible();
 	await expect(
-		main.getByRole("button", { name: /^(Link|Unlink|Add|Remove) .* (Workspace|Project)$/ }),
+		main.getByRole("button", { name: /^(Link|Unlink|Add|Remove) .* (workspace|project)$/ }),
 	).toHaveCount(0);
 	await expect(main.getByRole("button", { name: /Add keys to / })).toHaveCount(0);
 	await expect(main.getByRole("button", { name: "View all Skills", exact: true })).toHaveAttribute(
@@ -1568,7 +1628,7 @@ test("connected agent shares the Project catalog and preserves scoped Skills and
 	await expect(main.getByRole("button", { name: "View all Vaults" })).toHaveCount(0);
 	await expect(main.getByRole("button", { name: /Install skill/i })).toHaveCount(0);
 	await expect(
-		main.getByRole("button", { name: /^(Link|Unlink|Add|Remove) .* (Workspace|Project)$/ }),
+		main.getByRole("button", { name: /^(Link|Unlink|Add|Remove) .* (workspace|project)$/ }),
 	).toHaveCount(0);
 	const desktopWorkspace = page
 		.getByTestId("app-sidebar")
@@ -1580,9 +1640,9 @@ test("connected agent shares the Project catalog and preserves scoped Skills and
 	await expect(
 		desktopWorkspace.getByRole("link", { name: "Skills", exact: true }),
 	).not.toHaveAttribute("data-active", "");
-	const linkedVaults = main.getByRole("region", { name: "In this Workspace Vaults", exact: true });
+	const linkedVaults = main.getByRole("region", { name: "In this workspace vaults", exact: true });
 	await expect(linkedVaults.getByTestId("project-vault-card")).toHaveCount(2);
-	await expect(main.getByRole("region", { name: "Available Workspace Vaults" })).toHaveCount(0);
+	await expect(main.getByRole("region", { name: "Available workspace vaults" })).toHaveCount(0);
 	await expect(linkedVaults.getByRole("button")).toHaveCount(0);
 	await expect(main.getByRole("button", { name: "Create vault", exact: true })).toHaveCount(0);
 
@@ -1602,7 +1662,7 @@ test("connected agent shares the Project catalog and preserves scoped Skills and
 	await main.getByRole("tab", { name: "Vaults", exact: true }).click();
 	await expect(main.getByText("Team Vault", { exact: true })).toBeVisible();
 	await expect(main.getByText("Shared Vault", { exact: true })).toBeVisible();
-	await expect(main.getByRole("button", { name: /^(Add|Remove) .* Project$/ })).toHaveCount(0);
+	await expect(main.getByRole("button", { name: /^(Add|Remove) .* project$/ })).toHaveCount(0);
 	await main.getByRole("tab", { name: "Access", exact: true }).click();
 	await expect(main.getByRole("button", { name: "Leave project" })).toBeVisible();
 	await page.goto(
@@ -1611,7 +1671,7 @@ test("connected agent shares the Project catalog and preserves scoped Skills and
 	await expect(main.getByRole("heading", { name: longContextProjectName, level: 1 })).toBeVisible();
 	await expect(
 		main
-			.getByRole("region", { name: "Available Project Vaults" })
+			.getByRole("region", { name: "Available project vaults" })
 			.getByTestId("project-vault-card"),
 	).toHaveCount(4);
 	await expect(main.getByRole("button", { name: "Create vault", exact: true })).toBeVisible();
@@ -1633,7 +1693,7 @@ test("connected agent shares the Project catalog and preserves scoped Skills and
 		"/agents/11111111-1111-4111-8111-111111111111/project-access/project-inaccessible/skills",
 	);
 	await expect(
-		main.getByText("Project not available to this Agent", { exact: true }),
+		main.getByText("Project not available to this agent", { exact: true }),
 	).toBeVisible();
 	await expect(main.getByRole("button", { name: "Back to Projects" })).toHaveAttribute(
 		"href",
@@ -1798,7 +1858,7 @@ test("Workspace Skills fail closed on Project binding errors without reading Ski
 	);
 	const main = page.locator("main");
 	await expect(
-		main.getByText("Couldn't verify Workspace or Project access", { exact: true }),
+		main.getByText("Couldn't verify workspace or project access", { exact: true }),
 	).toBeVisible({ timeout: 15_000 });
 	// Fail closed: the Workspace rail keeps only its unconditional Projects
 	// entry — scoped Skills/Vaults items stay hidden while bindings error.
@@ -1923,7 +1983,7 @@ test("agent Skill details resolve only through effective Projects", async ({ pag
 		`/agents/11111111-1111-4111-8111-111111111111/skills/scoped-skill?project=project-inaccessible&${routeQuery}`,
 	);
 	await expect(
-		main.getByText("Project not available to this Agent", { exact: true }),
+		main.getByText("Project not available to this agent", { exact: true }),
 	).toBeVisible();
 	await expect(main.getByRole("heading", { name: "Scoped Skill", level: 1 })).toHaveCount(0);
 	await expect(main.getByRole("button", { name: "Agent Skills" })).toHaveCount(0);
@@ -1963,7 +2023,7 @@ test("agent Skill details resolve only through effective Projects", async ({ pag
 		`/agents/11111111-1111-4111-8111-111111111111/skills/missing-skill?project=${contextProjectId}&${routeQuery}`,
 	);
 	await expect(main.getByText("Skill not found", { exact: true })).toBeVisible();
-	await expect(main.getByText("This Skill was not found in this Agent's Projects.")).toBeVisible();
+	await expect(main.getByText("This skill was not found in this agent's projects.")).toBeVisible();
 	expect(legacySkillDetailRequests).toEqual([]);
 
 	const errorPage = await page.context().newPage();
@@ -1978,7 +2038,7 @@ test("agent Skill details resolve only through effective Projects", async ({ pag
 		);
 		const errorMain = errorPage.locator("main");
 		await expect(
-			errorMain.getByText("Couldn't verify Workspace or Project access", { exact: true }),
+			errorMain.getByText("Couldn't verify workspace or project access", { exact: true }),
 		).toBeVisible({ timeout: 15_000 });
 		await expect(errorMain.getByRole("button", { name: "Agent Skills" })).toHaveCount(0);
 		await expect(
@@ -1994,6 +2054,12 @@ test("agent Skill details resolve only through effective Projects", async ({ pag
 		await errorPage.close();
 	}
 });
+
+// dnd-kit 6.3.1's KeyboardSensor attaches its document keydown listener in
+// setTimeout after pickup; HTML timer ordering runs this later timer after it.
+async function afterPendingTimers(page: Page) {
+	await page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve)));
+}
 
 test("agent rail preserves keyboard sorting and primes agent switches", async ({ page }) => {
 	const agentOrderRequests: string[] = [];
@@ -2015,6 +2081,7 @@ test("agent rail preserves keyboard sorting and primes agent switches", async ({
 	await firstButton.focus();
 	await page.keyboard.down("Space");
 	await expect(firstButton).toHaveAttribute("aria-pressed", "true");
+	await afterPendingTimers(page);
 	await page.keyboard.up("Space");
 	await page.keyboard.press("ArrowDown");
 	await page.keyboard.press("Escape");
@@ -2026,10 +2093,12 @@ test("agent rail preserves keyboard sorting and primes agent switches", async ({
 	await firstButton.focus();
 	await page.keyboard.down("Space");
 	await expect(firstButton).toHaveAttribute("aria-pressed", "true");
+	await afterPendingTimers(page);
 	await expect(page).toHaveURL("/");
 	await page.keyboard.up("Space");
 	await expect(page).toHaveURL("/");
 	await page.keyboard.press("ArrowDown");
+	await expect(tiles.nth(0)).toContainText("Smoke Hermes");
 	await page.keyboard.down("Space");
 	await expect(firstButton).not.toHaveAttribute("aria-pressed", "true");
 	await expect(page).toHaveURL("/");
@@ -2070,7 +2139,7 @@ test("Project catalog stays readable while link state fails and recovers", async
 	} finally {
 		releaseBindings();
 	}
-	await expect(main.getByText("Couldn't load Project links", { exact: true })).toBeVisible();
+	await expect(main.getByText("Couldn't load project links", { exact: true })).toBeVisible();
 	await expect(main.getByTestId("agent-project-stack").getByRole("region")).toHaveCount(0);
 	await expect(
 		card.getByRole("button", { name: "Link status unavailable for Unrelated Project" }),
@@ -2081,16 +2150,16 @@ test("Project catalog stays readable while link state fails and recovers", async
 	await expect(
 		card.getByRole("button", { name: "Link Unrelated Project", exact: true }),
 	).toBeEnabled();
-	const available = main.getByRole("region", { name: "Available Projects" });
+	const available = main.getByRole("region", { name: "Available projects" });
 	await expect(available.getByText("Available", { exact: true }).locator("..")).toHaveText(
 		"Available1",
 	);
-	await expect(main.getByRole("region", { name: "Linked Projects", exact: true })).toHaveCount(0);
+	await expect(main.getByRole("region", { name: "Linked projects", exact: true })).toHaveCount(0);
 	await page.route("**/v1/agents/*/projects", (route) =>
 		fulfillJson(route, { detail: "Skill key conflict" }, 409),
 	);
 	await card.getByRole("button", { name: "Link Unrelated Project", exact: true }).click();
-	await expect(page.getByText("Couldn't update Project link", { exact: true })).toBeVisible();
+	await expect(page.getByText("Couldn't update project link", { exact: true })).toBeVisible();
 	await expect(available.getByText("Available", { exact: true }).locator("..")).toHaveText(
 		"Available1",
 	);
@@ -2109,7 +2178,7 @@ test("cached Project links retain their state and destination after a failed ref
 	const unlink = card.getByRole("button", { name: "Unlink Team Knowledge" });
 	await expect(unlink).toBeEnabled();
 	const href = await link.getAttribute("href");
-	const linked = page.getByRole("region", { name: "Linked Projects", exact: true });
+	const linked = page.getByRole("region", { name: "Linked projects", exact: true });
 	await expect(linked.getByText("Linked", { exact: true }).locator("..")).toHaveText("Linked2");
 	const bindingRoute = "**/v1/agents/*/project-bindings";
 	await page.route(bindingRoute, (route) =>
@@ -2117,10 +2186,10 @@ test("cached Project links retain their state and destination after a failed ref
 	);
 	await page.clock.setFixedTime(new Date(Date.now() + 60_000));
 	await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-	await expect(page.getByText("Couldn't load Project links", { exact: true })).toBeVisible();
+	await expect(page.getByText("Couldn't load project links", { exact: true })).toBeVisible();
 	await expect(unlink).toBeDisabled();
 	await expect(linked.getByText("Linked", { exact: true }).locator("..")).toHaveText("Linked2");
-	await expect(page.getByRole("region", { name: "Available Projects" })).toHaveCount(0);
+	await expect(page.getByRole("region", { name: "Available projects" })).toHaveCount(0);
 	await expect(link).toHaveAttribute("href", href ?? "");
 	await page.unroute(bindingRoute);
 	await page.locator("main").getByRole("button", { name: "Retry" }).click();
@@ -2157,7 +2226,7 @@ test("Agent Vault inventory aggregates bound Projects and retains safe data on r
 	);
 	await page.goto(origin);
 	const main = page.locator("main");
-	await expect(main.getByText("Couldn't load Agent Vault access")).toBeVisible();
+	await expect(main.getByText("Couldn't load agent vault access")).toBeVisible();
 	await expect(main.getByRole("link", { name: /Open vault / })).toHaveCount(0);
 	expect(vaultRequests).toEqual([]);
 	failBindings = false;
@@ -2198,7 +2267,7 @@ test("Agent Vault inventory aggregates bound Projects and retains safe data on r
 	failVaults = true;
 	await page.clock.setFixedTime(new Date(Date.now() + 60_000));
 	await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-	await expect(inventory.getByText("Couldn’t refresh Vaults")).toBeVisible();
+	await expect(inventory.getByText("Couldn't refresh vaults")).toBeVisible();
 	await expect(inventory.getByRole("link", { name: /Open vault / })).toHaveCount(3);
 	failVaults = false;
 	await inventory.getByRole("button", { name: "Retry" }).click();

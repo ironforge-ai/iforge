@@ -29,7 +29,7 @@ the contract ever grows.
 
 ## What changed
 
-57 names in total: 53 runtime variables and 4 web
+59 names in total: 54 runtime variables and 5 web
 build-time keys. Every one keeps its meaning and its value; only the prefix
 moves.
 
@@ -47,6 +47,8 @@ Read by the `iforge` CLI. The first eight are the ones `iforge --help` lists und
 | `CLAWDI_NO_UPDATE_CHECK` | `IFORGE_NO_UPDATE_CHECK` | Suppress the non-blocking update check |
 | `CLAWDI_NO_AUTO_UPDATE` | `IFORGE_NO_AUTO_UPDATE` | Skip CLI/daemon background auto-update |
 | `CLAWDI_RUNTIME_MODE` | `IFORGE_RUNTIME_MODE` | Explicit runtime mode override for hosted tests and operators |
+| `CLAWDI_RUNTIME_OPENCLAW_HOT_APPLY` | `IFORGE_RUNTIME_OPENCLAW_HOT_APPLY` | Apply OpenClaw runtime changes to the warm gateway instead of restarting it |
+| `CLAWDI_RUNTIME_PROFILE` | `IFORGE_RUNTIME_PROFILE` | Set to `1` to print runtime step timings for profiling |
 | `CLAWDI_SECRET_EXPORT_PASSPHRASE` | `IFORGE_SECRET_EXPORT_PASSPHRASE` | Passphrase for encrypted secret export (`docs/ai-providers.md`) |
 
 ### Installer
@@ -58,6 +60,7 @@ Read by `install.sh` when you install or pin the CLI.
 | `CLAWDI_CHANNEL` | `IFORGE_CHANNEL` | Release channel to install from |
 | `CLAWDI_VERSION` | `IFORGE_VERSION` | Exact version to install instead of the latest |
 | `CLAWDI_INSTALL_PREFIX` | `IFORGE_INSTALL_PREFIX` | Install root, instead of the default prefix |
+| `CLAWDI_NO_MODIFY_PATH` | `IFORGE_NO_MODIFY_PATH` | Skip the installer's shell-profile PATH edit; print the manual instruction instead |
 
 ### Local daemon
 
@@ -156,6 +159,7 @@ Substituted into the bundle by Vite at BUILD time, so no runtime alias can reach
 | `VITE_CLAWDI_DEPLOY_API_URL` | `VITE_IFORGE_DEPLOY_API_URL` | Hosted deploy API endpoint the web app calls |
 | `VITE_CLAWDI_HOSTED` | `VITE_IFORGE_HOSTED` | Compile-time hosted-mode gate |
 | `VITE_CLAWDI_LEGACY_DASHBOARD_URL` | `VITE_IFORGE_LEGACY_DASHBOARD_URL` | Legacy dashboard the web app links to |
+| `VITE_CLAWDI_MARKETING_URL` | `VITE_IFORGE_MARKETING_URL` | Marketing site the web app links to |
 
 ## Rename them
 

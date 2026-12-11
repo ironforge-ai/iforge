@@ -1,5 +1,6 @@
 "use client";
 
+import { agentCloudSkill, agentSkillInstallCopy, agentSkillStateKey } from "@iforge/shared/view";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { ApiErrorPanel } from "@/components/api-error-panel";
@@ -19,10 +20,15 @@ import type { components } from "@/lib/api-schemas";
 type Skill = components["schemas"]["SkillSummaryResponse"];
 
 export function LibrarySkillPicker({
+	managed,
 	value,
 	onChange,
 	disabled = false,
 }: {
+	managed: readonly Pick<
+		components["schemas"]["AgentSkillDesiredResponse"],
+		"skill_id" | "source" | "convergence" | "observation_error_code"
+	>[];
 	value: Skill | null;
 	onChange: (skill: Skill | null) => void;
 	disabled?: boolean;
@@ -59,8 +65,8 @@ export function LibrarySkillPicker({
 				<ProjectCompactPicker
 					projects={libraryProjects}
 					value={projectId}
-					ariaLabel="Library Project"
-					placeholder="Choose a Project"
+					ariaLabel="Library project"
+					placeholder="Choose a project"
 					disabled={disabled || projects.isLoading}
 					onValueChange={(id) => {
 						setProjectId(id);
@@ -72,7 +78,7 @@ export function LibrarySkillPicker({
 				<ApiErrorPanel
 					error={projects.error}
 					onRetry={() => void projects.refetch()}
-					title="Couldn't load Library Projects"
+					title="Couldn't load library projects"
 				/>
 			) : null}
 			{selectedProject ? (
@@ -84,19 +90,25 @@ export function LibrarySkillPicker({
 						disabled={disabled || skills.isLoading || Boolean(skills.error)}
 						onValueChange={(id) => onChange(skills.data?.find((skill) => skill.id === id) ?? null)}
 					>
-						<SelectTrigger className="w-full" aria-label="Library Skill">
-							<SelectValue placeholder="Choose a Skill" />
+						<SelectTrigger className="w-full" aria-label="Library skill">
+							<SelectValue placeholder="Choose a skill" />
 						</SelectTrigger>
 						<SelectContent>
-							{(skills.data ?? []).map((skill) => (
-								<SelectItem key={skill.id} value={skill.id}>
-									{skill.name}
-								</SelectItem>
-							))}
+							{(skills.data ?? []).map((skill) => {
+								// A Library reference or linked Project already provides it; selecting it would be a no-op.
+								const desired = agentCloudSkill(managed, skill.id);
+								return (
+									<SelectItem key={skill.id} value={skill.id} disabled={Boolean(desired)}>
+										{desired
+											? `${skill.name} · ${agentSkillInstallCopy[agentSkillStateKey(desired)]}`
+											: skill.name}
+									</SelectItem>
+								);
+							})}
 						</SelectContent>
 					</Select>
 					{!skills.isLoading && !skills.error && skills.data?.length === 0 ? (
-						<p className="text-sm text-muted-foreground">No Skills in this Project.</p>
+						<p className="text-sm text-muted-foreground">No skills in this project.</p>
 					) : null}
 					{value?.description ? (
 						<p className="text-sm text-muted-foreground">{value.description}</p>
@@ -107,11 +119,11 @@ export function LibrarySkillPicker({
 				<ApiErrorPanel
 					error={skills.error}
 					onRetry={() => void skills.refetch()}
-					title="Couldn't load Library Skills"
+					title="Couldn't load library skills"
 				/>
 			) : null}
 			<p className="text-xs text-muted-foreground">
-				This Agent will use the Skill from your Library and receive its updates.
+				This agent will use the skill from your library and receive its updates.
 			</p>
 		</div>
 	);

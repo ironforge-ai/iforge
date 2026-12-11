@@ -1,5 +1,17 @@
 "use client";
 
+import { projectsSurfaceClasses } from "@iforge/shared/ui";
+import {
+	canManageCustomProject,
+	compareProjectsForUse,
+	formatResourceCount,
+	getProjectResourceDefinition,
+	isCustomProject,
+	LIBRARY_COPY,
+	projectMatchesSearch,
+	projectSearchRank,
+	projectsEmptyDescription,
+} from "@iforge/shared/view";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
@@ -18,13 +30,6 @@ import { PageHeader } from "@/components/page-header";
 import { CreateProjectDialog } from "@/components/projects/create-project-dialog";
 import { ProjectActions } from "@/components/projects/project-actions";
 import {
-	canManageCustomProject,
-	compareProjectsForUse,
-	isCustomProject,
-	projectMatchesSearch,
-	projectSearchRank,
-} from "@/components/projects/project-metadata";
-import {
 	ProjectResourceCard,
 	ProjectResourceCardSkeleton,
 	UnavailableProjectResourceCard,
@@ -36,7 +41,6 @@ import { Spinner } from "@/components/ui/spinner";
 import { agentDetailQueryKey } from "@/lib/agent-queries";
 import { unwrap, useApi, useOpenApi } from "@/lib/api";
 import { normalizeApiError } from "@/lib/api-errors";
-import { formatResourceCount, getProjectResourceDefinition } from "@/lib/project-resource-model";
 import { shouldBlockQueryError } from "@/lib/query-state";
 import {
 	agentResourceScope,
@@ -127,7 +131,7 @@ export function ProjectsSurface({
 	const updateLink = useMutation({
 		mutationFn: async ({ projectId, linked }: { projectId: string; linked: boolean }) => {
 			if (!agentId || !linksKnown || bindings.error || projects.error)
-				throw new Error("Refresh Project links and try again.");
+				throw new Error("Refresh project links and try again.");
 			return unwrap(
 				await api.PATCH("/v1/agents/{agent_id}/projects", {
 					params: { path: { agent_id: agentId } },
@@ -143,7 +147,7 @@ export function ProjectsSurface({
 			toast.success(linked ? "Project unlinked" : "Project linked");
 		},
 		onError: (error) =>
-			toast.error("Couldn't update Project link", { description: normalizeApiError(error) }),
+			toast.error(LIBRARY_COPY.updateProjectLinkFailed, { description: normalizeApiError(error) }),
 		onSettled: () => {
 			linkLocked.current = false;
 		},
@@ -157,14 +161,17 @@ export function ProjectsSurface({
 	const from = `${returnHref}${search ? `?q=${encodeURIComponent(search)}` : ""}`;
 
 	return (
-		<div className="space-y-6" data-testid={agentId ? "agent-project-stack" : "projects-surface"}>
+		<div
+			className={projectsSurfaceClasses.page}
+			data-testid={agentId ? "agent-project-stack" : "projects-surface"}
+		>
 			<PageHeader
 				title="Projects"
 				icon={headerIcon}
 				titleAdornment={headerAdornment}
 				description={
 					agentId
-						? "Choose the Projects this Agent can use."
+						? LIBRARY_COPY.agentProjectsDescription
 						: getProjectResourceDefinition("projects").managementDescription
 				}
 				actions={
@@ -174,8 +181,8 @@ export function ProjectsSurface({
 							await refresh();
 							toast.success(agentId ? "Project created and linked" : "Project created", {
 								description: agentId
-									? "This Agent can use its Skills and Vaults immediately."
-									: "It is ready for Skills, Vaults, and Agent links.",
+									? "This agent can use its skills and vaults immediately."
+									: "It is ready for skills, vaults, and agent links.",
 								action: {
 									label: "Open project",
 									onClick: () =>
@@ -187,33 +194,39 @@ export function ProjectsSurface({
 						}}
 					>
 						<Button size="sm" disabled={actionsDisabled}>
-							<Plus className="size-3.5" />
-							Create project
+							<Plus className={projectsSurfaceClasses.createIcon} />
+							{LIBRARY_COPY.createProject}
 						</Button>
 					</CreateProjectDialog>
 				}
 			/>
 			<ListToolbar
-				search={<SearchInput value={search} onChange={setSearch} placeholder="Search projects…" />}
+				search={
+					<SearchInput
+						value={search}
+						onChange={setSearch}
+						placeholder={LIBRARY_COPY.searchProjects}
+					/>
+				}
 			/>
 			{agentId && bindings.error ? (
 				<ApiErrorPanel
 					error={bindings.error}
 					onRetry={() => void bindings.refetch()}
-					title="Couldn't load Project links"
+					title="Couldn't load project links"
 				/>
 			) : null}
 			{agentId && bindings.data && !bindings.error && !linksKnown ? (
 				<EmptyState
 					variant="inset"
-					description="This Agent's Workspace is not available yet. You can browse Projects while linking is unavailable."
+					description="This agent's workspace is not available yet. You can browse Projects while linking is unavailable."
 				/>
 			) : null}
 			{projects.error ? (
 				<ApiErrorPanel
 					error={projects.error}
 					onRetry={() => void projects.refetch()}
-					title="Couldn't load Projects"
+					title={LIBRARY_COPY.loadProjectsFailed}
 				/>
 			) : null}
 			{projects.isLoading ? (
@@ -225,20 +238,16 @@ export function ProjectsSurface({
 			) : shouldBlockQueryError(projects.error, projects.data) ? null : rows.length === 0 &&
 				missingBindings.length === 0 ? (
 				<EmptyState
-					title={search.trim() ? "No matching Projects" : "No Projects yet"}
-					description={
-						search.trim()
-							? `Nothing matches “${search.trim()}”. Try a different search.`
-							: "Create a Project to bundle Skills and Vaults for your Agents."
-					}
+					title={search.trim() ? LIBRARY_COPY.noProjectMatches : LIBRARY_COPY.noProjects}
+					description={projectsEmptyDescription(search.trim())}
 				/>
 			) : (
 				groups.map((group) =>
 					group.rows.length + group.missingBindings.length > 0 ? (
 						<section
 							key={group.label ?? "catalog"}
-							className="space-y-3"
-							aria-label={group.label ? `${group.label} Projects` : undefined}
+							className={projectsSurfaceClasses.section}
+							aria-label={group.label ? `${group.label} projects` : undefined}
 						>
 							{group.label ? (
 								<SectionLabel count={group.rows.length + group.missingBindings.length}>
@@ -247,7 +256,7 @@ export function ProjectsSurface({
 							) : null}
 							<ul
 								className={HERO_GRID_CLASS}
-								aria-label={group.label ? `${group.label} Projects` : "Projects"}
+								aria-label={group.label ? `${group.label} projects` : "Projects"}
 								data-testid={agentId ? "agent-project-grid" : "project-grid"}
 							>
 								{group.rows.map((project) => {
@@ -262,11 +271,11 @@ export function ProjectsSurface({
 									return (
 										<li
 											key={project.id}
-											className="min-w-0"
+											className={projectsSurfaceClasses.sectionHeading}
 											data-testid={agentId ? "agent-project-card" : "project-card"}
 										>
 											<ProjectResourceCard
-												className="h-full"
+												className={projectsSurfaceClasses.card}
 												project={project}
 												searchQuery={search.trim() || undefined}
 												link={projectDetailLink(scope, project.id, search ? from : undefined)}

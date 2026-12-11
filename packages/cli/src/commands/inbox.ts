@@ -15,15 +15,18 @@ import { rmSync } from "node:fs";
 
 import type { components } from "@iforge/shared/api";
 import chalk from "chalk";
-
 import { allAdapterEntries } from "../adapters/registry";
-import { ApiError, readJson } from "../lib/api-client";
+import { ApiClient, apiErrorField, unwrap } from "../lib/api-client";
 import { normalizeCloudApiBaseUrl } from "../lib/api-origin";
 import { getClawdiAccessToken } from "../lib/clerk-oauth";
+import { isUuid, requireUuid } from "../lib/cli-options";
+import { commandResult, emit, message } from "../lib/command-output";
 import { getAuth, getConfig } from "../lib/config";
+import { isAuthorizationRequired } from "../lib/errors";
+import { confirmOrRequireYes } from "../lib/prompts";
+import { AuthorizationRequiredError, requireAuth } from "../lib/require-auth";
 import { addToken, findToken, listTokens, removeToken, type ShareToken } from "../share/tokens";
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RAW_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 
 /**
@@ -43,7 +46,7 @@ function normalizeAcceptArg(raw: string): string {
 }
 
 function detectAcceptArgShape(normalized: string): "uuid" | "url" | "raw_token" | "unknown" {
-	if (UUID_RE.test(normalized)) return "uuid";
+	if (isUuid(normalized)) return "uuid";
 	if (RAW_TOKEN_RE.test(normalized)) return "raw_token";
 	if (normalized.startsWith("http")) return "url";
 	return "unknown";
@@ -74,18 +77,14 @@ function upgradeIdempotencyKey(token: string): string {
 
 interface AcceptOpts {
 	agent?: string[];
-	useAs?: string;
 	invite?: string;
 	url?: string;
 	json?: boolean;
 }
 
-type JoinOpts = Pick<AcceptOpts, "agent" | "useAs" | "json">;
+type JoinOpts = Pick<AcceptOpts, "agent" | "json">;
 
 type ShareUpgradeResponse = components["schemas"]["ShareUpgradeResponse"];
-type SharePreview = components["schemas"]["ShareRedeemResponse"];
-type InvitationItem = components["schemas"]["InvitationResponse"];
-type InvitationAcceptResponse = components["schemas"]["InvitationAcceptResponse"];
 type JoinedProject = Pick<
 	ShareUpgradeResponse,
 	"project_id" | "resolved_owner_handle" | "bound_agent_ids"
@@ -123,23 +122,12 @@ function parseShareUpgradeResponse(value: unknown): ShareUpgradeResponse | null 
 }
 
 function localPendingShares(): ShareToken[] {
-	return listTokens().filter((token) => !token.upgraded_at);
-}
-
-function localLegacyShares(): ShareToken[] {
-	return listTokens().filter((token) => token.upgraded_at);
+	return listTokens();
 }
 
 function safeLocalShare(token: ShareToken): Omit<ShareToken, "token"> & { join_command: string } {
 	const { token: _rawToken, ...safe } = token;
 	return { ...safe, join_command: `iforge inbox join ${token.project_id}` };
-}
-
-function safeLegacyLocalShare(
-	token: ShareToken,
-): Omit<ShareToken, "token"> & { cleanup_command: string } {
-	const { token: _rawToken, ...safe } = token;
-	return { ...safe, cleanup_command: `iforge inbox forget ${token.project_id}` };
 }
 
 function renderLocalPendingShares(shares: ShareToken[], signedIn: boolean): void {
@@ -157,16 +145,6 @@ function renderLocalPendingShares(shares: ShareToken[], signedIn: boolean): void
 	}
 }
 
-function renderLegacyLocalShares(shares: ShareToken[]): void {
-	console.log(chalk.bold(`Old local share records — cleanup only (${shares.length}):`));
-	for (const share of shares) {
-		console.log(`  ${chalk.bold(share.project_name)}  ${chalk.gray(`(@${share.owner_handle})`)}`);
-		console.log(chalk.gray(`    project_id: ${share.project_id}`));
-		console.log(chalk.gray(`    Cleanup: iforge inbox forget ${share.project_id}`));
-	}
-	console.log(chalk.gray("No automatic action occurs for these records."));
-}
-
 function normalizeAgentIds(values?: string[]): string[] {
 	const out: string[] = [];
 	for (const raw of values ?? []) {
@@ -178,32 +156,12 @@ function normalizeAgentIds(values?: string[]): string[] {
 	return [...new Set(out)];
 }
 
-async function buildAcceptRequestBody(opts: AcceptOpts): Promise<Record<string, unknown>> {
-	const reqBody: Record<string, unknown> = {};
+async function buildAcceptRequestBody(
+	opts: AcceptOpts,
+): Promise<components["schemas"]["UpgradeBody"] | undefined> {
 	const agentIds = normalizeAgentIds(opts.agent);
-	if (agentIds.length === 0) {
-		if (opts.useAs) {
-			throw new Error("Pass --agent before choosing how to link the Project.");
-		}
-		return reqBody;
-	}
-	const useAs = normalizeAcceptMode(opts);
-	reqBody.agent_ids = agentIds;
-	reqBody.use_as = useAs;
-	return reqBody;
-}
-
-function normalizeAcceptMode(opts: AcceptOpts): "attached" {
-	if (opts.useAs) {
-		const useAs = opts.useAs.toLowerCase();
-		if (useAs === "attached") return "attached";
-		if (useAs === "home") {
-			throw new Error("`--use-as home` is no longer supported. Workspace is fixed.");
-		}
-		throw new Error("`--use-as` must be `attached`.");
-	}
-
-	return "attached";
+	if (agentIds.length === 0) return undefined;
+	return { agent_ids: agentIds, use_as: "attached" };
 }
 
 // ────────────────────────────────────────────────────────────────
@@ -214,34 +172,21 @@ export async function inboxListCommand(opts: { json?: boolean }): Promise<void> 
 	const { apiUrl } = getConfig();
 	const auth = getAuth();
 	const localShares = localPendingShares();
-	const legacyLocalShares = localLegacyShares();
 
 	// Server invitations require auth. Local share records are always listed,
 	// but never joined or cleaned up as a side effect of opening the inbox.
 	if (!auth?.apiKey) {
 		if (opts.json) {
-			console.log(
-				JSON.stringify(
-					{
-						invitations: [],
-						local_share_tokens: localShares.map(safeLocalShare),
-						legacy_local_share_records: legacyLocalShares.map(safeLegacyLocalShare),
-						next_command: "iforge auth login",
-					},
-					null,
-					2,
-				),
-			);
+			console.error("Not signed in. Run `iforge auth login` first.");
+			process.exitCode = 4;
 			return;
 		}
-		if (localShares.length === 0 && legacyLocalShares.length === 0) {
+		if (localShares.length === 0) {
 			console.log("Nothing in your inbox.");
 			console.log(chalk.gray("Sign in with `iforge auth login` to see server invitations."));
 			return;
 		}
 		if (localShares.length > 0) renderLocalPendingShares(localShares, false);
-		if (localShares.length > 0 && legacyLocalShares.length > 0) console.log();
-		if (legacyLocalShares.length > 0) renderLegacyLocalShares(legacyLocalShares);
 		console.log();
 		if (localShares.length > 0) {
 			console.log(chalk.gray("First sign in: ") + chalk.cyan("iforge auth login"));
@@ -256,30 +201,20 @@ export async function inboxListCommand(opts: { json?: boolean }): Promise<void> 
 	}
 	const accessToken = await getClawdiAccessToken(apiUrl);
 
-	const r = await fetch(`${apiUrl}/v1/me/invitations`, {
-		headers: { Authorization: `Bearer ${accessToken}` },
-	});
-	if (!r.ok) {
-		throw new ApiError({ status: r.status, body: await r.text(), hint: "" });
-	}
-	const items = await readJson<InvitationItem[]>(r, "/v1/me/invitations");
+	const items = unwrap(
+		await new ApiClient({ baseUrl: apiUrl, authToken: accessToken }).GET("/v1/me/invitations"),
+	);
 
 	if (opts.json) {
-		console.log(
-			JSON.stringify(
-				{
-					invitations: items,
-					local_share_tokens: localShares.map(safeLocalShare),
-					legacy_local_share_records: legacyLocalShares.map(safeLegacyLocalShare),
-				},
-				null,
-				2,
-			),
-		);
+		emit({
+			schemaVersion: "clawdi.inboxList.v1",
+			invitations: items,
+			local_share_tokens: localShares.map(safeLocalShare),
+		});
 		return;
 	}
 
-	if (items.length === 0 && localShares.length === 0 && legacyLocalShares.length === 0) {
+	if (items.length === 0 && localShares.length === 0) {
 		console.log("Nothing in your inbox.");
 		return;
 	}
@@ -294,12 +229,10 @@ export async function inboxListCommand(opts: { json?: boolean }): Promise<void> 
 			console.log(chalk.gray(`    Accept: iforge inbox accept ${inv.id}`));
 		}
 	}
-	if (items.length > 0 && (localShares.length > 0 || legacyLocalShares.length > 0)) console.log();
+	if (items.length > 0 && localShares.length > 0) console.log();
 	if (localShares.length > 0) {
 		renderLocalPendingShares(localShares, true);
 	}
-	if (localShares.length > 0 && legacyLocalShares.length > 0) console.log();
-	if (legacyLocalShares.length > 0) renderLegacyLocalShares(legacyLocalShares);
 }
 
 // ────────────────────────────────────────────────────────────────
@@ -314,36 +247,21 @@ export async function inboxAcceptCommand(
 	const auth = getAuth();
 	if (!auth?.apiKey) {
 		// Anonymous: only URL path makes sense (invitations require auth).
-		if (normalizeAgentIds(opts.agent).length > 0 || opts.useAs) {
-			console.error(
-				chalk.red(
-					"Sign in before linking an accepted Project to an Agent. " +
-						"Run `iforge auth login`, then re-run with --agent.",
-				),
+		if (normalizeAgentIds(opts.agent).length > 0) {
+			throw new AuthorizationRequiredError(
+				"Sign in before linking an accepted project to an agent. Run `iforge auth login`, then re-run with --agent.",
 			);
-			process.exitCode = 1;
-			return;
 		}
 		if (!posArg && !opts.url) {
-			console.error(
-				chalk.red(
-					"Not signed in. For invitations, run `iforge auth login` first. " +
-						"For share URLs, pass the link as the positional argument.",
-				),
+			throw new AuthorizationRequiredError(
+				"Not signed in. For invitations, run `iforge auth login` first. For share URLs, pass the link as the positional argument.",
 			);
-			process.exitCode = 1;
-			return;
 		}
 		const normalized = opts.url ?? normalizeAcceptArg(posArg ?? "");
 		if (detectAcceptArgShape(normalized) === "uuid" && !opts.url) {
-			console.error(
-				chalk.red(
-					"That looks like an invitation id. Invitations require an account — " +
-						"run `iforge auth login` first, then re-run.",
-				),
+			throw new AuthorizationRequiredError(
+				"That looks like an invitation ID. Invitations require an account — run `iforge auth login` first, then re-run.",
 			);
-			process.exitCode = 1;
-			return;
 		}
 		await acceptAnonymousUrl(apiUrl, normalized, opts);
 		return;
@@ -361,7 +279,7 @@ export async function inboxAcceptCommand(
 	if (!posArg) {
 		console.error(
 			chalk.red(
-				"Pass an invitation id or share URL.\n" +
+				"Pass an invitation ID or share URL.\n" +
 					"  iforge inbox accept <invitation-uuid>\n" +
 					"  iforge inbox accept <https://.../share/...>\n" +
 					"  iforge inbox accept --invite <uuid>   # explicit\n" +
@@ -381,8 +299,8 @@ export async function inboxAcceptCommand(
 	} else {
 		console.error(
 			chalk.red(
-				`Can't tell whether '${normalized.slice(0, 60)}…' is an invitation id or a URL.\n` +
-					"  Invitation id shape:  1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d\n" +
+				`Can't tell whether '${normalized.slice(0, 60)}…' is an invitation ID or a URL.\n` +
+					"  Invitation ID shape:  1a2b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d\n" +
 					"  Share URL shape:      https://.../share/<43-char-token>\n" +
 					"  Use --invite <id> or --url <link> to be explicit.",
 			),
@@ -397,14 +315,7 @@ export async function inboxAcceptCommand(
 
 export async function inboxJoinCommand(projectId: string, opts: JoinOpts): Promise<void> {
 	const { apiUrl } = getConfig();
-	const auth = getAuth();
-	if (!auth?.apiKey) {
-		console.error(
-			chalk.red("Not signed in. Run `iforge auth login`, then run this join command again."),
-		);
-		process.exitCode = 1;
-		return;
-	}
+	requireAuth();
 
 	const ticket = localPendingShares().find((entry) => entry.project_id === projectId);
 	if (!ticket) {
@@ -432,43 +343,41 @@ export async function inboxJoinCommand(projectId: string, opts: JoinOpts): Promi
 	let bearer: string;
 	try {
 		bearer = await getClawdiAccessToken(apiOrigin);
-	} catch {
+	} catch (error) {
+		if (isAuthorizationRequired(error)) throw error;
 		throw new Error(
 			"Could not authenticate to join this project. The local share was kept; sign in and retry.",
 		);
 	}
 
-	let response: Response;
-	try {
-		response = await fetch(`${apiOrigin}/v1/share/${encodeURIComponent(ticket.token)}/upgrade`, {
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${bearer}`,
-				"Content-Type": "application/json",
-				"Idempotency-Key": upgradeIdempotencyKey(ticket.token),
-			},
-			body: JSON.stringify(reqBody),
+	const result = await new ApiClient({ baseUrl: apiOrigin, authToken: bearer })
+		.POST("/v1/share/{token}/upgrade", {
+			params: { path: { token: ticket.token } },
+			headers: { "Idempotency-Key": upgradeIdempotencyKey(ticket.token) },
+			body: reqBody,
+		})
+		.catch((error: unknown) => {
+			if (isAuthorizationRequired(error)) throw error;
+			if (error instanceof SyntaxError) {
+				throw new Error(
+					"iforge returned an invalid project join response. The local share was kept; retry or contact support.",
+				);
+			}
+			throw new Error(
+				"Could not reach iforge to join this project. The local share was kept; check your connection and retry.",
+			);
 		});
-	} catch {
-		throw new Error(
-			"Could not reach iforge to join this project. The local share was kept; check your connection and retry.",
-		);
-	}
+	const response = result.response;
 
 	if (response.status === 404 || response.status === 410) {
 		await removeToken(ticket.project_id, ticket.token);
 		if (opts.json) {
-			console.log(
-				JSON.stringify(
-					{
-						status: "unavailable",
-						project_id: ticket.project_id,
-						local_ticket_removed: true,
-					},
-					null,
-					2,
-				),
-			);
+			emit({
+				schemaVersion: "clawdi.inboxJoin.v1",
+				status: "unavailable",
+				project_id: ticket.project_id,
+				local_ticket_removed: true,
+			});
 			return;
 		}
 		console.log(
@@ -478,23 +387,15 @@ export async function inboxJoinCommand(projectId: string, opts: JoinOpts): Promi
 	}
 
 	if (response.status === 409) {
-		const conflict = (await response.json().catch(() => null)) as {
-			detail?: { error?: unknown };
-		} | null;
-		if (conflict?.detail?.error === "already_owner") {
+		if (apiErrorField(result.error, "error") === "already_owner") {
 			await removeToken(ticket.project_id, ticket.token);
 			if (opts.json) {
-				console.log(
-					JSON.stringify(
-						{
-							status: "already_owner",
-							project_id: ticket.project_id,
-							local_ticket_removed: true,
-						},
-						null,
-						2,
-					),
-				);
+				emit({
+					schemaVersion: "clawdi.inboxJoin.v1",
+					status: "already_owner",
+					project_id: ticket.project_id,
+					local_ticket_removed: true,
+				});
 				return;
 			}
 			console.log(
@@ -508,6 +409,7 @@ export async function inboxJoinCommand(projectId: string, opts: JoinOpts): Promi
 	}
 
 	if (!response.ok) {
+		if (response.status === 401) throw new AuthorizationRequiredError();
 		if (response.status >= 500) {
 			throw new Error(
 				"Project joining is temporarily unavailable. The local share was kept; try again later.",
@@ -520,7 +422,7 @@ export async function inboxJoinCommand(projectId: string, opts: JoinOpts): Promi
 
 	let body: ShareUpgradeResponse | null = null;
 	try {
-		body = parseShareUpgradeResponse(await readJson<unknown>(response, "join shared project"));
+		body = parseShareUpgradeResponse(unwrap(result));
 	} catch {
 		// The server may already have created membership, but without a canonical
 		// response the CLI cannot safely decide which exact local ticket to remove.
@@ -533,18 +435,13 @@ export async function inboxJoinCommand(projectId: string, opts: JoinOpts): Promi
 
 	await removeToken(ticket.project_id, ticket.token);
 	if (opts.json) {
-		console.log(
-			JSON.stringify(
-				{
-					status: "joined",
-					...body,
-					local_ticket_removed: true,
-					next_command: `iforge pull --project ${body.project_id}`,
-				},
-				null,
-				2,
-			),
-		);
+		emit({
+			schemaVersion: "clawdi.inboxJoin.v1",
+			status: "joined",
+			...body,
+			local_ticket_removed: true,
+			next_command: `iforge pull --project ${body.project_id}`,
+		});
 		return;
 	}
 	renderJoinedSuccess(body, body.project_id, true);
@@ -554,33 +451,66 @@ export async function inboxJoinCommand(projectId: string, opts: JoinOpts): Promi
 // inbox decline
 // ────────────────────────────────────────────────────────────────
 
-export async function inboxDeclineCommand(invitationId: string): Promise<void> {
+export async function inboxDeclineCommand(
+	invitationId: string,
+	opts: { yes?: boolean; json?: boolean } = {},
+): Promise<void> {
 	const { apiUrl } = getConfig();
-	const auth = getAuth();
-	if (!auth?.apiKey) {
-		console.error(chalk.red("Not signed in. Run `iforge auth login` first."));
-		process.exitCode = 1;
+	requireAuth();
+	const validatedInvitationId = requireUuid(invitationId, "Invitation ID");
+	if (
+		!(await confirmOrRequireYes(`Decline invitation ${invitationId}?`, {
+			yes: opts.yes,
+			action: "decline this invitation",
+		}))
+	) {
+		commandResult(opts.json, "clawdi.inboxDecline.v1", {
+			id: validatedInvitationId,
+			status: "cancelled",
+		});
 		return;
 	}
 	const accessToken = await getClawdiAccessToken(apiUrl);
-	const r = await fetch(`${apiUrl}/v1/me/invitations/${invitationId}/decline`, {
-		method: "POST",
-		headers: { Authorization: `Bearer ${accessToken}` },
+	unwrap(
+		await new ApiClient({ baseUrl: apiUrl, authToken: accessToken }).POST(
+			"/v1/me/invitations/{invitation_id}/decline",
+			{
+				params: { path: { invitation_id: validatedInvitationId } },
+			},
+		),
+	);
+	message(opts.json, `${chalk.green("✓")} Invitation declined.`);
+	commandResult(opts.json, "clawdi.inboxDecline.v1", {
+		id: validatedInvitationId,
+		status: "declined",
 	});
-	if (!r.ok) throw new ApiError({ status: r.status, body: await r.text(), hint: "" });
-	console.log(`${chalk.green("✓")} Invitation declined.`);
 }
 
 // ────────────────────────────────────────────────────────────────
 // inbox forget — local-only cleanup
 // ────────────────────────────────────────────────────────────────
 
-export async function inboxForgetCommand(projectId: string): Promise<void> {
+export async function inboxForgetCommand(
+	projectId: string,
+	opts: { yes?: boolean; json?: boolean } = {},
+): Promise<void> {
 	const token = findToken(projectId);
 	if (!token) {
 		console.error(chalk.red(`No local share record found for project '${projectId}'.`));
 		console.error(chalk.gray("Run `iforge inbox` to list local share records on this device."));
 		process.exitCode = 1;
+		return;
+	}
+	if (
+		!(await confirmOrRequireYes(`Forget local share ${projectId}?`, {
+			yes: opts.yes,
+			action: "forget this local share",
+		}))
+	) {
+		commandResult(opts.json, "clawdi.inboxForget.v1", {
+			project_id: projectId,
+			status: "cancelled",
+		});
 		return;
 	}
 
@@ -612,16 +542,27 @@ export async function inboxForgetCommand(projectId: string): Promise<void> {
 		throw new Error("local share changed while it was being forgotten; retry the command");
 	}
 
-	console.log(`${chalk.green("✓")} Forgot local share for "${chalk.bold(token.project_name)}".`);
+	message(
+		opts.json,
+		`${chalk.green("✓")} Forgot local share for "${chalk.bold(token.project_name)}".`,
+	);
 	if (removed > 0) {
-		console.log(chalk.gray(`  Removed ${removed} local skill folder${removed === 1 ? "" : "s"}.`));
+		message(
+			opts.json,
+			chalk.gray(`  Removed ${removed} local skill folder${removed === 1 ? "" : "s"}.`),
+		);
 	}
-	console.log(
+	message(
+		opts.json,
 		chalk.gray(
-			"  This is a LOCAL operation only. Server-side membership (if any) " +
-				"is unchanged — `iforge project leave <project>` drops that.",
+			"  This only affects this device. To leave the project on the server, run `iforge project leave <project> --yes`.",
 		),
 	);
+	commandResult(opts.json, "clawdi.inboxForget.v1", {
+		project_id: projectId,
+		status: "forgotten",
+		removed_skill_count: removed,
+	});
 }
 
 // ────────────────────────────────────────────────────────────────
@@ -637,54 +578,15 @@ async function acceptAnonymousUrl(
 	const apiOrigin = normalizeCloudApiBaseUrl(apiUrl);
 
 	const existing = listTokens().find((t) => t.token === token);
-	if (existing?.upgraded_at) {
-		const cleanupCommand = `iforge inbox forget ${existing.project_id}`;
-		if (opts.json) {
-			console.log(
-				JSON.stringify(
-					{
-						status: "legacy_local_share_record",
-						membership_changed: false,
-						action:
-							"This share was handled by an older CLI. Review current access, then explicitly remove the local record if it is no longer needed.",
-						local_share_record: safeLegacyLocalShare(existing),
-						next_commands: [
-							"iforge auth login",
-							"iforge project list --shared-with-me",
-							cleanupCommand,
-						],
-					},
-					null,
-					2,
-				),
-			);
-			return;
-		}
-		console.log(
-			chalk.gray(
-				`This share for ${existing.project_name} (@${existing.owner_handle}) was handled by an older iforge CLI.`,
-			),
-		);
-		console.log(chalk.gray("No account or project membership was changed now."));
-		console.log(`Next: ${chalk.cyan("iforge auth login")}`);
-		console.log(`Then: ${chalk.cyan("iforge project list --shared-with-me")}`);
-		console.log(`Cleanup: ${chalk.cyan(cleanupCommand)}`);
-		return;
-	}
 	if (existing) {
 		if (opts.json) {
-			console.log(
-				JSON.stringify(
-					{
-						status: "already_redeemed",
-						membership_changed: false,
-						local_share_token: safeLocalShare(existing),
-						next_commands: ["iforge auth login", `iforge inbox join ${existing.project_id}`],
-					},
-					null,
-					2,
-				),
-			);
+			emit({
+				schemaVersion: "clawdi.inboxAccept.v1",
+				status: "already_redeemed",
+				membership_changed: false,
+				local_share_token: safeLocalShare(existing),
+				next_commands: ["iforge auth login", `iforge inbox join ${existing.project_id}`],
+			});
 			return;
 		}
 		console.log(
@@ -696,10 +598,14 @@ async function acceptAnonymousUrl(
 		return;
 	}
 
-	const r = await fetch(`${apiOrigin}/v1/share/${token}/redeem`, {
-		method: "POST",
-		headers: { "Idempotency-Key": redeemIdempotencyKey(token) },
-	});
+	const result = await new ApiClient({ baseUrl: apiOrigin, requireAuth: false }).POST(
+		"/v1/share/{token}/redeem",
+		{
+			params: { path: { token } },
+			headers: { "Idempotency-Key": redeemIdempotencyKey(token) },
+		},
+	);
+	const r = result.response;
 	if (r.status === 404) {
 		throw new Error("Share link not found. Ask the owner for a fresh one.");
 	}
@@ -707,7 +613,7 @@ async function acceptAnonymousUrl(
 		throw new Error("Share link has been revoked or expired.");
 	}
 	if (!r.ok) throw new Error(`Redeem failed: HTTP ${r.status}`);
-	const body = await readJson<SharePreview>(r, "redeem share link");
+	const body = unwrap(result);
 
 	const record: ShareToken = {
 		project_id: body.project_id,
@@ -720,18 +626,13 @@ async function acceptAnonymousUrl(
 	};
 	await addToken(record);
 	if (opts.json) {
-		console.log(
-			JSON.stringify(
-				{
-					status: "redeemed",
-					membership_changed: false,
-					share: body,
-					next_commands: ["iforge auth login", `iforge inbox join ${body.project_id}`],
-				},
-				null,
-				2,
-			),
-		);
+		emit({
+			schemaVersion: "clawdi.inboxAccept.v1",
+			status: "redeemed",
+			membership_changed: false,
+			share: body,
+			next_commands: ["iforge auth login", `iforge inbox join ${body.project_id}`],
+		});
 		return;
 	}
 	console.log(
@@ -760,10 +661,10 @@ function renderJoinedSuccess(
 	console.log(chalk.gray("  Role: viewer (read access)."));
 	const bound = body.bound_agent_ids ?? [];
 	if (bound.length > 0) {
-		console.log(chalk.gray(`  Linked to ${bound.length} Agent${bound.length === 1 ? "" : "s"}.`));
+		console.log(chalk.gray(`  Linked to ${bound.length} agent${bound.length === 1 ? "" : "s"}.`));
 	} else {
 		console.log(
-			chalk.gray(`  Link to Agent: iforge agent projects link <agent-id> --project ${projectRef}`),
+			chalk.gray(`  Link to agent: iforge agent projects link <agent-id> --project ${projectRef}`),
 		);
 	}
 	console.log(chalk.gray(`  Next (optional): iforge pull --project ${projectRef}`));
@@ -785,31 +686,24 @@ async function acceptUrl(
 	}
 	const reqBody = await buildAcceptRequestBody(opts);
 
-	const r = await fetch(`${apiOrigin}/v1/share/${token}/upgrade`, {
-		method: "POST",
-		headers: {
-			Authorization: `Bearer ${bearer}`,
-			"Content-Type": "application/json",
-			"Idempotency-Key": upgradeIdempotencyKey(token),
+	const result = await new ApiClient({ baseUrl: apiOrigin, authToken: bearer }).POST(
+		"/v1/share/{token}/upgrade",
+		{
+			params: { path: { token } },
+			headers: { "Idempotency-Key": upgradeIdempotencyKey(token) },
+			body: reqBody,
 		},
-		body: JSON.stringify(reqBody),
-	});
-
+	);
+	const r = result.response;
 	if (r.status === 409) {
-		const detail = (await r.json().catch(() => ({})))?.detail ?? {};
-		if (detail.error === "already_owner") {
+		if (apiErrorField(result.error, "error") === "already_owner") {
 			if (localTicket) await removeToken(localTicket.project_id, localTicket.token);
 			if (opts.json) {
-				console.log(
-					JSON.stringify(
-						{
-							status: "already_owner",
-							local_ticket_removed: Boolean(localTicket),
-						},
-						null,
-						2,
-					),
-				);
+				emit({
+					schemaVersion: "clawdi.inboxJoin.v1",
+					status: "already_owner",
+					local_ticket_removed: Boolean(localTicket),
+				});
 				return;
 			}
 			console.log(
@@ -821,7 +715,7 @@ async function acceptUrl(
 			);
 			return;
 		}
-		throw new ApiError({ status: r.status, body: JSON.stringify(detail), hint: "" });
+		unwrap(result);
 	}
 	if (r.status === 404 || r.status === 410) {
 		if (localTicket) await removeToken(localTicket.project_id, localTicket.token);
@@ -831,26 +725,21 @@ async function acceptUrl(
 				: "Share link revoked or expired. Any matching local ticket was removed.",
 		);
 	}
-	if (!r.ok) throw new ApiError({ status: r.status, body: await r.text(), hint: "" });
+	if (!r.ok) unwrap(result);
 
-	const body = parseShareUpgradeResponse(await readJson<unknown>(r, "upgrade share link"));
+	const body = parseShareUpgradeResponse(unwrap(result));
 	if (!body || (localTicket && localTicket.project_id !== body.project_id)) {
 		throw new Error("iforge returned an invalid project join response.");
 	}
 	if (localTicket) await removeToken(localTicket.project_id, localTicket.token);
 	if (opts.json) {
-		console.log(
-			JSON.stringify(
-				{
-					status: "joined",
-					...body,
-					local_ticket_removed: Boolean(localTicket),
-					next_command: `iforge pull --project ${body.project_id}`,
-				},
-				null,
-				2,
-			),
-		);
+		emit({
+			schemaVersion: "clawdi.inboxJoin.v1",
+			status: "joined",
+			...body,
+			local_ticket_removed: Boolean(localTicket),
+			next_command: `iforge pull --project ${body.project_id}`,
+		});
 		return;
 	}
 	renderJoinedSuccess(body, body.project_id, Boolean(localTicket));
@@ -863,33 +752,32 @@ async function acceptInvitation(
 	opts: AcceptOpts,
 ): Promise<void> {
 	const reqBody = await buildAcceptRequestBody(opts);
+	const validatedInvitationId = requireUuid(invitationId, "Invitation ID");
 
-	const r = await fetch(`${apiUrl}/v1/me/invitations/${invitationId}/accept`, {
-		method: "POST",
-		headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
-		body: JSON.stringify(reqBody),
-	});
+	const result = await new ApiClient({ baseUrl: apiUrl, authToken: bearer }).POST(
+		"/v1/me/invitations/{invitation_id}/accept",
+		{
+			params: { path: { invitation_id: validatedInvitationId } },
+			body: reqBody,
+		},
+	);
+	const r = result.response;
 
 	if (r.status === 410) {
 		console.error(chalk.red("This invitation was revoked or already accepted."));
 		process.exitCode = 1;
 		return;
 	}
-	if (!r.ok) throw new ApiError({ status: r.status, body: await r.text(), hint: "" });
+	if (!r.ok) unwrap(result);
 
-	const body = await readJson<InvitationAcceptResponse>(r, "accept project invitation");
+	const body = unwrap(result);
 	if (opts.json) {
-		console.log(
-			JSON.stringify(
-				{
-					status: "joined",
-					...body,
-					next_command: `iforge pull --project ${body.project_id}`,
-				},
-				null,
-				2,
-			),
-		);
+		emit({
+			schemaVersion: "clawdi.inboxAccept.v1",
+			status: "joined",
+			...body,
+			next_command: `iforge pull --project ${body.project_id}`,
+		});
 		return;
 	}
 	renderJoinedSuccess(body, body.project_id, false);

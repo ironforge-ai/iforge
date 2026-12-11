@@ -1,0 +1,235 @@
+import { projectUserSelectableAiProviders } from "@iforge/shared";
+import type { SavedAiProvider } from "@iforge/shared/api";
+import {
+	aiProvidersUiClasses,
+	ENTITY_CARD_BASE,
+	aiProvidersPageClasses as styles,
+} from "@iforge/shared/ui";
+import {
+	agentSectionCopy,
+	agentSurfaceCopy,
+	aiBindingCopy,
+	MANAGED_PROVIDER_LABEL,
+	providerAuthLabel,
+	providerFieldsFormCopy,
+	providerPresentation,
+} from "@iforge/shared/view";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import BrainCircuit from "lucide-react-native/icons/brain-circuit";
+import ShieldCheck from "lucide-react-native/icons/shield-check";
+import { ApiErrorPanel } from "@/components/api-error-panel";
+import { AgentCollection } from "@/components/dashboard/collection";
+import { AgentSectionNavigation } from "@/components/dashboard/navigation";
+import { EmptyState } from "@/components/empty-state";
+import { EntityCardSkeleton, EntityHeader } from "@/components/entity-card";
+import { EntityIcon } from "@/components/entity-icon";
+import { IconChip } from "@/components/icon-chip";
+import { PageHeader } from "@/components/page-header";
+import { SectionLabel } from "@/components/section-label";
+import { Badge } from "@/components/ui/badge";
+import { Icon } from "@/components/ui/icon";
+import { NativeList } from "@/components/ui/native-list";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { Text } from "@/components/ui/text";
+import { WebView, webView } from "@/components/ui/web-layout";
+import { useDashboardDeployments } from "@/hooks/use-dashboard-agents";
+import { DeploymentControls } from "@/hosted/agents/deployment-controls";
+import { ProviderEdit } from "@/hosted/v2/ai-providers/edit-provider-dialog";
+import { ProviderOAuth } from "@/hosted/v2/ai-providers/provider-oauth-flow";
+import { ProviderRemove } from "@/hosted/v2/ai-providers/remove-provider-dialog";
+import { useMobileApi } from "@/lib/api-provider";
+import { useI18n } from "@/lib/i18n";
+import { routeParam } from "@/lib/route-params";
+import { accountQueryKey, useAccountRead, useAccountScope } from "@/platform/account-lifecycle";
+import { NativeHeader } from "@/platform/navigation/native-header";
+import { SafeAreaScreen } from "@/platform/safe-area-screen";
+export function AiProvidersScreen() {
+	const scope = useAccountScope();
+	const params = useLocalSearchParams<{ id?: string | string[]; agentId?: string | string[] }>(),
+		agentId = routeParam(params.id ?? params.agentId);
+	if (agentId)
+		return (
+			<AgentProviders
+				key={`${scope.accountKey}:${scope.generation}:${agentId}`}
+				agentId={agentId}
+			/>
+		);
+	return <ProvidersView key={`${scope.accountKey}:${scope.generation}`} />;
+}
+function ProvidersView() {
+	const scope = useAccountScope(),
+		read = useAccountRead(),
+		{ aiProviders } = useMobileApi();
+	const router = useRouter();
+	const providers = useQuery({
+		queryKey: accountQueryKey(scope, "ai-providers"),
+		queryFn: ({ signal }) => read((lease) => aiProviders.list(lease), signal),
+		enabled: scope.isReady,
+		retry: false,
+	});
+	const list = projectUserSelectableAiProviders(providers.data?.providers ?? []);
+	return (
+		<SafeAreaScreen>
+			<NativeHeader
+				title={agentSurfaceCopy.aIProviders}
+				actions={[
+					{
+						id: "add",
+						label: providerFieldsFormCopy.add,
+						disabled: !providers.data || !scope.isReady,
+						onPress: () => router.push("/ai-providers/new"),
+					},
+				]}
+			/>
+			<NativeList
+				data={list}
+				keyExtractor={(provider) => provider.id}
+				refreshing={providers.isRefetching}
+				onRefresh={() => void providers.refetch()}
+				header={
+					<WebView recipe={styles.section}>
+						<PageHeader
+							title={agentSurfaceCopy.aIProviders}
+							description={agentSurfaceCopy.chooseHowYourAgentsReachAModel}
+						/>
+
+						<WebView recipe={styles.section}>
+							<SectionLabel>{agentSurfaceCopy.clawdi}</SectionLabel>
+							<WebView recipe={ENTITY_CARD_BASE}>
+								<EntityHeader
+									align="start"
+									icon={
+										<IconChip tint={aiProvidersUiClasses.managedTint}>
+											<Icon as={BrainCircuit} />
+										</IconChip>
+									}
+									title={MANAGED_PROVIDER_LABEL}
+									titleAdornment={
+										<StatusBadge status="success">
+											<Icon as={ShieldCheck} className={webView(aiProvidersUiClasses.shield)} />
+											<Text>{agentSurfaceCopy.default}</Text>
+										</StatusBadge>
+									}
+									meta={[agentSurfaceCopy.noSetupRequired, agentSurfaceCopy.walletBilled]}
+								/>
+							</WebView>
+						</WebView>
+						<SectionLabel
+							count={!providers.isPending && !providers.isError ? list.length : undefined}
+						>
+							{agentSurfaceCopy.yourProviders}
+						</SectionLabel>
+					</WebView>
+				}
+				empty={
+					providers.isError ? (
+						<ApiErrorPanel
+							error={providers.error}
+							title={agentSurfaceCopy.couldnTLoadProviders}
+							onRetry={() => void providers.refetch()}
+						/>
+					) : providers.isPending ? (
+						<EntityCardSkeleton metaLines={2} actions />
+					) : (
+						<EmptyState
+							title={agentSurfaceCopy.noProvidersAdded}
+							description={agentSurfaceCopy.connectAProviderToUseYourOwn}
+						/>
+					)
+				}
+				footer={
+					providers.isError && providers.data ? (
+						<ApiErrorPanel error={providers.error} onRetry={() => void providers.refetch()} />
+					) : null
+				}
+				renderItem={({ item: provider }) => <ProviderCard provider={provider} />}
+			/>
+		</SafeAreaScreen>
+	);
+}
+
+function ProviderCard({ provider }: { provider: SavedAiProvider }) {
+	const t = useI18n();
+	const presentation = providerPresentation(provider),
+		ready = (provider.readiness?.deployable ?? provider.usable) && provider.auth.type !== "none";
+	return (
+		<WebView recipe={ENTITY_CARD_BASE}>
+			<EntityHeader
+				align="start"
+				icon={
+					<EntityIcon kind="provider" id={presentation.iconId} label={presentation.brandLabel} />
+				}
+				title={presentation.label}
+				titleAdornment={
+					<WebView recipe={styles.titleBadges} className="flex-row">
+						<Badge variant="secondary" className={webView(aiProvidersUiClasses.authBadge)}>
+							<Text>{providerAuthLabel(provider.auth.type)}</Text>
+						</Badge>
+						<StatusBadge status={ready ? "success" : "warning"} withDot>
+							<Text>{ready ? t("providers.ready") : t("providers.setupRequired")}</Text>
+						</StatusBadge>
+					</WebView>
+				}
+				meta={[
+					presentation.summary,
+					provider.auth.type === "none"
+						? agentSurfaceCopy.addACredentialBeforeAssigningThisProviderToAn
+						: !ready
+							? agentSurfaceCopy.finishSetupBeforeAssigningThisProviderToAnAgent
+							: null,
+				]}
+			/>
+			<WebView recipe={styles.actions} className="flex-row">
+				<ProviderEdit provider={provider} />
+				<ProviderRemove providerId={provider.provider_id} />
+				{provider.auth.type === "agent_profile" || provider.auth.type === "oauth_profile" ? (
+					<ProviderOAuth provider={provider} />
+				) : null}
+			</WebView>
+		</WebView>
+	);
+}
+
+function AgentProviders({ agentId }: { agentId: string }) {
+	const t = useI18n();
+	const scope = useAccountScope(),
+		cache = useQueryClient();
+	const inventory = useDashboardDeployments();
+	const deployment = inventory.data?.find((item) => item.agent_id === agentId);
+	return (
+		<AgentCollection
+			title={agentSurfaceCopy.aIProviders}
+			description={agentSectionCopy.ai.description}
+			navigation={<AgentSectionNavigation agentId={agentId} section="ai" />}
+		>
+			{inventory.isError ? (
+				<ApiErrorPanel
+					error={inventory.error}
+					title={t("agents.loadError")}
+					onRetry={() => void inventory.refetch()}
+				/>
+			) : inventory.isLoading ? (
+				<EntityCardSkeleton />
+			) : deployment ? (
+				<DeploymentControls
+					section="ai"
+					deployment={deployment}
+					deploymentId={deployment.resource.id}
+					blocked={inventory.isError}
+					transitioning={Boolean(
+						deployment.accepted_operation && !deployment.accepted_operation.done,
+					)}
+					onAccepted={async () => {
+						await cache.invalidateQueries({ queryKey: accountQueryKey(scope, "deployments") });
+					}}
+					onAbsent={async () => {
+						await cache.invalidateQueries({ queryKey: accountQueryKey(scope) });
+					}}
+				/>
+			) : (
+				<EmptyState description={aiBindingCopy.unmanagedDescription} />
+			)}
+		</AgentCollection>
+	);
+}

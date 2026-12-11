@@ -1,5 +1,6 @@
 "use client";
 
+import { formatAbsoluteTooltip, identityFor } from "@iforge/shared/view";
 import { useNavigate } from "@tanstack/react-router";
 import { Boxes, PackageOpen } from "lucide-react";
 import { type ReactNode, type Ref, useRef, useState } from "react";
@@ -22,8 +23,7 @@ import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/search-input";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useOpenApi } from "@/lib/api";
-import { identityFor } from "@/lib/identity";
-import { cn, formatAbsoluteTooltip } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import {
 	type AvailableCardModel,
 	blockingFailure,

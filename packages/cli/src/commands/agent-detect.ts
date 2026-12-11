@@ -5,6 +5,7 @@ import {
 } from "@iforge/shared/desktop";
 import { type AnnotatedAdapterEntry, allAdapterEntries } from "../adapters/registry";
 import { ApiClient, ApiError, unwrap } from "../lib/api-client";
+import { emit, wantsJson } from "../lib/command-output";
 import { getAuth } from "../lib/config";
 import {
 	bindEnvironmentRegistrationUser,
@@ -109,12 +110,12 @@ export async function inspectDesktopRegistration(
 }
 
 export async function agentDetectCommand(opts: { json?: boolean } = {}): Promise<void> {
-	const jsonOutput = opts.json || !process.stdout.isTTY;
+	const jsonOutput = wantsJson(opts);
 	const agents = await detectLocalAgents(desktopAdapterEntries(), {
 		inspectRegistration: jsonOutput ? inspectDesktopRegistration : undefined,
 	});
 	if (jsonOutput) {
-		console.log(JSON.stringify({ schemaVersion: "clawdi.agentDetection.v1", agents }, null, 2));
+		emit({ schemaVersion: "clawdi.agentDetection.v1", agents });
 		return;
 	}
 

@@ -1,6 +1,5 @@
 import { existsSync, rmSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import * as p from "@clack/prompts";
 import chalk from "chalk";
 import {
 	AGENT_TYPES,
@@ -8,51 +7,92 @@ import {
 	adapterRegistry,
 	builtinSkillTargetDir,
 } from "../adapters/registry";
+import { commandResult } from "../lib/command-output";
 import { getClawdiDir } from "../lib/config";
+import { readEnvironmentRegistrationForCleanup } from "../lib/environment-registration";
 import { errMessage } from "../lib/errors";
-import { askMulti, askYesNo } from "../lib/prompts";
+import { progress as p } from "../lib/progress";
+import { askMulti, confirmOrRequireYes } from "../lib/prompts";
 import { listRegisteredAgentTypes } from "../lib/select-adapter";
 import { isInteractive } from "../lib/tty";
 import { releaseManagedSkill } from "../runtime/managed-skill-reservation";
 
-export async function teardown(opts: {
+interface TeardownOptions {
 	agent?: string;
 	all?: boolean;
 	keepSkill?: boolean;
 	keepMcp?: boolean;
 	yes?: boolean;
-}) {
-	p.intro(chalk.bold("iforge teardown"));
+	json?: boolean;
+	reportFailures?: boolean;
+	silentResult?: boolean;
+}
 
-	const targets = await resolveTargets(opts);
+export async function teardown(opts: TeardownOptions) {
+	return teardownTargets(opts);
+}
+
+/** Uninstall follows local ownership, including registrations from a prior account. */
+export async function teardownLocalIntegrationsForUninstall(opts: TeardownOptions) {
+	return teardownTargets(
+		opts,
+		AGENT_TYPES.filter((type) => readEnvironmentRegistrationForCleanup(type) !== null),
+	);
+}
+
+async function teardownTargets(opts: TeardownOptions, localTargets?: AgentType[]) {
+	p.intro(chalk.bold("iforge teardown"), { output: process.stderr });
+
+	const targets = localTargets ?? (await resolveTargets(opts));
 	if (targets === null) {
 		// resolveTargets already printed + set exitCode
-		p.outro(chalk.red("Aborted."));
+		p.outro(chalk.red("Aborted."), { output: process.stderr });
 		return;
 	}
 	if (targets.length === 0) {
 		p.outro(chalk.gray("Nothing to tear down."));
-		return;
+		commandResult(opts.json && !opts.silentResult, "clawdi.teardown.v1", {
+			status: "nothing_to_teardown",
+			agents: [],
+		});
+		return [];
 	}
 
 	if (!opts.yes) {
 		const labels = targets.map((t) => adapterRegistry[t].displayName).join(", ");
-		p.log.info(`Will tear down: ${labels}`);
-		const ok = await askYesNo("Proceed?");
+		p.log.info(`Will tear down: ${labels}`, { output: process.stderr });
+		const ok = await confirmOrRequireYes("Proceed?", {
+			yes: opts.yes,
+			action: "tear down these agents",
+		});
 		if (!ok) {
 			p.outro(chalk.gray("Cancelled."));
+			commandResult(opts.json && !opts.silentResult, "clawdi.teardown.v1", {
+				status: "cancelled",
+				agents: [],
+			});
 			return;
 		}
 	}
 
+	const agents = [];
 	for (const type of targets) {
-		await teardownOne(type, {
-			keepSkill: opts.keepSkill ?? false,
-			keepMcp: opts.keepMcp ?? false,
-		});
+		agents.push(
+			await teardownOne(type, {
+				keepSkill: opts.keepSkill ?? false,
+				keepMcp: opts.keepMcp ?? false,
+				json: opts.json,
+				reportFailures: opts.reportFailures,
+			}),
+		);
 	}
 
 	p.outro(chalk.green("✓ Teardown complete"));
+	commandResult(opts.json && !opts.silentResult, "clawdi.teardown.v1", {
+		status: "completed",
+		agents,
+	});
+	return agents;
 }
 
 /**
@@ -67,13 +107,13 @@ async function resolveTargets(opts: {
 
 	if (opts.agent) {
 		if (opts.all) {
-			p.log.error("Pass either --agent or --all, not both.");
+			p.log.error("Pass either --agent or --all, not both.", { output: process.stderr });
 			process.exitCode = 1;
 			return null;
 		}
 		if (!AGENT_TYPES.includes(opts.agent as AgentType)) {
-			p.log.error(`Unknown agent type: ${opts.agent}`);
-			p.log.info(`Valid types: ${AGENT_TYPES.join(", ")}`);
+			p.log.error(`Unknown agent type: ${opts.agent}`, { output: process.stderr });
+			p.log.info(`Valid types: ${AGENT_TYPES.join(", ")}`, { output: process.stderr });
 			process.exitCode = 1;
 			return null;
 		}
@@ -81,6 +121,7 @@ async function resolveTargets(opts: {
 		if (!registered.includes(type)) {
 			p.log.error(
 				`${adapterRegistry[type].displayName} is not registered (no ~/.iforge/environments/${type}.json).`,
+				{ output: process.stderr },
 			);
 			process.exitCode = 1;
 			return null;
@@ -97,7 +138,9 @@ async function resolveTargets(opts: {
 		return [];
 	}
 	if (!isInteractive()) {
-		p.log.error("Specify --agent <type> or --all when running non-interactively.");
+		p.log.error("Specify --agent <type> or --all when running non-interactively.", {
+			output: process.stderr,
+		});
 		process.exitCode = 1;
 		return null;
 	}
@@ -110,27 +153,18 @@ async function resolveTargets(opts: {
 	return picked;
 }
 
-async function teardownOne(agentType: AgentType, opts: { keepSkill: boolean; keepMcp: boolean }) {
+async function teardownOne(
+	agentType: AgentType,
+	opts: { keepSkill: boolean; keepMcp: boolean; json?: boolean; reportFailures?: boolean },
+) {
 	const label = adapterRegistry[agentType].displayName;
 	const adapter = adapterRegistry[agentType].create();
+	let skillResult = "unsupported";
+	const errors: string[] = [];
 
-	// 1. Local env file
 	const envPath = join(getClawdiDir(), "environments", `${agentType}.json`);
-	try {
-		if (existsSync(envPath)) {
-			unlinkSync(envPath);
-			p.log.success(`${label}: removed environment registration`);
-		}
-	} catch (e) {
-		p.log.warn(`${label}: could not remove env file (${errMessage(e)})`);
-	}
 
-	// 2. Backend env row — intentionally left as dangling metadata.
-	//    With the local env file gone, push --agent X already errors out.
-	//    A future --remote flag could DELETE /api/agents/{id}; backend
-	//    needs to add that endpoint first.
-
-	// 3. Bundled skill
+	// Bundled skill
 	const skillDir = adapter.skills ? builtinSkillTargetDir(agentType) : null;
 	if (skillDir) {
 		try {
@@ -142,17 +176,58 @@ async function teardownOne(agentType: AgentType, opts: { keepSkill: boolean; kee
 					if (!opts.keepSkill) rmSync(skillDir, { recursive: true, force: true });
 				},
 			});
+			skillResult = opts.keepSkill ? "kept" : "removed";
 			if (!opts.keepSkill) {
-				if (result === "absent") throw new Error("Skill is not owned by local setup");
-				p.log.success(`${label}: removed bundled skill (${skillDir})`);
+				if (result === "absent") {
+					if (!opts.reportFailures) throw new Error("Skill is not owned by local setup");
+					skillResult = existsSync(skillDir) ? "unowned" : "absent";
+				}
+				if (result !== "absent") p.log.success(`${label}: removed bundled skill (${skillDir})`);
+				else p.log.info(`${label}: bundled skill ${skillResult}`);
 			}
 		} catch (e) {
-			p.log.warn(`${label}: could not remove skill (${errMessage(e)})`);
+			skillResult = "failed";
+			errors.push("Could not remove bundled skill");
+			p.log.warn(`${label}: could not remove skill (${errMessage(e)})`, { output: process.stderr });
 		}
 	}
 
-	// 4. MCP registration
+	// MCP registration
 	if (!opts.keepMcp) {
-		await adapterRegistry[agentType].mcpLifecycle?.unregister();
+		try {
+			await adapterRegistry[agentType].mcpLifecycle?.unregister({
+				...opts,
+				strict: opts.reportFailures,
+			});
+		} catch (error) {
+			if (!opts.reportFailures) throw error;
+			errors.push("Could not remove MCP registration");
+		}
 	}
+	// Keep target discovery until every integration has been cleaned. The skill
+	// ledger and MCP provenance remain available when an operation fails.
+	if (!opts.reportFailures || errors.length === 0) {
+		try {
+			if (existsSync(envPath)) {
+				unlinkSync(envPath);
+				p.log.success(`${label}: removed environment registration`);
+			}
+		} catch (error) {
+			errors.push("Could not remove environment registration");
+			p.log.warn(`${label}: could not remove env file (${errMessage(error)})`, {
+				output: process.stderr,
+			});
+		}
+	}
+	return {
+		...(opts.reportFailures ? { errors } : {}),
+		agent_type: agentType,
+		registration_removed: !existsSync(envPath),
+		skill: skillResult,
+		mcp: opts.keepMcp
+			? "kept"
+			: adapterRegistry[agentType].mcpLifecycle
+				? "removal_attempted"
+				: "unsupported",
+	};
 }

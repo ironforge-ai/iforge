@@ -1,5 +1,6 @@
 "use client";
 
+import { errorMessage, formatCount, identityFor } from "@iforge/shared/view";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Scissors } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -19,8 +20,6 @@ import { Spinner } from "@/components/ui/spinner";
 import { useDialogExitLifecycle } from "@/components/ui/use-dialog-exit-lifecycle";
 import { unwrap, useApi } from "@/lib/api";
 import type { components } from "@/lib/api-schemas";
-import { identityFor } from "@/lib/identity";
-import { errorMessage } from "@/lib/utils";
 
 type VaultSummary = components["schemas"]["VaultResponse"];
 
@@ -164,7 +163,7 @@ export function SplitVaultDialog({
 			exit.beginClose();
 			toast.success(`Split into ${done} ${done === 1 ? "vault" : "vaults"}`, {
 				description:
-					`${affectedKeys} keys ${removeOriginals ? "moved" : "copied"} with clean names.` +
+					`${formatCount(affectedKeys, "key")} ${removeOriginals ? "moved" : "copied"} with clean names.` +
 					(failed.length > 0 ? ` Failed: ${failed.join(", ")}.` : ""),
 			});
 			setOpen(false);
@@ -232,7 +231,7 @@ export function SplitVaultDialog({
 									</span>
 									<span className="min-w-0 flex-1 truncate font-mono text-xs">{g.prefix}</span>
 									<span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-										{g.keys.length} keys → vault://{g.slug}
+										{formatCount(g.keys.length, "key")} → vault://{g.slug}
 									</span>
 								</label>
 							);
@@ -250,8 +249,8 @@ export function SplitVaultDialog({
 					</div>
 					{removeOriginals && (vault.project_ids?.length ?? 0) > 1 ? (
 						<p className="text-xs font-medium text-warning-muted-foreground">
-							{vault.name} is used by {vault.project_ids?.length} Projects — moved keys leave all of
-							them. Link the new Vaults to those Projects afterwards.
+							{vault.name} is used by {vault.project_ids?.length} projects — moved keys leave all of
+							them. Link the new vaults to those projects afterwards.
 						</p>
 					) : null}
 					<Button

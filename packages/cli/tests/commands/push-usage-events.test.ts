@@ -1,14 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { push, USAGE_EVENT_BATCH_CHUNK } from "../../src/commands/push";
-import {
-	cacheKey,
-	type FencedSessionLockEntry,
-	readSessionsLock,
-} from "../../src/lib/sessions-lock";
+import { type FencedSessionLockEntry, readSessionsLock } from "../../src/lib/sessions-lock";
 import { cleanupTmp, copyFixtureToTmp } from "../adapters/helpers";
 import {
 	type FixtureSession,
@@ -437,12 +433,38 @@ describe("push — one request per session, chunked to the events route's own ce
 		} finally {
 			restore();
 		}
-		const entry = readSessionsLock().sessions[cacheKey("ironhermes", "agent.cli.one")] as
-			| { hash: string; usageEventSetHash?: string }
-			| undefined;
-		expect(entry?.usageEventSetHash).toBeUndefined();
+		expect(fencedLockEntry("agent.cli.one")?.usage_event_set_hash).toBeUndefined();
 	});
 });
+
+/**
+ * Hermes profile discovery asks the installed Hermes (#1794 retired the directory-scan
+ * fallback), so a Hermes home without an app root yields no profiles and nothing is pushed.
+ * This is the smallest app root that answers: a profiles module listing the default profile
+ * and a venv python that is the host's.
+ */
+function installHermesProfileStub(home: string): void {
+	const source = join(home, ".hermes", "hermes-agent", "hermes_cli");
+	mkdirSync(source, { recursive: true });
+	writeFileSync(join(source, "__init__.py"), "");
+	writeFileSync(
+		join(source, "profiles.py"),
+		`
+import os
+from pathlib import Path
+root = Path(os.environ['HOME']) / '.hermes'
+def get_profile_dir(name):
+    return root if name == 'default' else root / 'profiles' / name
+def list_profile_names():
+    return ['default']
+def read_profile_meta(path):
+    return {}
+`,
+	);
+	const python = join(home, ".hermes", "hermes-agent", "venv", "bin", "python");
+	mkdirSync(dirname(python), { recursive: true });
+	writeFileSync(python, '#!/bin/sh\nexec python3 "$@"\n', { mode: 0o755 });
+}
 
 describe("push — tool_call_count travels the whole path (D-16)", () => {
 	it("carries the session's toolCallCount into the session batch body", async () => {
@@ -463,10 +485,26 @@ describe("push — tool_call_count travels the whole path (D-16)", () => {
 		// absent key, which is a different wire fact than the zero the other three
 		// runtimes actually mean.
 		const home = copyFixtureToTmp("hermes");
+		installHermesProfileStub(home);
 		const prev = process.env.HOME;
 		process.env.HOME = home;
 		seedAuthAndEnv(home, "hermes");
-		const { captured, restore } = mockFetch(happyPath());
+		const { captured, restore } = mockFetch([
+			// Hermes syncs per profile: it lists the Agent's registered profiles and then
+			// publishes the local inventory, and a 404 on either drops it to the unsupported
+			// fallback with no profiles to read.
+			{
+				method: "GET",
+				path: "/v1/agents/env-test/profiles",
+				response: () => jsonResponse([]),
+			},
+			{
+				method: "PUT",
+				path: "/v1/agents/env-test/profiles",
+				response: () => jsonResponse([]),
+			},
+			...happyPath(),
+		]);
 		try {
 			await push({ agent: "hermes", modules: "sessions", all: true });
 		} finally {
@@ -487,10 +525,26 @@ describe("push — tool_call_count travels the whole path (D-16)", () => {
 
 	it("issues no usage-events request for a runtime whose adapter populates none", async () => {
 		const home = copyFixtureToTmp("hermes");
+		installHermesProfileStub(home);
 		const prev = process.env.HOME;
 		process.env.HOME = home;
 		seedAuthAndEnv(home, "hermes");
-		const { captured, restore } = mockFetch(happyPath());
+		const { captured, restore } = mockFetch([
+			// Hermes syncs per profile: it lists the Agent's registered profiles and then
+			// publishes the local inventory, and a 404 on either drops it to the unsupported
+			// fallback with no profiles to read.
+			{
+				method: "GET",
+				path: "/v1/agents/env-test/profiles",
+				response: () => jsonResponse([]),
+			},
+			{
+				method: "PUT",
+				path: "/v1/agents/env-test/profiles",
+				response: () => jsonResponse([]),
+			},
+			...happyPath(),
+		]);
 		try {
 			await push({ agent: "hermes", modules: "sessions", all: true });
 		} finally {
@@ -564,11 +618,6 @@ describe("push — the sessions-lock namespace stays unambiguous", () => {
 			"utf-8",
 		);
 		expect(src).not.toContain('split(":")');
-
-		expect(cacheKey("ironhermes", "s1")).toBe("ironhermes:s1");
-		expect(cacheKey("hermes", "s1")).toBe("hermes:s1");
-		expect(cacheKey("ironhermes", "s1").startsWith("hermes:")).toBe(false);
-		expect(cacheKey("hermes", "s1").startsWith("ironhermes:")).toBe(false);
 	});
 
 	it("records the event-set hash alongside the content hash after a successful push", () => {

@@ -75,6 +75,7 @@ from app.services.channels import (
     channel_control_command_event_was_handled,
     channel_runtime_account_key,
     channel_runtime_placeholder_token,
+    consume_inbound_messages_for_offline_agents,
     decrypt_provider_token,
     drop_pending_telegram_updates,
     find_binding,
@@ -92,6 +93,7 @@ from app.services.channels import (
     record_telegram_update_references,
     resolve_channel_agent_by_token,
     resolve_inbound_binding,
+    send_agent_offline_reply,
     send_control_command_reply,
     send_platform_unbound_channel_message,
     send_telegram_message,
@@ -115,7 +117,7 @@ from app.services.metrics import (
     track_proxy_latency,
 )
 from app.services.telegram_rate_limiter import telegram_rate_limiter
-from app.services.url_security import UnsafeOutboundUrlError, validate_channel_http_url
+from app.services.url_security import UnsafeOutboundUrlError, validate_channel_provider_base_url
 
 router = APIRouter(prefix="/channels/telegram", tags=["channels"])
 log = logging.getLogger(__name__)
@@ -658,7 +660,7 @@ async def telegram_file_api(
     provider_token = decrypt_provider_token(account)
     await db.rollback()
     base_url = settings.channel_telegram_api_base_url.strip()
-    await _validate_telegram_provider_base_url(base_url)
+    _validate_telegram_provider_base_url(base_url)
     url = f"{base_url.rstrip('/')}/file/bot{provider_token}/{file_path}"
     try:
         response = await get_channel_provider_http_client().get(url, timeout=30.0)
@@ -813,6 +815,13 @@ async def telegram_webhook(
         if existing is not None:
             return TelegramWebhookResponse(ok=True, binding_id=existing.binding_id)
     message = messages[0][0] if messages else None
+    offline_bindings = (
+        await consume_inbound_messages_for_offline_agents(
+            db, account=account, messages=messages, claim_reply=True
+        )
+        if not binding_result.command_handled
+        else ()
+    )
     for routed_message, binding in messages:
         await record_telegram_update_references(
             db,
@@ -822,6 +831,18 @@ async def telegram_webhook(
             payload=payload,
         )
     await db.commit()
+    if offline_bindings:
+        await send_agent_offline_reply(
+            db,
+            account=account,
+            binding=offline_bindings[0],
+            external_chat_id=external_chat_id,
+            telegram_message_thread_id=telegram_message_thread_id_from_update(payload),
+            telegram_direct_messages_topic_id=telegram_direct_messages_topic_id_from_update(
+                payload
+            ),
+        )
+        await db.commit()
     reply = await send_control_command_reply(
         db,
         account=account,
@@ -856,6 +877,8 @@ async def telegram_webhook(
     if message is not None and message.binding_id and not binding_result.command_handled:
         delivered_at = datetime.now(UTC)
         for routed_message, binding in messages:
+            if routed_message.delivered_at is not None:
+                continue
             delivered = await _deliver_telegram_agent_webhook_for_binding(
                 db,
                 account=account,
@@ -1080,7 +1103,11 @@ async def _validate_telegram_webhook_url(url: str) -> JSONResponse | None:
     try:
         await validate_agent_webhook_url(url)
     except HTTPException as exc:
-        return _telegram_error_response(f"Bad Request: {exc.detail}", 400)
+        description = f"Bad Request: {exc.detail}" if exc.status_code == 400 else str(exc.detail)
+        response = _telegram_error_response(description, exc.status_code)
+        if exc.headers:
+            response.headers.update(exc.headers)
+        return response
     return None
 
 
@@ -1882,7 +1909,7 @@ async def _post_telegram_bot_payload(
 ) -> httpx.Response:
     provider_token = decrypt_provider_token(account)
     base_url = settings.channel_telegram_api_base_url.strip()
-    await _validate_telegram_provider_base_url(base_url)
+    _validate_telegram_provider_base_url(base_url)
     url = f"{base_url.rstrip('/')}/bot{provider_token}/{method}"
     try:
         return await get_channel_provider_http_client().post(
@@ -2660,7 +2687,7 @@ async def _telegram_provider_response(
 ) -> httpx.Response:
     base_url = settings.channel_telegram_api_base_url.strip()
     with request_stage(request.scope, "channel_url_validation_ms"):
-        await _validate_telegram_provider_base_url(base_url)
+        _validate_telegram_provider_base_url(base_url)
     url = httpx.URL(f"{base_url.rstrip('/')}/bot{provider_token}/{method}")
     headers: dict[str, str] = {}
     content_type = request.headers.get("content-type")
@@ -2831,9 +2858,9 @@ def _rename_telegram_multipart_field(
     return separator.join(rewritten)
 
 
-async def _validate_telegram_provider_base_url(base_url: str) -> None:
+def _validate_telegram_provider_base_url(base_url: str) -> None:
     try:
-        await validate_channel_http_url(base_url, label="telegram api base url")
+        validate_channel_provider_base_url(base_url, label="telegram api base url")
     except UnsafeOutboundUrlError as exc:
         outbound_errors.labels(channel="telegram", method="provider_url").inc()
         raise HTTPException(

@@ -36,7 +36,11 @@ describe("the wizard escrows the key before every Checkout, Wallet deploy or cre
 			);
 		for (const { index } of calls) {
 			const window = lines.slice(Math.max(0, index - 3), index + 1).join("\n");
-			expect(window).toMatch(/const start = \(\) =>/);
+			// Upstream's expired-attempt retry (06.5 step 1) factors the checkout call into an
+			// `execute(attempt)` closure that only `start` invokes, so it counts as inside a start.
+			expect(window).toMatch(
+				/const start = \(\) =>|const execute = \(attempt: IdempotencyAttempt\) =>/,
+			);
 		}
 	});
 

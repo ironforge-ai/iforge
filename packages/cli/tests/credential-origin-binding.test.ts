@@ -148,7 +148,9 @@ describe("Cloud bearer origin binding", () => {
 
 		process.env.CLAWDI_API_URL = "https://attacker.example.test";
 		const hostile = new ApiClient();
-		await expect(hostile.GET("/v1/auth/me")).rejects.toThrow("bound to Cloud origin");
+		await expect(hostile.GET("/v1/auth/me")).rejects.toThrow(
+			"Saved sign-in is for IFORGE_API_URL=",
+		);
 		expect(requests).toBe(1);
 	});
 
@@ -160,15 +162,16 @@ describe("Cloud bearer origin binding", () => {
 			requests += 1;
 			return Response.json({});
 		};
-		await expect(new ApiClient().GET("/v1/auth/me")).rejects.toThrow("predates endpoint binding");
+		await expect(new ApiClient().GET("/v1/auth/me")).rejects.toThrow("iforge auth login");
 		expect(requests).toBe(0);
 		expect(getStoredAuth()?.endpointBinding).toBeUndefined();
 	});
 
-	test("preserves old API keys only at production Cloud and supports explicit custom binding", async () => {
+	test("requires endpoint binding for API keys, including production Cloud", async () => {
 		setAuth({ apiKey: "legacy-production-secret" });
-		expect(await getClawdiAccessToken(PRODUCTION_CLOUD_ORIGIN)).toBe("legacy-production-secret");
-		await expect(getClawdiAccessToken(CLOUD_ORIGIN)).rejects.toThrow("re-import it");
+		await expect(getClawdiAccessToken(PRODUCTION_CLOUD_ORIGIN)).rejects.toThrow(
+			"iforge auth login",
+		);
 
 		setAuth({
 			apiKey: "legacy-custom-secret",
@@ -181,19 +184,14 @@ describe("Cloud bearer origin binding", () => {
 
 	test("requires an explicit custom origin for environment credentials", async () => {
 		process.env.CLAWDI_AUTH_TOKEN = "environment-secret";
-		expect(await getClawdiAccessToken(PRODUCTION_CLOUD_ORIGIN)).toBe("environment-secret");
-		// The variable READ stays internal (D-01: packages/cli/src is upstream-aligned
-		// for identifiers), but the message the user SEES must name the public
-		// spelling -- phase 03.1 plan 10 changed it for exactly that reason
-		// (BRAND-02: the internal register is never documented to the user). This
-		// assertion pinned the old wording and so pinned the defect.
-		await expect(getClawdiAccessToken(CLOUD_ORIGIN)).rejects.toThrow(
-			"IFORGE_AUTH_TOKEN is not bound",
+		await expect(getClawdiAccessToken(PRODUCTION_CLOUD_ORIGIN)).rejects.toThrow(
+			"IFORGE_AUTH_TOKEN_ORIGIN",
 		);
+		await expect(getClawdiAccessToken(CLOUD_ORIGIN)).rejects.toThrow("IFORGE_AUTH_TOKEN_ORIGIN");
 		process.env.CLAWDI_AUTH_TOKEN_ORIGIN = "https://CLOUD.Example.Test:443/";
 		expect(await getClawdiAccessToken(CLOUD_ORIGIN)).toBe("environment-secret");
 		await expect(getClawdiAccessToken("https://attacker.example.test")).rejects.toThrow(
-			"bound to Cloud origin",
+			"Saved sign-in is for IFORGE_API_URL=",
 		);
 	});
 
@@ -225,7 +223,7 @@ describe("Cloud bearer origin binding", () => {
 					return Response.json({});
 				},
 			}),
-		).rejects.toThrow("bound to Cloud origin");
+		).rejects.toThrow("Saved sign-in is for IFORGE_API_URL=");
 		expect(requests).toBe(0);
 		expect(getStoredAuth()).not.toBeNull();
 	});
@@ -246,7 +244,7 @@ describe("Hosted shared OAuth profile binding", () => {
 				return Response.json([]);
 			},
 		});
-		await expect(client.getPlans()).rejects.toThrow("canonical Clerk OAuth login");
+		await expect(client.getPlans()).rejects.toThrow("needs a browser sign-in");
 		expect(requests).toBe(0);
 	});
 
@@ -278,7 +276,9 @@ describe("Hosted shared OAuth profile binding", () => {
 				return Response.json([]);
 			},
 		});
-		await expect(mismatched.getPlans()).rejects.toThrow("not bound");
+		await expect(mismatched.getPlans()).rejects.toThrow(
+			"doesn't match the current IFORGE_API_URL and IFORGE_DEPLOY_API_URL",
+		);
 		expect(requests).toBe(0);
 
 		const snapshot = new HostedDeployClient({
@@ -296,7 +296,9 @@ describe("Hosted shared OAuth profile binding", () => {
 				hostedApiOrigin: "https://other-hosted.example.test",
 			}),
 		);
-		await expect(snapshot.getPlans()).rejects.toThrow("not bound");
+		await expect(snapshot.getPlans()).rejects.toThrow(
+			"doesn't match the current IFORGE_API_URL and IFORGE_DEPLOY_API_URL",
+		);
 		expect(requests).toBe(0);
 	});
 });
@@ -384,7 +386,7 @@ describe("auth status endpoint metadata", () => {
 			console.log = priorLog;
 		}
 		const rendered = output.join("\n");
-		expect(rendered).toContain('"apiUrl": "<invalid>"');
+		expect(JSON.parse(rendered)).toMatchObject({ apiUrl: "<invalid>" });
 		expect(rendered).not.toContain("operator-password");
 	});
 });

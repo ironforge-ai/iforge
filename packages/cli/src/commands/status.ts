@@ -1,4 +1,5 @@
 import chalk from "chalk";
+import { emit, wantsJson } from "../lib/command-output";
 import { getAuth, getConfig, isLoggedIn } from "../lib/config";
 import { type ModuleState, readModuleState } from "../lib/state";
 
@@ -35,20 +36,20 @@ function buildStatus(): StatusJson {
 export async function status(opts: { json?: boolean } = {}) {
 	const s = buildStatus();
 
-	if (opts.json || !process.stdout.isTTY) {
-		console.log(JSON.stringify(s, null, 2));
+	if (wantsJson(opts)) {
+		emit({ schemaVersion: "clawdi.status.v2", ...s });
 		return;
 	}
 
-	console.log(chalk.bold("iforge Cloud Status"));
+	console.log(chalk.bold("iforge Status"));
 	console.log();
 
 	if (s.loggedIn) {
-		console.log(chalk.green("  Auth:     ✓ logged in"));
+		console.log(chalk.green("  Auth:     ✓ signed in"));
 		console.log(chalk.gray(`  User:     ${s.user?.email || s.user?.id || "unknown"}`));
 		console.log(chalk.gray(`  API:      ${s.apiUrl}`));
 	} else {
-		console.log(chalk.red("  Auth:     ✗ not logged in"));
+		console.log(chalk.red("  Auth:     ✗ not signed in"));
 		console.log(chalk.gray("  Run `iforge auth login` to authenticate."));
 	}
 

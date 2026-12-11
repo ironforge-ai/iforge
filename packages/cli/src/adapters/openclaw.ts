@@ -1,9 +1,12 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { setImmediate } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
+import zlib from "node:zlib";
 import {
 	OPENCLAW_SDK_EXPORT_PATHS,
 	resolveOpenClawSdkExport,
@@ -12,75 +15,76 @@ import { safeTruncate } from "../lib/sanitize";
 import {
 	computeOpenClawRealUserActivity,
 	isInternalOpenClawSession,
+	RECENT_USER_INPUT_WINDOW_MS,
 } from "../lib/session-activity";
 import { durationSecondsBetween } from "../lib/session-duration";
-import {
-	projectEventsToMessages,
-	type SessionEventDraft,
-	sequenceSessionEvents,
-} from "../lib/session-events";
+import { type SessionEventDraft, sequenceSessionEvents } from "../lib/session-events";
 import { extractTarGz } from "../lib/tar";
-import { managedSkillDirectoryDigest } from "../runtime/hosted-bundled-skill";
+import { commandFailureDetail } from "../runtime/hosted-openclaw-skill";
 import {
 	collectManagedSkillTree,
+	makeSkillStagingReadable,
 	managedSkillTreesEqual,
 	withManagedTargetRollback,
 } from "../runtime/managed-skill-delivery";
+import { mutateUserSkillTarget } from "../runtime/managed-skill-reservation";
+import { spawnRuntimeUserCommand } from "../runtime/runtime-user-command";
+import { log } from "../serve/log";
 import {
-	migrateLegacyLocalSetupSkill,
-	mutateUserSkillTarget,
-	shouldIgnoreUserSkill,
-} from "../runtime/managed-skill-reservation";
-import type {
-	AgentAdapterCore,
-	RawSession,
-	RawSkill,
-	SessionBatchScan,
-	SessionScanRequest,
-	SessionScanResult,
-	SessionUserActivity,
-	SyncReadContext,
+	type AgentAdapterCore,
+	collectFromScan,
+	type RawSession,
+	type RawSkill,
+	type SessionBatchScan,
+	type SessionEvent,
+	type SessionModule,
+	type SessionScanBatch,
+	type SessionScanIssue,
+	type SessionScanRequest,
+	type SessionUserActivity,
+	type SkillModule,
+	type SyncReadContext,
 } from "./base";
-import { runOpenClawCommand } from "./openclaw-command";
 import {
-	listOpenClawAgentWorkspaces,
+	inheritedOpenClawEnvironment,
+	OpenClawSdkExitError,
+	resolveOpenClawCommandPath,
+	runOpenClawCommand,
+	runOpenClawSdkCommand,
+} from "./openclaw-command";
+import {
 	openClawAgentId,
 	resolveOpenClawAgentWorkspace,
 	resolveOpenClawAgentWorkspaceAsync,
 } from "./openclaw-workspace";
-import { getOpenClawHome, isPathWithinRoots, SKIP_DIRS, safeSkillDirectoryPath } from "./paths";
+import { getOpenClawHome, isPathWithinRoots, matchesProjectFilter } from "./paths";
+import { isOpenClawBookkeepingMessage, piMessageDrafts } from "./pi-message-drafts";
 import {
-	canonicalStructuredString,
-	completeJsonlRecords,
 	type JsonObject,
 	jsonObject,
 	jsonString,
-	reasoningContent,
+	SESSION_PROJECTION_REVISION,
 	stableRecordId,
-	toolResultContent,
-	visibleContentParts,
 } from "./rich-event-mapping";
+import { byteBoundedSessionBatches } from "./session-batches";
+import { jsonlPathsWithin } from "./session-files";
+import {
+	addSessionModel,
+	describeSessionContent,
+	JsonlSessionSource,
+	readBoundedJsonFile,
+	SESSION_RECORD_MAX_BYTES,
+	SessionSourceBlockedError,
+} from "./session-source";
+import { collectSkillsFromDir, enumerateSkillDirs, flatSkillModule } from "./skill-dir";
+import { openSessionIndex } from "./sqlite";
 import { readCommandVersion } from "./version";
 
-function openclawDir() {
-	return getOpenClawHome();
-}
-function agentsRoot() {
-	return join(openclawDir(), "agents");
+function agentsRoot(home: string) {
+	return join(home, "agents");
 }
 function agentId() {
 	return openClawAgentId();
-}
-function agentDir() {
-	// Single-agent path used for *write* operations (skill install, MCP
-	// command building). Reads enumerate every agent dir via `listAgentDirs`.
-	return join(agentsRoot(), agentId());
-}
-function sessionsDir() {
-	return join(agentDir(), "sessions");
-}
-function sessionsIndexPath() {
-	return join(sessionsDir(), "sessions.json");
 }
 function activeAgentWorkspace() {
 	return resolveOpenClawAgentWorkspace(agentId());
@@ -102,30 +106,26 @@ interface AgentDirectoryListing {
 	complete: boolean;
 }
 
-function listAgentDirsWithCompleteness(): AgentDirectoryListing {
-	const root = agentsRoot();
+function listAgentDirsWithCompleteness(
+	home: string,
+	selectedAgentId?: string,
+): AgentDirectoryListing {
+	const root = agentsRoot(home);
 	if (!existsSync(root)) return { dirs: [], complete: true };
-	const override = process.env.OPENCLAW_AGENT_ID?.trim();
+	const override = selectedAgentId;
 	try {
 		const dirs = readdirSync(root, { withFileTypes: true })
 			.filter((d) => d.isDirectory() && !d.name.startsWith("."))
 			.filter((d) => !override || d.name === override)
 			.map((d) => join(root, d.name));
 		return { dirs, complete: true };
-	} catch (e) {
+	} catch {
 		// `agents/` is present but unreadable (perm bits, encrypted-at-rest,
 		// stale fuse mount, …). Silently treating that as "no agents" hides
-		// the fact that we actively skipped data — surface it on stderr so
-		// `iforge push` doesn't appear to succeed with 0 sessions.
-		console.warn(
-			`[openclaw] could not enumerate ${root}: ${e instanceof Error ? e.message : String(e)}`,
-		);
+		// the fact that we actively skipped data. The scan reports the reason
+		// through its deduplicated activity warning.
 		return { dirs: [], complete: false };
 	}
-}
-
-function listAgentDirs(): string[] {
-	return listAgentDirsWithCompleteness().dirs;
 }
 
 interface SessionEntry {
@@ -161,6 +161,33 @@ interface OfficialSessionEntry extends SessionEntry {
 	sessionStartedAt?: number;
 }
 
+function parseSessionEntry(value: unknown): SessionEntry {
+	const row = jsonObject(value);
+	if (!row) throw new Error("invalid OpenClaw session inventory entry");
+	const number = (value: unknown): number | undefined =>
+		typeof value === "number" && Number.isFinite(value) ? value : undefined;
+	const string = (value: unknown): string | undefined => jsonString(value) ?? undefined;
+	const acp = jsonObject(row.acp);
+	return {
+		sessionId: string(row.sessionId),
+		updatedAt: number(row.updatedAt),
+		sessionFile: string(row.sessionFile),
+		transcriptPath: string(row.transcriptPath),
+		path: string(row.path),
+		model: string(row.model),
+		modelProvider: string(row.modelProvider),
+		inputTokens: number(row.inputTokens),
+		outputTokens: number(row.outputTokens),
+		totalTokens: number(row.totalTokens),
+		cacheRead: number(row.cacheRead),
+		cacheWrite: number(row.cacheWrite),
+		displayName: string(row.displayName),
+		subject: string(row.subject),
+		label: string(row.label),
+		...(acp ? { acp: { cwd: string(acp.cwd), lastActivityAt: number(acp.lastActivityAt) } } : {}),
+	};
+}
+
 interface OfficialSessionInventory {
 	entries: OfficialSessionEntry[];
 	storePaths: Map<string, string>;
@@ -170,6 +197,105 @@ interface OfficialSessionInventory {
 interface TranscriptReference {
 	internalOnly: boolean;
 	requiredExternal: boolean;
+}
+
+type ActivityIncompleteReason =
+	| "agent_directory_unreadable"
+	| "session_directory_unreadable"
+	| "transcript_reference_invalid"
+	| "session_index_unreadable"
+	| "transcript_missing"
+	| "agent_directory_missing"
+	| "transcript_zstd_unavailable"
+	| "transcript_zstd_unverified_runtime"
+	| "transcript_zstd_read_failed"
+	| "transcript_read_failed"
+	| "transcript_record_invalid"
+	| "transcript_record_too_large"
+	| "transcript_changed"
+	| "user_timestamp_invalid"
+	| "official_inventory_invalid"
+	| "session_updated_at_invalid"
+	| "official_transcript_unavailable"
+	| "activity_refresh_budget_exhausted";
+
+type ActivityIncompleteReasons = Map<ActivityIncompleteReason, number>;
+
+function recordActivityReason(
+	reasons: ActivityIncompleteReasons | undefined,
+	reason: ActivityIncompleteReason,
+): void {
+	reasons?.set(reason, (reasons.get(reason) ?? 0) + 1);
+}
+
+function mergeActivityReasons(
+	target: ActivityIncompleteReasons,
+	source: ActivityIncompleteReasons,
+): void {
+	for (const [reason, count] of source) target.set(reason, (target.get(reason) ?? 0) + count);
+}
+
+function markActivityIncomplete(
+	activity: SessionUserActivity,
+	reasons: ActivityIncompleteReasons | undefined,
+	reason: ActivityIncompleteReason,
+): void {
+	activity.complete = false;
+	markActivityCountUnavailable(activity, reasons, reason);
+}
+
+function markActivityCountUnavailable(
+	activity: SessionUserActivity,
+	reasons: ActivityIncompleteReasons | undefined,
+	reason: ActivityIncompleteReason,
+): void {
+	activity.recentUserInputCount = null;
+	recordActivityReason(reasons, reason);
+}
+
+function classifyUserActivity(
+	records: readonly unknown[],
+	sessionKey: string,
+	metadata: unknown,
+	observedAt: number,
+	reasons?: ActivityIncompleteReasons,
+): SessionUserActivity {
+	const activity = computeOpenClawRealUserActivity(records, sessionKey, metadata, observedAt);
+	if (!activity.complete) recordActivityReason(reasons, "user_timestamp_invalid");
+	return activity;
+}
+
+async function checkActivitySource(
+	activity: SessionUserActivity,
+	source: JsonlSessionSource,
+	reasons?: ActivityIncompleteReasons,
+): Promise<void> {
+	if (!source.complete) {
+		markActivityIncomplete(
+			activity,
+			reasons,
+			source.blockedReason ? "transcript_record_too_large" : "transcript_record_invalid",
+		);
+	} else if (activity.complete && !(await source.unchanged())) {
+		markActivityIncomplete(activity, reasons, "transcript_changed");
+	}
+}
+
+// Runtime-watch can recreate adapters every reconcile; keep warning state across instances.
+const activityReasonSets = new Map<string, string>();
+
+function warnActivityIncompleteOnChange(key: string, reasons: ActivityIncompleteReasons): void {
+	const entries = [...reasons].sort(([left], [right]) => left.localeCompare(right));
+	const signature = entries.map(([reason]) => reason).join(",");
+	if ((activityReasonSets.get(key) ?? "") === signature) return;
+	if (!signature) {
+		activityReasonSets.delete(key);
+		return;
+	}
+	activityReasonSets.set(key, signature);
+	log.warn("engine.user_activity_incomplete", {
+		reasons: entries.map(([reason, count]) => ({ reason, count })),
+	});
 }
 
 function canonicalTranscriptReferences(name: string): string[] {
@@ -215,15 +341,20 @@ function transcriptReferenceName(
 		: undefined;
 }
 
-function collectCanonicalOpenClawActivity(
+async function collectCanonicalOpenClawActivity(
 	officialInventory: OfficialSessionInventory | null,
 	classifiedPaths: ReadonlySet<string>,
-): SessionUserActivity {
-	const listing = listAgentDirsWithCompleteness();
+	listing: AgentDirectoryListing,
+	incompleteReasons: ActivityIncompleteReasons,
+	zstdSupport: () => Promise<ZstdRuntimeSupport>,
+	context?: SyncReadContext,
+): Promise<SessionUserActivity> {
 	let activity: SessionUserActivity = {
 		lastUserInputAt: null,
+		recentUserInputCount: listing.complete ? 0 : null,
 		complete: listing.complete,
 	};
+	if (!listing.complete) recordActivityReason(incompleteReasons, "agent_directory_unreadable");
 	const visitedAgentIds = new Set<string>();
 	const officialByAgent = new Map<string, OfficialSessionEntry[]>();
 	for (const entry of officialInventory?.entries ?? []) {
@@ -246,7 +377,7 @@ function collectCanonicalOpenClawActivity(
 					: [];
 			});
 		} catch {
-			activity.complete = false;
+			markActivityIncomplete(activity, incompleteReasons, "session_directory_unreadable");
 			continue;
 		}
 		const presentReferences = new Set(transcripts.flatMap((transcript) => transcript.references));
@@ -254,7 +385,7 @@ function collectCanonicalOpenClawActivity(
 		const addReference = (identity: string, entry: SessionEntry, required: boolean): void => {
 			const name = transcriptReferenceName(sessionsRoot, identity, entry);
 			if (!name) {
-				activity.complete = false;
+				markActivityIncomplete(activity, incompleteReasons, "transcript_reference_invalid");
 				return;
 			}
 			const reference = references.get(name) ?? {
@@ -269,17 +400,17 @@ function collectCanonicalOpenClawActivity(
 		const indexPath = join(sessionsRoot, "sessions.json");
 		if (existsSync(indexPath)) {
 			try {
-				const parsed = JSON.parse(readFileSync(indexPath, "utf-8")) as unknown;
+				const parsed = await readBoundedJsonFile(indexPath, context);
 				if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
 				for (const [key, value] of Object.entries(parsed)) {
 					if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
-					const entry = value as SessionEntry;
+					const entry = parseSessionEntry(value);
 					if (!entry.sessionFile && !entry.sessionId && !entry.transcriptPath && !entry.path)
 						continue;
 					addReference(key, entry, officialInventory === null);
 				}
 			} catch {
-				activity.complete = false;
+				markActivityIncomplete(activity, incompleteReasons, "session_index_unreadable");
 			}
 		}
 		for (const entry of officialByAgent.get(agentId) ?? []) {
@@ -292,7 +423,15 @@ function collectCanonicalOpenClawActivity(
 				return reference ? [reference] : [];
 			});
 			if (matches.length > 0 && matches.every((reference) => reference.internalOnly)) continue;
-			activity = mergeUserActivity(activity, readOpenClawTranscriptActivity(transcript.path));
+			activity = mergeUserActivity(
+				activity,
+				await readOpenClawTranscriptActivity(
+					transcript.path,
+					incompleteReasons,
+					zstdSupport,
+					context,
+				),
+			);
 		}
 		for (const [name, reference] of references) {
 			if (
@@ -300,7 +439,7 @@ function collectCanonicalOpenClawActivity(
 				!presentReferences.has(name) &&
 				!classifiedPaths.has(resolve(sessionsRoot, name))
 			) {
-				activity.complete = false;
+				markActivityIncomplete(activity, incompleteReasons, "transcript_missing");
 			}
 		}
 	}
@@ -310,34 +449,136 @@ function collectCanonicalOpenClawActivity(
 			!visitedAgentIds.has(entry.agentId) &&
 			!isInternalOpenClawSession(entry.key, entry)
 		) {
-			activity.complete = false;
+			markActivityIncomplete(activity, incompleteReasons, "agent_directory_missing");
 		}
 	}
 	return activity;
 }
 
-function readOpenClawTranscriptActivity(path: string): SessionUserActivity {
+async function* decodeOpenClawZstd(
+	chunks: AsyncIterable<Buffer> | Iterable<Buffer>,
+	signal?: AbortSignal,
+): AsyncGenerator<Buffer> {
+	const decoder = zlib.createZstdDecompress({
+		chunkSize: 64 * 1024,
+		params: { [zlib.constants.ZSTD_d_windowLogMax]: 23 },
+	});
+	const input = Readable.from(chunks, { objectMode: false, highWaterMark: 64 * 1024 });
+	const completed = pipeline(input, decoder, { signal });
+	// The iterator observes stream errors; handle the promise while it is being consumed.
+	void completed.catch(() => {});
 	try {
-		const before = statSync(path, { bigint: true });
-		const content = readFileSync(path, "utf-8");
-		const after = statSync(path, { bigint: true });
-		const records = completeJsonlRecords(content);
-		const activity = computeOpenClawRealUserActivity(
-			records.map((record) => record.data),
-			"",
-		);
-		return {
-			lastUserInputAt: activity.lastUserInputAt,
-			complete:
-				activity.complete &&
-				records.length === content.split("\n").filter((line) => line.trim()).length &&
-				before.dev === after.dev &&
-				before.ino === after.ino &&
-				before.size === after.size &&
-				before.mtimeNs === after.mtimeNs,
-		};
+		for await (const bytes of decoder) {
+			if (!Buffer.isBuffer(bytes)) throw new Error("invalid decoded session source chunk");
+			yield bytes;
+		}
+		await completed;
+	} finally {
+		input.destroy();
+		decoder.destroy();
+		await completed.catch(() => {});
+	}
+}
+
+type ZstdRuntimeSupport = "verified" | "unavailable" | "unverified";
+
+// zstdCompressSync(Buffer.from("iforge zstd probe\n")), with the last byte removed for the bad frame.
+const ZSTD_PROBE_FRAME = Buffer.from(
+	"28b52ffd2012910000636c61776469207a7374642070726f62650a",
+	"hex",
+);
+let zstdRuntimeSupport: Promise<ZstdRuntimeSupport> | undefined;
+
+async function verifyZstdRuntimeSupport(): Promise<ZstdRuntimeSupport> {
+	if (typeof zlib.createZstdDecompress !== "function") return "unavailable";
+	const expected = Buffer.from("iforge zstd probe\n");
+	try {
+		const parts: Buffer[] = [];
+		let size = 0;
+		for await (const bytes of decodeOpenClawZstd([ZSTD_PROBE_FRAME])) {
+			size += bytes.length;
+			if (size > expected.length) return "unavailable";
+			parts.push(bytes);
+		}
+		if (!Buffer.concat(parts, size).equals(expected)) return "unavailable";
 	} catch {
-		return { lastUserInputAt: null, complete: false };
+		return "unavailable";
+	}
+	try {
+		for await (const _bytes of decodeOpenClawZstd([ZSTD_PROBE_FRAME.subarray(0, -1)])) {
+		}
+	} catch {
+		return "verified";
+	}
+	return "unverified";
+}
+
+function readZstdRuntimeSupport(): Promise<ZstdRuntimeSupport> {
+	zstdRuntimeSupport ??= verifyZstdRuntimeSupport();
+	return zstdRuntimeSupport;
+}
+
+async function readOpenClawTranscriptActivity(
+	path: string,
+	incompleteReasons: ActivityIncompleteReasons,
+	zstdSupport: () => Promise<ZstdRuntimeSupport>,
+	context?: SyncReadContext,
+): Promise<SessionUserActivity> {
+	const compressed = path.endsWith(".zst");
+	const observedAt = context?.userActivityObservedAt ?? Date.now();
+	const activity: SessionUserActivity = {
+		lastUserInputAt: null,
+		recentUserInputCount: 0,
+		complete: true,
+	};
+	let readContext = context;
+	try {
+		if (context?.userActivityRefresh) {
+			if (statSync(path).mtimeMs < observedAt - RECENT_USER_INPUT_WINDOW_MS) return activity;
+			const signal = context.userActivityRefresh.claimTranscript();
+			if (!signal) {
+				markActivityIncomplete(activity, incompleteReasons, "activity_refresh_budget_exhausted");
+				return activity;
+			}
+			readContext = { ...context, signal };
+		}
+		if (compressed) {
+			const support = await zstdSupport();
+			readContext?.signal.throwIfAborted();
+			if (support !== "verified") {
+				markActivityIncomplete(
+					activity,
+					incompleteReasons,
+					support === "unavailable"
+						? "transcript_zstd_unavailable"
+						: "transcript_zstd_unverified_runtime",
+				);
+				return activity;
+			}
+		}
+		const source = await JsonlSessionSource.open(path, readContext);
+		for await (const record of source.records(compressed ? decodeOpenClawZstd : undefined))
+			Object.assign(
+				activity,
+				mergeUserActivity(
+					activity,
+					classifyUserActivity([record.data], "", undefined, observedAt, incompleteReasons),
+				),
+			);
+		await checkActivitySource(activity, source, incompleteReasons);
+		return activity;
+	} catch {
+		context?.signal.throwIfAborted();
+		markActivityIncomplete(
+			activity,
+			incompleteReasons,
+			readContext?.signal.aborted
+				? "activity_refresh_budget_exhausted"
+				: compressed
+					? "transcript_zstd_read_failed"
+					: "transcript_read_failed",
+		);
+		return activity;
 	}
 }
 
@@ -350,17 +591,38 @@ function maxActivityTimestamp(left: string | null, right: string | null): string
 function mergeUserActivity(
 	left: SessionUserActivity,
 	right: SessionUserActivity,
+	countRefreshOnly = false,
 ): SessionUserActivity {
 	return {
 		lastUserInputAt: maxActivityTimestamp(left.lastUserInputAt, right.lastUserInputAt),
-		complete: left.complete && right.complete,
+		recentUserInputCount:
+			left.recentUserInputCount === null || right.recentUserInputCount === null
+				? null
+				: left.recentUserInputCount + right.recentUserInputCount,
+		// A prior baseline covers activity classification during optional count reads.
+		complete: left.complete && (countRefreshOnly || right.complete),
 	};
 }
 
 const OPENCLAW_COMMAND_MAX_BUFFER_BYTES = 16 * 1024 * 1024;
+const warnedMissingOpenClawSdk = new Set<string>();
+
+function warnMissingOpenClawSdkOnce(
+	versionKey: string,
+	details?: { exit_code?: number | null; signal?: NodeJS.Signals | null },
+): void {
+	if (warnedMissingOpenClawSdk.has(versionKey)) return;
+	warnedMissingOpenClawSdk.add(versionKey);
+	log.warn("openclaw.transcript_sdk_fallback", {
+		failure: "missing_export",
+		...(details ?? {}),
+		fallback: "gateway",
+	});
+}
 
 async function runOpenClawJson(
 	args: string[],
+	_home: string,
 	context?: SyncReadContext,
 ): Promise<JsonObject | null> {
 	try {
@@ -377,9 +639,12 @@ async function runOpenClawJson(
 }
 
 async function readOfficialSessionInventory(
+	home: string,
 	context?: SyncReadContext,
+	profileAgentId?: string,
+	incompleteReasons?: ActivityIncompleteReasons,
 ): Promise<OfficialSessionInventory | null> {
-	const override = process.env.OPENCLAW_AGENT_ID?.trim();
+	const override = profileAgentId;
 	const payload = await runOpenClawJson(
 		[
 			"sessions",
@@ -388,6 +653,7 @@ async function readOfficialSessionInventory(
 			"--limit",
 			"all",
 		],
+		home,
 		context,
 	);
 	if (!payload || !Array.isArray(payload.sessions)) return null;
@@ -399,6 +665,7 @@ async function readOfficialSessionInventory(
 		const key = jsonString(row?.key);
 		if (!row || !agentId || !key) {
 			complete = false;
+			recordActivityReason(incompleteReasons, "official_inventory_invalid");
 			return [];
 		}
 		const sessionId = jsonString(row.sessionId) ?? undefined;
@@ -456,6 +723,7 @@ async function readOfficialSessionInventory(
 
 async function readOfficialSessionMessagesFromSdk(
 	entry: OfficialSessionEntry,
+	_home: string,
 	context?: SyncReadContext,
 ): Promise<JsonObject[] | null> {
 	if (!entry.sessionId) return null;
@@ -464,24 +732,30 @@ async function readOfficialSessionMessagesFromSdk(
 		[],
 		OPENCLAW_SDK_EXPORT_PATHS.sessionTranscript,
 	);
-	if (!sdkPath) return null;
+	if (!sdkPath) {
+		warnMissingOpenClawSdkOnce("unresolved");
+		return null;
+	}
 	try {
-		const sdk: unknown = await import(pathToFileURL(sdkPath).href);
-		if (
-			typeof sdk !== "object" ||
-			sdk === null ||
-			!("readVisibleSessionTranscriptMessageEntries" in sdk) ||
-			typeof sdk.readVisibleSessionTranscriptMessageEntries !== "function"
-		)
-			return null;
 		context?.signal.throwIfAborted();
-		const result: unknown = await sdk.readVisibleSessionTranscriptMessageEntries({
-			agentId: entry.agentId,
-			sessionId: entry.sessionId,
-			sessionKey: entry.key,
-		});
+		const result: unknown = JSON.parse(
+			await runOpenClawSdkCommand(
+				sdkPath,
+				{
+					agentId: entry.agentId,
+					sessionId: entry.sessionId,
+					sessionKey: entry.key,
+				},
+				{
+					signal: context?.signal,
+					maxBuffer: OPENCLAW_COMMAND_MAX_BUFFER_BYTES,
+					timeout: 120_000,
+				},
+			),
+		);
 		context?.signal.throwIfAborted();
-		if (!Array.isArray(result)) return null;
+		if (!Array.isArray(result))
+			throw new SyntaxError("OpenClaw transcript SDK result is not an array");
 		return result.flatMap((value): JsonObject[] => {
 			const item = jsonObject(value);
 			const message = jsonObject(item?.message);
@@ -495,49 +769,196 @@ async function readOfficialSessionMessagesFromSdk(
 				},
 			];
 		});
-	} catch {
+	} catch (error) {
 		context?.signal.throwIfAborted();
+		const missingExport = error instanceof OpenClawSdkExitError && error.code === 2;
+		if (missingExport) {
+			warnMissingOpenClawSdkOnce(sdkPath, { exit_code: error.code, signal: error.signal });
+		} else {
+			log.warn("openclaw.transcript_sdk_fallback", {
+				failure:
+					error instanceof OpenClawSdkExitError
+						? "exit_code"
+						: error instanceof SyntaxError
+							? "parse_failure"
+							: "subprocess_failure",
+				...(error instanceof OpenClawSdkExitError
+					? { exit_code: error.code, signal: error.signal }
+					: {}),
+				fallback: "gateway",
+			});
+		}
 		return null;
 	}
 }
 
-async function readOfficialSessionMessagesFromGateway(
+interface OfficialReadState {
+	available: boolean;
+	userActivity: SessionUserActivity;
+	modelsUsed: Set<string>;
+	model: string | null;
+	startedAt: Date | null;
+	endedAt: Date | null;
+}
+
+async function* readOfficialSessionMessagesFromGateway(
 	entry: OfficialSessionEntry,
+	state: OfficialReadState,
+	home: string,
+	sourcePath: string,
 	context?: SyncReadContext,
-): Promise<JsonObject[] | null> {
-	let offset = 0;
-	let messages: JsonObject[] = [];
-	const seenOffsets = new Set<number>();
-	while (!seenOffsets.has(offset)) {
-		seenOffsets.add(offset);
-		const payload = await runOpenClawJson(
-			[
-				"gateway",
-				"call",
-				"chat.history",
-				"--params",
-				JSON.stringify({
-					agentId: entry.agentId,
-					limit: 1000,
-					maxChars: 500_000,
-					offset,
-					sessionKey: entry.key,
-				}),
-				"--json",
-			],
-			context,
+): AsyncGenerator<JsonObject> {
+	const index = await openSessionIndex();
+	try {
+		index.exec(
+			"CREATE TABLE messages (page INTEGER, position INTEGER, value TEXT, PRIMARY KEY (page, position)) WITHOUT ROWID",
 		);
-		if (!payload || !Array.isArray(payload.messages)) return null;
-		const page = payload.messages.flatMap((value): JsonObject[] => {
-			const message = jsonObject(value);
-			return message ? [message] : [];
-		});
-		messages = [...page, ...messages];
-		if (payload.hasMore !== true) return messages;
-		if (typeof payload.nextOffset !== "number" || payload.nextOffset <= offset) return null;
-		offset = payload.nextOffset;
+		const insert = index.prepare("INSERT INTO messages VALUES (?, ?, ?)");
+		let offset = 0;
+		for (let page = 0; page < 10_000; page++) {
+			context?.signal.throwIfAborted();
+			const payload = await runOpenClawJson(
+				[
+					"gateway",
+					"call",
+					"chat.history",
+					"--params",
+					JSON.stringify({
+						agentId: entry.agentId,
+						limit: 1000,
+						maxChars: 500_000,
+						offset,
+						sessionKey: entry.key,
+					}),
+					"--json",
+				],
+				home,
+				context,
+			);
+			if (!payload || !Array.isArray(payload.messages)) return;
+			index.exec("BEGIN");
+			let position = 0;
+			for (const value of payload.messages) {
+				const message = jsonObject(value);
+				if (!message) continue;
+				const encoded = JSON.stringify(message);
+				if (Buffer.byteLength(encoded) > SESSION_RECORD_MAX_BYTES)
+					throw new SessionSourceBlockedError(sourcePath);
+				insert.run(page, position++, encoded);
+			}
+			index.exec("COMMIT");
+			if (payload.hasMore !== true) {
+				state.available = true;
+				for (const value of index
+					.prepare("SELECT value FROM messages ORDER BY page DESC, position ASC")
+					.iterate()) {
+					context?.signal.throwIfAborted();
+					const row = value as { value: string };
+					const message = jsonObject(JSON.parse(row.value));
+					if (message) yield message;
+				}
+				return;
+			}
+			if (
+				!position ||
+				!Number.isSafeInteger(payload.nextOffset) ||
+				typeof payload.nextOffset !== "number" ||
+				payload.nextOffset <= offset
+			)
+				return;
+			offset = payload.nextOffset;
+		}
+		throw new Error("OpenClaw history pagination exceeded supported page count");
+	} finally {
+		index.close();
 	}
-	return null;
+}
+
+function officialReadState(entry: OfficialSessionEntry): OfficialReadState {
+	const modelsUsed = new Set<string>();
+	if (entry.model) addSessionModel(modelsUsed, entry.model);
+	return {
+		available: false,
+		userActivity: { lastUserInputAt: null, recentUserInputCount: 0, complete: true },
+		modelsUsed,
+		model: entry.model ?? null,
+		startedAt: null,
+		endedAt: null,
+	};
+}
+
+function officialTranscriptReader(
+	entry: OfficialSessionEntry,
+	home: string,
+	sourcePath: string,
+	context?: SyncReadContext,
+	incompleteReasons?: ActivityIncompleteReasons,
+) {
+	const initial = officialReadState(entry);
+	const observedAt = context?.userActivityObservedAt ?? Date.now();
+	let pinnedCount: number | undefined;
+	let pinnedHash: string | undefined;
+	const readEvents = async function* (): AsyncGenerator<SessionEvent> {
+		const state = officialReadState(entry);
+		const sdk = await readOfficialSessionMessagesFromSdk(entry, home, context);
+		const transcript =
+			sdk === null
+				? readOfficialSessionMessagesFromGateway(entry, state, home, sourcePath, context)
+				: sdk;
+		if (sdk !== null) state.available = true;
+		const digest = createHash("sha256");
+		let count = 0;
+		let seq = 0;
+		for await (const message of transcript) {
+			context?.signal.throwIfAborted();
+			if (pinnedCount !== undefined && count >= pinnedCount) continue;
+			const encoded = JSON.stringify(message);
+			if (Buffer.byteLength(encoded) > SESSION_RECORD_MAX_BYTES)
+				throw new SessionSourceBlockedError(sourcePath);
+			digest.update(encoded).update("\n");
+			state.userActivity = mergeUserActivity(
+				state.userActivity,
+				classifyUserActivity([message], entry.key, entry, observedAt, incompleteReasons),
+			);
+			const timestamp = jsonString(message.timestamp) ?? jsonString(message.createdAt);
+			const raw = {
+				type: "message",
+				...(jsonString(message.id) ? { id: jsonString(message.id) } : {}),
+				...(timestamp ? { timestamp } : {}),
+				message,
+			};
+			const events = sequenceSessionEvents(
+				openClawEventDrafts(raw, `${entry.agentId}:${entry.sessionId}`, count++, state.model),
+				seq,
+			);
+			seq += events.length;
+			yield* events;
+			const model = jsonString(message.model);
+			if (model && !isOpenClawBookkeepingMessage(message)) {
+				addSessionModel(state.modelsUsed, model);
+				state.model = model;
+			}
+			if (timestamp) {
+				const at = new Date(timestamp);
+				if (!Number.isNaN(at.getTime())) {
+					state.startedAt ??= at;
+					state.endedAt = at;
+				}
+			}
+		}
+		const hash = digest.digest("hex");
+		if (
+			pinnedCount !== undefined &&
+			(!state.available || count !== pinnedCount || hash !== pinnedHash)
+		)
+			throw new Error("OpenClaw official transcript changed during sync; retry with a fresh scan");
+		if (pinnedCount === undefined && state.available) {
+			pinnedCount = count;
+			pinnedHash = hash;
+			Object.assign(initial, state);
+		}
+	};
+	return { readEvents, initial };
 }
 
 interface TranscriptLine {
@@ -588,111 +1009,70 @@ function openClawEventDrafts(
 	if (raw.type !== "message") return [];
 	const message = jsonObject(raw.message);
 	if (!message) return [];
-	const role = jsonString(message.role);
-	const model = jsonString(message.model) ?? currentModel ?? undefined;
-	const drafts: SessionEventDraft[] = [];
-	if (role === "user" || role === "assistant" || role === "system" || role === "developer") {
-		const parts = visibleContentParts(message.content);
-		if (parts.length > 0) {
-			drafts.push({
-				type: "message",
-				role,
-				parts,
-				source: eventSource(0),
-				...(timestamp ? { timestamp } : {}),
-				...(role === "assistant" && model ? { model } : {}),
-			});
-		}
-	}
-	const blocks = Array.isArray(message.content) ? message.content : [];
-	for (let index = 0; index < blocks.length; index++) {
-		const block = jsonObject(blocks[index]);
-		if (!block) continue;
-		const reasoning = role === "assistant" ? reasoningContent(block) : null;
-		if (reasoning) {
-			drafts.push({
-				type: "reasoning",
-				...reasoning,
-				source: eventSource(index + 1),
-				...(timestamp ? { timestamp } : {}),
-				...(model ? { model } : {}),
-			});
-		}
-		if (role === "assistant" && (block.type === "toolCall" || block.type === "tool_use")) {
-			const callId = jsonString(block.id);
-			const name = jsonString(block.name);
-			if (!callId || !name) continue;
-			drafts.push({
-				type: "tool_call",
-				call_id: callId,
-				name,
-				arguments_json: canonicalStructuredString(block.arguments ?? block.input),
-				source: eventSource(index + 1),
-				...(timestamp ? { timestamp } : {}),
-				...(model ? { model } : {}),
-			});
-		}
-		if (role === "user" && block.type === "tool_result") {
-			const callId = jsonString(block.tool_use_id);
-			if (!callId) continue;
-			drafts.push({
-				type: "tool_result",
-				call_id: callId,
-				status: block.is_error === true ? "error" : "completed",
-				...toolResultContent(block.content, block.details),
-				source: eventSource(index + 1),
-				...(timestamp ? { timestamp } : {}),
-			});
-		}
-	}
-	if (role === "toolResult") {
-		const callId = jsonString(message.toolCallId);
-		if (callId)
-			drafts.push({
-				type: "tool_result",
-				call_id: callId,
-				...(jsonString(message.toolName) ? { name: jsonString(message.toolName) as string } : {}),
-				status: message.isError === true ? "error" : "completed",
-				...toolResultContent(message.content, message.details),
-				source: eventSource(),
-				...(timestamp ? { timestamp } : {}),
-			});
-	}
-	return drafts;
+	const drafts = piMessageDrafts(message, {
+		source: eventSource,
+		recordId,
+		timestamp,
+		model: currentModel,
+	});
+	return message.display === false
+		? drafts.map((draft) => ({
+				...draft,
+				semantics: { lifecycle: "active", display: "hidden", compressed_summary: false },
+			}))
+		: drafts;
 }
 
 interface SessionCollection {
-	sessions: RawSession[];
-	observedLocalSessionIds: readonly string[];
+	observedLocalSessionIds: string[];
 	dedupedCount: number;
 	matchedTranscriptPaths: Set<string>;
 	classifiedTranscriptPaths: Set<string>;
 	userActivity: SessionUserActivity;
+	incompleteReasons: ActivityIncompleteReasons;
+	scanIssues: SessionScanIssue[];
 }
 
-function singleSessionBatch(
-	coverage: SessionScanResult["coverage"],
-	collection: SessionCollection,
-): SessionBatchScan {
+function emptySessionCollection(
+	complete = true,
+	incompleteReasons: ActivityIncompleteReasons = new Map(),
+): SessionCollection {
+	if (!complete && !incompleteReasons.has("official_inventory_invalid"))
+		recordActivityReason(incompleteReasons, "official_inventory_invalid");
 	return {
-		coverage,
-		userActivity: collection.userActivity,
-		batches: (async function* () {
-			yield {
-				sessions: collection.sessions,
-				observedLocalSessionIds: collection.observedLocalSessionIds,
-				dedupedCount: collection.dedupedCount,
-			};
-		})(),
+		observedLocalSessionIds: [],
+		dedupedCount: 0,
+		matchedTranscriptPaths: new Set(),
+		classifiedTranscriptPaths: new Set(),
+		userActivity: { lastUserInputAt: null, recentUserInputCount: complete ? 0 : null, complete },
+		incompleteReasons,
+		scanIssues: [],
 	};
+}
+
+function takeSessionBatch(
+	collection: SessionCollection,
+	session?: RawSession | null,
+): SessionScanBatch {
+	const batch = {
+		sessions: session ? [session] : [],
+		observedLocalSessionIds: collection.observedLocalSessionIds,
+		dedupedCount: collection.dedupedCount,
+		scanIssues: collection.scanIssues,
+	};
+	collection.observedLocalSessionIds = [];
+	collection.scanIssues = [];
+	return batch;
 }
 
 interface MaterializedOpenClawSession {
 	session: RawSession | null;
 	userActivity: SessionUserActivity;
+	incompleteReasons: ActivityIncompleteReasons;
+	scanIssue?: SessionScanIssue;
 }
 
-function materializeOpenClawJsonlSession(input: {
+async function materializeOpenClawJsonlSession(input: {
 	entry: SessionEntry;
 	indexPath: string;
 	projectPath: string | null;
@@ -700,83 +1080,94 @@ function materializeOpenClawJsonlSession(input: {
 	sourceSessionKey: string;
 	sourceRevision: string;
 	transcriptPath: string;
-}): MaterializedOpenClawSession {
+	context?: SyncReadContext;
+}): Promise<MaterializedOpenClawSession> {
 	const {
 		entry,
-		indexPath,
 		projectPath,
 		sourceAgentId,
 		sourceSessionKey,
 		sourceRevision,
 		transcriptPath,
+		context,
 	} = input;
+	const incompleteReasons: ActivityIncompleteReasons = new Map();
 	const sessionId = entry.sessionId;
 	const updatedAt = entry.updatedAt ?? entry.acp?.lastActivityAt;
 	const internalSession = isInternalOpenClawSession(sourceSessionKey, entry);
-	const unavailableActivity = { lastUserInputAt: null, complete: internalSession };
-	if (!sessionId || !updatedAt) {
-		return { session: null, userActivity: unavailableActivity };
+	const unavailableActivity = {
+		lastUserInputAt: null,
+		recentUserInputCount: internalSession ? 0 : null,
+		complete: internalSession,
+	};
+	if (!sessionId || !updatedAt || !existsSync(transcriptPath)) {
+		if (!internalSession) recordActivityReason(incompleteReasons, "transcript_missing");
+		return { session: null, userActivity: unavailableActivity, incompleteReasons };
 	}
-
-	let events = [] as import("./base").SessionEvent[];
+	const source = await JsonlSessionSource.open(transcriptPath, context);
 	let startedAt: Date | null = null;
 	let endedAt: Date | null = null;
 	const modelsUsed = new Set<string>();
-	if (entry.model) modelsUsed.add(entry.model);
+	if (entry.model) addSessionModel(modelsUsed, entry.model);
 	let currentModel = entry.model ?? null;
-	const transcriptRecords: JsonObject[] = [];
-	let transcriptComplete = true;
-
-	if (!existsSync(transcriptPath)) {
-		if (entry.sessionFile) {
-			console.warn(`[openclaw] transcript missing for ${sessionId}: ${transcriptPath}`);
+	const observedAt = context?.userActivityObservedAt ?? Date.now();
+	let userActivity: SessionUserActivity = {
+		lastUserInputAt: null,
+		recentUserInputCount: 0,
+		complete: true,
+	};
+	for await (const { data: raw } of source.records()) {
+		userActivity = mergeUserActivity(
+			userActivity,
+			classifyUserActivity([raw], sourceSessionKey, entry, observedAt, incompleteReasons),
+		);
+		const parsed = raw as TranscriptLine;
+		const timestamp = parsed.timestamp ? new Date(parsed.timestamp) : null;
+		if (timestamp && !Number.isNaN(timestamp.getTime())) {
+			startedAt ??= timestamp;
+			endedAt = timestamp;
 		}
-		return { session: null, userActivity: unavailableActivity };
-	} else {
-		try {
-			const transcriptContent = readFileSync(transcriptPath, "utf-8");
-			const drafts: SessionEventDraft[] = [];
-			const records = completeJsonlRecords(transcriptContent);
-			transcriptComplete =
-				records.length === transcriptContent.split("\n").filter((line) => line.trim()).length;
-			for (const { data: raw, recordSeq } of records) {
-				transcriptRecords.push(raw);
-				const parsed = raw as TranscriptLine;
-				drafts.push(
-					...openClawEventDrafts(raw, `${sourceAgentId}:${sessionId}`, recordSeq, currentModel),
-				);
-
-				const timestamp = parsed.timestamp ? new Date(parsed.timestamp) : null;
-				if (timestamp && !Number.isNaN(timestamp.getTime())) {
-					startedAt ??= timestamp;
-					endedAt = timestamp;
-				}
-				if (parsed.type === "model_change" && parsed.modelId) {
-					modelsUsed.add(parsed.modelId);
-					currentModel = parsed.modelId;
-				}
-			}
-			events = sequenceSessionEvents(drafts);
-		} catch {
-			return { session: null, userActivity: unavailableActivity };
+		if (parsed.type === "model_change" && parsed.modelId) {
+			addSessionModel(modelsUsed, parsed.modelId);
+			currentModel = parsed.modelId;
 		}
 	}
-
-	const userActivity = computeOpenClawRealUserActivity(transcriptRecords, sourceSessionKey, entry);
-	if (!internalSession) userActivity.complete &&= transcriptComplete;
-	const messages = projectEventsToMessages(events);
-	if (messages.length === 0) return { session: null, userActivity };
+	if (!internalSession) await checkActivitySource(userActivity, source, incompleteReasons);
+	if (source.blockedReason) {
+		return {
+			session: null,
+			userActivity,
+			incompleteReasons,
+			scanIssue: { path: source.path, reason: source.blockedReason, kind: "permanent_skip" },
+		};
+	}
+	const readEvents = async function* () {
+		let model = entry.model ?? null;
+		let seq = 0;
+		for await (const { data: raw, recordSeq } of source.records()) {
+			const events = sequenceSessionEvents(
+				openClawEventDrafts(raw, `${sourceAgentId}:${sessionId}`, recordSeq, model),
+				seq,
+			);
+			seq += events.length;
+			yield* events;
+			const parsed = raw as TranscriptLine;
+			if (parsed.type === "model_change" && parsed.modelId) model = parsed.modelId;
+		}
+	};
+	const description = await describeSessionContent(readEvents, source.eager);
+	if (description.messageCount === 0) return { session: null, userActivity, incompleteReasons };
 	startedAt ??= new Date(updatedAt);
 	endedAt ??= new Date(updatedAt);
-	const firstUserContent = messages.find((message) => message.role === "user")?.content;
 	return {
 		userActivity,
+		incompleteReasons,
 		session: {
 			localSessionId: sessionId,
 			projectPath,
 			startedAt,
 			endedAt,
-			messageCount: messages.length,
+			messageCount: description.messageCount,
 			inputTokens: entry.inputTokens ?? 0,
 			outputTokens: entry.outputTokens ?? 0,
 			cacheReadTokens: entry.cacheRead ?? 0,
@@ -787,10 +1178,9 @@ function materializeOpenClawJsonlSession(input: {
 				entry.displayName ??
 				entry.subject ??
 				entry.label ??
-				(firstUserContent === undefined ? null : safeTruncate(firstUserContent, 200)),
-			messages,
-			events,
-			rawFilePath: existsSync(transcriptPath) ? transcriptPath : indexPath,
+				(description.firstUser ? safeTruncate(description.firstUser.content, 200) : null),
+			...description.content,
+			rawFilePath: transcriptPath,
 			sourceRevision,
 			realUserInputAt: userActivity.lastUserInputAt,
 		},
@@ -798,14 +1188,35 @@ function materializeOpenClawJsonlSession(input: {
 }
 
 export class OpenClawAdapter implements AgentAdapterCore {
+	private readonly profileAgentId: string | undefined;
+	constructor(
+		profileAgentId?: string | null,
+		private readonly home = getOpenClawHome(),
+		private readonly inventoryReader?: (
+			context?: SyncReadContext,
+		) => Promise<OfficialSessionInventory | null>,
+		private readonly zstdSupport = readZstdRuntimeSupport,
+	) {
+		this.profileAgentId =
+			profileAgentId === null
+				? undefined
+				: (profileAgentId ?? process.env.OPENCLAW_AGENT_ID?.trim());
+	}
+	private profileAgentDirectoryListing(): AgentDirectoryListing {
+		return listAgentDirsWithCompleteness(this.home, this.profileAgentId);
+	}
+	private profileAgentDirs(): string[] {
+		return this.profileAgentDirectoryListing().dirs;
+	}
 	readonly agentType = "openclaw" as const;
 	readonly sessions = {
 		contentProtocol: async (context?: SyncReadContext) => {
 			context?.signal.throwIfAborted();
 			return "events-v1" as const;
 		},
-		collect: (request: SessionScanRequest, context?: SyncReadContext) =>
-			this.collectSessions(request, context),
+		collect: collectFromScan((request, revisions, context) =>
+			this.scanSessions(request, revisions, context),
+		),
 		scan: (
 			request: SessionScanRequest,
 			knownSourceRevisions: ReadonlyMap<string, string>,
@@ -816,16 +1227,29 @@ export class OpenClawAdapter implements AgentAdapterCore {
 		watchPaths: () => this.getSessionsWatchPaths(),
 	};
 	readonly skills = {
+		...flatSkillModule({
+			root: skillsDir,
+			write: {
+				writeArchive: (key, bytes) => this.installOfficialSkillArchive(key, key, bytes),
+				writeSharedArchive: (key, owner, bytes) =>
+					this.installOfficialSkillArchive(key, `${key}__${owner}`, bytes),
+			},
+		}),
+		forOperation: (context?: SyncReadContext) => this.skillsForOperation(context),
 		collect: (context?: SyncReadContext) => this.collectSkills(context),
-		listKeys: (context?: SyncReadContext) => this.listSkillKeys(context),
-		path: (key: string) => this.getSkillPath(key),
-		rootDir: () => this.getSkillsRootDir(),
-		sharedPath: (skillKey: string, ownerHandle: string) =>
-			this.getSharedSkillPath(skillKey, ownerHandle),
-		writeArchive: (key: string, tarGzBytes: Buffer) => this.writeSkillArchive(key, tarGzBytes),
-		writeSharedArchive: (key: string, ownerHandle: string, tarGzBytes: Buffer) =>
-			this.writeSharedSkillArchive(key, ownerHandle, tarGzBytes),
-		remove: (key: string) => this.removeLocalSkill(key),
+		listKeys: async (context?: SyncReadContext) => {
+			context?.signal.throwIfAborted();
+			// Collection and reconciliation use the same default agent workspace.
+			const root = join(
+				await resolveOpenClawAgentWorkspaceAsync(
+					agentId(),
+					context?.signal,
+					context?.skillPollCycle,
+				),
+				"skills",
+			);
+			return enumerateSkillDirs(root).map(({ key }) => key);
+		},
 	};
 
 	async detect(): Promise<boolean> {
@@ -834,30 +1258,16 @@ export class OpenClawAdapter implements AgentAdapterCore {
 		// session index exists. Accepting any agent dir is what makes deployments
 		// like `/data/openclaw/agents/{main,financial,sales,...}` work without
 		// the user setting `OPENCLAW_AGENT_ID` per agent (issue #28).
-		if (!existsSync(openclawDir())) return false;
-		if (existsSync(sessionsIndexPath())) return true;
-		return listAgentDirs().length > 0;
+		if (!existsSync(this.home)) return false;
+		return this.profileAgentDirs().length > 0;
 	}
 
 	async getVersion(): Promise<string | null> {
-		return (
-			readCommandVersion("openclaw", ["--version"]) ?? readCommandVersion("openclaw", ["--help"])
-		);
-	}
-
-	private async collectSessions(
-		request: SessionScanRequest,
-		context?: SyncReadContext,
-	): Promise<SessionScanResult> {
-		context?.signal.throwIfAborted();
-		const scan = await this.scanSessions(request, new Map(), context);
-		const sessions: RawSession[] = [];
-		let dedupedCount = 0;
-		for await (const batch of scan.batches) {
-			sessions.push(...batch.sessions);
-			dedupedCount += batch.dedupedCount;
+		try {
+			return readCommandVersion(resolveOpenClawCommandPath(), ["--version"]);
+		} catch {
+			return null;
 		}
-		return { sessions, dedupedCount, coverage: scan.coverage };
 	}
 
 	private async scanSessions(
@@ -865,95 +1275,113 @@ export class OpenClawAdapter implements AgentAdapterCore {
 		knownSourceRevisions: ReadonlyMap<string, string>,
 		context?: SyncReadContext,
 	): Promise<SessionBatchScan> {
+		context = {
+			...context,
+			signal: context?.signal ?? new AbortController().signal,
+			userActivityObservedAt: context?.userActivityObservedAt ?? Date.now(),
+		};
 		const materializeCanonicalActivity =
-			request.kind === "complete" && knownSourceRevisions.size === 0;
-		const officialInventory = await readOfficialSessionInventory(context);
-		if (officialInventory) {
-			const collection = await this.collectOfficialSessionsMatching(
-				officialInventory,
+			request.kind === "complete" &&
+			(context.materializeUserActivity ?? knownSourceRevisions.size === 0);
+		const incompleteReasons: ActivityIncompleteReasons = new Map();
+		const sharedInventory = this.inventoryReader
+			? await this.inventoryReader(context)
+			: await readOfficialSessionInventory(
+					this.home,
+					context,
+					this.profileAgentId,
+					incompleteReasons,
+				);
+		const inventory =
+			sharedInventory && this.profileAgentId
+				? {
+						...sharedInventory,
+						entries: sharedInventory.entries.filter(
+							(entry) => entry.agentId === this.profileAgentId,
+						),
+					}
+				: sharedInventory;
+		let coverage: SessionBatchScan["coverage"] = request.kind === "paths" ? "partial" : "complete";
+		let transcriptPaths: ReadonlySet<string> | undefined;
+		if (!inventory && request.kind === "paths") {
+			const paths = jsonlPathsWithin(
 				request,
-				undefined,
-				knownSourceRevisions,
-				context,
+				this.profileAgentDirs().map((dir) => resolve(dir, "sessions")),
 			);
-			if (materializeCanonicalActivity) {
-				collection.userActivity = mergeUserActivity(
-					collection.userActivity,
-					collectCanonicalOpenClawActivity(officialInventory, collection.classifiedTranscriptPaths),
-				);
-			}
-			return singleSessionBatch("complete", collection);
-		}
-
-		const collection = await this.collectLegacySessions(request, knownSourceRevisions, context);
-		if (collection.coverage === "complete" && materializeCanonicalActivity) {
-			collection.userActivity = mergeUserActivity(
-				collection.userActivity,
-				collectCanonicalOpenClawActivity(null, collection.classifiedTranscriptPaths),
-			);
-		}
-		return singleSessionBatch(collection.coverage, collection);
-	}
-
-	private async collectLegacySessions(
-		request: SessionScanRequest,
-		knownSourceRevisions: ReadonlyMap<string, string>,
-		context?: SyncReadContext,
-	): Promise<SessionCollection & { coverage: SessionScanResult["coverage"] }> {
-		if (request.kind === "complete") {
-			return {
-				...(await this.collectLegacySessionsMatching(
+			if (paths) {
+				const preflight = emptySessionCollection();
+				transcriptPaths = new Set(paths);
+				// Resolve ambiguous path notifications using inventory metadata only,
+				// before any session content is materialized or yielded.
+				for await (const _batch of this.collectLegacySessionsMatching(
 					request,
-					undefined,
+					preflight,
+					transcriptPaths,
 					undefined,
 					knownSourceRevisions,
 					context,
-				)),
-				coverage: "complete",
-			};
+					true,
+				)) {
+				}
+				if (paths.some((path) => existsSync(path) && !preflight.matchedTranscriptPaths.has(path))) {
+					transcriptPaths = undefined;
+					coverage = "complete";
+				}
+			} else coverage = "complete";
 		}
-		if (request.paths.length === 0) {
-			return this.collectLegacySessions(
-				{ kind: "complete", projectFilter: request.projectFilter },
-				knownSourceRevisions,
-				context,
-			);
-		}
-		const sessionRoots = listAgentDirs().map((dir) => resolve(dir, "sessions"));
-		const transcriptPaths = new Set<string>();
-		for (const path of request.paths) {
-			const normalized = resolve(path);
-			if (
-				!isPathWithinRoots(normalized, sessionRoots) ||
-				basename(normalized) === "sessions.json" ||
-				!normalized.endsWith(".jsonl")
-			) {
-				return this.collectLegacySessions(
-					{ kind: "complete", projectFilter: request.projectFilter },
+		const collection = emptySessionCollection(inventory?.complete ?? true, incompleteReasons);
+		const source = inventory
+			? this.collectOfficialSessionsMatching(
+					inventory,
+					request,
+					collection,
+					undefined,
+					knownSourceRevisions,
+					context,
+					materializeCanonicalActivity,
+				)
+			: this.collectLegacySessionsMatching(
+					request,
+					collection,
+					transcriptPaths,
+					undefined,
 					knownSourceRevisions,
 					context,
 				);
-			}
-			transcriptPaths.add(normalized);
-		}
-
-		const collection = await this.collectLegacySessionsMatching(
-			request,
-			transcriptPaths,
-			undefined,
-			knownSourceRevisions,
-			context,
-		);
-		for (const path of transcriptPaths) {
-			if (existsSync(path) && !collection.matchedTranscriptPaths.has(path)) {
-				return this.collectLegacySessions(
-					{ kind: "complete", projectFilter: request.projectFilter },
-					knownSourceRevisions,
-					context,
-				);
-			}
-		}
-		return { ...collection, coverage: "partial" };
+		const adapter = this;
+		return {
+			coverage,
+			userActivity: collection.userActivity,
+			batches: (async function* () {
+				yield* byteBoundedSessionBatches(source);
+				if (coverage === "complete" && materializeCanonicalActivity) {
+					Object.assign(
+						collection.userActivity,
+						mergeUserActivity(
+							collection.userActivity,
+							await collectCanonicalOpenClawActivity(
+								inventory,
+								collection.classifiedTranscriptPaths,
+								adapter.profileAgentDirectoryListing(),
+								incompleteReasons,
+								adapter.zstdSupport,
+								context,
+							),
+							context.userActivityRefresh !== undefined,
+						),
+					);
+				}
+				if (!materializeCanonicalActivity || request.projectFilter)
+					collection.userActivity.recentUserInputCount = null;
+				// Successful partial/incremental reads cannot clear a failed canonical baseline.
+				if (incompleteReasons.size > 0 || materializeCanonicalActivity) {
+					warnActivityIncompleteOnChange(
+						JSON.stringify([resolve(adapter.home), adapter.profileAgentId ?? null]),
+						incompleteReasons,
+					);
+				}
+			})(),
+		};
 	}
 
 	private async resolveSession(
@@ -961,59 +1389,57 @@ export class OpenClawAdapter implements AgentAdapterCore {
 		context?: SyncReadContext,
 	): Promise<RawSession | null> {
 		context?.signal.throwIfAborted();
-		const officialInventory = await readOfficialSessionInventory(context);
-		if (officialInventory) {
-			return (
-				(
-					await this.collectOfficialSessionsMatching(
-						officialInventory,
-						{},
-						localSessionId,
-						new Map(),
-						context,
-					)
-				).sessions[0] ?? null
-			);
+		const inventory = this.inventoryReader
+			? await this.inventoryReader(context)
+			: await readOfficialSessionInventory(this.home, context, this.profileAgentId);
+		const collection = emptySessionCollection(inventory?.complete ?? true);
+		const batches = inventory
+			? this.collectOfficialSessionsMatching(
+					inventory,
+					{},
+					collection,
+					localSessionId,
+					new Map(),
+					context,
+				)
+			: this.collectLegacySessionsMatching(
+					{},
+					collection,
+					undefined,
+					localSessionId,
+					new Map(),
+					context,
+				);
+		for await (const batch of batches) {
+			if (batch.sessions[0]) return batch.sessions[0];
 		}
-		return (
-			(await this.collectLegacySessionsMatching({}, undefined, localSessionId, new Map(), context))
-				.sessions[0] ?? null
-		);
+		return null;
 	}
 
-	private async collectLegacySessionsMatching(
+	private async *collectLegacySessionsMatching(
 		opts: { projectFilter?: string },
+		collection: SessionCollection,
 		transcriptPaths?: ReadonlySet<string>,
 		localSessionId?: string,
 		knownSourceRevisions: ReadonlyMap<string, string> = new Map(),
 		context?: SyncReadContext,
-	): Promise<SessionCollection> {
+		metadataOnly = false,
+	): AsyncGenerator<SessionScanBatch> {
 		context?.signal.throwIfAborted();
-		const agentDirectoryListing = listAgentDirsWithCompleteness();
+		const agentDirectoryListing = this.profileAgentDirectoryListing();
 		const agentDirs = agentDirectoryListing.dirs;
-		if (agentDirs.length === 0) {
-			return {
-				sessions: [],
-				dedupedCount: 0,
-				observedLocalSessionIds: [],
-				matchedTranscriptPaths: new Set(),
-				classifiedTranscriptPaths: new Set(),
-				userActivity: { lastUserInputAt: null, complete: agentDirectoryListing.complete },
-			};
-		}
+		if (!agentDirectoryListing.complete)
+			markActivityIncomplete(
+				collection.userActivity,
+				collection.incompleteReasons,
+				"agent_directory_unreadable",
+			);
+		if (agentDirs.length === 0) return;
 
 		const { projectFilter } = opts;
-		let absFilter: string | null = null;
-		if (projectFilter) {
-			const { resolve } = await import("node:path");
-			absFilter = resolve(projectFilter);
-		}
+		const absFilter = projectFilter ? resolve(projectFilter) : null;
 
-		const sessions: RawSession[] = [];
-		const observedLocalSessionIds: string[] = [];
-		const matchedTranscriptPaths = new Set<string>();
-		const classifiedTranscriptPaths = new Set<string>();
-		let userActivity: SessionUserActivity = { lastUserInputAt: null, complete: true };
+		const { matchedTranscriptPaths, classifiedTranscriptPaths, userActivity } = collection;
 
 		for (const agentRoot of agentDirs) {
 			const sourceAgentId = basename(agentRoot);
@@ -1021,15 +1447,23 @@ export class OpenClawAdapter implements AgentAdapterCore {
 			const indexPath = join(sessionsDirForAgent, "sessions.json");
 			if (!existsSync(indexPath)) continue;
 
-			let index: Record<string, SessionEntry>;
+			let index: JsonObject;
 			try {
-				index = JSON.parse(readFileSync(indexPath, "utf-8"));
+				const parsed = jsonObject(await readBoundedJsonFile(indexPath, context));
+				if (!parsed) throw new Error("invalid OpenClaw session inventory");
+				index = parsed;
 			} catch {
-				userActivity.complete = false;
+				context?.signal.throwIfAborted();
+				markActivityIncomplete(
+					userActivity,
+					collection.incompleteReasons,
+					"session_index_unreadable",
+				);
 				continue;
 			}
 
-			for (const [indexKey, entry] of Object.entries(index)) {
+			for (const [indexKey, value] of Object.entries(index)) {
+				const entry = parseSessionEntry(value);
 				// Prefer the entry's own `sessionId` (real UUID); fall back to
 				// the index key only for legacy fixtures that use the UUID as
 				// the key directly.
@@ -1039,10 +1473,7 @@ export class OpenClawAdapter implements AgentAdapterCore {
 				if (!updatedAt) continue;
 
 				const projectPath = entry.acp?.cwd ?? null;
-				if (absFilter) {
-					if (!projectPath) continue;
-					if (projectPath !== absFilter && !projectPath.startsWith(`${absFilter}/`)) continue;
-				}
+				if (!matchesProjectFilter(projectPath, absFilter)) continue;
 
 				const transcriptPath = entry.sessionFile
 					? isAbsolute(entry.sessionFile)
@@ -1052,308 +1483,306 @@ export class OpenClawAdapter implements AgentAdapterCore {
 				const normalizedTranscriptPath = resolve(transcriptPath);
 				if (transcriptPaths && !transcriptPaths.has(normalizedTranscriptPath)) continue;
 				matchedTranscriptPaths.add(normalizedTranscriptPath);
-				observedLocalSessionIds.push(sessionId);
-				const sourceRevision = `${sessionId}:${updatedAt}`;
-				const externalSession = !isInternalOpenClawSession(indexKey, entry);
-				if (externalSession && existsSync(transcriptPath)) {
-					classifiedTranscriptPaths.add(normalizedTranscriptPath);
+				collection.observedLocalSessionIds.push(sessionId);
+				const sourceRevision = `p${SESSION_PROJECTION_REVISION}:${sessionId}:${updatedAt}`;
+				const revisionMatched = knownSourceRevisions.get(sessionId) === sourceRevision;
+				if (metadataOnly || revisionMatched) {
+					if (
+						!metadataOnly &&
+						context?.materializeUserActivity &&
+						!isInternalOpenClawSession(indexKey, entry) &&
+						!classifiedTranscriptPaths.has(normalizedTranscriptPath) &&
+						existsSync(transcriptPath)
+					) {
+						classifiedTranscriptPaths.add(normalizedTranscriptPath);
+						Object.assign(
+							userActivity,
+							mergeUserActivity(
+								userActivity,
+								await readOpenClawTranscriptActivity(
+									transcriptPath,
+									collection.incompleteReasons,
+									this.zstdSupport,
+									context,
+								),
+								context.userActivityRefresh !== undefined,
+							),
+						);
+					}
+					yield takeSessionBatch(collection);
+					continue;
 				}
-				if (knownSourceRevisions.get(sessionId) === sourceRevision) continue;
 
-				const materialized = materializeOpenClawJsonlSession({
+				const materialized = await materializeOpenClawJsonlSession({
 					entry: { ...entry, sessionId, updatedAt },
 					indexPath,
+					context,
 					projectPath,
 					sourceAgentId,
 					sourceSessionKey: indexKey,
 					sourceRevision,
 					transcriptPath,
 				});
-				if (existsSync(transcriptPath)) {
-					userActivity = mergeUserActivity(userActivity, materialized.userActivity);
+				if (
+					existsSync(transcriptPath) &&
+					!classifiedTranscriptPaths.has(normalizedTranscriptPath)
+				) {
+					Object.assign(userActivity, mergeUserActivity(userActivity, materialized.userActivity));
+					mergeActivityReasons(collection.incompleteReasons, materialized.incompleteReasons);
+					if (!isInternalOpenClawSession(indexKey, entry))
+						classifiedTranscriptPaths.add(normalizedTranscriptPath);
 				}
-				if (materialized.session) sessions.push(materialized.session);
+				if (materialized.scanIssue) collection.scanIssues.push(materialized.scanIssue);
+				yield takeSessionBatch(collection, materialized.session);
 			}
 		}
-
-		// OpenClaw stores one session per ACP transcript with stable sessionIds
-		// — no resume-chain duplication to dedupe.
-		return {
-			sessions,
-			dedupedCount: 0,
-			observedLocalSessionIds,
-			matchedTranscriptPaths,
-			classifiedTranscriptPaths,
-			userActivity,
-		};
 	}
 
-	private async collectOfficialSessionsMatching(
+	private async *collectOfficialSessionsMatching(
 		inventory: OfficialSessionInventory,
 		opts: { projectFilter?: string },
+		collection: SessionCollection,
 		localSessionId?: string,
 		knownSourceRevisions: ReadonlyMap<string, string> = new Map(),
 		context?: SyncReadContext,
-	): Promise<SessionCollection> {
+		materializeActivity = false,
+	): AsyncGenerator<SessionScanBatch> {
 		const absFilter = opts.projectFilter ? resolve(opts.projectFilter) : null;
-		const sessions: RawSession[] = [];
-		const observedLocalSessionIds: string[] = [];
-		const classifiedTranscriptPaths = new Set<string>();
-		let userActivity: SessionUserActivity = {
-			lastUserInputAt: null,
-			complete: inventory.complete,
-		};
+		const { classifiedTranscriptPaths, userActivity } = collection;
+
 		for (const entry of inventory.entries) {
+			if (this.profileAgentId && entry.agentId !== this.profileAgentId) continue;
 			if (context) await setImmediate(undefined, { signal: context.signal });
 			const sessionId = entry.sessionId;
 			if (localSessionId !== undefined && sessionId !== localSessionId) continue;
-			if (!sessionId && isInternalOpenClawSession(entry.key, entry)) continue;
+			const internalSession = isInternalOpenClawSession(entry.key, entry);
+			if (!sessionId && internalSession) continue;
 			const updatedAt = entry.updatedAt;
 			if (typeof updatedAt !== "number" || !Number.isFinite(updatedAt)) {
-				userActivity.complete = false;
+				markActivityIncomplete(
+					userActivity,
+					collection.incompleteReasons,
+					"session_updated_at_invalid",
+				);
 				continue;
 			}
 			const projectPath = entry.spawnedCwd ?? entry.spawnedWorkspaceDir ?? entry.acp?.cwd ?? null;
-			if (
-				absFilter &&
-				(!projectPath || (projectPath !== absFilter && !projectPath.startsWith(`${absFilter}/`)))
-			)
+			if (!matchesProjectFilter(projectPath, absFilter)) continue;
+			if (sessionId) collection.observedLocalSessionIds.push(sessionId);
+			const sourceRevision = sessionId
+				? `p${SESSION_PROJECTION_REVISION}:${sessionId}:${updatedAt}`
+				: null;
+			const revisionMatched = sessionId && knownSourceRevisions.get(sessionId) === sourceRevision;
+			if (revisionMatched && (!materializeActivity || internalSession)) {
+				yield takeSessionBatch(collection);
 				continue;
-			if (sessionId) observedLocalSessionIds.push(sessionId);
-			const sourceRevision = sessionId ? `${sessionId}:${updatedAt}` : null;
-			if (sessionId && knownSourceRevisions.get(sessionId) === sourceRevision) continue;
-
-			let transcript = await readOfficialSessionMessagesFromSdk(entry, context);
-			transcript ??= await readOfficialSessionMessagesFromGateway(entry, context);
-			if (transcript === null && entry.sessionFile && sessionId && sourceRevision) {
-				const sessionsDirForAgent = join(agentsRoot(), entry.agentId, "sessions");
-				const transcriptPath = isAbsolute(entry.sessionFile)
-					? entry.sessionFile
-					: join(sessionsDirForAgent, entry.sessionFile);
-				const normalizedTranscriptPath = resolve(transcriptPath);
-				if (!isInternalOpenClawSession(entry.key, entry) && existsSync(transcriptPath)) {
-					classifiedTranscriptPaths.add(normalizedTranscriptPath);
+			}
+			const sessionsDirForAgent = join(agentsRoot(this.home), entry.agentId, "sessions");
+			const transcriptPath = entry.sessionFile
+				? resolve(sessionsDirForAgent, entry.sessionFile)
+				: null;
+			let readContext = context;
+			const refresh =
+				materializeActivity && (revisionMatched || !sessionId) && context?.userActivityRefresh;
+			if (refresh && context) {
+				if (
+					updatedAt <
+					(context.userActivityObservedAt ?? Date.now()) - RECENT_USER_INPUT_WINDOW_MS
+				) {
+					if (transcriptPath) classifiedTranscriptPaths.add(transcriptPath);
+					yield takeSessionBatch(collection);
+					continue;
 				}
-				const legacy = materializeOpenClawJsonlSession({
+				const signal = refresh.claimTranscript();
+				if (!signal) {
+					markActivityCountUnavailable(
+						userActivity,
+						collection.incompleteReasons,
+						"activity_refresh_budget_exhausted",
+					);
+					if (transcriptPath) classifiedTranscriptPaths.add(transcriptPath);
+					yield takeSessionBatch(collection);
+					continue;
+				}
+				readContext = { ...context, signal };
+			}
+			const storePath =
+				inventory.storePaths.get(entry.agentId) ??
+				join(agentsRoot(this.home), entry.agentId, "agent", "openclaw-agent.sqlite");
+			const sourcePath =
+				transcriptPath ??
+				`${storePath}#${sessionId ?? createHash("sha256").update(entry.key).digest("hex")}`;
+			const reader = officialTranscriptReader(
+				entry,
+				this.home,
+				sourcePath,
+				readContext,
+				collection.incompleteReasons,
+			);
+			let description: Awaited<ReturnType<typeof describeSessionContent>>;
+			try {
+				description = await describeSessionContent(reader.readEvents, !context?.streaming);
+			} catch (error) {
+				context?.signal.throwIfAborted();
+				if (error instanceof SessionSourceBlockedError) {
+					if (!internalSession) {
+						const markUnavailable = refresh ? markActivityCountUnavailable : markActivityIncomplete;
+						markUnavailable(
+							userActivity,
+							collection.incompleteReasons,
+							"transcript_record_too_large",
+						);
+						if (transcriptPath) classifiedTranscriptPaths.add(transcriptPath);
+					}
+					collection.scanIssues.push(error.toScanIssue());
+					yield takeSessionBatch(collection);
+					continue;
+				}
+				if (!refresh) throw error;
+				markActivityCountUnavailable(
+					userActivity,
+					collection.incompleteReasons,
+					readContext?.signal.aborted
+						? "activity_refresh_budget_exhausted"
+						: "official_transcript_unavailable",
+				);
+				if (transcriptPath) classifiedTranscriptPaths.add(transcriptPath);
+				yield takeSessionBatch(collection);
+				continue;
+			}
+			const transcript = reader.initial.available;
+			if (!transcript && transcriptPath && sessionId && sourceRevision) {
+				if (refresh) {
+					if (!classifiedTranscriptPaths.has(transcriptPath)) {
+						classifiedTranscriptPaths.add(transcriptPath);
+						Object.assign(
+							userActivity,
+							mergeUserActivity(
+								userActivity,
+								await readOpenClawTranscriptActivity(
+									transcriptPath,
+									collection.incompleteReasons,
+									this.zstdSupport,
+									context,
+								),
+								true,
+							),
+						);
+					}
+					yield takeSessionBatch(collection);
+					continue;
+				}
+				const legacy = await materializeOpenClawJsonlSession({
 					entry,
 					indexPath: join(sessionsDirForAgent, "sessions.json"),
+					context,
 					projectPath,
 					sourceAgentId: entry.agentId,
 					sourceSessionKey: entry.key,
 					sourceRevision,
 					transcriptPath,
 				});
-				if (existsSync(transcriptPath)) {
-					userActivity = mergeUserActivity(userActivity, legacy.userActivity);
+				if (existsSync(transcriptPath) && !classifiedTranscriptPaths.has(transcriptPath)) {
+					Object.assign(userActivity, mergeUserActivity(userActivity, legacy.userActivity));
+					mergeActivityReasons(collection.incompleteReasons, legacy.incompleteReasons);
+					if (!internalSession) classifiedTranscriptPaths.add(transcriptPath);
 				}
-				if (legacy.session) sessions.push(legacy.session);
+				if (legacy.scanIssue) collection.scanIssues.push(legacy.scanIssue);
+				yield takeSessionBatch(collection, revisionMatched ? null : legacy.session);
 				continue;
 			}
 			if (!transcript) {
-				userActivity.complete = false;
-				console.warn(
-					`[openclaw] could not read active transcript for ${sessionId ?? entry.key} through official transcript surfaces`,
+				const markUnavailable = refresh ? markActivityCountUnavailable : markActivityIncomplete;
+				markUnavailable(
+					userActivity,
+					collection.incompleteReasons,
+					"official_transcript_unavailable",
 				);
 				continue;
 			}
-			const sessionUserActivity = computeOpenClawRealUserActivity(transcript, entry.key, entry);
-			userActivity = mergeUserActivity(userActivity, sessionUserActivity);
-			if (entry.sessionFile && !isInternalOpenClawSession(entry.key, entry)) {
-				const sessionsDirForAgent = join(agentsRoot(), entry.agentId, "sessions");
-				const transcriptPath = isAbsolute(entry.sessionFile)
-					? entry.sessionFile
-					: join(sessionsDirForAgent, entry.sessionFile);
-				classifiedTranscriptPaths.add(resolve(transcriptPath));
+			const sessionUserActivity = reader.initial.userActivity;
+			let alreadyClassified = false;
+			if (transcriptPath && !internalSession) {
+				alreadyClassified = classifiedTranscriptPaths.has(transcriptPath);
+				classifiedTranscriptPaths.add(transcriptPath);
+			}
+			if (!alreadyClassified)
+				Object.assign(
+					userActivity,
+					mergeUserActivity(userActivity, sessionUserActivity, Boolean(refresh)),
+				);
+			if (revisionMatched) {
+				yield takeSessionBatch(collection);
+				continue;
 			}
 			if (!sessionId || !sourceRevision) continue;
 
-			const drafts: SessionEventDraft[] = [];
-			const modelsUsed = new Set<string>();
-			if (entry.model) modelsUsed.add(entry.model);
-			let currentModel = entry.model ?? null;
-			let startedAt: Date | null = null;
-			let endedAt: Date | null = null;
-			for (const [recordSeq, message] of transcript.entries()) {
-				const timestamp = jsonString(message.timestamp) ?? jsonString(message.createdAt);
-				const raw = {
-					type: "message",
-					...(jsonString(message.id) ? { id: jsonString(message.id) } : {}),
-					...(timestamp ? { timestamp } : {}),
-					message,
-				};
-				drafts.push(
-					...openClawEventDrafts(raw, `${entry.agentId}:${sessionId}`, recordSeq, currentModel),
-				);
-				const messageModel = jsonString(message.model);
-				if (messageModel) {
-					modelsUsed.add(messageModel);
-					currentModel = messageModel;
-				}
-				if (timestamp) {
-					const parsed = new Date(timestamp);
-					if (!Number.isNaN(parsed.getTime())) {
-						startedAt ??= parsed;
-						endedAt = parsed;
-					}
-				}
-			}
-			const events = sequenceSessionEvents(drafts);
-			const messages = projectEventsToMessages(events);
-			if (messages.length === 0) continue;
-			startedAt ??= new Date(entry.sessionStartedAt ?? updatedAt);
-			endedAt ??= new Date(updatedAt);
-			const firstUserContent = messages.find((message) => message.role === "user")?.content;
-			const storePath =
-				inventory.storePaths.get(entry.agentId) ??
-				join(agentsRoot(), entry.agentId, "agent", "openclaw-agent.sqlite");
-			sessions.push({
+			if (description.messageCount === 0) continue;
+			const startedAt = reader.initial.startedAt ?? new Date(entry.sessionStartedAt ?? updatedAt);
+			const endedAt = reader.initial.endedAt ?? new Date(updatedAt);
+			yield takeSessionBatch(collection, {
 				localSessionId: sessionId,
 				projectPath,
 				startedAt,
 				endedAt,
-				messageCount: messages.length,
+				messageCount: description.messageCount,
 				inputTokens: entry.inputTokens ?? 0,
 				outputTokens: entry.outputTokens ?? 0,
 				cacheReadTokens: entry.cacheRead ?? 0,
-				model: currentModel,
-				modelsUsed: [...modelsUsed],
+				model: reader.initial.model,
+				modelsUsed: [...reader.initial.modelsUsed],
 				durationSeconds: durationSecondsBetween(startedAt, endedAt),
 				summary:
 					entry.label ??
-					(firstUserContent === undefined ? null : safeTruncate(firstUserContent, 200)),
-				messages,
-				events,
+					(description.firstUser ? safeTruncate(description.firstUser.content, 200) : null),
+				...description.content,
 				rawFilePath: storePath,
 				sourceRevision,
 				realUserInputAt: sessionUserActivity.lastUserInputAt,
 			});
 		}
-		return {
-			sessions,
-			dedupedCount: 0,
-			observedLocalSessionIds,
-			matchedTranscriptPaths: new Set(),
-			classifiedTranscriptPaths,
-			userActivity,
-		};
+		yield takeSessionBatch(collection);
 	}
 
 	private async collectSkills(context?: SyncReadContext): Promise<RawSkill[]> {
 		context?.signal.throwIfAborted();
-		const skills: RawSkill[] = [];
-		const seen = new Map<string, string>(); // skillKey → first-winning agentDir
-		// Upstream's own local-setup-skill migration: `migrateLegacyLocalSetupSkill` pins the
-		// `clawdi` directory and id.
-		migrateLegacyLocalSetupSkill({
-			targetDir: join(skillsDir(), "clawdi"),
-			id: "clawdi",
-			version: 1,
-			digest: managedSkillDirectoryDigest,
-		});
-
-		// Skills live in each official agent workspace — iterate every
-		// configured workspace so a deployment with multiple
-		// personalities (issue #28) doesn't lose six of seven skill sets.
-		// Dedup by `skillKey`: identical names across agents collapse to
-		// the first occurrence (server-side `skill_key` is per-user, so
-		// we'd 409 on the second push anyway). Warn on collision so the
-		// user can rename or pick an explicit OPENCLAW_AGENT_ID.
-		for (const agent of listOpenClawAgentWorkspaces()) {
-			const dir = join(agent.workspace, "skills");
-			migrateLegacyLocalSetupSkill({
-				targetDir: join(dir, "clawdi"),
-				id: "clawdi",
-				version: 1,
-				digest: managedSkillDirectoryDigest,
-			});
-			if (!existsSync(dir)) continue;
-
-			for (const entry of readdirSync(dir, { withFileTypes: true })) {
-				if (entry.name.startsWith(".")) continue;
-				if (SKIP_DIRS.has(entry.name)) continue;
-				const dirPath = safeSkillDirectoryPath(dir, entry);
-				if (!dirPath) continue;
-				try {
-					if (shouldIgnoreUserSkill(dirPath, entry.name)) continue;
-					const skillMd = join(dirPath, "SKILL.md");
-					if (!existsSync(skillMd)) continue;
-					const existing = seen.get(entry.name);
-					if (existing) {
-						console.warn(
-							`[openclaw] skipping duplicate skill "${entry.name}" at ${dirPath} ` +
-								`(already collected from ${existing}). Set OPENCLAW_AGENT_ID to project explicitly.`,
-						);
-						continue;
-					}
-					const content = readFileSync(skillMd, "utf-8");
-					const fileCount = readdirSync(dirPath, { recursive: true }).length;
-					seen.set(entry.name, dirPath);
-					skills.push({
-						skillKey: entry.name,
-						name: entry.name,
-						content,
-						filePath: skillMd,
-						directoryPath: dirPath,
-						isDirectory: fileCount > 1,
-					});
-				} catch {}
-			}
-		}
-		return skills;
+		const workspace = await resolveOpenClawAgentWorkspaceAsync(agentId(), context?.signal);
+		return collectSkillsFromDir(join(workspace, "skills"));
 	}
 
-	private getSkillPath(key: string): string {
-		return join(skillsDir(), key, "SKILL.md");
-	}
-
-	private getSkillsRootDir(): string {
-		return skillsDir();
-	}
-
-	private getSharedSkillPath(skillKey: string, ownerHandle: string): string {
-		return join(skillsDir(), `${skillKey}__${ownerHandle}`);
-	}
-
-	private async listSkillKeys(context?: SyncReadContext): Promise<string[]> {
-		context?.signal.throwIfAborted();
-		// Restricted to the CURRENT agent's `skillsDir()` —
-		// `collectSkills` walks every agent dir for `iforge push`
-		// (one-shot, batch view), but the daemon's hot path is
-		// strictly single-agent: it hashes/tars
-		// `join(getSkillsRootDir(), key)` where rootDir is JUST
-		// the current agent. Returning skills from sibling agent
-		// dirs would point the daemon at paths it can't resolve,
-		// silently dropping those skills. Pre-fix the cross-agent
-		// enumerator silently lost OpenClaw skills under any
-		// agent other than the active one.
-		const root = join(
-			await resolveOpenClawAgentWorkspaceAsync(agentId(), context?.signal),
-			"skills",
+	private async skillsForOperation(context?: SyncReadContext): Promise<SkillModule> {
+		// Authoritative operations seed polling, but never reuse its earlier workspace.
+		const workspace = await resolveOpenClawAgentWorkspaceAsync(
+			agentId(),
+			context?.signal,
+			context?.skillPollCycle,
+			true,
 		);
-		migrateLegacyLocalSetupSkill({
-			targetDir: join(root, "clawdi"),
-			id: "clawdi",
-			version: 1,
-			digest: managedSkillDirectoryDigest,
+		const bound = flatSkillModule({
+			root: () => join(workspace, "skills"),
+			write: {
+				writeArchive: (key, bytes) => this.installOfficialSkillArchive(key, key, bytes, workspace),
+				writeSharedArchive: (key, owner, bytes) =>
+					this.installOfficialSkillArchive(key, `${key}__${owner}`, bytes, workspace),
+			},
 		});
-		if (!existsSync(root)) return [];
-		const out: string[] = [];
-		for (const entry of readdirSync(root, { withFileTypes: true })) {
-			if (entry.name.startsWith(".")) continue;
-			if (SKIP_DIRS.has(entry.name)) continue;
-			const dirPath = safeSkillDirectoryPath(root, entry);
-			if (!dirPath) continue;
-			try {
-				if (shouldIgnoreUserSkill(dirPath, entry.name)) continue;
-				if (!existsSync(join(dirPath, "SKILL.md"))) continue;
-				out.push(entry.name);
-			} catch {}
-		}
-		return out;
+		const confirmCurrent = async (): Promise<void> => {
+			if ((await resolveOpenClawAgentWorkspaceAsync(agentId(), context?.signal)) !== workspace) {
+				throw new Error("OpenClaw agent workspace changed during Skill operation");
+			}
+		};
+		return {
+			...bound,
+			confirmCurrent,
+			remove: async (key) => {
+				await confirmCurrent();
+				await bound.remove(key);
+			},
+		};
 	}
 
 	private getSessionsWatchPaths(): string[] {
-		const paths = listAgentDirs().flatMap((dir) => {
+		const paths = this.profileAgentDirs().flatMap((dir) => {
 			const sessionRoot = join(dir, "sessions");
 			const database = join(dir, "agent", "openclaw-agent.sqlite");
 			return [
@@ -1361,26 +1790,22 @@ export class OpenClawAdapter implements AgentAdapterCore {
 				...(existsSync(database) ? [database, `${database}-wal`, `${database}-journal`] : []),
 			];
 		});
-		return paths.length > 0 ? paths : [sessionsDir()];
-	}
-
-	private async removeLocalSkill(key: string): Promise<void> {
-		const dir = join(skillsDir(), key);
-		mutateUserSkillTarget(dir, key, () => {
-			if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
-		});
-	}
-
-	private async writeSkillArchive(key: string, tarGzBytes: Buffer): Promise<void> {
-		await this.installOfficialSkillArchive(key, key, tarGzBytes);
+		return paths.length > 0
+			? paths
+			: [join(agentsRoot(this.home), this.profileAgentId ?? agentId(), "sessions")];
 	}
 
 	private async installOfficialSkillArchive(
 		archiveKey: string,
 		installedSlug: string,
 		tarGzBytes: Buffer,
+		expectedWorkspace?: string,
 	): Promise<void> {
+		const home = process.env.HOME ?? homedir();
 		const workspace = activeAgentWorkspace();
+		if (expectedWorkspace !== undefined && workspace !== expectedWorkspace) {
+			throw new Error("OpenClaw agent workspace changed before Skill install");
+		}
 		const targetDir = join(workspace, "skills", installedSlug);
 		const stagingRoot = mkdtempSync(join(tmpdir(), "clawdi-openclaw-install-"));
 		try {
@@ -1388,32 +1813,40 @@ export class OpenClawAdapter implements AgentAdapterCore {
 			const sourceDir = join(stagingRoot, archiveKey);
 			if (!existsSync(join(sourceDir, "SKILL.md")))
 				throw new Error("Skill archive is missing SKILL.md");
+			const runtimeUser = process.env.CLAWDI_RUNTIME_USER?.trim();
+			if (runtimeUser && runtimeUser !== "root") {
+				makeSkillStagingReadable(stagingRoot);
+			}
 			mutateUserSkillTarget(targetDir, installedSlug, () =>
 				withManagedTargetRollback({
 					target: targetDir,
 					operation: () => {
-						const result = spawnSync(
-							"openclaw",
-							[
-								"skills",
-								"install",
-								sourceDir,
-								"--agent",
-								agentId(),
-								"--as",
-								installedSlug,
-								"--force",
-							],
-							{
-								encoding: "utf8",
-								env: process.env,
-								maxBuffer: 1024 * 1024,
-								timeout: 120_000,
-							},
-						);
+						const args = [
+							"skills",
+							"install",
+							sourceDir,
+							"--agent",
+							agentId(),
+							"--as",
+							installedSlug,
+							"--force",
+						];
+						const result =
+							runtimeUser && runtimeUser !== "root"
+								? spawnRuntimeUserCommand(resolveOpenClawCommandPath(home), args, home, home, {
+										environmentOverrides: inheritedOpenClawEnvironment(),
+										maxBufferBytes: 1024 * 1024,
+										timeoutMs: 120_000,
+									})
+								: spawnSync("openclaw", args, {
+										encoding: "utf8",
+										env: process.env,
+										maxBuffer: 1024 * 1024,
+										timeout: 120_000,
+									});
 						if (result.status !== 0) {
 							throw new Error(
-								`OpenClaw official Skill install failed: ${(result.stderr || result.stdout).trim() || "unknown error"}`,
+								`OpenClaw official Skill install failed: ${commandFailureDetail(result)}`,
 							);
 						}
 						if (activeAgentWorkspace() !== workspace) {
@@ -1439,12 +1872,23 @@ export class OpenClawAdapter implements AgentAdapterCore {
 			rmSync(stagingRoot, { recursive: true, force: true });
 		}
 	}
+}
 
-	private async writeSharedSkillArchive(
-		key: string,
-		ownerHandle: string,
-		tarGzBytes: Buffer,
-	): Promise<void> {
-		await this.installOfficialSkillArchive(key, `${key}__${ownerHandle}`, tarGzBytes);
-	}
+/** The official all-agents inventory is shared by the readers in each scan. */
+export function createOpenClawProfileReaders(
+	agentIds: readonly string[],
+	home: string,
+): Map<string, SessionModule> {
+	const inventories = new WeakMap<object, Promise<OfficialSessionInventory | null>>();
+	const read = (context?: SyncReadContext) => {
+		const token = context?.profileScanToken ?? context;
+		if (!token) return readOfficialSessionInventory(home, context);
+		let inventory = inventories.get(token);
+		if (!inventory) {
+			inventory = readOfficialSessionInventory(home, context);
+			inventories.set(token, inventory);
+		}
+		return inventory;
+	};
+	return new Map(agentIds.map((id) => [id, new OpenClawAdapter(id, home, read).sessions]));
 }

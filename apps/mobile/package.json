@@ -1,0 +1,82 @@
+{
+	"name": "@iforge/mobile",
+	"version": "0.1.0",
+	"private": true,
+	"main": "expo-router/entry",
+	"scripts": {
+		"dev": "expo start",
+		"typecheck": "EXPO_OFFLINE=1 expo customize tsconfig.json && tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+		"lint": "biome check .",
+		"test": "../../scripts/test.sh mobile",
+		"test:internal": "bun test --isolate src",
+		"theme": "bun scripts/theme.ts",
+		"icons": "bun scripts/app-icons.ts"
+	},
+	"dependencies": {
+		"@babel/runtime": "catalog:expo58",
+		"@iforge/shared": "workspace:*",
+		"@clerk/expo": "4.17.8",
+		"@clerk/expo-native-components": "0.4.10",
+		"@expo-google-fonts/geist": "0.4.2",
+		"@expo-google-fonts/geist-mono": "0.4.3",
+		"@expo/metro-runtime": "catalog:expo58",
+		"@expo/ui": "catalog:expo58",
+		"@formatjs/intl-supportedvaluesof": "2.3.11",
+		"@sentry/react-native": "catalog:expo58",
+		"@tanstack/react-query": "catalog:",
+		"@xterm/xterm": "catalog:",
+		"class-variance-authority": "^0.7.1",
+		"cn": "^0.4.0",
+		"expo": "catalog:expo58",
+		"expo-constants": "catalog:expo58",
+		"expo-crypto": "catalog:expo58",
+		"expo-dev-client": "catalog:expo58",
+		"expo-file-system": "catalog:expo58",
+		"expo-font": "catalog:expo58",
+		"expo-linking": "catalog:expo58",
+		"expo-network": "catalog:expo58",
+		"expo-router": "catalog:expo58",
+		"expo-secure-store": "catalog:expo58",
+		"expo-splash-screen": "catalog:expo58",
+		"expo-status-bar": "catalog:expo58",
+		"expo-symbols": "catalog:expo58",
+		"expo-system-ui": "catalog:expo58",
+		"expo-updates": "catalog:expo58",
+		"expo-web-browser": "catalog:expo58",
+		"lucide-react-native": "catalog:",
+		"react": "catalog:expo58",
+		"react-dom": "catalog:expo58",
+		"react-native": "catalog:expo58",
+		"react-native-gesture-handler": "catalog:expo58",
+		"react-native-purchases": "catalog:",
+		"react-native-purchases-ui": "10.14.0",
+		"react-native-reanimated": "catalog:expo58",
+		"react-native-safe-area-context": "catalog:expo58",
+		"react-native-screens": "catalog:expo58",
+		"react-native-svg": "catalog:expo58",
+		"react-native-web": "catalog:expo58",
+		"react-native-webview": "catalog:expo58",
+		"react-native-worklets": "catalog:expo58",
+		"tailwindcss": "catalog:",
+		"uniwind": "1.14.0"
+	},
+	"devDependencies": {
+		"@babel/core": "catalog:expo58",
+		"@clerk/shared": "^4.50.0",
+		"@types/bun": "catalog:",
+		"@types/culori": "catalog:",
+		"@types/react": "catalog:expo58",
+		"@types/react-dom": "catalog:expo58",
+		"culori": "catalog:",
+		"sharp": "0.35.5",
+		"typescript": "catalog:"
+	},
+	"expo": {
+		"install": {
+			"exclude": [
+				"@sentry/react-native",
+				"typescript"
+			]
+		}
+	}
+}

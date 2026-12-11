@@ -265,10 +265,7 @@ describe("hosted implementation ownership", () => {
 		const signatures = [
 			["Deploy API schema client", /\bDeployPaths\b/],
 			["hosted capability wire fields", /\bcan_use_v[12]\b/],
-			[
-				"hosted analytics identity",
-				/\b(?:resolveHostedAuthIdentityAction|buildHostedPersonProperties)\b/,
-			],
+			["hosted analytics identity", /\bresolveHostedAuthIdentityAction\b/],
 			[
 				"Wallet return lifecycle",
 				/\b(?:WalletStripeReturnState|coordinateWallet(?:Payment|Setup)Return|walletSetupIdentityIsCanonical)\b/,
@@ -384,5 +381,46 @@ describe("Server route rules", () => {
 		// `packages/cli/tests/install-docs-contract.test.ts` holds the documents to it. The
 		// rules now live in vite.config.ts, so that is the file this test keeps clean.
 		expect(readFileSync(viteConfig, "utf8")).not.toContain("/install.sh");
+	});
+});
+
+describe("PostHog project ownership (D-12)", () => {
+	test("no tracked source commits a project key or names an upstream-owned PostHog host", () => {
+		const repoRoot = join(SRC_DIR, "..", "..", "..");
+		const listed = spawnSync(
+			"git",
+			["grep", "-nIE", "phc_[A-Za-z0-9]{8,}", "--", "apps", "backend", "packages"],
+			{ cwd: repoRoot, encoding: "utf8" },
+		);
+		const keyHits = listed.stdout
+			.split("\n")
+			.filter(Boolean)
+			.filter((line) => {
+				const file = line.split(":")[0] ?? "";
+				return (
+					!/\.test\.tsx?$/.test(file) &&
+					!file.startsWith("backend/tests/") &&
+					file !== "apps/web/scripts/route-rules-parity.mjs"
+				);
+			});
+		expect(keyHits).toEqual([]);
+		// Assembled so this guard does not itself spell the upstream brand host.
+		const upstreamHost = ["claw" + "di", "ai"].join("\\.");
+		const hosts = spawnSync(
+			"git",
+			[
+				"grep",
+				"-nIiE",
+				`posthog[^\\n]*${upstreamHost}|${upstreamHost}[^\\n]*posthog`,
+				"--",
+				"apps",
+				"backend",
+				"packages",
+			],
+			{ cwd: repoRoot, encoding: "utf8" },
+		);
+		expect(hosts.stdout.split("\n").filter((line) => line && !/\.test\.tsx?:/.test(line))).toEqual(
+			[],
+		);
 	});
 });

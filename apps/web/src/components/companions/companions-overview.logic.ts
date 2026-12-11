@@ -1,10 +1,10 @@
 import type { components } from "@iforge/shared/api";
+import { relativeTime } from "@iforge/shared/view";
 import type { ApiErrorNormalizer } from "@/components/api-error-panel";
 import type { StatusTone } from "@/components/ui/status-badge";
 import { isApiAuthError, isApiNetworkError, normalizeApiError } from "@/lib/api-errors";
 import { shouldBlockQueryError } from "@/lib/query-state";
 import { formatUsdExact } from "@/lib/usd-exact";
-import { relativeTime } from "@/lib/utils";
 
 /**
  * S1 — the Companions overview — as data rather than as markup.
@@ -26,8 +26,7 @@ export type InstallationStatus = CompanionInstallation["status"];
 export type InstallationOperation = CompanionInstallation["operation"];
 export type ReachabilityState = CompanionInstallation["reachability"]["state"];
 
-/** openapi-react-query cache keys for S1's two reads. */
-export const COMPANION_CATALOG_QUERY_KEY = ["get", "/v1/companions/catalog"] as const;
+/** openapi-react-query cache key for S1's installations read. */
 export const COMPANION_INSTALLATIONS_QUERY_KEY = ["get", "/v1/companions/installations"] as const;
 
 export const OVERVIEW_COPY = {

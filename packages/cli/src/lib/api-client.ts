@@ -23,12 +23,21 @@ type SessionEventChunkResponse = components["schemas"]["SessionEventChunkRespons
 type SessionEventCommitRequest = components["schemas"]["SessionEventCommitRequest"];
 type SessionEventAppendResponse = components["schemas"]["SessionEventAppendResponse"];
 
-const DEFAULT_TIMEOUT_MS = 30_000;
+export const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [100, 400, 1600] as const;
 const USER_AGENT = `clawdi-cli/${getCliVersion()}`;
 const MACHINE_ID_HEADER = "X-Clawdi-Machine-Id";
 const MACHINE_ID_MAX_LENGTH = 200;
+
+function apiResponseDetail(body: string): string {
+	try {
+		const payload: unknown = JSON.parse(body);
+		return extractApiDetail(payload);
+	} catch {
+		return body;
+	}
+}
 
 function normalizedMachineId(value: string | undefined): string | undefined {
 	if (value === undefined) return undefined;
@@ -46,6 +55,7 @@ const MAX_TIMER_DELAY_MS = 2_147_483_647;
 /** Error thrown by ApiClient. Carries HTTP status and a human-facing hint. */
 export class ApiError extends Error {
 	readonly status: number;
+	readonly code: string | undefined;
 	readonly hint: string;
 	readonly body: string;
 	readonly isNetwork: boolean;
@@ -57,12 +67,36 @@ export class ApiError extends Error {
 		hint: string;
 		isNetwork?: boolean;
 		isTimeout?: boolean;
+		code?: string;
+		url?: string;
 	}) {
-		super(`API error ${opts.status}: ${opts.body || opts.hint}`);
+		const detail = apiResponseDetail(opts.body);
+		const expiredApiKey = opts.status === 401 && detail === "API key has expired";
+		const hint =
+			opts.status === 410
+				? "This endpoint is no longer available. Update iforge and run `iforge auth login` (use `--no-open` on a server)."
+				: expiredApiKey
+					? "Your API key has expired. Run `iforge auth login` (use `--no-open` on a server). API keys can no longer be created."
+					: opts.hint;
+		const networkFailure = opts.status === 0 && opts.isNetwork && opts.body !== "aborted";
+		const message = networkFailure
+			? `Couldn't reach ${canonicalApiOrigin(opts.url ?? getConfig().apiUrl)}. Check your connection or CLAWDI_API_URL.`
+			: opts.status === 401
+				? expiredApiKey
+					? hint
+					: "Not signed in, or your session expired. Run `iforge auth login`."
+				: `API error ${opts.status}: ${hint || hintFor(opts.status) || "Request failed. Please retry or run `iforge doctor`."}`;
+		super(message);
 		this.name = "ApiError";
 		this.status = opts.status;
+		this.code = opts.code;
 		this.body = opts.body;
-		this.hint = opts.hint;
+		this.hint =
+			opts.status === 410 || expiredApiKey
+				? hint
+				: opts.status === 401 || networkFailure || !opts.body || hint === opts.body
+					? ""
+					: hint;
 		this.isNetwork = opts.isNetwork ?? false;
 		this.isTimeout = opts.isTimeout ?? false;
 	}
@@ -129,15 +163,15 @@ export async function retryingFetch(
 	req: Request,
 	timeoutMs: number,
 	externalSignal: AbortSignal | undefined,
+	stream = false,
+	replayRequest?: () => Request,
 ): Promise<Response> {
 	const retry = IDEMPOTENT_METHODS.has(req.method);
 	const maxAttempts = retry ? MAX_RETRIES : 1;
-	// Snapshot the request once so the body stream survives retries — the
-	// very first `fetch` drains `req.body`, after which `req.clone()` would
-	// throw `TypeError: cannot clone a disturbed body`. Keeping the base
-	// pristine lets us hand a fresh clone to every attempt including the
-	// first, even for PUT/PATCH with JSON bodies.
-	const base = req.clone();
+	// Stream bodies need a pristine clone for retries. Buffered multipart
+	// callers can rebuild a Request from their immutable FormData instead:
+	// unread clone/tee branches otherwise retain the encoded upload body.
+	const base = retry && !replayRequest ? req.clone() : null;
 	let lastErr: ApiError | undefined;
 
 	// External-signal short-circuit — stop retrying immediately
@@ -182,11 +216,6 @@ export async function retryingFetch(
 		// Combine per-request timeout with the external (daemon)
 		// abort signal. Either firing cancels the in-flight fetch.
 		const controller = new AbortController();
-		const onExternalAbort = () => controller.abort();
-		if (externalSignal) {
-			if (externalSignal.aborted) controller.abort();
-			else externalSignal.addEventListener("abort", onExternalAbort, { once: true });
-		}
 		let timedOut = false;
 		const timer = setTimeout(() => {
 			timedOut = true;
@@ -195,20 +224,28 @@ export async function retryingFetch(
 
 		let buffered: Response;
 		try {
-			const res = await fetch(base.clone(), { signal: controller.signal });
-			// Own the complete REST response lifecycle here. Returning the
-			// network-backed Response would detach the timeout and caller abort
-			// before openapi-fetch (or a hand-written caller) consumes the body.
-			// Buffering keeps cancellation effective through JSON, text, and
-			// binary bodies, including error responses that are retried below.
-			const body = await res.arrayBuffer();
-			const hasNullBody =
-				base.method === "HEAD" || res.status === 204 || res.status === 205 || res.status === 304;
-			buffered = new Response(hasNullBody ? null : body, {
-				status: res.status,
-				statusText: res.statusText,
-				headers: res.headers,
-			});
+			const signal = externalSignal
+				? AbortSignal.any([controller.signal, externalSignal])
+				: controller.signal;
+			let request = req;
+			if (base) request = base.clone();
+			else if (attempt > 0 && replayRequest) request = replayRequest();
+			const res = await fetch(request, { signal });
+			// Ordinary REST calls keep their deadline through body consumption.
+			// Streaming callers own body bounds and deadlines; the combined
+			// signal keeps caller cancellation attached after headers arrive.
+			if (stream) {
+				buffered = res;
+			} else {
+				const body = await res.arrayBuffer();
+				const hasNullBody =
+					req.method === "HEAD" || res.status === 204 || res.status === 205 || res.status === 304;
+				buffered = new Response(hasNullBody ? null : body, {
+					status: res.status,
+					statusText: res.statusText,
+					headers: res.headers,
+				});
+			}
 		} catch (e: unknown) {
 			if (externalSignal?.aborted) {
 				throw new ApiError({
@@ -226,17 +263,18 @@ export async function retryingFetch(
 				hint: isTimeout ? "Request timed out; the service may be slow or unreachable." : hintFor(0),
 				isNetwork: true,
 				isTimeout,
+				url: req.url,
 			});
 			if (retry) continue;
 			throw lastErr;
 		} finally {
 			clearTimeout(timer);
-			if (externalSignal) externalSignal.removeEventListener("abort", onExternalAbort);
 		}
 
 		if (buffered.ok) return buffered;
 
 		if (buffered.status === 429 && retry && attempt < maxAttempts - 1) {
+			if (stream) await buffered.body?.cancel();
 			const retryAfterMs = parseRetryAfter(buffered.headers.get("retry-after"), {
 				maxMs: MAX_SAFE_RETRY_AFTER_MS,
 			});
@@ -255,13 +293,23 @@ export async function retryingFetch(
 			continue;
 		}
 
-		if (buffered.status >= 500 && retry && attempt < maxAttempts - 1) continue;
+		if (buffered.status >= 500 && retry && attempt < maxAttempts - 1) {
+			if (stream) await buffered.body?.cancel();
+			continue;
+		}
 
 		return buffered;
 	}
 
 	throw (
-		lastErr ?? new ApiError({ status: 0, body: "unknown error", hint: hintFor(0), isNetwork: true })
+		lastErr ??
+		new ApiError({
+			status: 0,
+			body: "unknown error",
+			hint: hintFor(0),
+			isNetwork: true,
+			url: req.url,
+		})
 	);
 }
 
@@ -278,7 +326,10 @@ export class ApiClient {
 	private readonly client: Client<paths>;
 	private readonly abortSignal: AbortSignal | undefined;
 	private readonly requireAuth: boolean;
+	private readonly accessTokenProvider: (() => Promise<string>) | undefined;
+	private readonly includeSkillSyncProtocol: boolean;
 	private readonly machineId: string | undefined;
+	private readonly authToken: string | undefined;
 
 	/**
 	 * @param opts.requireAuth — Default true. Set false for public bootstrap
@@ -295,45 +346,72 @@ export class ApiClient {
 			requireAuth?: boolean;
 			abortSignal?: AbortSignal;
 			machineId?: string;
+			authToken?: string;
+			baseUrl?: string;
+			/** Supply a shared credential provider for typed clients. */
+			accessTokenProvider?: () => Promise<string>;
+			/** Override the fetch pipeline for a transport with different retry policy. */
+			fetch?: (request: Request) => Promise<Response>;
+			/** Disable headers that are specific to Cloud Agent sync requests. */
+			includeMachineId?: boolean;
+			includeSkillSyncProtocol?: boolean;
 		} = {},
 	) {
 		const requireAuth = opts.requireAuth ?? true;
 		const config = getConfig();
 		const auth = getAuth();
-		if (requireAuth && !auth) {
+		if (requireAuth && !auth && !opts.authToken && !opts.accessTokenProvider) {
 			throw new ApiError({
 				status: 401,
 				body: "",
-				hint: "Not logged in. Run `iforge auth login` first.",
+				hint: "Not signed in. Run `iforge auth login` first.",
 			});
 		}
-		const baseUrl = normalizeCloudApiBaseUrl(config.apiUrl);
+		const baseUrl = normalizeCloudApiBaseUrl(opts.baseUrl ?? config.apiUrl);
 		this.baseUrl = baseUrl;
 		this.requireAuth = requireAuth;
+		this.accessTokenProvider = opts.accessTokenProvider;
+		this.authToken = opts.authToken;
 		this.abortSignal = opts.abortSignal;
-		this.machineId = normalizedMachineId(
-			opts.machineId ?? (requireAuth ? (readMachineId() ?? undefined) : undefined),
-		);
+		this.machineId =
+			opts.includeMachineId === false
+				? undefined
+				: normalizedMachineId(
+						opts.machineId ?? (requireAuth ? (readMachineId() ?? undefined) : undefined),
+					);
+		const includeSkillSyncProtocol = opts.includeSkillSyncProtocol !== false;
+		this.includeSkillSyncProtocol = includeSkillSyncProtocol;
 		const machineId = this.machineId;
+		const requestFetch =
+			opts.fetch ??
+			((request: Request) => retryingFetch(request, DEFAULT_TIMEOUT_MS, this.abortSignal));
 		this.client = createClient<paths>({
 			baseUrl: this.baseUrl,
-			fetch: (req) => retryingFetch(req, DEFAULT_TIMEOUT_MS, this.abortSignal),
+			fetch: requestFetch,
 		});
 		this.client.use({
 			async onRequest({ request }) {
-				if (requireAuth) {
+				if (requireAuth || opts.accessTokenProvider) {
 					if (new URL(request.url).origin !== canonicalApiOrigin(baseUrl)) {
 						throw new ApiError({
 							status: 0,
 							body: "",
-							hint: "Cloud request origin changed before authorization. No credential was sent.",
+							hint: "API request origin changed before authorization. No credential was sent.",
 						});
 					}
-					request.headers.set("Authorization", `Bearer ${await getClawdiAccessToken(baseUrl)}`);
+					const token = opts.accessTokenProvider
+						? await opts.accessTokenProvider()
+						: (opts.authToken ?? (await getClawdiAccessToken(baseUrl)));
+					request.headers.set("Authorization", `Bearer ${token}`);
 				}
 				request.headers.set("User-Agent", USER_AGENT);
 				if (machineId) request.headers.set(MACHINE_ID_HEADER, machineId);
-				request.headers.set(SKILL_SYNC_PROTOCOL_HEADER, SKILL_SYNC_PROTOCOL_AGENT_AUTHORITATIVE_V1);
+				if (includeSkillSyncProtocol) {
+					request.headers.set(
+						SKILL_SYNC_PROTOCOL_HEADER,
+						SKILL_SYNC_PROTOCOL_AGENT_AUTHORITATIVE_V1,
+					);
+				}
 				// Generate a per-request correlation ID. Backend's
 				// RequestIDMiddleware accepts the header and echoes
 				// it on the response + every log line, so an oncall
@@ -358,7 +436,45 @@ export class ApiClient {
 	}
 
 	async getAccessToken(): Promise<string> {
-		return this.requireAuth ? getClawdiAccessToken(this.baseUrl) : "";
+		if (this.accessTokenProvider) return this.accessTokenProvider();
+		return this.requireAuth ? (this.authToken ?? (await getClawdiAccessToken(this.baseUrl))) : "";
+	}
+
+	/** Build the authenticated request for streaming responses. */
+	private async buildRequest(path: string, init: RequestInit): Promise<Request> {
+		const url = new URL(path, this.baseUrl);
+		if (url.origin !== new URL(this.baseUrl).origin) {
+			throw new ApiError({
+				status: 0,
+				body: "",
+				hint: "API request origin changed before authorization. No credential was sent.",
+			});
+		}
+		const headers = new Headers(init.headers);
+		if (this.requireAuth || this.accessTokenProvider) {
+			headers.set("Authorization", `Bearer ${await this.getAccessToken()}`);
+		}
+		headers.set("User-Agent", USER_AGENT);
+		if (this.machineId) headers.set(MACHINE_ID_HEADER, this.machineId);
+		if (this.includeSkillSyncProtocol) {
+			headers.set(SKILL_SYNC_PROTOCOL_HEADER, SKILL_SYNC_PROTOCOL_AGENT_AUTHORITATIVE_V1);
+		}
+		if (!headers.has("X-Request-ID")) headers.set("X-Request-ID", randomUUID());
+		return new Request(url, { ...init, headers });
+	}
+
+	/** Return an unbuffered response. Retries and the default timeout cover
+	 * connection/headers only; callers must bound and cancel body consumption. */
+	async requestStream(path: string, init: RequestInit = {}): Promise<Response> {
+		const signals = [this.abortSignal, init.signal].filter(
+			(signal): signal is AbortSignal => signal != null,
+		);
+		return retryingFetch(
+			await this.buildRequest(path, init),
+			DEFAULT_TIMEOUT_MS,
+			signals.length ? AbortSignal.any(signals) : undefined,
+			true,
+		);
 	}
 
 	get GET(): Client<paths>["GET"] {
@@ -466,21 +582,20 @@ export class ApiClient {
 		}
 	}
 
-	/** Upload per-session content JSON to `/v1/sessions/{id}/upload`. */
+	/** Upload content with its immutable Agent origin, even for unbound credentials. */
 	async uploadSessionContent(
 		localSessionId: string,
 		file: Buffer,
 		filename: string,
-		fence?: { environmentId: string; expectedContentHash: string },
+		fence: { environmentId: string; expectedContentHash: string; profileKey?: string },
 	): Promise<SessionUploadResponse> {
 		return this.multipartPost<SessionUploadResponse>(
 			`/v1/sessions/${encodeURIComponent(localSessionId)}/upload`,
-			fence
-				? {
-						environment_id: fence.environmentId,
-						expected_content_hash: fence.expectedContentHash,
-					}
-				: {},
+			{
+				environment_id: fence.environmentId,
+				...(fence.profileKey !== undefined ? { profile_key: fence.profileKey } : {}),
+				expected_content_hash: fence.expectedContentHash,
+			},
 			file,
 			filename,
 		);
@@ -495,12 +610,16 @@ export class ApiClient {
 	async getSessionEventHead(
 		localSessionId: string,
 		environmentId: string,
+		profileKey?: string,
 	): Promise<SessionEventHeadResponse> {
 		return unwrap(
 			await this.GET("/v1/sessions/{local_session_id}/events/head", {
 				params: {
 					path: { local_session_id: localSessionId },
-					query: { environment_id: environmentId },
+					query: {
+						environment_id: environmentId,
+						...(profileKey !== undefined ? { profile_key: profileKey } : {}),
+					},
 				},
 			}),
 		);
@@ -551,6 +670,7 @@ export class ApiClient {
 	}
 
 	async appendSessionEvents(input: {
+		profileKey?: string;
 		localSessionId: string;
 		environmentId: string;
 		appendId: string;
@@ -568,6 +688,7 @@ export class ApiClient {
 			`/v1/sessions/${encodeURIComponent(input.localSessionId)}/events/append`,
 			{
 				environment_id: input.environmentId,
+				...(input.profileKey !== undefined ? { profile_key: input.profileKey } : {}),
 				append_id: input.appendId,
 				generation: input.generation,
 				base_revision: String(input.baseRevision),
@@ -609,15 +730,20 @@ export class ApiClient {
 		const accessToken = await this.getAccessToken();
 		const formData = new FormData();
 		for (const [k, v] of Object.entries(fields)) formData.append(k, v);
-		// Buffer → Uint8Array: Buffer's `ArrayBufferLike` doesn't satisfy
-		// `BlobPart` under strict TS (`SharedArrayBuffer` vs `ArrayBuffer`).
-		// Wrapping narrows it without a cast.
-		formData.append("file", new Blob([new Uint8Array(file)]), filename);
+		// Use a view of Buffer's exact range; Blob takes the required immutable
+		// snapshot without first copying the bytes into another Uint8Array.
+		const backing = file.buffer;
+		const view =
+			backing instanceof ArrayBuffer
+				? new Uint8Array(backing, file.byteOffset, file.byteLength)
+				: new Uint8Array(file);
+		formData.append("file", new Blob([view]), filename);
 
+		const timeoutMs = DEFAULT_TIMEOUT_MS + (file.length / (128 * 1024)) * 1000;
 		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+		const timer = setTimeout(() => controller.abort(), timeoutMs);
 		// Mirror engine-wide abort onto this upload's controller so
-		// `iforge daemon` shutdown doesn't wait the full 30s timeout
+		// `iforge daemon` shutdown doesn't wait the full upload timeout
 		// for an in-flight upload to give up. Pre-fix the runtime
 		// would hang on the active multipart fetch even after the
 		// engine signalled abort, delaying SIGTERM cleanup and
@@ -634,13 +760,14 @@ export class ApiClient {
 				...(extraHeaders ?? {}),
 				...(this.machineId ? { [MACHINE_ID_HEADER]: this.machineId } : {}),
 			};
-			const request = new Request(`${this.baseUrl}${path}`, {
-				method,
-				headers,
-				body: formData,
-				signal: controller.signal,
-			});
-			const res = await retryingFetch(request, DEFAULT_TIMEOUT_MS, controller.signal);
+			const request = () =>
+				new Request(`${this.baseUrl}${path}`, {
+					method,
+					headers,
+					body: formData,
+					signal: controller.signal,
+				});
+			const res = await retryingFetch(request(), timeoutMs, controller.signal, false, request);
 			if (!res.ok) {
 				const body = await res.text();
 				throw new ApiError({ status: res.status, body, hint: hintFor(res.status) });
@@ -652,43 +779,17 @@ export class ApiClient {
 		}
 	}
 
-	async postJson<T>(path: string, query?: Record<string, string | undefined>): Promise<T> {
+	// This JSON-RPC endpoint is absent from public OpenAPI. Keep its existing
+	// transport confined to that route until the schema includes it.
+	async postJsonBody<T>(path: "/v1/mcp/clawdi", body: unknown): Promise<T> {
 		const accessToken = await this.getAccessToken();
 		const url = new URL(`${this.baseUrl}${path}`);
-		for (const [key, value] of Object.entries(query ?? {})) {
-			if (value !== undefined) url.searchParams.set(key, value);
-		}
-		const req = new Request(url, {
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${accessToken}`,
-				"X-Request-ID": randomUUID(),
-				...(this.machineId ? { [MACHINE_ID_HEADER]: this.machineId } : {}),
-			},
-		});
-		const res = await retryingFetch(req, DEFAULT_TIMEOUT_MS, this.abortSignal);
-		if (!res.ok) {
-			const body = await res.text();
-			throw new ApiError({ status: res.status, body, hint: hintFor(res.status) });
-		}
-		return await readJson<T>(res, path);
-	}
-
-	async postJsonBody<T>(
-		path: string,
-		body: unknown,
-		query?: Record<string, string | undefined>,
-	): Promise<T> {
-		const accessToken = await this.getAccessToken();
-		const url = new URL(`${this.baseUrl}${path}`);
-		for (const [key, value] of Object.entries(query ?? {})) {
-			if (value !== undefined) url.searchParams.set(key, value);
-		}
 		const req = new Request(url, {
 			method: "POST",
 			headers: {
 				Authorization: `Bearer ${accessToken}`,
 				"Content-Type": "application/json",
+				"User-Agent": USER_AGENT,
 				"X-Request-ID": randomUUID(),
 				...(this.machineId ? { [MACHINE_ID_HEADER]: this.machineId } : {}),
 			},
@@ -732,6 +833,14 @@ export async function readJson<T>(res: Response, context = "API response"): Prom
 	}
 }
 
+/** Read a command-specific discriminator from an otherwise unknown API error detail. */
+export function apiErrorField(error: unknown, field: string): unknown {
+	if (typeof error !== "object" || error === null || !("detail" in error)) return undefined;
+	const detail = error.detail;
+	if (typeof detail !== "object" || detail === null) return undefined;
+	return (detail as Record<string, unknown>)[field];
+}
+
 /**
  * Unwrap an openapi-fetch result: throw `ApiError` on non-2xx, return
  * `data` otherwise. Mirrors the web helper so call sites look identical.
@@ -743,7 +852,7 @@ export async function readJson<T>(res: Response, context = "API response"): Prom
  * contract violation.
  */
 export function unwrap<T>(result: { data?: T; error?: unknown; response: Response }): T {
-	if (result.error !== undefined) {
+	if (!result.response.ok || result.error !== undefined) {
 		throw new ApiError({
 			status: result.response.status,
 			body: extractApiDetail(result.error),

@@ -1,6 +1,6 @@
 import type { components } from "@iforge/shared/api";
+import { sessionDetailQueryKey } from "@iforge/shared/view";
 import type { QueryClient } from "@tanstack/react-query";
-import { sessionDetailQueryKey } from "@/lib/session-queries";
 
 type Detail = components["schemas"]["SessionDetailResponse"];
 type ContentVersion = Pick<

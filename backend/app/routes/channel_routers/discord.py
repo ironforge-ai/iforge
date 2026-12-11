@@ -35,13 +35,14 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse, Response
 from pydantic import JsonValue, TypeAdapter, ValidationError
-from sqlalchemy import and_, select
+from sqlalchemy import Nullable, and_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
+from app.core.cleanup import finish_cleanup
 from app.core.config import settings
-from app.core.database import async_session_factory, finish_cleanup, get_session
+from app.core.database import async_session_factory, get_session
 from app.models.channel import (
     BINDING_STATUS_ACTIVE,
     BOT_AGENT_LINK_STATUS_ACTIVE,
@@ -76,6 +77,7 @@ from app.routes.channel_routers.shared import (
 )
 from app.services.channel_wakeups import channel_inbound_messages_enqueued
 from app.services.channels import (
+    AGENT_OFFLINE_REPLY,
     DISCORD_REF_INTERACTION_ID_TOKEN,
     DISCORD_REF_INTERACTION_TOKEN,
     ChannelAgentContext,
@@ -83,6 +85,7 @@ from app.services.channels import (
     channel_control_command_event_was_handled,
     channel_runtime_account_key,
     channel_runtime_placeholder_token,
+    consume_inbound_messages_for_offline_agents,
     dequeue_discord_gateway_events,
     discord_channel_scope_from_payload,
     discord_chat_from_payload,
@@ -1670,6 +1673,16 @@ async def discord_webhook(
         text=discord_text_from_payload(payload),
         payload=payload,
     )
+    pending_messages = [
+        message
+        for message, binding in messages
+        if binding is not None and message.delivered_at is None
+    ]
+    if not binding_result.command_handled:
+        await consume_inbound_messages_for_offline_agents(
+            db, account=account, messages=messages, claim_reply=False
+        )
+    agent_offline = any(message.delivered_at is not None for message in pending_messages)
     for message, binding in messages:
         if (
             binding is not None
@@ -1706,6 +1719,10 @@ async def discord_webhook(
         # request to be released with 202 and no body when that separate
         # callback path is used.
         # https://discord.com/developers/docs/interactions/receiving-and-responding#interaction-callback
+        if agent_offline:
+            if payload.get("type") == 4:
+                return {"type": 8, "data": {"choices": []}}
+            return {"type": 4, "data": {"content": AGENT_OFFLINE_REPLY, "flags": 64}}
         return Response(status_code=status.HTTP_202_ACCEPTED)
     if command is None and payload.get("type") == 4:
         return {"type": 8, "data": {"choices": []}}
@@ -2007,7 +2024,7 @@ async def _discord_gateway_authority(
     )
     rows = (
         await db.execute(
-            select(ChannelBinding, ChannelBindingAlias)
+            select(ChannelBinding, Nullable(ChannelBindingAlias))
             .join(ChannelAccount, ChannelAccount.id == ChannelBinding.account_id)
             .join(ChannelBotAgentLink, ChannelBotAgentLink.id == ChannelBinding.bot_agent_link_id)
             .outerjoin(

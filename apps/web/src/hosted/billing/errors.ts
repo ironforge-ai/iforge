@@ -9,6 +9,17 @@
  * from the upstream provider.
  */
 
+import { hostedCheckoutSends } from "@iforge/shared/api";
+import {
+	billingErrorCopy,
+	DEPLOY_SESSION_EXPIRED_RECOVERY,
+	type DeploySubmissionContext,
+	type DeploySubmissionErrorPresentation,
+	deploySubmissionErrorCopy,
+	deploySubmissionRecoveryCopy,
+	INSUFFICIENT_WALLET_BALANCE_CODE,
+	type RequestFailure,
+} from "@iforge/shared/view";
 import { toast } from "sonner";
 import type {
 	ComputePlanChangeFundingSource,
@@ -223,16 +234,7 @@ export function isRetryableError(error: unknown): boolean {
 	return isNetworkError(error) || isServerError(error);
 }
 
-export type DeploySubmissionContext =
-	| "card_checkout"
-	| "included_creation"
-	| "subscription_assignment"
-	| "wallet_creation";
-
-export type DeploySubmissionErrorPresentation = {
-	description: string;
-	title: string;
-};
+export type { DeploySubmissionContext, DeploySubmissionErrorPresentation };
 
 function isDefinitiveBillingRejection(error: unknown): boolean {
 	return (
@@ -250,100 +252,42 @@ function knownBillingRecovery(error: unknown): string | null {
 	if (isPaymentRequiredError(error)) {
 		return "This plan needs a paid compute subscription that no other agent uses. Choose a subscription before trying again.";
 	}
-	if (isAuthError(error)) return "Your session expired before this request could start.";
+	if (isAuthError(error)) return DEPLOY_SESSION_EXPIRED_RECOVERY;
 	if (!(error instanceof BillingApiError)) return null;
-
-	const code = billingErrorDetail(error)?.code;
-	if (code === "open_refund_debt") {
-		return "Top up your Wallet before trying again.";
-	}
-	if (code === "deploy_request_funding_conflict") {
-		return "This agent request is already linked to a different payment flow.";
-	}
-	if (code === "idempotency_key_reused") {
-		return "This attempt could not be matched to the earlier request.";
-	}
-	if (error.detail === "payment_method_required") {
-		return "Add a payment method before trying again.";
-	}
-	return null;
+	return deploySubmissionRecoveryCopy({
+		code: billingErrorDetail(error)?.code,
+		detail: error.detail,
+	});
 }
 
-/**
- * Contextual, non-sensitive copy for the Deploy CTA. Card checkout has not
- * collected payment until its checkout UI opens, while wallet and create
- * transport failures can be ambiguous and must resume the same idempotent
- * attempt instead of claiming that nothing happened.
- */
+function deploySubmissionErrorCode(error: unknown): string | null {
+	const code = billingErrorDetail(error)?.code;
+	return typeof code === "string" ? code : null;
+}
+
+/** Web's reading of a Deploy failure for the shared Deploy CTA copy. */
 export function deploySubmissionErrorPresentation(
 	error: unknown,
 	context: DeploySubmissionContext,
+	options: { firstSend?: boolean } = {},
 ): DeploySubmissionErrorPresentation {
-	const knownRecovery = knownBillingRecovery(error);
-	if (context === "card_checkout") {
-		const reason = isNetworkError(error)
-			? error.kind === "timeout"
-				? "The request timed out while opening secure checkout."
-				: "The connection dropped while opening secure checkout."
-			: isServerError(error)
-				? "Secure checkout is temporarily unavailable."
-				: (knownRecovery ?? "We couldn’t open secure checkout.");
-		return {
-			title: "Checkout didn’t open",
-			description: `${reason} No payment was submitted. Retry when you’re ready.`,
-		};
-	}
-	if (context === "subscription_assignment") {
-		if (isDefinitiveBillingRejection(error)) {
-			return {
-				title: "Subscription assignment didn’t start",
-				description: `${knownRecovery ?? "The request was rejected before it was accepted."} Review your choices and retry.`,
-			};
-		}
-		const reason = isNetworkError(error)
-			? error.kind === "timeout"
-				? "The request timed out before subscription assignment and agent creation were confirmed."
-				: "The connection dropped before subscription assignment and agent creation were confirmed."
-			: "The service didn’t confirm subscription assignment and agent creation.";
-		return {
-			title: "We couldn’t confirm this attempt",
-			description: `${reason} Retry to safely resume the same attempt.`,
-		};
-	}
-
-	if (context === "wallet_creation") {
-		if (isDefinitiveBillingRejection(error)) {
-			return {
-				title: "Payment and creation didn’t start",
-				description: `${knownRecovery ?? "The request was rejected before it was accepted."} No Wallet payment was made. Review your choices and retry.`,
-			};
-		}
-		const reason = isNetworkError(error)
-			? error.kind === "timeout"
-				? "The request timed out before payment and creation were confirmed."
-				: "The connection dropped before payment and creation were confirmed."
-			: "The service didn’t confirm payment and creation.";
-		return {
-			title: "We couldn’t confirm this attempt",
-			description: `${reason} Retry to safely resume the same attempt.`,
-		};
-	}
-
-	if (isDefinitiveBillingRejection(error)) {
-		return {
-			title: "Agent creation didn’t start",
-			description: `${knownRecovery ?? "The request was rejected before it was accepted."} Your choices are unchanged; review them and retry.`,
-		};
-	}
-	const reason = isNetworkError(error)
-		? error.kind === "timeout"
-			? "The request timed out before agent creation was confirmed."
-			: "The connection dropped before agent creation was confirmed."
-		: "The service didn’t confirm agent creation.";
-	return {
-		title: "We couldn’t confirm agent creation",
-		description: `${reason} Retry to safely resume the same attempt.`,
-	};
+	return deploySubmissionErrorCopy(
+		{
+			kind: isNetworkError(error)
+				? error.kind
+				: isServerError(error)
+					? "server"
+					: isDefinitiveBillingRejection(error)
+						? "rejected"
+						: "unknown",
+			recovery: knownBillingRecovery(error),
+			code: deploySubmissionErrorCode(error),
+			// A refusal answers the first send only if this attempt was never sent before and
+			// the shared checkout retry did not repeat it.
+			firstSend: options.firstSend === true && hostedCheckoutSends(error) === 1,
+		},
+		context,
+	);
 }
 
 /**
@@ -370,9 +314,6 @@ export function billingQueryRetry(failureCount: number, error: unknown): boolean
  * `backend/app/v2/compute/routes.py`). Key on that code, never on free-form
  * message text from an upstream gateway.
  */
-export const INSUFFICIENT_WALLET_BALANCE_CODE = "insufficient_wallet_balance";
-export const FUNDING_AUTHORITY_INCONSISTENT_CODE = "funding_authority_inconsistent";
-
 export function isInsufficientBalanceError(error: unknown): boolean {
 	if (!(error instanceof BillingApiError)) return false;
 	if (error.status !== 403 && error.status !== 402) return false;
@@ -417,77 +358,28 @@ export function isComputeNotConfiguredError(error: unknown): boolean {
 	);
 }
 
+/** Web's reading of a billing-client failure for the shared billing copy. */
+function billingRequestFailure(error: unknown): RequestFailure {
+	if (error instanceof BillingNetworkError) return { kind: error.kind };
+	if (error instanceof BillingApiError) {
+		const code = billingErrorDetail(error)?.code;
+		return {
+			kind: "response",
+			status: error.status,
+			code: typeof code === "string" ? code : null,
+			detail: error.detail,
+		};
+	}
+	return { kind: error instanceof Error ? "error" : "unknown" };
+}
+
 /**
  * Turn an API error into a single user-facing sentence. Hides backend
  * internals; normalizes balance exhaustion to the product narrative.
  */
 export function normalizeBillingError(error: unknown): string {
 	if (error instanceof DeploymentConflictError) return DEPLOYMENT_CONFLICT_MESSAGE;
-	if (isInsufficientBalanceError(error)) {
-		return "Your Wallet balance is too low. Top up or turn on auto-reload to keep iforge AI and hosted Agents running.";
-	}
-	if (isPaymentRequiredError(error)) {
-		return "This agent needs an active compute subscription. Choose a subscription, top up, or update your payment method, then try again.";
-	}
-	if (error instanceof BillingNetworkError) {
-		return error.kind === "timeout"
-			? "This is taking longer than usual. Check your connection and try again."
-			: "We couldn't reach the billing service. Check your connection and try again.";
-	}
-	if (isAuthError(error)) {
-		return "Your session has expired. Please sign in again to continue.";
-	}
-	if (
-		error instanceof BillingApiError &&
-		billingErrorDetail(error)?.code === "compute_unavailable"
-	) {
-		return "Agent compute isn’t available right now. Your Wallet and subscriptions still work. Try again later.";
-	}
-	if (isServerError(error)) {
-		return "The billing request couldn’t be completed right now. Try again in a moment.";
-	}
-	if (error instanceof BillingApiError) {
-		const code = billingErrorDetail(error)?.code;
-		if (code === FUNDING_AUTHORITY_INCONSISTENT_CODE) {
-			return "Billing for this subscription needs review. Contact support before making changes.";
-		}
-		if (code === "open_refund_debt") {
-			return "Top up your Wallet to continue. New funds will first settle the outstanding balance.";
-		}
-		if (code === "deploy_request_funding_conflict") {
-			return "This deployment is already linked to another payment.";
-		}
-		if (code === "idempotency_key_reused") {
-			return "This request conflicts with an earlier submission. Review the details and try again.";
-		}
-		if (code === "checkout_attempt_expired") {
-			return "This checkout has expired. Try again to open a new checkout.";
-		}
-		if (code === "checkout_payment_pending") {
-			return "Your subscription is updating. Please check again shortly.";
-		}
-		if (code === "checkout_reconciliation_required") {
-			return "We could not confirm your previous checkout. Contact support before starting another payment.";
-		}
-		if (code === "checkout_target_reserved") {
-			return "A checkout is already open for this agent. Continue with the same subscription choice.";
-		}
-		if (typeof code === "string") {
-			return "The billing request could not be completed. Refresh and try again.";
-		}
-		// A bare snake_case token is an internal error code, not product copy.
-		if (/^[a-z0-9_]+$/.test(error.detail)) {
-			if (error.detail === "payment_method_required") {
-				return "Add a payment method and try again.";
-			}
-			return "The billing request could not be completed. Review the details and try again.";
-		}
-		return "The billing request could not be completed. Review the details and try again.";
-	}
-	if (error instanceof Error) {
-		return "The billing request could not be completed. Try again.";
-	}
-	return "Something went wrong. Please try again.";
+	return billingErrorCopy(billingRequestFailure(error));
 }
 
 /**

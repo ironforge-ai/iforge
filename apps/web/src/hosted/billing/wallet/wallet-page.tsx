@@ -1,5 +1,8 @@
 "use client";
 
+import { billingPageClass } from "@iforge/shared/ui";
+
+import { billingCopy } from "@iforge/shared/view";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -37,8 +40,8 @@ import { X402Card } from "@/hosted/billing/wallet/x402-card";
 import { env } from "@/lib/env";
 import { shouldBlockQueryError } from "@/lib/query-state";
 
-const DESCRIPTION = "Add funds and manage how your iforge usage is paid.";
-const WALLET_PAGE_CLASS = "flex flex-col gap-8 px-5 sm:px-6 lg:px-8";
+const DESCRIPTION = billingCopy.walletDescription;
+const WALLET_PAGE_CLASS = billingPageClass;
 
 function scrollToAutoReload() {
 	const section = document.getElementById("auto-reload");
@@ -84,7 +87,7 @@ export function WalletPage() {
 		confirmed: Parameters<WalletSetupReturnFinalizer>[0],
 		errorMessage: string,
 	) {
-		toast.warning("Card authorized; Wallet hasn’t saved it yet", {
+		toast.warning("Card authorized; wallet hasn't saved it yet", {
 			description: errorMessage,
 			action: {
 				label: "Retry saving",
@@ -95,7 +98,7 @@ export function WalletPage() {
 							return;
 						}
 						toast.success("Auto-reload card authorized", {
-							description: "Your Wallet card authorization is saved.",
+							description: "Your wallet card authorization is saved.",
 						});
 					});
 				},
@@ -160,7 +163,7 @@ export function WalletPage() {
 					return {
 						status: null,
 						paymentIntentId: null,
-						errorMessage: "Payments are temporarily unavailable. Please try again later.",
+						errorMessage: "Payments are temporarily unavailable. Try again later.",
 					};
 				}
 				const stripe = await getStripe(key);
@@ -230,7 +233,7 @@ export function WalletPage() {
 						status: null,
 						setupIntentId: null,
 						setupIdentity: pending.setupIdentity,
-						errorMessage: "Card authorization is temporarily unavailable. Please try again later.",
+						errorMessage: "Card authorization is temporarily unavailable. Try again later.",
 					};
 				}
 				const stripe = await getStripe(key);
@@ -279,7 +282,7 @@ export function WalletPage() {
 			}
 			if (status === "succeeded") {
 				toast.success("Auto-reload card authorized", {
-					description: "Your Wallet card authorization is saved.",
+					description: "Your wallet card authorization is saved.",
 				});
 				return;
 			}
@@ -295,7 +298,7 @@ export function WalletPage() {
 	if (wallet.isLoading) {
 		return (
 			<div data-hosted="true" className={WALLET_PAGE_CLASS}>
-				<SettingsPanelHeader title="Wallet" description={DESCRIPTION} />
+				<SettingsPanelHeader title={billingCopy.wallet} description={DESCRIPTION} />
 				<WalletSkeleton />
 			</div>
 		);
@@ -304,7 +307,7 @@ export function WalletPage() {
 	if (shouldBlockQueryError(wallet.error, wallet.data) || !wallet.data) {
 		return (
 			<div data-hosted="true" className={WALLET_PAGE_CLASS}>
-				<SettingsPanelHeader title="Wallet" description={DESCRIPTION} />
+				<SettingsPanelHeader title={billingCopy.wallet} description={DESCRIPTION} />
 				<ApiErrorPanel
 					normalizer={billingErrorNormalizer}
 					error={wallet.error}
@@ -323,7 +326,7 @@ export function WalletPage() {
 
 	return (
 		<div data-hosted="true" className={WALLET_PAGE_CLASS}>
-			<SettingsPanelHeader title="Wallet" description={DESCRIPTION} />
+			<SettingsPanelHeader title={billingCopy.wallet} description={DESCRIPTION} />
 
 			<TopUpDialog
 				open={topUpOpen}

@@ -38,6 +38,19 @@ installs will update from checksum-verified exact GitHub Release assets and
 npm/Bun installs from exact npm versions. Hosted version transactions are
 separate and never invoke native self-update.
 
+To update from a non-interactive shell:
+
+```bash
+iforge update --yes
+```
+
+Without `--yes`, non-interactive runs only check for updates and return JSON
+with `installed: false` plus an installation hint on stderr when an upgrade is
+available. `--check` always checks without installing, even with `--yes`.
+Use `--yes --json` for a JSON installation result. Registry or native manifest
+download failures exit 1; an unreachable registry returns a
+`registry_unreachable` error instead of reporting that the CLI is up to date.
+
 ## Development
 
 From the repository root:
@@ -51,3 +64,10 @@ bun run --cwd packages/cli build
 ```
 
 The package manager is Bun; do not use `pdm` for CLI dependencies or tests.
+
+## Uninstall
+
+Run `iforge uninstall` to remove local services, agent integrations, sign-in, and
+state. Add `--remove-cli` to remove a native CLI; npm and Homebrew packages stay.
+Desktop offers **Uninstall iforge…** in its app/Help menu and tray. Account data stays.
+See [Uninstall](../../docs/uninstall.md) for details and scripted cleanup.

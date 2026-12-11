@@ -404,5 +404,5 @@ async def test_sessions_count_query_does_not_compute_share_state(
         if "count(" in statement.lower() or "count(*)" in statement.lower()
     ]
     assert count_statements
-    assert all("session_permissions" not in statement.lower() for statement in count_statements)
+    assert all("session_shares" not in statement.lower() for statement in count_statements)
     assert all("agent_environments" not in statement.lower() for statement in count_statements)

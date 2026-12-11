@@ -15,8 +15,12 @@ const cliPackage = JSON.parse(readFileSync(join(cliRoot, "package.json"), "utf8"
 	version?: unknown;
 };
 const version = typeof cliPackage.version === "string" ? cliPackage.version : null;
+// The target is the optional first argument (the platform workflow passes it), else the build
+// environment's, else the host's.
 const target =
-	process.env.CLAWDI_NATIVE_TARGET || nativeBuildTargetForPlatform(process.platform, process.arch);
+	process.argv[2] ||
+	process.env.CLAWDI_NATIVE_TARGET ||
+	nativeBuildTargetForPlatform(process.platform, process.arch);
 if (!version || !/^\d+\.\d+\.\d+(?:[-+].+)?$/.test(version)) {
 	throw new Error("CLI package has an invalid version");
 }

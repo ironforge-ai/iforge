@@ -1,0 +1,42 @@
+name: Desktop Update E2E
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-update-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  appimage-update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: AppImage N to N+1 over trusted local HTTPS
+        run: bash apps/desktop/scripts/update-e2e.sh
+
+  nsis-update:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      BIOME_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - name: Install dependencies without lifecycle scripts
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: NSIS N to N+1 over trusted local HTTPS and service recovery
+        run: bun apps/desktop/scripts/update-e2e-windows.ts

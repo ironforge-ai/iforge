@@ -174,6 +174,16 @@ Freshness is not health, and activity classification, coverage and
 its own timestamps still require consumer-side idle-reclaim checks. Invalid
 persisted diagnostics and database failures fail the request, not a partial batch.
 
+`userActivity` keeps schema version 1. Classifier version 2 adds
+`recentUserInputCount`, the number of classified human inputs in the seven days
+ending at `observedAt`. When both runtimes are enabled, the count combines
+observations up to six minutes apart using the later timestamp. OpenClaw
+limits additional reads during refresh to recent sessions and archives, with
+a shared budget of 64 transcripts and 20 seconds. An incomplete refresh
+preserves the last known activity timestamp and yields an unavailable count.
+Hermes excludes tool sessions and synthetic compression continuations. Cloud
+accepts both classifiers and omits an unavailable count from drift summaries.
+
 Verification: `scripts/test.sh backend tests/test_runtime_drift_summary.py`.
 Done: the focused contracts pass against the runner's throwaway PostgreSQL.
 
@@ -322,6 +332,11 @@ systemd activation and runtime readiness still determine whether the adopted
 service works. Service file fingerprints are bookkeeping, not proof of the
 running source version or dependency capabilities.
 
+For an adopted official unit, iforge activation fingerprints cover only the
+iforge-owned drop-in and environment file. A native refresh of the official
+base unit can require `daemon-reload`, but it does not by itself restart the
+active gateway.
+
 OpenClaw also adopts existing regular native units without forcing installation
 on fingerprint drift. Its pinned
 [`2026.8.1` source](https://github.com/openclaw/openclaw/blob/ea806575e6450e4d1efdfc72c19f04be982a1b9b/src/entry.version-fast-path.ts)
@@ -344,6 +359,10 @@ final-phase updates; new units retain installer ordering. This publishes no
 service definitions and performs no service activation. Native Doctor still
 requires its user D-Bus manager to be available and owns its repair lifecycle;
 restoring the environment does not bypass native service or database checks.
+
+Official OpenClaw workspace discovery (`agents list --json`) allows up to two
+minutes per attempt, including gateway transition retries, to cover cold starts
+after reboot. Gateway state probes retain their 15-second deadline.
 
 The official OpenClaw roster supplies workspace inventory, not proof that every
 startup migration is complete. iforge does not run Doctor or archive an identity
@@ -457,6 +476,98 @@ that boundary convergent in both directions:
 - Systemd apply is a commit prerequisite. A rendered unit that cannot reach its
   required active/enabled state, or a stale unit that cannot reach its required
   inactive/disabled state, fails the apply.
+
+Memory protection is a reload-only policy inside these generated declarations.
+Both official gateway drop-ins set `OOMPolicy=continue`, so a kernel OOM of a
+tool child does not ask systemd to stop the gateway. The four iforge system
+services also set `OOMPolicy=continue`. All of these units request
+`MemoryAccounting=yes` so systemd can observe OOM events with the delegated
+cgroup v2 memory controller even when the manager's default is disabled.
+Gateway services have no negative score because children inherit it.
+Policy-only changes run `daemon-reload` without restarting active services.
+Command, secret, and other environment changes retain normal activation rules.
+`OOMPolicy` changes on reload. A running unit whose cgroup lacked the memory
+controller may acquire it on its next start. Environment variables also apply
+on the next natural service start. An inactive or failed service can still
+receive the usual recovery start.
+
+Official base-unit refreshes follow the same ownership boundary: the native
+installer owns those bytes, so a refresh gets at most `daemon-reload`. Changes
+to a iforge drop-in or environment file still activate the official service;
+changes to a `clawdi-*` base unit retain normal activation rules.
+
+Repairing a iforge drop-in or environment file to its committed activation
+fingerprint only reloads the user manager. Filesystem drift or an interrupted
+write does not itself require restarting an active gateway. A restored candidate
+must match a current-format receipt exactly to avoid activation; a legacy-only
+candidate match retains the conservative activation behavior. A candidate that
+differs from the committed receipt, including a new desired environment written
+before an interrupted apply, still activates.
+Explicit native runtime invalidations also retain their activation behavior.
+
+Before starting or restarting a user service, iforge durably records its candidate
+fingerprint in `systemd-activation-journal.json` beside the applied receipt. Until
+receipt commit or a fully verified last-good replay acknowledges that intent,
+the running process may have loaded uncommitted content. A journal fingerprint
+different from the candidate forces activation, so replaying committed A after
+activating B restarts the service. A matching journal entry does not force another
+restart of committed A when an unrelated install error prevents receipt commit.
+Journal writes use the existing atomic platform writer; no wall-clock comparison
+is used. A crash between journaling rollback A and executing its restart can leave
+B running until the next desired change or explicit invalidation.
+
+A corrupt activation journal fails closed and blocks applies. Remediation requires
+an authorized root operator: use `systemctl` to stop runtime-watch and the managed
+user services so none retain an unknown loaded revision, archive the corrupt
+journal, then run `iforge runtime watch --once --json` and
+`iforge runtime verify --json` before starting runtime-watch with `systemctl`.
+Do not discard activation evidence while services keep running.
+
+Restart diagnostics include the pre-mutation, candidate, and committed
+fingerprints, any uncommitted activation fingerprint, receipt and desired source
+identities, changed file paths, and changed environment key names. They never
+include file content or environment
+values. Missing committed fingerprints are reported as null.
+
+Gateway environment rendering uses the loaded bundle's secret values, not
+apply-time credential refreshes. Cloud source revisions cover encrypted provider,
+channel, and runtime secret identities. iforge-managed provider keys use the
+transparent egress placeholder; native OAuth refreshes stay in the runtime's
+credential store. A custom provider key rendered into Hermes's environment needs
+activation when its desired value changes. OpenClaw's hot-apply path instead uses
+its native file secret references. Local runtime paths, egress CA paths, and
+OpenClaw reload mode/file-secret references can also affect rendering independently
+of the bundle identity; timestamps and discovered host IPs or ports are not
+rendered into gateway environments. The local memory budget affects only the
+reload-only OOM policy block.
+
+Hermes gets `TERMINAL_LOCAL_MEMORY_MAX_MB` at half the tightest visible cgroup-v2
+`memory.max` or physical RAM, in whole MiB (2,048 MiB on a 4 GiB instance;
+4,096 MiB on 8 GiB). Its official background-worker scopes honor this knob
+only as a tighter bound, with their native 64 MiB minimum and 4 GiB cap.
+OpenClaw's default Linux child wrapper already raises tool child scores to
+`1000`; iforge leaves it at its official default. These controls require native
+versions that implement them; older Hermes versions may ignore the memory
+override. See the official
+[Hermes worker implementation](https://github.com/NousResearch/hermes-agent/blob/main/tools/process_registry.py)
+and [OpenClaw child implementation](https://github.com/openclaw/openclaw/blob/main/src/process/linux-oom-score.ts).
+Hermes foreground commands and browser helpers can still share the gateway
+cgroup and score; this policy does not provide complete tool isolation.
+
+Lowering `oom_score_adj` below its inherited minimum requires `CAP_SYS_RESOURCE`
+in the host's initial user namespace, so an unprivileged instance cannot apply
+negative `OOMScoreAdjust` protection. Effective management-process score
+protection requires a host-side mechanism owned by the host/container owner.
+Memory reclaim protection also needs an allocation through ancestor cgroups;
+this CLI does not set ineffective leaf-only `MemoryMin`/`MemoryLow` reservations
+or alter host-owned cgroups. Ancestor `memory.oom.group=1` can still kill an
+entire instance and cannot be overridden by a gateway's `OOMPolicy`.
+
+Done: `scripts/test.sh cli src/runtime/oom-protection.test.ts
+src/runtime/manifest-services.test.ts` verifies rendering, cgroup sizing,
+idempotence, and no restart on policy migration. `scripts/test.sh runtime-systemd`
+uses an isolated privileged Docker container to verify PID preservation and a
+real child OOM while the gateway remains active.
 
 An official installer failure reports its exit code, terminating signal or
 spawn error, and bounded stdout/stderr tails. Capture is capped at 64 KiB per
@@ -954,6 +1065,43 @@ version/commit probe in `ExecStartPre=` before executing the content-addressed c
 garbage-collects older candidates only after applied authority commits. The
 candidate has no separate active/previous link state or hand-built chroot.
 
+The source root rule is `{ folderPath: "/", ignoreSymlinks: true, viewable: true }`.
+Upstream [root-rule resolution](https://github.com/gtsteffaniak/filebrowser/blob/79552f8adb27c3e29934c4001660eb98f4aab5d6/backend/common/settings/config.go#L1260)
+disables source indexing, and [index initialization](https://github.com/gtsteffaniak/filebrowser/blob/79552f8adb27c3e29934c4001660eb98f4aab5d6/backend/indexing/indexingFiles.go#L408)
+skips scanner startup. This avoids synchronized full-home scans and SQLite
+index rewrites across tenants. Files search and indexed folder sizes are
+unavailable; browsing, uploading, editing, deleting, and single-file downloading
+continue through the filesystem APIs. Sidebar disk usage remains enabled with
+`frontend.disableUsedPercentage: false`.
+
+The server also sets `disablePreviews: true` to mitigate
+[GHSA-g2q5-r6ch-v25f](https://github.com/gtsteffaniak/filebrowser/security/advisories/GHSA-g2q5-r6ch-v25f):
+preview requests can follow directory or file symlinks outside the source root,
+including with `ignoreSymlinks: true`. The upstream
+[preview handler](https://github.com/gtsteffaniak/filebrowser/blob/79552f8adb27c3e29934c4001660eb98f4aab5d6/backend/http/preview.go#L56)
+returns HTTP 501 before accessing the path when previews are disabled. Thumbnails
+use simple icons and image previews are unavailable. JWT handoff, browsing,
+opening text, editing/saving, small and chunked uploads, single-file downloads,
+folder creation, renaming, and deleting remain available. Disabling previews
+does not mitigate archive downloads following file symlinks
+([GHSA-qqf3-2wvq-q4w9](https://github.com/gtsteffaniak/filebrowser/security/advisories/GHSA-qqf3-2wvq-q4w9));
+that risk remains open pending FileBrowser 2.1 stable.
+
+The Files unit's `CLAWDI_MANAGED_CONTENT_DIGEST` includes the rendered config's
+SHA256 as well as the companion manifest. A config-only CLI upgrade restarts
+`iforge-files.service` once; unchanged gateway and other service fingerprints
+remain stable. Repeated convergence with the same config does not restart Files.
+
+After activation, convergence retries the Files health URL with a one-second
+delay for up to 60 seconds, allowing time for startup initialization and PWA icon
+generation. Each HTTP attempt has a two-second timeout; an attempt already in
+progress may finish after the retry deadline. A 70-second process timeout bounds
+the probe. Failed readiness still throws into the existing rollback path.
+
+Done: `scripts/test.sh cli src/runtime/manifest-reconciliation.test.ts -t 'Files'`
+passes the rendered-rule, upgrade activation, idempotence, slow-start readiness,
+and readiness deadline checks.
+
 `iforge-files.service` runs as the non-root tenant runtime UID/GID so Files has
 native read/write access to tenant-owned home content, including `0600` files,
 `0700` directories, and dotfiles. The entire tenant home, including user units
@@ -1148,6 +1296,25 @@ fallback, so no separate restart or channel-specific reconcile state machine is
 required. Creating a pair code emits this signal only when that request also
 creates an AgentLink or repairs missing WhatsApp credential material.
 
+Hermes Telegram and Discord are enabled by their projected env tokens; iforge
+does not write top-level `telegram.enabled: true` or `discord.enabled: true`.
+Env-token auto-enable exists in upstream
+[`v2026.3.12`](https://github.com/NousResearch/hermes-agent/blob/a370ab8391ca5f8de7ebbc449f05cb0df36ade7c/gateway/config.py#L350-L375)
+and in the current gateway env loader. The CLI uses the official installer's
+latest release and does not declare a numeric minimum Hermes version.
+After managed env cleanup, every converge repairs an existing top-level
+`enabled: true` for either platform only when no credential remains in the
+profile's `.env`, the current iforge runtime env/secret env, or any native YAML
+platform block. The existing atomic YAML transaction unsets the key rather than
+writing `false`, preserving other settings. Explicit `enabled: false` and
+platforms with user-owned credentials are untouched. Each committed repair is
+logged once and refreshes the existing Hermes services through normal activation.
+Existing linked agents retain their enable flags and historical channel service
+fingerprints while a credential survives, so this upgrade alone causes no config
+write or gateway restart.
+This prevents a withdrawn bot's stale enable flag from causing
+Hermes `missing_credentials` and gateway exit 78.
+
 Hermes WhatsApp withdrawal removes its projected enable flags only when the
 previous committed bundle belongs to the same deployment and instance, its
 projected session path still matches native configuration, and no pairing file
@@ -1167,6 +1334,9 @@ bindings or overwrite current applied authority to manufacture cleanup intent.
 Done: `scripts/test.sh cli src/runtime/manifest-reconciliation.test.ts -t 'withdraws archived Hermes'`
 verifies bundle add/update/archive, native config loading, local ownership, and
 idempotent reconciliation in the disposable Docker runner.
+
+Done: `scripts/test.sh cli src/runtime/manifest-channels.test.ts src/runtime/manifest-reconciliation.test.ts`
+verifies credential-aware repair and unlink ownership in the disposable Docker runner.
 
 Each WhatsApp binding carries Link-scoped agent-token and egress-capability
 secret references plus a credential descriptor containing its id, explicit
@@ -1215,7 +1385,7 @@ Normalization maps hosted fields into the internal shape:
 | `deploymentId`, `environmentId`, `instanceId`, `generation` | Deployment/instance identity and checkpoint/content generation for cache and content state |
 | Bundle root `applyGeneration` | Optional deployment Apply identity; legacy bundles resolve it from checkpoint `generation` through one named compatibility rule |
 | `runtime` | Required selected compute runtime; exactly one enabled `openclaw` or `hermes` entry must match it |
-| `locale.language`, `locale.timezone` | Required supported language and valid IANA timezone |
+| `locale.language`, `locale.timezone` | Required supported language and valid IANA timezone; projected into a managed `SOUL.md` block and Hermes native timezone |
 | `system.openclawControlUiAllowedOrigins` | Strict-v2 OpenClaw public origin allowlist |
 | `system.openclawGatewayAuth` | Strict-v2 OpenClaw token and required native shared-token capability; the token itself is an environment secret reference |
 | `system.hermesDashboardAuth` | Strict-v2 Hermes Clerk OIDC provider settings, deployment binding, public URL, issuer, and trusted proxy contract; no password or dashboard secret is part of the manifest |
@@ -1241,6 +1411,28 @@ Normalization maps hosted fields into the internal shape:
 | `liveSync.{enabled,agents}` | Required explicit daemon sync configuration; Hosted does not infer it from agent metadata |
 | `egressProfiles` | Explicit generic local sidecar profiles; Agent Plugin packages, Store metadata, and public installation APIs cannot declare them |
 | `recovery.{cacheManifest,allowOfflineBoot}` | Required explicit manifest cache and offline-boot behavior |
+
+Locale projection preserves user-authored content around the managed block in
+Hermes `~/.hermes/SOUL.md` and OpenClaw's official workspace `SOUL.md`. Malformed
+or duplicated markers trigger deterministic auto-repair: remove exact lines from
+the current generated locale block, lines containing the case-sensitive substring
+`iforge managed locale`, and only the first empty line immediately after an exact
+`## iforge managed locale` heading. All other lines, blank lines, and their line
+endings remain unchanged, including sentence lines from a different locale.
+iforge then appends one fresh managed block and revalidates its markers before
+writing atomically. A successful write logs `runtime.managed_locale_repaired`
+once with the runtime and original conflict kind, without file content.
+
+If repair cannot validate, the entire file stays untouched and an `applied`
+watch event carries the non-fatal `managedLocaleConflicts` advisory. Each entry
+is `<runtime>:<malformed|duplicated>:<path>` and contains no file content. Hermes
+timezone, terminal working directory, and dashboard settings still reconcile.
+An intact, unchanged block causes no file write or gateway restart. Hermes
+service fingerprints include the generated locale block rather than SOUL.md's
+file contents, so repairing the file alone also requires no gateway refresh.
+
+Done: `scripts/test.sh cli tests/runtime-manifest-source.test.ts` verifies locale
+auto-repair, advisory fallback, and preservation of healthy locale blocks.
 
 The outer Hosted selector remains unchanged for reader-first CLI upgrades.
 Hosted v2 normalizes both OpenClaw and Hermes to their official installers
@@ -1849,7 +2041,7 @@ that bootstrap reuse fix also requires a compatible image. Ship this additive
 reader before qualifying the new image/CLI pair. No new receipt version or
 runtime verification command is required.
 
-Done: `bash scripts/test.sh cli tests/runtime.test.ts src/runtime/observed-v2.test.ts`
+Done: `bash scripts/test.sh cli tests/runtime-*.test.ts src/runtime/observed-v2.test.ts`
 passes bootstrap adoption without warnings, stale-metadata revalidation,
 invalid-state preservation, and the existing activation/rollback contracts.
 
@@ -2103,6 +2295,73 @@ official source commit
 | Base path/prefix | [`docs/web/control-ui.md`](https://github.com/openclaw/openclaw/blob/8f382a202ff1e15833394b481615dcdda99b04d7/docs/web/control-ui.md) | Configure official `gateway.controlUi.basePath`; rebind only the verified origin while preserving the official path and fragment. |
 | Service lifecycle | [`docs/cli/daemon.md`](https://github.com/openclaw/openclaw/blob/8f382a202ff1e15833394b481615dcdda99b04d7/docs/cli/daemon.md) | Use official gateway install/start/stop/restart/status lifecycle and keep iforge ownership limited to its hosted drop-in/env. |
 
+### Hermes channel observations
+
+Hermes messaging health is separate from core serving readiness. For configured
+Telegram, Discord, and WhatsApp channels, the observer requires a running
+native gateway (`/api/status` and a `gateway_state.json` record with
+`gateway_state: running` and a positive `pid`). Channel disconnects, reconnects,
+and fatal channel errors do not change that readiness decision.
+The requested restart drain described below is also admitted.
+
+V2 heartbeats include optional `integrations: {schemaVersion: 1, entries: [...]}`
+with entries sorted and unique by `(kind, runtime, integration)`. Each entry has
+`kind: channel`, `runtime: hermes`, a canonical integration slug, and one of
+`connected`, `connecting`, `retrying`, `disconnected`, `fatal`, `paused`, or
+`unknown`. No configured platforms means the field is omitted. Other observation
+callers must explicitly set `includeIntegrations` to collect the field; the
+legacy observation wire model remains unchanged.
+
+Native state names and writer identity were verified against Hermes
+[`dce1e9b`](https://github.com/NousResearch/hermes-agent/tree/dce1e9b37581dd62e480a9064dc04a709c2940d3),
+in `gateway/platforms/base.py`, `gateway/run_startup.py`,
+`gateway/run_shutdown.py`, and `gateway/status.py`. Unknown values, absent
+channel state, and a channel writer PID/start-time mismatch produce `unknown`.
+Older channel records without writer identity retain their compatibility
+behavior. Native error text and credentials are never included.
+
+Roll out the tolerant Hosted consumer first, then Cloud, then publish a CLI
+that emits this field. Older Cloud versions reject unknown event fields. Cloud
+stores integrations in companion diagnostics and projects them through drift
+summaries without changing the event's core health.
+
+Done: `scripts/test.sh cli src/runtime/hermes-channel-health.test.ts src/runtime/observed-v2.test.ts src/runtime/heartbeat-observation.test.ts`
+and `scripts/test.sh backend tests/test_runtime_observation_companion.py tests/test_runtime_drift_summary.py`
+report passing tests in isolated Docker.
+
+### Hermes requested restart drains
+
+The observer admits an upstream restart drain only when `/api/status` reports
+`gateway_running: true` and `gateway_state: draining`, dashboard authentication
+and login readiness pass, and the current home's `~/.hermes/gateway_state.json`
+reports `gateway_state: draining`, `restart_requested: true`, a positive PID
+matching `gateway_pid` when the dashboard exposes it, and `updated_at` within
+the last 90 seconds. Unrequested or stale drains, stopping, stopped, degraded,
+and startup failures retain their existing readiness failure.
+
+V2 heartbeats include optional `runtimeRestart: {schemaVersion: 1, entries: [...]}`
+with one entry per runtime (1–8 unique entries). The Hermes entry has
+`runtime: hermes`, `reason: upstream_restart_drain`, `activeWork` equal to the
+native `active_work` list length (zero when absent), and integer `budgetSeconds`.
+The budget is `agent.restart_after_turn_timeout` from native `config.yaml`
+(default 1800 seconds) plus 75 seconds, rounded up and clamped to 1–2400 seconds.
+Other observation callers must explicitly set `includeRuntimeRestart`.
+Channel integrations retain the native per-platform states and writer identity
+checks during an admitted drain. Cloud stores this evidence in companion
+diagnostics and projects it through drift summaries; legacy observation schemas
+are unchanged.
+
+These semantics were verified against Hermes
+[`dce1e9b375`](https://github.com/NousResearch/hermes-agent/tree/dce1e9b37581dd62e480a9064dc04a709c2940d3),
+in `gateway/run_shutdown.py`, `gateway/status.py`, `gateway/restart.py`,
+`hermes_cli/config_defaults.py`, and `hermes_cli/web_routers/status.py`.
+Deploy Cloud and the tolerant Hosted restart consumer before publishing or
+rolling out CLI 0.16.24: older Cloud versions reject unknown event fields.
+
+Done: `scripts/test.sh cli src/runtime/hermes-channel-health.test.ts src/runtime/observed-v2.test.ts src/runtime/heartbeat-observation.test.ts`
+and `scripts/test.sh backend tests/test_runtime_observation_companion.py tests/test_runtime_drift_summary.py`
+report passing tests in isolated Docker.
+
 ## Desired State Boundary
 
 The CLI consumes a desired-state document plus optional secret values. The
@@ -2143,6 +2402,11 @@ secret reference. For the immutable v2 renderer, the strong ETag is derived as
 `"sha256:<sourceRevision>"`. The endpoint and summary paths use the same batch
 loader and pure materializer inside a read-only repeatable-read snapshot; the
 summary path does not decrypt secrets.
+
+When a source revision refresh fails, Cloud logs a warning if the Agent had a
+stored revision. Refresh failures while the revision is unset are logged at
+debug level, including when a stopped deployment's Codex tool provider is
+archived.
 
 The inner manifest wire field remains `generation`, but it is specifically the
 desired checkpoint/content generation. Cloud API records daemon convergence separately as
@@ -2245,34 +2509,21 @@ only the subsequent applied-record commit promotes the next content. Successful
 commits remove obsolete content files. An interrupted write cannot promote a
 mixed pair or uncommitted snapshot.
 
-Pure readers try the SHA-selected snapshot, then the durable compatibility
-pair, checking the same applied content hash, generation, apply generation and
-instance. Hosted mode has no reader for a pair under `/var/cache/iforge`, where
-upstream CLIs through 0.14.82 kept it: no iforge host ever ran one of them. Only
-a private, platform-owned exact pair can be recovered into a missing snapshot.
-Convergence migrates it under its existing lock, including conditional watch
-304 responses; migration write failures are errors. Without exact history,
-watch fetches the full desired bundle to resolve cache policy and converge;
-it never claims to have migrated missing history.
+Hosted readers use the SHA-selected snapshot and the durable pair under
+`/var/lib/iforge/committed-runtime`, checking the applied content hash,
+generation, apply generation, and instance. Older cache files under
+`/var/cache/iforge` are not imported; an instance with only those files must
+fetch and converge a fresh manifest before it can recover offline state.
 
-`iforge runtime verify --json` reports the selected snapshot in `manifestCache.path`
-and marks its `storage` as `durable` or `local` (`null` without a verified
-candidate). Verification is read-only. Every Hosted candidate must satisfy the
-same private ownership, mode, and non-symlink checks as well as the content SHA.
-Public boot/watch status retains the non-secret logical path; use verification
-to inspect the selected physical snapshot path.
-
-Deploy the new reader and verify its durable snapshot **before** discarding a
-rootfs/cache. A recorded next-start CLI target alone does not migrate files.
-Missing old bytes (including already-stopped instances) cannot be recovered
-from native configuration or reconstructed from the current desired manifest.
-A successful new commit does not update the old disposable paths: an older CLI
-cannot read the durable location after cache loss, and may use surviving legacy
-files only when they still match its applied record. Keep the new reader for
-replacement/recovery; do not downgrade and assume channel ownership survived.
+`iforge runtime verify --json` reports the selected snapshot in
+`manifestCache.path` and marks its `storage` as `durable` or `local` (`null`
+without a verified candidate). Verification is read-only. Every Hosted
+candidate must satisfy the same private ownership, mode, non-symlink, and
+content SHA checks. Public boot/watch status retains the non-secret logical
+path; use verification to inspect the selected physical snapshot path.
 
 `recovery.cacheManifest: false` commits the new authority before removing all
-snapshots and both pair locations. Deletion failure is reported and retried by
+snapshots and the durable pair. Deletion failure is reported and retried by
 subsequent convergence; retained old bytes no longer match the applied hash.
 `allowOfflineBoot` and exact current boot/apply identity still gate
 offline startup. Internal committed replay can recover previous channel
@@ -2291,23 +2542,27 @@ Directory trust checks remain mandatory: every root-managed directory must be
 a real, root-owned directory without group/world write permission before Apply
 begins.
 
-Generic MCP reconciliation compares desired servers, the previous managed
-server-name ownership ledger, and the current native map. The ledger never
-stores desired or native config values. A retained v1 ledger is migrated by
-strictly validating its schema, runtime keys, server-map boundaries, and server
-names, then discarding every legacy config value; all desired native config is
-derived from the current manifest. OpenClaw current state is the
+Generic MCP reconciliation compares desired servers with the current native map.
+A server is iforge-owned only when one of its headers retains the matching
+managed MCP placeholder. OpenClaw current state is the
 canonical `mcp.servers` object in `~/.openclaw/openclaw.json`; Hermes uses
 `mcp_servers` in `~/.hermes/config.yaml`. A desired name that already exists
-without ledger ownership fails closed. Native absence already satisfies a
-managed deletion. The convergence transaction snapshots both complete native
-configs and the ledger, preserves unrelated entries, writes the ledger last,
-and restores the exact previous files and metadata if any later mutation fails.
+without a managed header placeholder is left untouched. Other servers still
+reconcile, including Hermes named profiles, and apply remains successful. The
+CLI records `mcpConflicts` in its private applied state and exposes it in local
+`iforge runtime status --json` when the caller can read that state. Conflicts are
+logged when the committed conflict list changes; they are omitted from Cloud
+observations and heartbeat events. Native absence already satisfies a managed
+deletion. The convergence transaction preserves unrelated native entries and
+restores the previous configs if a later required mutation fails.
 Hermes' `mcp add` and `mcp remove` flows are interactive and perform live
 discovery, while `mcp list` has no machine-readable output and does not expose
 the complete native map. Hosted therefore resolves the official config path
 with `hermes config path` and atomically reconciles only `mcp_servers`; it does
 not scrape CLI output or inject answers into interactive prompts.
+Hermes CLI launches during convergence use the runtime install timeout (30 minutes
+by default, overridden by `CLAWDI_RUNTIME_INSTALL_TIMEOUT` in milliseconds), because
+upstream finishes an interrupted `hermes update` before running the next command.
 These paths and transports are pinned to official fixed-commit sources:
 OpenClaw's
 [`mcp-config.ts` read path](https://github.com/openclaw/openclaw/blob/2d2ddc43d0dcf71f31283d780f9fe9ff4cc04fe4/src/config/mcp-config.ts#L51-L65),
@@ -2318,6 +2573,14 @@ and
 plus Hermes'
 [`tools/mcp_tool.py` lines 1-64](https://github.com/NousResearch/hermes-agent/blob/8208fc52701332f213e6c51ebc0b610be00300de/tools/mcp_tool.py#L1-L64),
 which defines `mcp_servers` URL, header, transport, and SSE handling.
+
+iforge-owned custom provider connections adopt a new incarnation when the
+provider UUID is unchanged and no native credential handoff exists. A different
+provider UUID or a handed-off/native identity still requires explicit operator
+handoff; see [provider identity](ai-providers.md#explicit-native-identity-handoff).
+
+Done: `scripts/test.sh cli src/runtime/connection-provider-config.test.ts tests/runtime-mcp.test.ts src/runtime/observed-v2.test.ts`
+passes, including journal updates, preserved native entries, and Cloud observation compatibility.
 
 Short-lived consumer projections belong under the runtime run directory, not
 in durable config. The runtime-user aggregate continues to exclude refs used
@@ -2578,6 +2841,9 @@ fallback for environments that reject custom WebSocket subprotocols.
   projection errors. A retryable Skill or Agent Plugin error may cache the
   committed core desired state.
 - Use ETags for remote refreshes where the datasource supports them.
+- A transient manifest transport failure with the exact applied runtime
+  authority remains diagnostic while the committed runtime is healthy, even
+  when boot status still reports the generation from the last process start.
 - Offline boot is allowed only when `recovery.allowOfflineBoot` is true and the
   cached manifest does not require missing secret values. Its root-only secret
   cache must reproduce the applied canonical secret union exactly, including

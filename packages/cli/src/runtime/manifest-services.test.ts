@@ -21,22 +21,33 @@ import {
 	type RuntimeConvergenceOptions,
 	type RuntimeManifest,
 } from "./manifest";
-import { OFFICIAL_INSTALL_URLS, officialInstallArgs } from "./manifest-contract";
+import {
+	hostedRuntimeBundleV2ManifestSchema,
+	OFFICIAL_INSTALL_URLS,
+	officialInstallArgs,
+} from "./manifest-contract";
 import {
 	observeRuntimeInstall,
 	runtimeCommandCurrentRevision,
 	runtimeCommandVersion,
 	writeRuntimeInstallerLog,
 } from "./manifest-install";
+import { runtimeProgramRevisionForManifest } from "./manifest-runtime-state";
 import type { RuntimeManifestLoad } from "./manifest-source";
-import { getRuntimePaths, type RuntimePaths, SYSTEMD_PLATFORM_DIRECTORY } from "./paths";
-import type { RuntimeRunSettings } from "./run-config";
 import {
-	HERMES_DASHBOARD_BUILD_REVISION_FILE,
+	adoptableWarmOpenClawGatewayUnits,
+	recordWarmOpenClawGateway,
+} from "./openclaw-warm-gateway";
+import { getRuntimePaths, type RuntimePaths, SYSTEMD_PLATFORM_DIRECTORY } from "./paths";
+import { buildRuntimeRunConfig, type RuntimeRunSettings } from "./run-config";
+import { runtimeServiceProgramRevision } from "./runtime-impact-revision";
+import {
+	buildRuntimeSystemdUserProgram,
+	installAnonymousOpenClawGatewayService,
 	planOfficialRuntimeServices,
-	prepareOfficialRuntimeServiceDependencies,
 	RUNTIME_SYSTEMD_HERMES_DASHBOARD_UNIT_NAME,
 	type RuntimeSystemdUserProgram,
+	writeRuntimeSystemdState,
 } from "./runtime-systemd-reconciliation";
 import { ensureRuntimeStateDirs } from "./state";
 import { SystemdReobservationRequiredError } from "./systemd-transaction";
@@ -59,6 +70,109 @@ const TEST_RUNTIME_USER = String(TEST_PROCESS_UID);
 const HERMES_CONFIG_CLI_MOCK = fileURLToPath(
 	new URL("../test-support/hermes-config-cli-mock.ts", import.meta.url),
 );
+
+test("preserves pre-cleanup Hermes revisions and managed digests for hosted dashboard args", () => {
+	const paths = tempRuntimePaths();
+	ensureRuntimeStateDirs(paths);
+	process.env.CLAWDI_RUNTIME_HOME = "/home/iforge";
+	process.env.PATH = "/usr/bin:/bin";
+	const programPaths = getRuntimePaths({ mode: "hosted" });
+	const golden: { manifest: Record<string, unknown> } = JSON.parse(
+		readFileSync(
+			join(import.meta.dir, "../../../../test-fixtures/runtime-bundle-v2.golden.json"),
+			"utf8",
+		),
+	);
+	const dashboardArgs = ["dashboard", "--host", "0.0.0.0", "--port", "9119", "--no-open"];
+	const manifest = hostedRuntimeBundleV2ManifestSchema.parse({
+		...golden.manifest,
+		deploymentId: "hdep_dashboardtest",
+		runtime: "hermes",
+		providers: {},
+		system: {
+			hermesDashboardAuth: {
+				mode: "oidc",
+				provider: "self-hosted",
+				deploymentId: "hdep_dashboardtest",
+				issuer: "https://auth.example.test",
+				clientId: "clawdi-hermes-hdep_dashboardtest-r1",
+				accessRevision: 1,
+				publicUrl: "https://agent.example.test",
+				trustedProxies: ["192.0.2.1"],
+				activation: { enabled: true, capability: "hermes-self-hosted-oidc-v1" },
+			},
+		},
+		runtimes: {
+			hermes: {
+				enabled: true,
+				providerMode: "unmanaged",
+				provider_ids: [],
+				install: { source: "official" },
+				run: { args: ["gateway", "run"] },
+				services: { dashboard: { args: dashboardArgs } },
+			},
+		},
+	});
+	expect(manifest.runtimes.hermes.services.dashboard.args).toEqual(dashboardArgs);
+	const runtimeRevision = (desired: RuntimeManifest) =>
+		runtimeProgramRevisionForManifest(desired, "hermes", {}, null, null, false);
+	const runtimePrograms = [null, "dashboard"].map((service) => {
+		const program = buildRuntimeSystemdUserProgram({
+			config: buildRuntimeRunConfig({
+				runtime: "hermes",
+				service,
+				enabled: true,
+				generatedAt: manifest.issuedAt,
+				generation: manifest.generation,
+				instanceId: manifest.instanceId,
+				commandPath: "/home/iforge/.local/bin/hermes",
+				appRoot: "/home/iforge/.hermes/hermes-agent",
+				workspaceRoot: programPaths.workspaceRoot,
+				settings: service
+					? manifest.runtimes.hermes.services[service]
+					: manifest.runtimes.hermes.run,
+			}),
+			paths: programPaths,
+			secretValues: {},
+			egress: null,
+		});
+		if (!program) throw new Error("expected enabled Hermes program");
+		return program;
+	});
+	const revisions = {
+		gateway: runtimeRevision(manifest),
+		dashboard: runtimeServiceProgramRevision(runtimePrograms[1]),
+	};
+	// Upstream recorded these from 1777e47b1694b0e9506856a54fdab5cb14501e6c before the argv
+	// cleanup. Revisions hash the rendered program, which carries this product's moved ids
+	// (`iforge` user, home and unit prefix) and the fork's golden bundle, so the upstream values
+	// cannot be reproduced here. Re-recorded for iforge inputs (06.5-14): no iforge host has run
+	// the pre-cleanup argv, so there is no deployed revision to preserve.
+	expect(revisions).toEqual({
+		gateway: "df6b21f5342d9968551e170d8b408dc9",
+		dashboard: "36c566944ad0b6334c312bc6583d4ba9",
+	});
+	writeRuntimeSystemdState({
+		runtimePrograms,
+		egressProgram: null,
+		egressIdentity: null,
+		runtimeIdentity: { uid: TEST_PROCESS_UID, gid: TEST_PROCESS_GID },
+		manifest,
+		paths,
+		workspaceRoot: programPaths.workspaceRoot,
+		daemonAuthTokenFile: null,
+		secretValues: {},
+		providerProjectionRevisions: {},
+		runtimeRevision,
+		commonEnvironment: {},
+	});
+	for (const [unit, revision] of [
+		["hermes-gateway", revisions.gateway],
+		["iforge-hermes-dashboard", revisions.dashboard],
+	]) {
+		expect(readSystemdEnvironment(paths, unit).CLAWDI_MANAGED_CONTENT_DIGEST).toBe(revision);
+	}
+});
 
 test("reuses a runtime version until its executable revision changes", () => {
 	const paths = tempRuntimePaths();
@@ -201,80 +315,6 @@ fi
 			"utf8",
 		),
 	).toContain("dependency unavailable");
-});
-
-test("reuses a Hermes dashboard build until its runtime revision changes", () => {
-	const paths = tempRuntimePaths();
-	process.env.CLAWDI_RUNTIME_USER = "root";
-	const appRoot = join(paths.userHome, ".hermes", "hermes-agent");
-	const command = join(paths.userHome, ".local", "bin", "hermes");
-	const bin = join(paths.runRoot, "bin");
-	const npm = join(bin, "npm");
-	const log = join(paths.runRoot, "npm.log");
-	const writeCommand = (version: string) => {
-		mkdirSync(dirname(command), { recursive: true });
-		writeFileSync(command, `#!/bin/sh\nprintf '%s\\n' '${version}'\n`, { mode: 0o755 });
-	};
-	mkdirSync(join(appRoot, "web"), { recursive: true });
-	mkdirSync(bin, { recursive: true });
-	writeFileSync(
-		npm,
-		`#!/bin/sh
-set -eu
-printf '%s\n' "$*" >> '${log}'
-if [ "$*" = 'run build' ]; then
-  mkdir -p ../hermes_cli/web_dist
-  printf '%s\n' '<html>dashboard</html>' > ../hermes_cli/web_dist/index.html
-fi
-`,
-		{ mode: 0o755 },
-	);
-	process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
-	writeCommand("Hermes Agent v1");
-
-	const gateway: RuntimeSystemdUserProgram = {
-		programKind: "runtime",
-		runtime: "hermes",
-		service: null,
-		command,
-		args: ["gateway", "run"],
-		cwd: paths.userHome,
-		env: {},
-		resolvedSecretEnv: {},
-	};
-	const dashboard: RuntimeSystemdUserProgram = {
-		...gateway,
-		service: "dashboard",
-		args: ["dashboard", "--skip-build"],
-	};
-	const plan = {
-		pending: [{ unitName: "hermes-gateway.service", program: gateway, serviceRevision: null }],
-		serviceRevisions: {},
-	};
-	const prepare = () =>
-		prepareOfficialRuntimeServiceDependencies([gateway, dashboard], plan, paths);
-
-	expect(prepare()).toBeNull();
-	expect(readFileSync(log, "utf8").trim().split("\n")).toEqual([
-		"ci --include=dev --workspace web",
-		"run build",
-	]);
-	const revisionFile = join(
-		appRoot,
-		"hermes_cli",
-		"web_dist",
-		HERMES_DASHBOARD_BUILD_REVISION_FILE,
-	);
-	const commandRevision = runtimeCommandCurrentRevision(command, paths.userHome, paths.userHome);
-	if (!commandRevision) throw new Error("Hermes command revision is missing");
-	expect(readFileSync(revisionFile, "utf8").trim()).toBe(commandRevision);
-
-	expect(prepare()).toBeNull();
-	expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(2);
-
-	writeCommand("Hermes Agent v2");
-	expect(prepare()).toBeNull();
-	expect(readFileSync(log, "utf8").trim().split("\n")).toHaveLength(4);
 });
 
 function convergeRuntimeManifest(
@@ -694,6 +734,77 @@ afterEach(() => {
 });
 
 describe("runtime manifest services", () => {
+	test("keeps an anonymous OpenClaw gateway adoptable after tenant policy rendering", () => {
+		process.env.CLAWDI_RUNTIME_OPENCLAW_HOT_APPLY = "1";
+		const paths = tempRuntimePaths();
+		ensureRuntimeStateDirs(paths);
+		const command = join(paths.userHome, ".local", "bin", "openclaw");
+		writeFakeGatewayCli({
+			path: command,
+			logPath: join(paths.runRoot, "official-service.log"),
+			runtime: "openclaw",
+			unitPath: join(paths.systemdUserRoot, "openclaw-gateway.service"),
+		});
+		const configPath = join(paths.userHome, ".openclaw", "openclaw.json");
+		mkdirSync(dirname(configPath), { recursive: true });
+		writeFileSync(configPath, '{"gateway":{"mode":"local"}}');
+		mkdirSync(dirname(paths.egressSystemCaFile), { recursive: true });
+		writeFileSync(paths.egressSystemCaFile, "fixture-ca\n");
+		const identity = { uid: TEST_PROCESS_UID, gid: TEST_PROCESS_GID };
+		installAnonymousOpenClawGatewayService(paths, identity, {});
+		recordWarmOpenClawGateway(paths);
+		expect(adoptableWarmOpenClawGatewayUnits(paths)).toEqual(["openclaw-gateway.service"]);
+		writeRuntimeSystemdState({
+			runtimePrograms: [
+				{
+					programKind: "runtime",
+					runtime: "openclaw",
+					service: null,
+					command,
+					args: ["gateway", "run"],
+					cwd: paths.userHome,
+					env: {},
+					resolvedSecretEnv: {},
+				},
+			],
+			egressProgram: null,
+			egressIdentity: null,
+			runtimeIdentity: identity,
+			manifest: installGateManifest(paths, "openclaw", command),
+			paths,
+			workspaceRoot: paths.userHome,
+			daemonAuthTokenFile: null,
+			secretValues: undefined,
+			providerProjectionRevisions: {},
+			runtimeRevision: () => "fixture-revision",
+			commonEnvironment: {},
+		});
+		expect(adoptableWarmOpenClawGatewayUnits(paths)).toEqual(["openclaw-gateway.service"]);
+	});
+
+	test("keeps an anonymous gateway adoptable before an egress engine is selected", () => {
+		process.env.CLAWDI_RUNTIME_OPENCLAW_HOT_APPLY = "1";
+		const paths = tempRuntimePaths();
+		ensureRuntimeStateDirs(paths);
+		const command = join(paths.userHome, ".local", "bin", "openclaw");
+		writeFakeGatewayCli({
+			path: command,
+			logPath: join(paths.runRoot, "official-service.log"),
+			runtime: "openclaw",
+			unitPath: join(paths.systemdUserRoot, "openclaw-gateway.service"),
+		});
+		const configPath = join(paths.userHome, ".openclaw", "openclaw.json");
+		mkdirSync(dirname(configPath), { recursive: true });
+		writeFileSync(configPath, '{"gateway":{"mode":"local"}}');
+		installAnonymousOpenClawGatewayService(
+			paths,
+			{ uid: TEST_PROCESS_UID, gid: TEST_PROCESS_GID },
+			{},
+		);
+		recordWarmOpenClawGateway(paths);
+		expect(adoptableWarmOpenClawGatewayUnits(paths)).toEqual(["openclaw-gateway.service"]);
+	});
+
 	test("leaves legacy identity handling to native startup during warm convergence", () => {
 		const harness = officialServiceHarness("openclaw");
 		const paths = getRuntimePaths({ mode: "hosted" });
@@ -1054,6 +1165,9 @@ esac
 		expect(hermesUnit).not.toContain("\nExecStart=");
 		expect(hermesUnit).not.toContain("\nWorkingDirectory=");
 		expect(hermesUnit).toContain("UnsetEnvironment=CLAWDI_AUTH_TOKEN");
+		expect(hermesUnit).toContain("OOMPolicy=continue");
+		expect(hermesUnit).toMatch(/Environment=TERMINAL_LOCAL_MEMORY_MAX_MB=\d+/);
+		expect(hermesUnit).not.toContain("OOMScoreAdjust=");
 		const dashboardUnit = readFileSync(
 			join(paths.systemdUserRoot, `${RUNTIME_SYSTEMD_HERMES_DASHBOARD_UNIT_NAME}.service`),
 			"utf8",
@@ -1073,6 +1187,7 @@ esac
 		expect(openclawUnit).not.toContain("\nExecStart=");
 		expect(openclawUnit).not.toContain("\nWorkingDirectory=");
 		expect(openclawUnit).toContain("UnsetEnvironment=CLAWDI_AUTH_TOKEN");
+		expect(openclawUnit).toContain("OOMPolicy=continue");
 		expect(hermesUnit).toContain(
 			`ConditionPathExists=${join(paths.systemdEnvRoot, "hermes-gateway.service.env")}`,
 		);
@@ -1099,6 +1214,8 @@ esac
 		expect(runtimeWatchUnit).not.toContain("\nRuntimeDirectoryMode=");
 		expect(runtimeWatchUnit).not.toContain("\nRuntimeDirectoryPreserve=");
 		expect(runtimeWatchUnit).toContain("TasksMax=infinity");
+		expect(runtimeWatchUnit).not.toContain("OOMScoreAdjust");
+		expect(runtimeWatchUnit).toContain("OOMPolicy=continue");
 		expect(runtimeWatchUnit).not.toContain("ConditionPathExists=");
 		expect(runtimeWatchEnv).not.toContain("runtime-byok-value");
 		expect(runtimeWatchEnv).not.toContain("service-byok-value");

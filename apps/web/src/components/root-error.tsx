@@ -6,7 +6,6 @@ import { AlertTriangle, RotateCcw } from "lucide-react";
 import { useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { isApiNetworkError } from "@/lib/api-errors";
-import { DesktopBridgeCompatibilityError } from "@/lib/desktop-bridge";
 
 const isDevelopment =
 	(import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env?.MODE !==
@@ -19,15 +18,15 @@ const isDevelopment =
  * Keeping it minimal: user sees a clear message + a retry button + a dev-only
  * error detail, nothing more.
  */
-export default function RootError({
-	error,
-	reset,
-}: {
-	error: Error & { digest?: string };
-	reset: () => void;
-}) {
+export default function RootError({ error, reset }: { error: unknown; reset: () => void }) {
 	const router = useRouter();
-	const needsDesktopUpdate = error instanceof DesktopBridgeCompatibilityError;
+	const message = error instanceof Error ? error.message : String(error);
+	const digest =
+		typeof error === "object" && error !== null && "digest" in error
+			? typeof error.digest === "string"
+				? error.digest
+				: undefined
+			: undefined;
 
 	useEffect(() => {
 		// Lost connections are client conditions, not app faults.
@@ -49,19 +48,15 @@ export default function RootError({
 			<div className="max-w-md w-full text-center space-y-4">
 				<AlertTriangle className="size-10 text-destructive mx-auto" />
 				<div>
-					<h1 className="text-lg font-semibold">
-						{needsDesktopUpdate ? "Update iforge Desktop" : "Page unavailable"}
-					</h1>
+					<h1 className="text-lg font-semibold">Page unavailable</h1>
 					<p className="text-sm text-muted-foreground mt-1">
-						{needsDesktopUpdate
-							? "Install the latest iforge Desktop version to continue."
-							: "This page couldn't load. Try again. If it keeps happening, contact support."}
+						This page couldn't load. Try again, or contact support if this continues.
 					</p>
 				</div>
 				{isDevelopment && (
 					<pre className="text-left text-xs bg-muted text-muted-foreground rounded-md p-3 overflow-auto max-h-40">
-						{error.message}
-						{error.digest ? `\n\ndigest: ${error.digest}` : ""}
+						{message}
+						{digest ? `\n\ndigest: ${digest}` : ""}
 					</pre>
 				)}
 				<Button onClick={retry} variant="default">

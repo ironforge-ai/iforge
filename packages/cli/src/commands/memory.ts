@@ -2,21 +2,17 @@ import { findLikelySecret, formatSecretMemoryWarning } from "@iforge/shared";
 import chalk from "chalk";
 import { ApiClient, unwrap } from "../lib/api-client";
 import type { Memory } from "../lib/api-schemas";
-import { isLoggedIn } from "../lib/config";
+import { parsePositiveInteger, requireUuid } from "../lib/cli-options";
+import { commandResult, emit, message, wantsJson } from "../lib/command-output";
+import { confirmOrRequireYes } from "../lib/prompts";
+import { requireAuth } from "../lib/require-auth";
 import { sanitizeMetadata } from "../lib/sanitize";
 import { requireSearchQuery } from "../lib/search-query";
-
-function requireAuth() {
-	if (!isLoggedIn()) {
-		console.log(chalk.red("Not logged in. Run `iforge auth login` first."));
-		process.exit(1);
-	}
-}
 
 interface ListOpts {
 	json?: boolean;
 	// `limit` is kept for CLI-flag compatibility; the backend names it `page_size`.
-	limit?: string;
+	limit?: string | number;
 	category?: string;
 	q?: string;
 }
@@ -24,7 +20,7 @@ interface ListOpts {
 function buildQuery(opts: ListOpts) {
 	return {
 		q: opts.q || undefined,
-		page_size: opts.limit ? Number(opts.limit) : undefined,
+		page_size: opts.limit === undefined ? undefined : parsePositiveInteger(opts.limit),
 		category: opts.category || undefined,
 	};
 }
@@ -32,7 +28,7 @@ function buildQuery(opts: ListOpts) {
 function printRows(memories: Memory[], short: boolean) {
 	for (const m of memories) {
 		const content = sanitizeMetadata(m.content);
-		const id = chalk.gray(m.id.slice(0, 8));
+		const id = chalk.gray(m.id);
 		if (short) {
 			console.log(`  ${id}  ${chalk.white(content.slice(0, 100))}`);
 		} else {
@@ -50,9 +46,12 @@ export async function memoryList(opts: ListOpts = {}) {
 	const api = new ApiClient();
 	const page = unwrap(await api.GET("/v1/memories", { params: { query: buildQuery(opts) } }));
 	const memories = page.items;
+	if (memories.length < page.total) {
+		console.error(`Showing ${memories.length} of ${page.total}; pass --limit to see more.`);
+	}
 
-	if (opts.json || !process.stdout.isTTY) {
-		console.log(JSON.stringify(memories, null, 2));
+	if (wantsJson(opts)) {
+		emit({ schemaVersion: "clawdi.memoryList.v2", memories, total: page.total });
 		return;
 	}
 
@@ -73,9 +72,17 @@ export async function memorySearch(query: string, opts: ListOpts = {}) {
 		await api.GET("/v1/memories", { params: { query: buildQuery({ ...opts, q: searchQuery }) } }),
 	);
 	const memories = page.items;
+	if (memories.length < page.total) {
+		console.error(`Showing ${memories.length} of ${page.total}; pass --limit to see more.`);
+	}
 
-	if (opts.json || !process.stdout.isTTY) {
-		console.log(JSON.stringify(memories, null, 2));
+	if (wantsJson(opts)) {
+		emit({
+			schemaVersion: "clawdi.memorySearch.v2",
+			memories,
+			total: page.total,
+			query: searchQuery,
+		});
 		return;
 	}
 
@@ -91,7 +98,7 @@ export async function memorySearch(query: string, opts: ListOpts = {}) {
 const VALID_CATEGORIES = ["fact", "preference", "pattern", "decision", "context"] as const;
 type MemoryCategory = (typeof VALID_CATEGORIES)[number];
 
-export async function memoryAdd(content: string, opts: { category?: string } = {}) {
+export async function memoryAdd(content: string, opts: { category?: string; json?: boolean } = {}) {
 	requireAuth();
 
 	const category: MemoryCategory = (VALID_CATEGORIES as readonly string[]).includes(
@@ -101,7 +108,7 @@ export async function memoryAdd(content: string, opts: { category?: string } = {
 		: "fact";
 
 	if (opts.category && category === "fact" && opts.category !== "fact") {
-		console.log(
+		console.error(
 			chalk.yellow(
 				`⚠ Unknown category "${opts.category}". Valid: ${VALID_CATEGORIES.join(", ")}. Defaulting to "fact".`,
 			),
@@ -119,18 +126,31 @@ export async function memoryAdd(content: string, opts: { category?: string } = {
 			body: { content, category, source: "manual" },
 		}),
 	);
-	console.log(chalk.green(`✓ Added memory ${result.id.slice(0, 8)} (${category})`));
+	message(opts.json, chalk.green(`✓ Added memory ${result.id} (${category})`));
+	commandResult(opts.json, "clawdi.memoryAdd.v1", { id: result.id, category, status: "added" });
 }
 
-export async function memoryRm(id: string) {
+export async function memoryRm(id: string, opts: { yes?: boolean; json?: boolean } = {}) {
 	requireAuth();
+	requireUuid(id, "Memory ID");
+	if (
+		!(await confirmOrRequireYes(`Delete memory ${id}?`, {
+			yes: opts.yes,
+			action: "delete this memory",
+		}))
+	) {
+		commandResult(opts.json, "clawdi.memoryRm.v1", { id, status: "cancelled" });
+		return;
+	}
 	const api = new ApiClient();
 	unwrap(await api.DELETE("/v1/memories/{memory_id}", { params: { path: { memory_id: id } } }));
-	console.log(chalk.green("✓ Deleted memory"));
+	message(opts.json, chalk.green("✓ Deleted memory"));
+	commandResult(opts.json, "clawdi.memoryRm.v1", { id, status: "deleted" });
 }
 
 export async function memoryUpdate(id: string, content: string, opts: { json?: boolean } = {}) {
 	requireAuth();
+	requireUuid(id, "Memory ID");
 	if (!content.trim() || content.length > 100_000) {
 		throw new Error("Memory content must contain text and be at most 100000 characters.");
 	}
@@ -142,9 +162,14 @@ export async function memoryUpdate(id: string, content: string, opts: { json?: b
 			body: { content },
 		}),
 	);
-	console.log(
-		opts.json || !process.stdout.isTTY
-			? JSON.stringify(result)
-			: `Updated memory ${sanitizeMetadata(result.memory_id)}; metadata preserved.`,
-	);
+	if (wantsJson(opts)) {
+		emit({
+			schemaVersion: "clawdi.memoryUpdate.v2",
+			id: result.memory_id ?? id,
+			status: "updated",
+			memory: result,
+		});
+	} else {
+		console.log(`Updated memory ${sanitizeMetadata(result.memory_id)}; metadata preserved.`);
+	}
 }

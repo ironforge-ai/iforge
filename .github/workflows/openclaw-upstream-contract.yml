@@ -1,0 +1,38 @@
+name: OpenClaw Upstream Contract
+
+# Hosted Agents install OpenClaw from the official, unpinned installer, so an
+# upstream change can break new Agents without any iforge change. Run the CLI
+# adapter contract against the current upstream install on demand. D-15 (phase
+# 06.5): workflow_dispatch only; the 3-hour schedule, the pull_request trigger
+# and the tracking-issue job stay off on the public mirror.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openclaw-upstream-contract-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  contract:
+    runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Docker Hub mirror
+        id: docker-hub-mirror
+        uses: ./.github/actions/setup-docker-hub-mirror
+        with:
+          dockerhub-username: ${{ secrets.DOCKERHUB_USERNAME }}
+          dockerhub-token: ${{ secrets.DOCKERHUB_TOKEN }}
+          prefetch-images: |
+            moby/buildkit:buildx-stable-1
+      - name: Check Docker availability
+        run: docker version
+      - name: Run adapter contract against the latest official OpenClaw install
+        id: contract
+        run: scripts/test-openclaw-upstream-contract.sh

@@ -23,7 +23,20 @@ from fastapi import (
     status,
 )
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError, field_validator
-from sqlalchemy import case, delete, exists, func, insert, or_, select, text, true, tuple_, update
+from sqlalchemy import (
+    Nullable,
+    case,
+    delete,
+    exists,
+    func,
+    insert,
+    or_,
+    select,
+    text,
+    true,
+    tuple_,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
@@ -35,12 +48,15 @@ from app.core.auth import (
     get_auth,
     is_connected_agent_principal,
     require_any_scope,
+    require_auth_scopes,
     require_oauth_cli_auth,
     require_scope,
-    require_web_auth,
+    require_user_session,
+    revalidate_auth_context,
 )
 from app.core.config import settings
 from app.core.database import get_session
+from app.core.posthog import stage_capture, stage_session_sync
 from app.core.query_utils import SearchQuery
 from app.middleware.request_timing import record_pre_handler, request_stage
 from app.models.agent_project_binding import AgentProjectBinding
@@ -53,13 +69,9 @@ from app.models.session import (
     SessionEventChunk,
     SessionSyncSuppression,
 )
-from app.models.session_permission import (
-    PERMISSION_KIND_LINK,
-    PERMISSION_KINDS,
-    SessionPermission,
-)
 from app.models.session_share import SessionShare
 from app.models.usage_event import UsageEvent
+from app.schemas.agent_profile import ProfileKey
 from app.schemas.common import Paginated
 from app.schemas.runtime import (
     HostedRuntimePlatformMcpServer,
@@ -101,9 +113,6 @@ from app.schemas.session import (
     SessionExtractResponse,
     SessionListItemResponse,
     SessionMessagesPage,
-    SessionPermissionCreate,
-    SessionPermissionResponse,
-    SessionPermissionsResponse,
     SessionSearchAnchorResponse,
     SessionSearchMatchResponse,
     SessionSearchNavigationResponse,
@@ -152,6 +161,7 @@ from app.services.session_content import (
 )
 from app.services.session_content_notifications import notify_session_content_changed
 from app.services.session_export import session_to_markdown
+from app.services.session_profile import require_session_match, resolve_profile_key
 from app.services.session_refs import extract_related_refs
 from app.services.session_search import (
     SearchableSessionMessage,
@@ -339,6 +349,8 @@ async def _register_agent_identity(
         # This durable origin evidence authorizes Connected-only runtime APIs.
         # Existing Hosted V2 state or a Legacy V1 environment-bound key prevents
         # an account-level CLI token from reclassifying that Agent identity.
+        if registered.env.connected_agent_registered_at is None:
+            stage_capture(db, "agent_connected", user=auth.user, event_key=str(registered.env.id))
         registered.env.connected_agent_registered_at = datetime.now(UTC)
         registered.env.adapter_modules = body.adapter_modules
         if enable_machine_fence:
@@ -348,7 +360,12 @@ async def _register_agent_identity(
         # against the Connected runtime shape; do not retain its observations.
         clear_connected_agent_registration(registered.env)
     await db.commit()
-    return EnvironmentCreatedResponse(id=str(registered.env.id))
+    return EnvironmentCreatedResponse(
+        id=str(registered.env.id),
+        dashboard_url=(
+            f"{settings.web_origin.rstrip('/')}/sessions" if settings.web_origin else None
+        ),
+    )
 
 
 @router.post("/agents")
@@ -479,7 +496,12 @@ async def rebind_agent(
         rebound_id,
         env.agent_type,
     )
-    return EnvironmentCreatedResponse(id=str(rebound_id))
+    return EnvironmentCreatedResponse(
+        id=str(rebound_id),
+        dashboard_url=(
+            f"{settings.web_origin.rstrip('/')}/sessions" if settings.web_origin else None
+        ),
+    )
 
 
 @router.post("/environments", deprecated=True)
@@ -894,7 +916,7 @@ async def _reorder_agent_identities(
 @router.patch("/agents/order", response_model=list[AgentResponse])
 async def reorder_agents(
     body: AgentReorderRequest,
-    auth: AuthContext = Depends(require_web_auth),
+    auth: AuthContext = Depends(require_user_session),
     db: AsyncSession = Depends(get_session),
 ) -> list[AgentResponse]:
     return await _reorder_agent_identities(body.agent_ids, auth, db, agent_response=True)
@@ -903,7 +925,7 @@ async def reorder_agents(
 @router.patch("/environments/order", response_model=list[EnvironmentResponse], deprecated=True)
 async def reorder_environments(
     body: EnvironmentReorderRequest,
-    auth: AuthContext = Depends(require_web_auth),
+    auth: AuthContext = Depends(require_user_session),
     db: AsyncSession = Depends(get_session),
 ) -> list[EnvironmentResponse]:
     return await _reorder_agent_identities(
@@ -1020,7 +1042,7 @@ async def _update_agent_identity(
 async def update_agent(
     agent_id: UUID,
     body: EnvironmentUpdate,
-    auth: AuthContext = Depends(require_web_auth),
+    auth: AuthContext = Depends(require_user_session),
     db: AsyncSession = Depends(get_session),
 ) -> AgentResponse:
     return await _update_agent_identity(agent_id, body, auth, db, agent_response=True)
@@ -1034,7 +1056,7 @@ async def update_agent(
 async def update_environment(
     environment_id: UUID,
     body: EnvironmentUpdate,
-    auth: AuthContext = Depends(require_web_auth),
+    auth: AuthContext = Depends(require_user_session),
     db: AsyncSession = Depends(get_session),
 ) -> EnvironmentResponse:
     return await _update_agent_identity(environment_id, body, auth, db, agent_response=False)
@@ -1090,7 +1112,7 @@ async def _clear_agent_avatar(
 @router.delete("/agents/{agent_id}/avatar", response_model=AgentResponse)
 async def clear_agent_avatar(
     agent_id: UUID,
-    auth: AuthContext = Depends(require_web_auth),
+    auth: AuthContext = Depends(require_user_session),
     db: AsyncSession = Depends(get_session),
 ) -> AgentResponse:
     return await _clear_agent_avatar(agent_id, auth, db, agent_response=True)
@@ -1103,7 +1125,7 @@ async def clear_agent_avatar(
 )
 async def clear_environment_avatar(
     environment_id: UUID,
-    auth: AuthContext = Depends(require_web_auth),
+    auth: AuthContext = Depends(require_user_session),
     db: AsyncSession = Depends(get_session),
 ) -> EnvironmentResponse:
     return await _clear_agent_avatar(environment_id, auth, db, agent_response=False)
@@ -1188,7 +1210,7 @@ async def _upload_agent_avatar(
 async def upload_agent_avatar(
     agent_id: UUID,
     file: UploadFile = File(...),
-    auth: AuthContext = Depends(require_web_auth),
+    auth: AuthContext = Depends(require_user_session),
     db: AsyncSession = Depends(get_session),
 ) -> AgentResponse:
     return await _upload_agent_avatar(agent_id, file, auth, db, agent_response=True)
@@ -1202,7 +1224,7 @@ async def upload_agent_avatar(
 async def upload_environment_avatar(
     environment_id: UUID,
     file: UploadFile = File(...),
-    auth: AuthContext = Depends(require_web_auth),
+    auth: AuthContext = Depends(require_user_session),
     db: AsyncSession = Depends(get_session),
 ) -> EnvironmentResponse:
     return await _upload_agent_avatar(environment_id, file, auth, db, agent_response=False)
@@ -1224,7 +1246,7 @@ async def get_environment_runtime_observed(
 
     row = (
         await db.execute(
-            select(AgentEnvironment, HostedRuntimeState)
+            select(AgentEnvironment, Nullable(HostedRuntimeState))
             .outerjoin(
                 HostedRuntimeState,
                 HostedRuntimeState.environment_id == AgentEnvironment.id,
@@ -1321,7 +1343,7 @@ async def get_agent_runtime_observed(
 )
 async def get_agent_mcp_inventory(
     agent_id: UUID,
-    auth: AuthContext = Depends(require_web_auth),
+    auth: AuthContext = Depends(require_user_session),
     db: AsyncSession = Depends(get_session),
 ) -> AgentMcpInventoryResponse:
     """Return only MCP inventory with proven user-declaration provenance."""
@@ -1533,6 +1555,8 @@ async def _delete_managed_avatar_key_best_effort(key: str | None) -> None:
 
 
 def _session_content_key(session: Session) -> str:
+    if session.file_key:
+        return session.file_key
     if session.origin_environment_id is None:
         return f"sessions/{session.user_id}/{session.local_session_id}.json"
     return (
@@ -1965,11 +1989,10 @@ async def _delete_agent_identity(
 @router.delete("/agents/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_agent(
     agent_id: UUID,
-    # Dashboard-only: a leaked deploy-key would otherwise be able
-    # to delete its own agent (de-registering the machine on the
-    # owner's dashboard) or sibling agents under the same user.
-    # Mirrors the lockdown applied to /v1/auth/keys in round 6.
-    auth: AuthContext = Depends(require_web_auth),
+    # API keys stay blocked: a leaked deploy key must not disconnect its own
+    # or sibling agents. Browser sessions and first-party CLI OAuth tokens
+    # represent the user and can manage their Agents.
+    auth: AuthContext = Depends(require_user_session),
     db: AsyncSession = Depends(get_session),
 ) -> None:
     await _delete_agent_identity(agent_id, auth, db)
@@ -1982,7 +2005,7 @@ async def delete_agent(
 )
 async def delete_environment(
     environment_id: UUID,
-    auth: AuthContext = Depends(require_web_auth),
+    auth: AuthContext = Depends(require_user_session),
     db: AsyncSession = Depends(get_session),
 ) -> None:
     await _delete_agent_identity(environment_id, auth, db)
@@ -2343,6 +2366,7 @@ async def batch_create_sessions(
                 Session.local_session_id,
                 Session.environment_id,
                 Session.origin_environment_id,
+                Session.origin_profile_key,
                 Session.content_hash,
                 Session.file_key,
                 Session.content_protocol,
@@ -2371,6 +2395,7 @@ async def batch_create_sessions(
         await db.execute(
             select(
                 SessionSyncSuppression.origin_environment_id,
+                SessionSyncSuppression.origin_profile_key,
                 SessionSyncSuppression.local_session_id,
             ).where(
                 SessionSyncSuppression.user_id == auth.user_id,
@@ -2385,35 +2410,95 @@ async def batch_create_sessions(
             )
         )
     ).all()
+    profile_rejected: list[str] = []
+    rejected_pairs: set[tuple[UUID | None, str]] = set()
+    resolved_profiles = dict.fromkeys(incoming_pairs, body.profile_key)
+    for item in body.sessions:
+        pair = (item.environment_id, item.local_session_id)
+        try:
+            resolved_profiles[pair] = resolve_profile_key(
+                body.profile_key,
+                (
+                    row.origin_profile_key
+                    for row in existing_rows
+                    if row.origin_environment_id == item.environment_id
+                    and row.local_session_id == item.local_session_id
+                ),
+                (
+                    row.origin_profile_key
+                    for row in suppression_rows
+                    if row.origin_environment_id == item.environment_id
+                    and row.local_session_id == item.local_session_id
+                ),
+            )
+        except HTTPException:
+            profile_rejected.append(item.local_session_id)
+            rejected_pairs.add(pair)
+            continue
+        # During expand the old unique constraint still owns upserts. Never
+        # update a different profile through its user/Agent/local-id conflict.
+        if any(
+            row.origin_environment_id == item.environment_id
+            and row.local_session_id == item.local_session_id
+            and row.origin_profile_key != resolved_profiles[pair]
+            for row in existing_rows
+        ):
+            profile_rejected.append(item.local_session_id)
+            rejected_pairs.add((item.environment_id, item.local_session_id))
     legacy_suppressed_ids = {
         row.local_session_id for row in suppression_rows if row.origin_environment_id is None
     }
     exact_suppressed_pairs = {
-        (row.origin_environment_id, row.local_session_id)
+        (row.origin_environment_id, row.origin_profile_key, row.local_session_id)
         for row in suppression_rows
         if row.origin_environment_id is not None
     }
 
-    def is_suppressed(environment_id: UUID | None, local_session_id: str) -> bool:
+    def is_suppressed(
+        environment_id: UUID | None, profile_key: str | None, local_session_id: str
+    ) -> bool:
         return (
             local_session_id in legacy_suppressed_ids
-            or (environment_id, local_session_id) in exact_suppressed_pairs
+            or (environment_id, profile_key, local_session_id) in exact_suppressed_pairs
         )
 
     suppressed = list(
         dict.fromkeys(
             s.local_session_id
             for s in body.sessions
-            if is_suppressed(s.environment_id, s.local_session_id)
+            if is_suppressed(
+                s.environment_id,
+                resolved_profiles[(s.environment_id, s.local_session_id)],
+                s.local_session_id,
+            )
         )
     )
     active_sessions = [
-        s for s in body.sessions if not is_suppressed(s.environment_id, s.local_session_id)
+        s
+        for s in body.sessions
+        if (s.environment_id, s.local_session_id) not in rejected_pairs
+        and not is_suppressed(
+            s.environment_id,
+            resolved_profiles[(s.environment_id, s.local_session_id)],
+            s.local_session_id,
+        )
     ]
     active_existing_rows = [
         row
         for row in existing_rows
-        if not is_suppressed(row.origin_environment_id, row.local_session_id)
+        if not is_suppressed(
+            row.origin_environment_id, row.origin_profile_key, row.local_session_id
+        )
+        and (
+            row.origin_environment_id is None
+            or any(
+                item.environment_id == row.origin_environment_id
+                and resolved_profiles[(item.environment_id, item.local_session_id)]
+                == row.origin_profile_key
+                and item.local_session_id == row.local_session_id
+                for item in active_sessions
+            )
+        )
     ]
     if not active_sessions:
         await db.commit()
@@ -2422,7 +2507,7 @@ async def batch_create_sessions(
             updated=0,
             unchanged=0,
             needs_content=[],
-            rejected=[],
+            rejected=profile_rejected,
             suppressed=suppressed,
         )
 
@@ -2443,7 +2528,8 @@ async def batch_create_sessions(
         )
 
     existing_by_pair = {
-        (row.origin_environment_id, row.local_session_id): row for row in active_existing_rows
+        (row.origin_environment_id, row.origin_profile_key, row.local_session_id): row
+        for row in active_existing_rows
     }
 
     rows = [
@@ -2451,6 +2537,7 @@ async def batch_create_sessions(
             "user_id": auth.user_id,
             "environment_id": s.environment_id,
             "origin_environment_id": s.environment_id,
+            "origin_profile_key": resolved_profiles[(s.environment_id, s.local_session_id)],
             "local_session_id": s.local_session_id,
             "project_path": s.project_path,
             "started_at": s.started_at,
@@ -2495,12 +2582,17 @@ async def batch_create_sessions(
     # below) re-enqueues the upload. Hash unchanged → file_key kept,
     # so a no-op re-push doesn't churn the blob.
     event_pairs = [
-        (s.environment_id, s.local_session_id)
+        (
+            s.environment_id,
+            resolved_profiles[(s.environment_id, s.local_session_id)],
+            s.local_session_id,
+        )
         for s in active_sessions
         if s.content_protocol == "events-v1"
     ]
     events_requested = tuple_(
         insert_stmt.excluded.origin_environment_id,
+        insert_stmt.excluded.origin_profile_key,
         insert_stmt.excluded.local_session_id,
     ).in_(event_pairs)
     events_committed = Session.content_protocol == "events-v1"
@@ -2574,6 +2666,7 @@ async def batch_create_sessions(
             # behave correctly: they get a real bump on first proper push.
             "updated_at": case((hash_changed, func.now()), else_=Session.updated_at),
         },
+        where=Session.origin_profile_key == insert_stmt.excluded.origin_profile_key,
     )
     # Concurrent `DELETE /v1/environments/{id}` between the pre-flight
     # SELECT and this UPSERT can still race the FK. PG sqlstate 23503 means
@@ -2582,7 +2675,11 @@ async def batch_create_sessions(
     try:
         upserted_id_rows = (
             await db.execute(
-                upsert_stmt.returning(Session.origin_environment_id, Session.local_session_id)
+                upsert_stmt.returning(
+                    Session.origin_environment_id,
+                    Session.origin_profile_key,
+                    Session.local_session_id,
+                )
             )
         ).all()
         await db.commit()
@@ -2610,10 +2707,14 @@ async def batch_create_sessions(
     updated = 0
     unchanged = 0
     needs_content: list[str] = []
-    rejected: list[str] = []
-    upserted_pairs = {(row[0], row[1]) for row in upserted_id_rows}
+    rejected: list[str] = list(profile_rejected)
+    upserted_pairs = {(row[0], row[1], row[2]) for row in upserted_id_rows}
     for s in active_sessions:
-        pair = (s.environment_id, s.local_session_id)
+        pair = (
+            s.environment_id,
+            resolved_profiles[(s.environment_id, s.local_session_id)],
+            s.local_session_id,
+        )
         if pair not in upserted_pairs:
             # Kept for response compatibility and defensive handling of a
             # future conditional upsert. The current origin-fenced upsert
@@ -2863,6 +2964,7 @@ async def list_sessions(
     ),
     agent: str | None = Query(default=None, description="Filter by agent_type"),
     environment_id: UUID | None = Query(default=None, description="Filter by agent environment"),
+    profile_key: ProfileKey | None = Query(default=None),
     # Faceted filters. Multi-valued where the dashboard wants chip
     # multi-select (model, tag); scalar where the chip is single-pick
     # (min_messages, has_pr). All optional — list page renders the
@@ -2890,11 +2992,10 @@ async def list_sessions(
             "mute them visually."
         ),
     ),
-    sort: str = Query(
-        default="last_activity_at",
-        pattern=r"^(last_activity_at|updated_at|started_at|message_count|tokens|relevance)$",
-    ),
-    order: str = Query(default="desc", pattern=r"^(asc|desc)$"),
+    sort: Literal[
+        "last_activity_at", "updated_at", "started_at", "message_count", "tokens", "relevance"
+    ] = Query(default="last_activity_at"),
+    order: Literal["asc", "desc"] = Query(default="desc"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=200),
     # Date-range filters operate on the same column the page sorted
@@ -2920,13 +3021,7 @@ async def list_sessions(
             "api key bound to a different environment",
         )
 
-    # `is_shared` is a correlated EXISTS — true when an active (non-revoked)
-    # `kind='link'` row in `session_permissions` exists for this session.
-    # Computing inline avoids a denormalized `sessions.visibility` column
-    # (which would require app-code discipline to keep in sync on every
-    # toggle). The partial unique index on
-    # `session_permissions(session_id, kind, COALESCE(...)) WHERE revoked_at
-    # IS NULL` makes this lookup index-only.
+    # Active immutable snapshots determine the shared marker.
     is_shared_subq = _session_is_shared_subq()
 
     if q:
@@ -2941,10 +3036,10 @@ async def list_sessions(
 
     base = select(
         Session,
-        AgentEnvironment.agent_type,
-        AgentEnvironment.display_name,
-        AgentEnvironment.default_name,
-        AgentEnvironment.machine_name,
+        Nullable(AgentEnvironment.agent_type),
+        Nullable(AgentEnvironment.display_name),
+        Nullable(AgentEnvironment.default_name),
+        Nullable(AgentEnvironment.machine_name),
         is_shared_subq,
     ).outerjoin(AgentEnvironment, Session.environment_id == AgentEnvironment.id)
     if search_matches is not None:
@@ -2968,6 +3063,9 @@ async def list_sessions(
         session_filters.append(Session.last_activity_at < until)
     if environment_id:
         session_filters.append(Session.environment_id == environment_id)
+
+    if profile_key is not None:
+        session_filters.append(Session.origin_profile_key == profile_key)
 
     if model:
         session_filters.append(Session.model.in_(model))
@@ -3064,7 +3162,12 @@ async def list_sessions(
         total = (
             await db.execute(select(func.count()).select_from(count_base.subquery()))
         ).scalar_one()
-        rows = (await db.execute(page_query)).all()
+        rows = [
+            (session, agent_type, display_name, default_name, machine_name, shared, None)
+            for session, agent_type, display_name, default_name, machine_name, shared in (
+                await db.execute(page_query)
+            ).all()
+        ]
     else:
         # The count and page both consume the materialized search CTE in one
         # statement, so PostgreSQL evaluates the expensive search only once.
@@ -3086,7 +3189,7 @@ async def list_sessions(
         result_rows = (
             await db.execute(
                 select(
-                    page_session,
+                    Nullable(page_session),
                     page_rows.c.agent_type,
                     page_rows.c.display_name,
                     page_rows.c.default_name,
@@ -3103,45 +3206,54 @@ async def list_sessions(
             )
         ).all()
         total = result_rows[0].total
-        rows = [row[:-1] for row in result_rows if row[0] is not None]
-
-    items: list[SessionListItemResponse] = []
-    for row in rows:
-        search_match: SessionSearchMatchResponse | None = None
-        if q:
+        rows = [
             (
-                s,
+                session,
                 agent_type,
                 display_name,
                 default_name,
                 machine_name,
                 shared,
-                message_content,
-                message_role,
-                message_position,
-                message_revision,
-            ) = row
-            search_match = session_search_match_response(
-                s,
-                q,
-                content=message_content,
-                role=message_role,
-                position=message_position,
-                revision=message_revision,
+                session_search_match_response(
+                    session, q, content=content, role=role, position=position, revision=revision
+                ),
             )
-        else:
-            s, agent_type, display_name, default_name, machine_name, shared = row
-        items.append(
-            _session_to_response(
-                s,
-                agent_type=agent_type,
-                agent_display_name=display_name,
-                agent_default_name=default_name,
-                machine_name=machine_name,
-                is_shared=bool(shared),
-                search_match=search_match,
-            )
+            for (
+                session,
+                agent_type,
+                display_name,
+                default_name,
+                machine_name,
+                shared,
+                content,
+                role,
+                position,
+                revision,
+                _,
+            ) in result_rows
+            if session is not None and q
+        ]
+
+    items = [
+        _session_to_response(
+            session,
+            agent_type=agent_type,
+            agent_display_name=display_name,
+            agent_default_name=default_name,
+            machine_name=machine_name,
+            is_shared=bool(shared),
+            search_match=search_match,
         )
+        for (
+            session,
+            agent_type,
+            display_name,
+            default_name,
+            machine_name,
+            shared,
+            search_match,
+        ) in rows
+    ]
 
     return Paginated[SessionListItemResponse](
         items=items,
@@ -3200,7 +3312,7 @@ async def get_session_detail(
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_session(
     session_id: UUID,
-    auth: AuthContext = Depends(require_web_auth),
+    auth: AuthContext = Depends(require_user_session),
     db: AsyncSession = Depends(get_session),
 ) -> None:
     session = (
@@ -3254,6 +3366,7 @@ async def delete_session(
         suppression = pg_insert(SessionSyncSuppression).values(
             user_id=auth.user_id,
             origin_environment_id=session.origin_environment_id,
+            origin_profile_key=session.origin_profile_key,
             local_session_id=session.local_session_id,
         )
         await db.execute(suppression.on_conflict_do_nothing())
@@ -3272,6 +3385,71 @@ async def delete_session(
         raise
 
 
+async def _snapshot_upload_session(
+    db: AsyncSession,
+    auth: AuthContext,
+    local_session_id: str,
+    environment_id: UUID | None,
+    profile_key: str | None,
+    fence_headers: ConnectedAgentFenceHeaders,
+) -> Session:
+    bound_env = _bound_env_id(auth)
+    stmt = select(Session).where(
+        Session.user_id == auth.user_id,
+        Session.local_session_id == local_session_id,
+    )
+    if bound_env is not None:
+        # Bound api_keys can only write within their env. A NULL
+        # `environment_id` (orphan from a since-deleted env) is
+        # treated as "not yours" — without this an orphaned
+        # session would be a silent shared write target.
+        stmt = stmt.where(Session.origin_environment_id == bound_env)
+    elif environment_id is not None:
+        stmt = stmt.where(Session.origin_environment_id == environment_id)
+    if profile_key is not None:
+        stmt = stmt.where(Session.origin_profile_key == profile_key)
+    sessions = list((await db.execute(stmt)).scalars())
+    session = require_session_match(
+        sessions,
+        profile_key,
+        origin_required_message=(
+            "More than one Agent owns this local_session_id; "
+            "send environment_id in the upload form or use an "
+            "environment-bound credential."
+        ),
+    )
+    if session.origin_environment_id is not None:
+        await require_connected_agent_fence(
+            db,
+            auth=auth,
+            agent_ids={session.origin_environment_id},
+            headers=fence_headers,
+            lock=True,
+        )
+    sessions = list(
+        (
+            await db.execute(stmt.with_for_update().execution_options(populate_existing=True))
+        ).scalars()
+    )
+    session = require_session_match(
+        sessions,
+        profile_key,
+        origin_required_message=(
+            "More than one Agent owns this local_session_id; "
+            "send environment_id in the upload form or use an "
+            "environment-bound credential."
+        ),
+    )
+
+    if session.content_protocol == "events-v1":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Session has been upgraded to events-v1",
+        )
+
+    return session
+
+
 @router.post("/sessions/{local_session_id}/upload")
 async def upload_session_content(
     request: Request,
@@ -3279,6 +3457,7 @@ async def upload_session_content(
     # inside the user's Session prefix.
     local_session_id: str = Path(..., pattern=_SESSION_LOCAL_ID_PATTERN),
     environment_id: UUID | None = Form(default=None),
+    profile_key: ProfileKey | None = Form(default=None),
     expected_content_hash: str | None = Form(default=None, pattern=r"^[0-9a-f]{64}$"),
     file: UploadFile = File(...),
     auth: AuthContext = Depends(require_scope("sessions:write")),
@@ -3287,64 +3466,19 @@ async def upload_session_content(
 ) -> SessionUploadResponse:
     """Upload session messages JSON to FileStore."""
     record_pre_handler(request.scope)
+    # FastAPI maps empty optional Form strings to None; the empty profile key
+    # is an explicit identity and must remain distinguishable from an old CLI.
+    if profile_key is None and (await request.form()).get("profile_key") == "":
+        profile_key = ""
     with request_stage(request.scope, "upload_lookup_lock_ms"):
-        bound_env = _bound_env_id(auth)
-        stmt = select(Session).where(
-            Session.user_id == auth.user_id,
-            Session.local_session_id == local_session_id,
+        session = await _snapshot_upload_session(
+            db, auth, local_session_id, environment_id, profile_key, fence_headers
         )
-        if bound_env is not None:
-            # Bound api_keys can only write within their env. A NULL
-            # `environment_id` (orphan from a since-deleted env) is
-            # treated as "not yours" — without this an orphaned
-            # session would be a silent shared write target.
-            stmt = stmt.where(Session.origin_environment_id == bound_env)
-        elif environment_id is not None:
-            stmt = stmt.where(Session.origin_environment_id == environment_id)
-        sessions = list((await db.execute(stmt)).scalars())
-        if not sessions:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
-        if len(sessions) != 1:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                detail={
-                    "code": "session_origin_required",
-                    "message": (
-                        "More than one Agent owns this local_session_id; "
-                        "use an environment-bound credential."
-                    ),
-                },
-            )
-        session = sessions[0]
-        if session.origin_environment_id is not None:
-            await require_connected_agent_fence(
-                db,
-                auth=auth,
-                agent_ids={session.origin_environment_id},
-                headers=fence_headers,
-                lock=True,
-            )
-        sessions = list((await db.execute(stmt.with_for_update())).scalars())
-        if not sessions:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
-        if len(sessions) != 1:
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                detail={
-                    "code": "session_origin_required",
-                    "message": (
-                        "More than one Agent owns this local_session_id; "
-                        "use an environment-bound credential."
-                    ),
-                },
-            )
-        session = sessions[0]
 
-        if session.content_protocol == "events-v1":
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                "Session has been upgraded to events-v1",
-            )
+    upload_identity = (session.id, session.content_hash, session.content_uploaded_at)
+    # close() rolls back and detaches, retaining loaded auth values without
+    # retaining a connection during body analysis or object storage I/O.
+    await db.close()
 
     # Stream the upload in bounded chunks, refusing once total
     # bytes cross the cap. The global `BodySizeLimitMiddleware`
@@ -3392,41 +3526,76 @@ async def upload_session_content(
             },
         )
 
-    fk = _session_content_key(session)
+    # Per-attempt immutable objects isolate failed publishes, late boto3
+    # completion, and concurrent uploads. Existing file_key values still read.
+    fk = f"session-snapshots/v1/{auth.user_id}/{session.id}/{content_hash}-{uuid4()}.json"
     with request_stage(request.scope, "upload_storage_ms"):
         await file_store.put(fk, data)
 
-    session.file_key = fk
-    session.content_hash = content_hash
-    session.content_uploaded_at = datetime.now(UTC)
+    # The sweeper only collects day-old objects; an attempt may publish for
+    # at most two minutes after storage. A paused/abandoned attempt fails closed.
+    try:
+        async with asyncio.timeout(120):
+            auth = await revalidate_auth_context(db, auth)
+            require_auth_scopes(auth, "sessions:write")
+            with request_stage(request.scope, "upload_lookup_lock_ms"):
+                session = await _snapshot_upload_session(
+                    db, auth, local_session_id, environment_id, profile_key, fence_headers
+                )
 
-    # Extract `related_refs` server-side from the just-uploaded
-    # messages for sidebar chips. Best-effort — a parse
-    # failure here MUST NOT fail the upload (the bytes are already in
-    # the file store and the row's content_hash is the source of truth;
-    # we'd rather have a session with NULL related_refs than a
-    # half-committed upload).
-    session.related_refs = analysis.related_refs
-    with request_stage(request.scope, "upload_index_ms"):
-        await replace_snapshot_search_index(
-            db,
-            session,
-            content_hash,
-            analysis.search_messages,
-        )
-    if analysis.parse_error is not None:
-        # Preserve the worker-thread traceback for diagnosing malformed
-        # snapshots without failing their best-effort upload.
-        error = analysis.parse_error
-        log.error(
-            "refs_extract_failed local_session_id=%s — leaving field NULL",
-            local_session_id,
-            exc_info=(type(error), error, error.__traceback__),
-        )
+            if upload_identity != (session.id, session.content_hash, session.content_uploaded_at):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": "session_content_hash_mismatch",
+                        "message": "Session changed during upload",
+                    },
+                )
 
-    with request_stage(request.scope, "upload_commit_ms"):
-        await notify_session_content_changed(db, session.id)
-        await db.commit()
+            session.file_key = fk
+            session.content_hash = content_hash
+            session.content_uploaded_at = datetime.now(UTC)
+
+            # Extract `related_refs` server-side from the just-uploaded
+            # messages for sidebar chips. Best-effort — a parse
+            # failure here MUST NOT fail the upload (the bytes are already in
+            # the file store and the row's content_hash is the source of truth;
+            # we'd rather have a session with NULL related_refs than a
+            # half-committed upload).
+            session.related_refs = analysis.related_refs
+            with request_stage(request.scope, "upload_index_ms"):
+                await replace_snapshot_search_index(
+                    db,
+                    session,
+                    content_hash,
+                    analysis.search_messages,
+                )
+            if analysis.parse_error is not None:
+                # Preserve the worker-thread traceback for diagnosing malformed
+                # snapshots without failing their best-effort upload.
+                error = analysis.parse_error
+                log.error(
+                    "refs_extract_failed local_session_id=%s — leaving field NULL",
+                    local_session_id,
+                    exc_info=(type(error), error, error.__traceback__),
+                )
+
+            with request_stage(request.scope, "upload_commit_ms"):
+                await stage_session_sync(
+                    db,
+                    session,
+                    user=auth.user,
+                    message_count=len(analysis.search_messages),
+                    projection_complete=analysis.parse_error is None,
+                )
+                await notify_session_content_changed(db, session.id)
+                await db.commit()
+    except TimeoutError:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Session publication temporarily unavailable",
+            headers={"Retry-After": "1"},
+        ) from None
 
     return SessionUploadResponse(status="uploaded", file_key=fk, content_hash=content_hash)
 
@@ -3456,7 +3625,9 @@ async def get_session_content(
     if not session_has_uploaded_content(session):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session content not uploaded")
     try:
-        projection = await load_session_content_projection(session, file_store, db)
+        projection = await load_session_content_projection(
+            session, file_store, db, release_db_before_storage=True
+        )
     except SessionContentMissing:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session content file not found") from None
     except SessionContentUnavailable:
@@ -3556,7 +3727,9 @@ async def get_session_messages(
     # share the same cache — a popular shared link must not re-parse
     # a 10 MB JSON blob per visitor.
     try:
-        projection = await load_session_content_projection(session, file_store, db)
+        projection = await load_session_content_projection(
+            session, file_store, db, release_db_before_storage=True
+        )
     except SessionContentChanged:
         raise _session_content_revision_conflict() from None
     except SessionContentMissing:
@@ -3712,6 +3885,8 @@ async def get_session_messages(
 @router.post("/sessions/{local_session_id}/extract")
 async def extract_session_memories(
     local_session_id: str = Path(..., pattern=r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,199}$"),
+    environment_id: UUID | None = Query(default=None),
+    profile_key: ProfileKey | None = Query(default=None),
     auth: AuthContext = Depends(require_scope("memories:write")),
     fence_headers: ConnectedAgentFenceHeaders = Depends(connected_agent_fence_headers),
     db: AsyncSession = Depends(get_session),
@@ -3735,15 +3910,20 @@ async def extract_session_memories(
         )
 
     bound_env = _bound_env_id(auth)
+    if bound_env is not None and environment_id is not None and bound_env != environment_id:
+        raise HTTPException(403, "api key bound to another environment")
     stmt = select(Session).where(
         Session.user_id == auth.user_id,
         Session.local_session_id == local_session_id,
     )
-    if bound_env is not None:
-        stmt = stmt.where(Session.environment_id == bound_env)
-    session = (await db.execute(stmt)).scalar_one_or_none()
-    if not session:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
+    if bound_env is not None or environment_id is not None:
+        stmt = stmt.where(Session.origin_environment_id == (bound_env or environment_id))
+    if profile_key is not None:
+        stmt = stmt.where(Session.origin_profile_key == profile_key)
+    matches = list((await db.execute(stmt)).scalars())
+    session = require_session_match(
+        matches, profile_key, origin_required_message="Send environment_id."
+    )
     if session.origin_environment_id is not None:
         await require_connected_agent_fence(
             db,
@@ -3811,10 +3991,6 @@ async def extract_session_memories(
 # — it serves both the dashboard and the MCP `session_get` tool's UUID
 # branch (which authenticates as the CLI api-key user).
 #
-# The `/permissions` routes use `require_web_auth`, rejecting bound
-# deploy keys outright: a leaked write-scoped daemon key has no
-# legitimate business minting / revoking visibility grants on
-# arbitrary sessions, so the gate stays on Clerk JWT.
 
 
 @router.get("/sessions/{session_id}/export.md")
@@ -3856,7 +4032,9 @@ async def export_owned_session_markdown(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session content not uploaded")
 
     try:
-        messages = await load_session_messages(session, file_store, db)
+        messages = await load_session_messages(
+            session, file_store, db, release_db_before_storage=True
+        )
     except SessionContentMissing:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Session content file not found") from None
     except SessionContentUnavailable:
@@ -3880,185 +4058,6 @@ async def export_owned_session_markdown(
     )
 
 
-@router.get("/sessions/{session_id}/permissions")
-async def list_session_permissions(
-    session_id: UUID,
-    auth: AuthContext = Depends(require_web_auth),
-    db: AsyncSession = Depends(get_session),
-) -> SessionPermissionsResponse:
-    """List active permissions for a session — drives the Share popover.
-
-    Returns rows in newest-first order. Today the popover only renders
-    the `kind='link'` row (if any); when invite-by-people lands, the
-    same response shape powers the "people with access" list.
-    """
-    await _load_session_for_owner(db, auth, session_id)
-
-    rows = (
-        (
-            await db.execute(
-                select(SessionPermission)
-                .where(
-                    SessionPermission.session_id == session_id,
-                    SessionPermission.revoked_at.is_(None),
-                )
-                .order_by(SessionPermission.created_at.desc())
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return SessionPermissionsResponse(permissions=[_permission_to_response(p) for p in rows])
-
-
-@router.post("/sessions/{session_id}/permissions")
-async def create_session_permission(
-    session_id: UUID,
-    body: SessionPermissionCreate,
-    auth: AuthContext = Depends(require_web_auth),
-    db: AsyncSession = Depends(get_session),
-) -> SessionPermissionResponse:
-    """Idempotent permission grant.
-
-    For today's "Public access" toggle the body is just
-    `{"kind": "link"}`. The handler:
-      - normalises the body (lowercases email, validates kind matches the
-        identifier columns),
-      - returns the existing active row if one already matches the
-        composite key (so toggling on twice is a no-op),
-      - inserts a new row otherwise. The
-        `uq_active_permission_per_principal` partial unique index closes
-        the race between concurrent callers — the loser's INSERT raises
-        IntegrityError and we re-read.
-    """
-    await _load_session_for_owner(db, auth, session_id)
-    kind, user_id, email = _validate_permission_create(body)
-
-    # Fast path: active row already matches.
-    existing = await _find_active_permission(db, session_id, kind, user_id, email)
-    if existing is not None:
-        return _permission_to_response(existing)
-
-    new_perm = SessionPermission(
-        session_id=session_id,
-        kind=kind,
-        user_id=user_id,
-        email=email,
-        role=body.role or "viewer",
-        invited_by=auth.user_id,
-        accepted_at=datetime.now(UTC) if kind != "email" else None,
-    )
-    db.add(new_perm)
-    try:
-        await db.commit()
-    except IntegrityError:
-        await db.rollback()
-        winner = await _find_active_permission(db, session_id, kind, user_id, email)
-        if winner is None:
-            # Index conflict but no row found — shouldn't happen with the
-            # partial unique index. Surface as 500 so it can be debugged.
-            raise HTTPException(
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-                "Permission insert raced and the winning row could not be located",
-            )
-        return _permission_to_response(winner)
-
-    await db.refresh(new_perm)
-    return _permission_to_response(new_perm)
-
-
-@router.delete(
-    "/sessions/{session_id}/permissions",
-    status_code=status.HTTP_204_NO_CONTENT,
-)
-async def revoke_session_permission(
-    session_id: UUID,
-    kind: str,
-    user_id: UUID | None = None,
-    email: str | None = None,
-    auth: AuthContext = Depends(require_web_auth),
-    db: AsyncSession = Depends(get_session),
-) -> None:
-    """Revoke the active permission matching the composite key.
-
-    Toggle-off path: `DELETE …/permissions?kind=link`. Soft-delete
-    (`revoked_at = now()`) preserves the row for future audit.
-    """
-    await _load_session_for_owner(db, auth, session_id)
-
-    if kind not in PERMISSION_KINDS:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown permission kind: {kind}")
-    normalized_email = email.strip().lower() if email else None
-
-    active = await _find_active_permission(db, session_id, kind, user_id, normalized_email)
-    if active is not None:
-        active.revoked_at = datetime.now(UTC)
-        await db.commit()
-
-
-def _validate_permission_create(
-    body: SessionPermissionCreate,
-) -> tuple[str, UUID | None, str | None]:
-    """Validate the request body's kind/identifier consistency and
-    normalise the email column. Returns (kind, user_id, email).
-
-    Pydantic's Literal types already reject unknown `kind` / `role`
-    values before this runs (422); we only enforce the cross-field
-    invariants that Pydantic can't express declaratively.
-    """
-    kind = body.kind
-    user_id = UUID(body.user_id) if body.user_id else None
-    email = body.email.strip().lower() if body.email else None
-
-    if kind == "link":
-        if user_id is not None or email is not None:
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                "kind=link must not carry a user_id or email",
-            )
-    elif kind == "user":
-        if user_id is None:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "kind=user requires user_id")
-        if email is not None:
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                "kind=user must not carry an email",
-            )
-    elif kind == "email":
-        if email is None:
-            raise HTTPException(status.HTTP_400_BAD_REQUEST, "kind=email requires email")
-        if user_id is not None:
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                "kind=email must not carry a user_id",
-            )
-    return kind, user_id, email
-
-
-async def _find_active_permission(
-    db: AsyncSession,
-    session_id: UUID,
-    kind: str,
-    user_id: UUID | None,
-    email: str | None,
-) -> SessionPermission | None:
-    """Locate the single active row matching the composite key, or None."""
-    stmt = select(SessionPermission).where(
-        SessionPermission.session_id == session_id,
-        SessionPermission.kind == kind,
-        SessionPermission.revoked_at.is_(None),
-    )
-    if user_id is None:
-        stmt = stmt.where(SessionPermission.user_id.is_(None))
-    else:
-        stmt = stmt.where(SessionPermission.user_id == user_id)
-    if email is None:
-        stmt = stmt.where(SessionPermission.email.is_(None))
-    else:
-        stmt = stmt.where(SessionPermission.email == email)
-    return (await db.execute(stmt)).scalar_one_or_none()
-
-
 def _session_to_response(
     s: Session,
     agent_type: str | None = None,
@@ -4076,6 +4075,7 @@ def _session_to_response(
     return SessionListItemResponse(
         id=str(s.id),
         local_session_id=s.local_session_id,
+        profile_key=s.origin_profile_key,
         project_path=s.project_path,
         agent_name=agent_name,
         agent_display_name=agent_display_name,
@@ -4122,26 +4122,11 @@ def _related_refs_response(
     return _RELATED_REFS_ADAPTER.validate_python(value)
 
 
-# --- Permission helpers ----------------------------------------------------
+# --- Snapshot share marker -------------------------------------------------
 
 
 def _session_is_shared_subq():
-    """Correlated EXISTS used in list/detail queries to compute
-    `Session.is_shared`. True when an active `kind='link'` permission
-    row exists for the session. Index-only via the partial unique
-    index on `session_permissions(session_id, kind, COALESCE(...))
-    WHERE revoked_at IS NULL`.
-    """
-    legacy_link = (
-        select(1)
-        .where(
-            SessionPermission.session_id == Session.id,
-            SessionPermission.kind == PERMISSION_KIND_LINK,
-            SessionPermission.revoked_at.is_(None),
-        )
-        .correlate(Session)
-        .exists()
-    )
+    """True when at least one active snapshot share exists for the session."""
     frozen_share = (
         select(1)
         .where(
@@ -4151,41 +4136,4 @@ def _session_is_shared_subq():
         .correlate(Session)
         .exists()
     )
-    return or_(legacy_link, frozen_share).label("is_shared")
-
-
-def _permission_to_response(p: SessionPermission) -> SessionPermissionResponse:
-    return SessionPermissionResponse(
-        id=str(p.id),
-        kind=cast(Literal["link", "user", "email"], p.kind),
-        user_id=str(p.user_id) if p.user_id else None,
-        email=p.email,
-        role=cast(Literal["viewer"], p.role),
-        invited_by=str(p.invited_by) if p.invited_by else None,
-        accepted_at=p.accepted_at,
-        expires_at=p.expires_at,
-        created_at=p.created_at,
-    )
-
-
-async def _load_session_for_owner(
-    db: AsyncSession,
-    auth: AuthContext,
-    session_id: UUID,
-) -> Session:
-    """Fetch a session the current caller is allowed to mutate.
-
-    404s rather than 403s on visibility violations (env-binding mismatch)
-    to avoid leaking which session-ids exist outside the caller's project.
-    """
-    bound_env = _bound_env_id(auth)
-    stmt = select(Session).where(
-        Session.user_id == auth.user_id,
-        Session.id == session_id,
-    )
-    if bound_env is not None:
-        stmt = stmt.where(Session.environment_id == bound_env)
-    row = (await db.execute(stmt)).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
-    return row
+    return frozen_share.label("is_shared")

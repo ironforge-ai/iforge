@@ -6,19 +6,12 @@ deployments that pre-date live sync, account-deletion webhooks, fleet
 revocation). Disabled by default — `settings.admin_api_key` must be
 set to a strong secret to enable.
 
-**Trust model:** admin-minted keys carry the same authority as keys
-the user mints for themselves via `POST /v1/auth/keys` — full
-account access by default. The X-Admin-Key is therefore a root
-credential: a leak grants an attacker the ability to mint full-power
-keys for any user. Protect it like a database password (rotate on
-suspicion, restrict to SaaS backend egress IPs at the infra layer,
-audit log access).
-
-The product reasoning: a user's hosted pod is the user's agent
-running on our infrastructure — it must be able to do everything
-the user can do on their own laptop. Capping admin-minted keys
-below user-mint power would make hosted strictly weaker than
-self-managed (vault reads, memory reads, etc. would silently fail).
+**Trust model:** admin-minted keys have full account access by default.
+The X-Admin-Key is therefore a root credential: a leak grants an attacker
+the ability to mint full-power keys for any user. Protect it like a database
+password (rotate on suspicion, restrict to SaaS backend egress IPs at the
+infra layer, audit log access). Users cannot mint personal keys; admin and
+Hosted/platform issuance are internal workflows.
 
 Surface kept minimal: just the operations that batch tooling
 genuinely can't accomplish via per-user Clerk JWTs. Future admin
@@ -127,6 +120,8 @@ from app.schemas.admin import (
     AdminRuntimeStateResponse,
     AdminRuntimeStateUpsert,
     AdminWorkloadClientBootstrap,
+    AdminWorkloadClientScopesResponse,
+    AdminWorkloadClientScopesUpdate,
     AdminWorkloadSignerBootstrap,
     AdminWorkloadSignerReceipt,
 )
@@ -290,6 +285,7 @@ from app.services.provider_environment_verifier_access import (
     inspect_verifier_access,
     register_workload_signer,
     update_verifier_access,
+    update_workload_client_scopes,
 )
 from app.services.runtime_generation import (
     RuntimeApplyGenerationUpdateError,
@@ -1314,6 +1310,7 @@ def _record_deployment_managed_provider_audit(
     provider_id: str,
     outcome: str,
     provider_uuid: UUID | None = None,
+    extra_details: Mapping[str, JsonValue] | None = None,
 ) -> None:
     details: dict[str, Any] = {
         "auth_method": "x_admin_key",
@@ -1324,6 +1321,8 @@ def _record_deployment_managed_provider_audit(
     }
     if provider_uuid is not None:
         details["provider_uuid"] = str(provider_uuid)
+    if extra_details is not None:
+        details.update(extra_details)
     record_control_plane_audit(
         db,
         actor_type="admin",
@@ -1333,6 +1332,21 @@ def _record_deployment_managed_provider_audit(
         target_user_id=owner_user_id,
         source="api.admin",
         details=details,
+    )
+
+
+def _managed_provider_runtime_metadata_fingerprint(provider: AiProvider) -> str:
+    """Return a secret-free digest of the persisted runtime metadata."""
+
+    return platform_request_hash(
+        {
+            "type": provider.type,
+            "api_mode": provider.api_mode,
+            "managed_by": provider.managed_by,
+            "runtime_env_name": provider.runtime_env_name,
+            "base_url": provider.base_url,
+            "models": cast(JsonValue, provider.models),
+        }
     )
 
 
@@ -1585,11 +1599,8 @@ async def admin_mint_api_key(
                 status.HTTP_400_BAD_REQUEST, "environment_id is not a valid UUID"
             ) from e
 
-    # `scopes=None` is full API permission access — same default as
-    # user-self-mint via `POST /v1/auth/keys`. Callers may pass a
-    # narrower permission list to lock the minted key down (e.g. ops
-    # tooling that only needs to push sessions); the route doesn't
-    # impose a ceiling.
+    # Admin issuance retains full access and no expiry when omitted.
+    # Callers can explicitly narrow permissions and set a bounded lifetime.
     try:
         minted = await mint_api_key(
             db,
@@ -1598,6 +1609,11 @@ async def admin_mint_api_key(
             scopes=body.scopes,
             environment_id=env_uuid,
             managed=body.managed,
+            expires_at=(
+                datetime.now(UTC) + timedelta(days=body.expires_in_days)
+                if body.expires_in_days is not None
+                else None
+            ),
             # Key row and its audit event must land in one transaction:
             # a key that exists without the caller learning its id is an
             # untrackable, unrevokable credential.
@@ -1640,6 +1656,7 @@ async def admin_mint_api_key(
             "managed": api_key.managed,
             "has_environment_binding": api_key.environment_id is not None,
             "scope_count": None if api_key.scopes is None else len(api_key.scopes),
+            "has_expiry": api_key.expires_at is not None,
         },
     )
     await db.commit()
@@ -1651,6 +1668,7 @@ async def admin_mint_api_key(
         last_used_at=api_key.last_used_at,
         expires_at=api_key.expires_at,
         revoked_at=api_key.revoked_at,
+        scopes=api_key.scopes,
         raw_key=minted.raw_key,
     )
 
@@ -1762,15 +1780,9 @@ async def admin_get_clawdi_managed_ai_provider(
         )
         await db.commit()
         raise
-    _record_deployment_managed_provider_audit(
-        db,
-        action=action,
-        owner=owner,
-        owner_user_id=target.id,
-        provider_id=provider_id,
-        provider_uuid=provider.id,
-        outcome="success",
-    )
+    # Successful reads return no secret material and are not control-plane
+    # mutations; Hosted polls this on every reconcile pass. Only denied or
+    # failed reads are audited.
     await db.commit()
     return response
 
@@ -1990,6 +2002,7 @@ async def admin_replace_deployment_managed_ai_provider_metadata(
             owner_user_id=target.id,
             provider_id=provider_id,
         )
+    metadata_before = _managed_provider_runtime_metadata_fingerprint(provider)
     try:
         _require_managed_provider_contract(provider)
         changed = replace_managed_provider_runtime_metadata(
@@ -2015,18 +2028,24 @@ async def admin_replace_deployment_managed_ai_provider_metadata(
         if isinstance(exc, HTTPException):
             raise
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    # Hosted replays unchanged metadata on every reconcile pass; only a real
+    # change is persisted, invalidates runtimes, and is audited.
     if changed:
         await db.flush()
         await queue_provider_runtime_manifest_changed(db, target.id, provider_id)
-    _record_deployment_managed_provider_audit(
-        db,
-        action=action,
-        owner=owner,
-        owner_user_id=target.id,
-        provider_id=provider_id,
-        provider_uuid=provider.id,
-        outcome="success",
-    )
+        _record_deployment_managed_provider_audit(
+            db,
+            action=action,
+            owner=owner,
+            owner_user_id=target.id,
+            provider_id=provider_id,
+            provider_uuid=provider.id,
+            outcome="success",
+            extra_details={
+                "metadata_before": metadata_before,
+                "metadata_after": _managed_provider_runtime_metadata_fingerprint(provider),
+            },
+        )
     await db.commit()
     await db.refresh(provider)
     return await _admin_deployment_managed_provider_response(
@@ -4182,6 +4201,22 @@ async def register_workload_client(
         body=body,
         idempotency_key=idempotency_key,
         request_id=str(request.state.request_id),
+    )
+
+
+@router.put(
+    "/platform/workload-clients/{client_id}/scopes",
+    response_model=AdminWorkloadClientScopesResponse,
+)
+async def configure_workload_client_scopes(
+    client_id: str,
+    body: AdminWorkloadClientScopesUpdate,
+    request: Request,
+    _: None = Depends(require_admin_api_key),
+    db: AsyncSession = Depends(get_control_session),
+) -> AdminWorkloadClientScopesResponse:
+    return await update_workload_client_scopes(
+        db, client_id=client_id, body=body, request_id=str(request.state.request_id)
     )
 
 

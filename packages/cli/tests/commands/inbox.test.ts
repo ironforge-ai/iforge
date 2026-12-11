@@ -99,23 +99,11 @@ afterEach(() => {
 describe("inboxAcceptCommand", () => {
 	it("rejects signed-out --agent before redeeming a share URL", async () => {
 		rmSync(join(stateRootFor(tmpHome), "auth.json"), { force: true });
-		const orig = console.error;
-		const errors: string[] = [];
-		console.error = (...args: unknown[]) => {
-			errors.push(args.map(String).join(" "));
-		};
-		try {
-			await inboxAcceptCommand(`https://clawdi.ai/share/${rawToken}`, {
+		await expect(
+			inboxAcceptCommand(`https://clawdi.ai/share/${rawToken}`, {
 				agent: ["agent-1"],
-			});
-		} finally {
-			console.error = orig;
-		}
-
-		const exitCode = process.exitCode;
-		process.exitCode = 0;
-		expect(exitCode).toBe(1);
-		expect(errors.join("\n")).toContain("Sign in before linking an accepted Project to an Agent");
+			}),
+		).rejects.toThrow("Sign in before linking an accepted project to an agent");
 	});
 
 	it("stages signed-out access and lists the redacted ticket after sign-in", async () => {
@@ -177,64 +165,13 @@ describe("inboxAcceptCommand", () => {
 		expect(inboxFetch.captured.map((request) => `${request.method} ${request.path}`)).toEqual([
 			"GET /v1/me/invitations",
 		]);
-		const staged = findToken("project-shared");
-		expect(staged).toBeDefined();
-		if (!staged) throw new Error("Expected staged share fixture");
-		await addToken({ ...staged, upgraded_at: "2026-05-19T00:00:00.000Z" });
-		rmSync(join(stateRootFor(tmpHome), "auth.json"), { force: true });
-		const legacyFetch = mockFetch([]);
-		const legacyLines: string[] = [];
-		console.log = (...args: unknown[]) => legacyLines.push(args.map(String).join(" "));
-		try {
-			await inboxAcceptCommand(`https://clawdi.ai/share/${rawToken}`, {});
-			await inboxListCommand({});
-			await inboxAcceptCommand(`https://clawdi.ai/share/${rawToken}`, { json: true });
-			await inboxListCommand({ json: true });
-		} finally {
-			console.log = originalLog;
-			legacyFetch.restore();
-		}
-		const legacyOutput = legacyLines.join("\n");
-		expect(legacyOutput).toContain("was handled by an older iforge CLI");
-		expect(legacyOutput).toContain("No account or project membership was changed now.");
-		expect(legacyOutput).toContain("iforge project list --shared-with-me");
-		expect(legacyOutput).toContain("Old local share records — cleanup only (1)");
-		expect(legacyOutput).toContain("No automatic action occurs for these records.");
-		expect(legacyOutput).toContain('"status": "legacy_local_share_record"');
-		expect(legacyOutput).toContain('"legacy_local_share_records": [');
-		expect(legacyOutput).toContain('"cleanup_command": "iforge inbox forget project-shared"');
-		expect(legacyOutput).not.toContain("iforge inbox join");
-		expect(legacyOutput).not.toContain(rawToken);
-		expect(legacyFetch.captured).toEqual([]);
 	});
 
-	it("rejects attachment mode without --agent before posting", async () => {
+	it("links --agent as additional project context", async () => {
 		const { captured, restore } = mockFetch([
 			{
 				method: "POST",
-				path: "/v1/me/invitations/invite-mode/accept",
-				response: () => jsonResponse({}),
-			},
-		]);
-		try {
-			await expect(
-				inboxAcceptCommand(undefined, {
-					invite: "invite-mode",
-					useAs: "attached",
-				}),
-			).rejects.toThrow(/Pass --agent/);
-		} finally {
-			restore();
-		}
-
-		expect(captured).toEqual([]);
-	});
-
-	it("sends --use-as attached using project language", async () => {
-		const { captured, restore } = mockFetch([
-			{
-				method: "POST",
-				path: "/v1/me/invitations/invite-attached/accept",
+				path: "/v1/me/invitations/00000000-0000-4000-8000-0000000000a1/accept",
 				response: () =>
 					jsonResponse({
 						id: "membership-attached",
@@ -251,9 +188,8 @@ describe("inboxAcceptCommand", () => {
 		console.log = () => {};
 		try {
 			await inboxAcceptCommand(undefined, {
-				invite: "invite-attached",
+				invite: "00000000-0000-4000-8000-0000000000a1",
 				agent: ["agent-1"],
-				useAs: "attached",
 				json: true,
 			});
 		} finally {
@@ -266,31 +202,8 @@ describe("inboxAcceptCommand", () => {
 			use_as: "attached",
 		});
 		expect(captured.map((request) => `${request.method} ${request.path}`)).toEqual([
-			"POST /v1/me/invitations/invite-attached/accept",
+			"POST /v1/me/invitations/00000000-0000-4000-8000-0000000000a1/accept",
 		]);
-	});
-
-	it("rejects --use-as home before posting", async () => {
-		const { captured, restore } = mockFetch([
-			{
-				method: "POST",
-				path: "/v1/me/invitations/invite-home/accept",
-				response: () => jsonResponse({}),
-			},
-		]);
-		try {
-			await expect(
-				inboxAcceptCommand(undefined, {
-					invite: "invite-home",
-					agent: ["agent-1"],
-					useAs: "home",
-				}),
-			).rejects.toThrow(/fixed/);
-		} finally {
-			restore();
-		}
-
-		expect(captured).toEqual([]);
 	});
 
 	it("joins staged projects without pulling content and discloses ticket removal", async () => {
@@ -340,7 +253,7 @@ describe("inboxAcceptCommand", () => {
 		expect(out).toContain("Local share ticket removed from this device.");
 		expect(out).toContain("Role: viewer (read access).");
 		expect(out).toContain(
-			"Link to Agent: iforge agent projects link <agent-id> --project uuid-project-shared",
+			"Link to agent: iforge agent projects link <agent-id> --project uuid-project-shared",
 		);
 		expect(out).toContain("Next (optional): iforge pull --project uuid-project-shared");
 		expect(out).not.toContain(rawToken);
@@ -485,7 +398,7 @@ describe("inboxForgetCommand", () => {
 		const origLog = console.log;
 		console.log = () => {};
 		try {
-			await inboxForgetCommand("project-a");
+			await inboxForgetCommand("project-a", { yes: true });
 		} finally {
 			console.log = origLog;
 		}

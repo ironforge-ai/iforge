@@ -8,7 +8,7 @@ import {
 	allAdapterEntries,
 	getAdapterEntry,
 } from "../adapters/registry";
-import { readJson } from "./api-client";
+import { unwrap } from "./api-client";
 import { getAuth, getClawdiDir } from "./config";
 import { readEnvironmentRegistration } from "./environment-registration";
 
@@ -41,19 +41,26 @@ export function getEnvIdByAgent(agentType: string): string | null {
 export async function fetchDefaultProjectId(
 	api: import("./api-client").ApiClient,
 ): Promise<string> {
-	const baseUrl = api.baseUrl;
-	const headers: Record<string, string> = {};
-	const accessToken = await api.getAccessToken();
-	if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
-
-	const projectRes = await fetch(`${baseUrl}/v1/projects/default`, { headers });
-	const body: { project_id?: string } = await readJson<{ project_id?: string }>(
-		projectRes,
-		"/v1/projects/default",
-	).catch(() => ({}));
-	if (body.project_id) return body.project_id;
-	if (!projectRes.ok) {
-		throw new Error(`Failed to resolve default project: HTTP ${projectRes.status}`);
+	const result = await api.GET("/v1/projects/default").catch((error: unknown) => {
+		if (error instanceof SyntaxError) {
+			throw new Error("Failed to resolve default project: missing project_id in response");
+		}
+		throw error;
+	});
+	if (result.response.status === 401) unwrap(result);
+	// Preserve the existing default-project compatibility behavior: older
+	// servers can return a usable project_id with a non-401 error status.
+	const body: unknown = result.response.ok ? result.data : result.error;
+	if (
+		typeof body === "object" &&
+		body !== null &&
+		"project_id" in body &&
+		typeof body.project_id === "string" &&
+		body.project_id
+	)
+		return body.project_id;
+	if (!result.response.ok) {
+		throw new Error(`Failed to resolve default project: HTTP ${result.response.status}`);
 	}
 	throw new Error("Failed to resolve default project: missing project_id in response");
 }
@@ -81,10 +88,9 @@ export async function fetchProjectIdForEnv(
 			params: { path: { agent_id: envId } },
 		}),
 	);
-	const legacy = env as { default_project_id?: string };
-	const projectId = env.default_project_id ?? legacy.default_project_id;
+	const projectId = env.default_project_id;
 	if (!projectId) {
-		throw new Error(`Agent ${envId} has no Workspace`);
+		throw new Error(`Agent ${envId} has no workspace`);
 	}
 	return projectId;
 }
@@ -119,13 +125,13 @@ async function selectAdapter(agentOpt?: string): Promise<AgentAdapter | null> {
 	// 1. Explicit --agent wins.
 	if (agentOpt) {
 		if (!AGENT_TYPES.includes(agentOpt as AgentType)) {
-			console.log(chalk.red(`Unknown agent type: ${agentOpt}`));
-			console.log(chalk.gray(`Valid types: ${AGENT_TYPES.join(", ")}`));
+			console.error(chalk.red(`Unknown agent type: ${agentOpt}`));
+			console.error(chalk.gray(`Valid types: ${AGENT_TYPES.join(", ")}`));
 			return null;
 		}
 		const adapter = adapterForType(agentOpt as AgentType);
 		if (!adapter) {
-			console.log(chalk.red(`Agent ${agentOpt} has no adapter implementation.`));
+			console.error(chalk.red(`Agent ${agentOpt} has no adapter implementation.`));
 			return null;
 		}
 		return adapter;
@@ -140,8 +146,8 @@ async function selectAdapter(agentOpt?: string): Promise<AgentAdapter | null> {
 		// via this path have no good "pick all" semantics, so keep the
 		// abort here — but match TTY and non-TTY so agent harnesses get
 		// the same message regardless of how they're run.
-		console.log(chalk.red("Multiple agents are registered on this machine."));
-		console.log(
+		console.error(chalk.red("Multiple agents are registered on this machine."));
+		console.error(
 			chalk.gray(`Pass --agent <type> to choose one. Registered: ${registered.join(", ")}`),
 		);
 		return null;
@@ -153,8 +159,8 @@ async function selectAdapter(agentOpt?: string): Promise<AgentAdapter | null> {
 		await Promise.all(allAdapters.map(async (a) => ((await a.detect()) ? a : null)))
 	).filter((a): a is AgentAdapter => a !== null);
 	if (detected.length === 0) {
-		console.log(chalk.red("No supported agent detected on this machine."));
-		console.log(
+		console.error(chalk.red("No supported agent detected on this machine."));
+		console.error(
 			chalk.gray(`Install one or pass --agent <type>. Available types: ${AGENT_TYPES.join(", ")}`),
 		);
 		return null;
@@ -166,8 +172,8 @@ async function selectAdapter(agentOpt?: string): Promise<AgentAdapter | null> {
 	// at push/pull time. Same abort message in TTY and non-TTY so
 	// agent harnesses see the path forward instead of a stalled prompt.
 	const types = detected.map((a) => a.agentType);
-	console.log(chalk.red("Multiple agents detected on this machine."));
-	console.log(
+	console.error(chalk.red("Multiple agents detected on this machine."));
+	console.error(
 		chalk.gray(
 			`Run \`iforge setup\` to register one, or pass --agent <type>. Detected: ${types.join(", ")}`,
 		),
@@ -194,15 +200,15 @@ export async function resolveTargetAgentTypes(
 	allAgents: boolean,
 ): Promise<AgentType[]> {
 	if (agentOpt && allAgents) {
-		console.log(chalk.red("Pass either --agent or --all-agents, not both."));
+		console.error(chalk.red("Pass either --agent or --all-agents, not both."));
 		return [];
 	}
 
 	if (allAgents) {
 		const registered = listRegisteredAgentTypes();
 		if (registered.length === 0) {
-			console.log(chalk.red("No agents are registered on this machine."));
-			console.log(chalk.gray("Run `iforge setup` first."));
+			console.error(chalk.red("No agents are registered on this machine."));
+			console.error(chalk.gray("Run `iforge setup` first."));
 			return [];
 		}
 		return registered;

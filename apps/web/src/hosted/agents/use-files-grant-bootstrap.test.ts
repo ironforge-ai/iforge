@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { RuntimeUiCredentials } from "@iforge/shared/api";
-import type { ClawdiDesktopShellBridge } from "@iforge/shared/desktop";
 import {
 	type FilesGrantDependencies,
 	type FilesGrantRequest,
@@ -109,21 +108,12 @@ type FakePopup = {
 	location: { replace(url: string | URL): void };
 };
 
-function windowHarness(h: Harness, options: { blocked?: boolean; desktop?: boolean } = {}) {
+function windowHarness(h: Harness, options: { blocked?: boolean } = {}) {
 	const toasts: Array<{ message: string; id?: string; description?: string }> = [];
 	const tracked: string[] = [];
 	let popup: FakePopup | null = null;
-	const desktopBridge = options.desktop
-		? ({
-				openFilesWindow: async (url: string) => {
-					h.log.push(`desktop ${url}`);
-					return true;
-				},
-			} as unknown as ClawdiDesktopShellBridge)
-		: null;
 	const deps: OpenFilesWindowDependencies = {
 		...h.deps,
-		desktopBridge,
 		openWindow: (url) => {
 			h.log.push(`reserve ${String(url)}`);
 			if (options.blocked) return null;
@@ -243,12 +233,5 @@ describe("useOpenFilesInNewWindow priming (UI-SPEC G2)", () => {
 		expect(w.toasts).toEqual([
 			{ message: "Couldn't open Files", id: "files-window-launch", description: POPUP_BLOCKED },
 		]);
-	});
-
-	test("desktop opens the child only after a grant-primed Files request", async () => {
-		const h = harness();
-		await openFilesInNewWindow(REQUEST, windowHarness(h, { desktop: true }).deps);
-		expect(h.log).toEqual(["issue hdep_1 rv-1", `GET ${FILES_URL}`, `desktop ${FILES_URL}`]);
-		expect(h.requests.map(authorization)).toEqual(["Bearer grant-1"]);
 	});
 });

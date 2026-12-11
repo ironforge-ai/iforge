@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
 	chmodSync,
+	existsSync,
 	lstatSync,
 	mkdirSync,
 	mkdtempSync,
@@ -12,7 +13,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { installDesktopCliCommand } from "./cli-command";
+import {
+	installDesktopCliCommand,
+	migrateWindowsDesktopCliCommand,
+	reconcileWindowsNativeCliCommand,
+	removeDesktopCliSymlink,
+} from "./cli-command";
 
 const roots: string[] = [];
 
@@ -21,6 +27,102 @@ afterEach(() => {
 });
 
 describe("Desktop CLI command", () => {
+	test.skipIf(process.platform === "win32")(
+		"migration recognizes a removed runtime when userdata has a directory alias",
+		() => {
+			const fixture = createFixture();
+			const alias = join(fixture.root, "data-alias");
+			symlinkSync(fixture.userData, alias);
+			const launcher = join(fixture.home, ".local", "bin", "iforge");
+			mkdirSync(dirname(launcher), { recursive: true });
+			symlinkSync(join(alias, "runtimes", "0.1.0", "iforge"), launcher);
+			removeDesktopCliSymlink({ home: fixture.home, userData: alias, bundledCli: fixture.target });
+			expect(() => lstatSync(launcher)).toThrow();
+		},
+	);
+	test.skipIf(process.platform === "win32")(
+		"migration removes only symlinks into Desktop bundles or owned AppImage runtimes",
+		() => {
+			const fixture = createFixture();
+			const launcher = join(fixture.home, ".local", "bin", "iforge");
+			mkdirSync(dirname(launcher), { recursive: true });
+			const migrate = () =>
+				removeDesktopCliSymlink({
+					home: fixture.home,
+					userData: fixture.userData,
+					bundledCli: fixture.target,
+				});
+			for (const target of [
+				fixture.target,
+				"/removed/iforge.app/Contents/Resources/native/iforge",
+				"/opt/iforge/resources/native/iforge",
+				join(fixture.userData, "runtimes", "0.1.0", "iforge"),
+			]) {
+				symlinkSync(target, launcher);
+				migrate();
+				expect(() => lstatSync(launcher)).toThrow();
+			}
+			for (const target of [
+				"/opt/homebrew/bin/iforge",
+				"../lib/node_modules/iforge/dist/index.js",
+				"../share/iforge/versions/0.16.9-linux-x64/iforge",
+			]) {
+				symlinkSync(target, launcher);
+				migrate();
+				expect(readlinkSync(launcher)).toBe(target);
+				rmSync(launcher);
+			}
+			writeFileSync(launcher, "foreign command");
+			migrate();
+			expect(readFileSync(launcher, "utf8")).toBe("foreign command");
+		},
+	);
+
+	test("fresh Windows native reconciliation uses the existing marked shim and PATH helper", async () => {
+		const fixture = createFixture();
+		const launcher = join(fixture.root, "iforge", "bin", "iforge.cmd");
+		const helper = join(fixture.root, "windows-cli-path.ps1");
+		writeFileSync(helper, "fixture");
+		const argumentsReceived: string[][] = [];
+		const options = {
+			platform: "win32" as const,
+			target: fixture.target,
+			home: fixture.home,
+			userData: fixture.userData,
+			localAppData: fixture.root,
+			environmentPath: "",
+			windowsPathScript: helper,
+			execute: async (_command: string, args: readonly string[]) => {
+				argumentsReceived.push([...args]);
+				return { stdout: "", stderr: "" };
+			},
+		};
+		await reconcileWindowsNativeCliCommand(options);
+		expect(readFileSync(launcher, "utf8")).toContain("@rem iforge Desktop CLI launcher v1");
+		expect(argumentsReceived[0]).toContain(helper);
+		expect(argumentsReceived[0]).toContain("Add");
+		await reconcileWindowsNativeCliCommand(options);
+		expect(argumentsReceived).toHaveLength(1);
+		writeFileSync(launcher, "foreign command");
+		await reconcileWindowsNativeCliCommand(options);
+		expect(readFileSync(launcher, "utf8")).toBe("foreign command");
+	});
+
+	test("Windows migration repoints a marker shim to the stable launcher without adding a new shim", () => {
+		const fixture = createFixture();
+		const target = join(fixture.home, ".local", "share", "iforge", "current", "iforge.exe");
+		const launcher = join(fixture.root, "iforge", "bin", "iforge.cmd");
+		const migrate = () => migrateWindowsDesktopCliCommand({ localAppData: fixture.root, target });
+		migrate();
+		expect(existsSync(launcher)).toBe(false);
+		mkdirSync(dirname(launcher), { recursive: true });
+		writeFileSync(launcher, '@rem iforge Desktop CLI launcher v1\r\n@echo off\r\n"old.exe" %*\r\n');
+		migrate();
+		expect(readFileSync(launcher, "utf8")).toContain(`"${target}" %*`);
+		writeFileSync(launcher, "foreign command");
+		migrate();
+		expect(readFileSync(launcher, "utf8")).toBe("foreign command");
+	});
 	test.skipIf(process.platform === "win32")(
 		"installs one Linux launcher without copying the bundled CLI",
 		async () => {

@@ -1,7 +1,8 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+	appendFileSync,
 	chmodSync,
 	chownSync,
 	cpSync,
@@ -17,14 +18,17 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import { commitRuntimeAppliedState } from "../commands/runtime";
+import * as privateFile from "../lib/private-file";
 import { isReservedSkillArchivePath } from "../lib/tar";
+import { log } from "../serve/log";
 import { installHermesNativeFixture } from "../test-support/hermes-native-fixture";
 import { writeFakeOpenClawConfigMutationSdk } from "../test-support/openclaw-config-mutation";
+import { routeRuntimeReadinessPort } from "../test-support/runtime-readiness-port";
 import {
 	readRuntimeAppliedState,
 	runtimeContentSha256,
@@ -43,7 +47,10 @@ import {
 	observeComponents,
 	persistComponentActivations,
 } from "./component-observation";
-import { gcFileBrowserCompanionCandidates } from "./file-browser-companion";
+import {
+	gcFileBrowserCompanionCandidates,
+	prefetchFileBrowserAsset,
+} from "./file-browser-companion";
 import {
 	assertCompanionServiceAccount,
 	assertCompanionServiceGroups,
@@ -53,17 +60,24 @@ import {
 	ensureExclusiveCompanionServiceIdentity,
 	resolveCompanionServiceUid,
 } from "./file-browser-isolation";
+import * as hermesConfig from "./hermes-config";
 import type {
 	PreparedHostedAgentPlugin,
 	PreparedHostedAgentPlugins,
 } from "./hosted-agent-plugin-package";
 import type { HostedAgentPluginCommandRunner } from "./hosted-agent-plugin-runtime";
 import { resolveHostedBundledSkill } from "./hosted-bundled-skill";
+import { managedMcpHeaderPlaceholder } from "./hosted-egress-profiles";
 import { hostedHermesSkillSourceMatches } from "./hosted-hermes-skill";
-import { createOpenClawHostedContext } from "./hosted-openclaw-context";
+import {
+	createOpenClawHostedContext,
+	resolveHostedOpenClawWorkspace,
+} from "./hosted-openclaw-context";
 import { hostedAiProviderCatalog } from "./hosted-provider-resolution";
 import type { PreparedHostedSkill } from "./hosted-sourced-skill-archive";
 import { MANAGED_BAILEYS_STATIC_PATCH_TARGETS } from "./managed-baileys-compat";
+import * as managedChannelReconciliation from "./managed-channel-reconciliation";
+import { collectManagedSkillTree } from "./managed-skill-delivery";
 import {
 	managedSkillReservationLedgerPath,
 	managedSkillReservationState,
@@ -85,30 +99,46 @@ import {
 	OFFICIAL_INSTALL_URLS,
 	officialInstallArgs,
 } from "./manifest-contract";
-import { runtimeCommandCurrentRevision } from "./manifest-install";
+import { reconcileHostedHermesProfileMcp } from "./manifest-mcp";
+import { removeOpenClawManagedProviderAuthProfiles } from "./manifest-oauth";
 import { openClawGatewayHostedPatch } from "./manifest-providers";
 import {
 	AGENT_PLUGINS_SCHEMA_1_0_0,
 	type HostedAgentPluginsDesiredState,
 	type HostedSkillSource,
 } from "./manifest-resources";
+import { runtimeProgramRevisionForManifest } from "./manifest-runtime-state";
 import { parseHostedRuntimeBundleV2, type RuntimeManifestLoad } from "./manifest-source";
-import { applyOpenClawHostedChannelPatch } from "./openclaw-provider-config";
+import { gcOpenClawFileSecrets, projectOpenClawProviderFileSecrets } from "./openclaw-file-secrets";
+import { preinstallOpenClawBundledSkill } from "./openclaw-preinstallation";
+import { recordOpenClawPreinstalledService } from "./openclaw-preinstalled-service";
+import {
+	applyOpenClawContextMergePatch,
+	applyOpenClawHostedChannelPatch,
+	applyOpenClawHostedProviderPatch,
+	beginOpenClawConfigTransaction,
+	commitOpenClawConfigTransaction,
+} from "./openclaw-provider-config";
 import { getRuntimePaths, type RuntimePaths, SYSTEMD_FILE_BROWSER_STATE_DIRECTORY } from "./paths";
+import { loadPersistedStepRevisions, persistedStepRevision } from "./persisted-step-revisions";
 import { type RuntimeRunSettings, runtimeRunConfigPath } from "./run-config";
+import { runtimeImpactRevision } from "./runtime-impact-revision";
 import {
 	COMPANION_SANDBOX_BASELINE,
 	companionCredentialDirective,
 	companionSandboxServiceLines,
-	HERMES_DASHBOARD_BUILD_REVISION_FILE,
+	installOfficialRuntimeService,
+	planOfficialRuntimeServices,
+	runtimeSystemdCommonEnvironment,
 } from "./runtime-systemd-reconciliation";
+import * as runtimeUserCommand from "./runtime-user-command";
 import {
 	canonicalSecretRefSchema,
 	normalizeSecretValues,
 	runtimeSecretValue,
 } from "./secret-values";
 import { ensureRuntimeStateDirs } from "./state";
-import { readSystemdUnitSnapshot } from "./systemd-transaction";
+import { applySystemdRuntimeUpdate, readSystemdUnitSnapshot } from "./systemd-transaction";
 // Unit names and the hosted drop-in filename are DERIVED rather than restated (P33-11), so a
 // future move edits one place. The `clawdi-`-prefixed literals that REMAIN in this file are
 // deliberate and each is one of three things: a FOREIGN decoy another product installed
@@ -611,6 +641,7 @@ function commitTestRuntimeAuthority(
 		applyIdentity: null,
 		activated: authority.activated,
 		officialServiceCommandRevisions: authority.officialServiceCommandRevisions,
+		skillEvidence: authority.skillEvidence,
 	});
 }
 
@@ -777,7 +808,7 @@ function writeFakeGatewayCli(input: {
 		input.path,
 		`#!/usr/bin/env bash
 set -euo pipefail
-${input.commandLog ? `printf '%s\\n' "$*" >> '${input.commandLog}'` : ""}
+${input.commandLog ? `printf '%s\\n' "$*" >> '${input.commandLog}'\nprintf '%s\\n' "$0" >> '${input.commandLog}.executable'` : ""}
 case "$*" in
 	"--version")
 		printf '%s\\n' '${input.runtime === "openclaw" ? "OpenClaw test-version" : "Hermes test-version"}'
@@ -785,7 +816,7 @@ case "$*" in
 	"config patch --stdin"*)
 		${input.configPatchPath ? `cat > '${input.configPatchPath}'` : "cat >/dev/null"}
 		;;
-	"config path"|"config get "*|"config set "*|"config unset "*)
+	"config path"|"config get "*|"config set "*|"config unset "*|"-p "*)
 		HOME='${home}' exec '${process.execPath}' '${HERMES_CONFIG_CLI_MOCK}' "$@"
 		;;
 	"config schema")
@@ -912,6 +943,21 @@ function fileBrowserManifest(
 	);
 }
 
+async function runFileBrowserReadiness(manifest: RuntimeManifest) {
+	// Keep the HTTP fixture responsive while the real probe blocks in spawnSync.
+	const child = Bun.spawn(
+		[
+			process.execPath,
+			"--eval",
+			`import { probeFileBrowserReadiness } from ${JSON.stringify(new URL("./file-browser-companion.ts", import.meta.url).href)};
+probeFileBrowserReadiness(${JSON.stringify(manifest)});`,
+		],
+		{ env: process.env, stdin: "ignore", stdout: "ignore", stderr: "pipe", timeout: 75_000 },
+	);
+	const [status, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+	return { status, stderr };
+}
+
 function writeFakeHermesCli(paths: RuntimePaths): string {
 	installHermesNativeFixture(paths.userHome);
 	const path = join(paths.userHome, ".local", "bin", "hermes");
@@ -921,6 +967,77 @@ function writeFakeHermesCli(paths: RuntimePaths): string {
 		unitPath: join(paths.systemdUserRoot, "hermes-gateway.service"),
 	});
 	return path;
+}
+
+function hermesProfileMcpFixture(names = ["default", "work"]) {
+	const paths = tempRuntimePaths();
+	installHermesNativeFixture(paths.userHome);
+	const root = join(paths.userHome, ".hermes");
+	const source = join(root, "hermes-agent", "hermes_cli");
+	mkdirSync(source, { recursive: true });
+	writeFileSync(join(source, "__init__.py"), "");
+	writeFileSync(
+		join(source, "profiles.py"),
+		`
+import json, os
+from pathlib import Path
+root = Path(os.environ['HOME']) / '.hermes'
+def get_profile_dir(name):
+    return root if name == 'default' else root / 'profiles' / name
+def list_profile_names():
+    assert os.environ['HERMES_HOME'] == str(root)
+    assert not os.environ.get('HERMES_PROFILE')
+    assert not os.environ.get('HERMES_PROFILE_NAME')
+    if (root / 'discovery-failure').exists(): raise RuntimeError('private fixture stderr')
+    return json.loads((root / 'official-roster.json').read_text())
+`,
+	);
+	const rosterPath = join(root, "official-roster.json");
+	writeFileSync(rosterPath, JSON.stringify(names));
+	const configPaths = [
+		join(root, "config.yaml"),
+		...[...new Set(["work", ...names.filter((name) => name !== "default")])].map((name) =>
+			join(root, "profiles", name, "config.yaml"),
+		),
+	];
+	for (const path of configPaths) {
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, "# user comment\nmcp_servers:\n  user.server:\n    command: user-owned\n");
+	}
+	const command = join(paths.userHome, ".local", "bin", "hermes");
+	const commandLog = join(root, "commands.log");
+	writeFakeGatewayCli({
+		path: command,
+		runtime: "hermes",
+		unitPath: join(paths.systemdUserRoot, "hermes-gateway.service"),
+		commandLog,
+	});
+	const manifest = baseManifest(
+		paths,
+		{
+			hermes: { enabled: true, run: runSettings(command, ["gateway", "run"]), services: {} },
+		},
+		{
+			projection: {
+				mcp: {
+					servers: {
+						clawdi: {
+							url: "https://mcp.example.test/clawdi",
+							transport: "streamable-http",
+							headers: {
+								Authorization: { secretRef: "secret://clawdi/auth-token", prefix: "Bearer " },
+							},
+						},
+					},
+				},
+			},
+		},
+	);
+	const converge = (desired = manifest, options: RuntimeConvergenceOptions = {}) =>
+		convergeRuntimeManifest(manifestLoad(desired, "hermes-profile-mcp"), paths, options);
+	const configs = () =>
+		configPaths.map((path) => parseYaml(readFileSync(path, "utf8")) as Record<string, unknown>);
+	return { paths, root, command, commandLog, manifest, converge, configs, configPaths, rosterPath };
 }
 
 function fileBrowserManifestLoad(manifest: RuntimeManifest): RuntimeManifestLoad {
@@ -2918,7 +3035,480 @@ fi
 		},
 	);
 
-	test("reuses OpenClaw probes until the provider revision changes", () => {
+	test("refreshes an existing OpenClaw environment before provider config mutation", () => {
+		const paths = tempRuntimePaths();
+		const commandLog = join(paths.serviceStateRoot, "openclaw-env-order-commands.log");
+		const probeLog = join(paths.serviceStateRoot, "openclaw-env-order-probe.log");
+		const envPath = join(paths.systemdEnvRoot, "openclaw-gateway.service.env");
+		writeFakeOpenClawConfigMutationSdk(paths.userHome, {
+			mutationProbe: { path: envPath, log: probeLog },
+		});
+		writeFakeGatewayCli({
+			path: join(paths.userHome, ".local", "bin", "openclaw"),
+			runtime: "openclaw",
+			unitPath: join(paths.systemdUserRoot, "openclaw-gateway.service"),
+			commandLog,
+		});
+		mkdirSync(join(paths.systemdUserRoot, "openclaw-gateway.service.d"), { recursive: true });
+		writeFileSync(
+			join(paths.systemdUserRoot, "openclaw-gateway.service.d", "10-clawdi-hosted.conf"),
+			`${GENERATED_RUNTIME_SYSTEMD_FILE_HEADER}\n[Service]\nEnvironmentFile=${envPath}\n`,
+		);
+		writeFileSync(
+			join(paths.systemdUserRoot, "openclaw-gateway.service"),
+			"[Unit]\nDescription=Official OpenClaw gateway\n[Service]\nExecStart=openclaw gateway run\n",
+		);
+		mkdirSync(dirname(envPath), { recursive: true });
+		writeFileSync(envPath, `${GENERATED_RUNTIME_SYSTEMD_FILE_HEADER}\n`);
+		const egressEngine = installCachedTestEgressEngine(paths, "12.2.3-test-env-order");
+		const manifestFor = (baseUrl: string, generation: number): RuntimeManifest =>
+			hostedRuntimeBundleV2ManifestSchema.parse(
+				hostedManifestFixture({
+					generation,
+					issuedAt: `2026-07-11T00:00:0${generation}.000Z`,
+					egressEngine,
+					providers: {
+						default: {
+							kind: "openai-compatible",
+							configurationMode: "catalog",
+							type: "custom_openai_compatible",
+							managed_by: "clawdi",
+							baseUrl,
+							apiMode: "openai_responses",
+							models: [{ id: "gpt-test" }],
+							runtimeEnvName: "CLAWDI_AI_API_KEY",
+							apiKeySecretRef: "secret://providers/default/api-key",
+						},
+					},
+				}),
+			);
+		const secrets = {
+			...TEST_HOSTED_SECRET_VALUES,
+			"secret://providers/default/api-key": "sk-managed",
+		};
+		const converge = (manifest: RuntimeManifest) =>
+			convergeRuntimeManifest(
+				manifestLoad(manifest, `env-order-${manifest.generation}`, secrets),
+				paths,
+			);
+		const first = converge(manifestFor("https://provider-one.example.test/v1", 1));
+		expect(first.installErrors).toEqual([]);
+		writeFileSync(
+			envPath,
+			readFileSync(envPath, "utf8").replace(
+				/^CLAWDI_AI_API_KEY=.*\n/m,
+				'FOREIGN_CLAWDI_AI_API_KEY="clawdi-egress-placeholder"\n',
+			),
+		);
+		const second = converge(manifestFor("https://provider-two.example.test/v1", 2));
+		expect(second.installErrors).toEqual([]);
+		expect(readFileSync(probeLog, "utf8")).toContain(
+			'CLAWDI_AI_API_KEY="clawdi-egress-placeholder"',
+		);
+	});
+
+	test("anonymous bundled software is reused by the first tenant apply without tenant state", () => {
+		const paths = tempRuntimePaths();
+		ensureRuntimeStateDirs(paths);
+		const commandLog = join(paths.userHome, "commands.log");
+		writeFakeOpenClawConfigMutationSdk(paths.userHome);
+		const command = join(paths.userHome, ".local", "bin", "openclaw");
+		writeFakeGatewayCli({
+			path: command,
+			runtime: "openclaw",
+			unitPath: join(paths.systemdUserRoot, "openclaw-gateway.service"),
+			commandLog,
+		});
+		preinstallOpenClawBundledSkill(paths);
+		expect(readRuntimeAppliedState(paths)).toBeNull();
+		expect(existsSync(paths.manifestLastGood)).toBe(false);
+		expect(existsSync(paths.managedSecretCacheFile)).toBe(false);
+		const ledger = readFileSync(managedSkillReservationLedgerPath(), "utf8");
+		expect(ledger).not.toContain("environmentId");
+		expect(ledger).not.toContain("instanceId");
+		const manifest = baseManifest(
+			paths,
+			{
+				openclaw: {
+					enabled: true,
+					services: {},
+					providerMode: "unmanaged",
+					run: runSettings(command, ["gateway", "run"]),
+				},
+			},
+			{ projection: { skills: { entries: { clawdi: { enabled: true, version: 1 } } } } },
+		);
+		expect(
+			convergeRuntimeManifest(
+				manifestLoad(manifest, "first-tenant-with-preinstalled-software"),
+				paths,
+			).installErrors,
+		).toEqual([]);
+		expect(
+			readFileSync(commandLog, "utf8")
+				.split("\n")
+				.filter((line) => line.startsWith("skills install ")),
+		).toHaveLength(1);
+	});
+
+	test("credential GC runs only after successful convergence authority commit", () => {
+		const paths = tempRuntimePaths();
+		process.env.CLAWDI_RUNTIME_OPENCLAW_HOT_APPLY = "1";
+		const configPath = writeFakeOpenClawConfigMutationSdk(paths.userHome);
+		const input = JSON.stringify({
+			models: {
+				providers: {
+					native: {
+						apiKey: { source: "env", id: "TEST_KEY" },
+					},
+				},
+			},
+		});
+		const first = projectOpenClawProviderFileSecrets(input, { TEST_KEY: "active" }, paths.userHome);
+		writeFileSync(configPath, first);
+		gcOpenClawFileSecrets(paths.userHome);
+		const candidate = JSON.parse(
+			projectOpenClawProviderFileSecrets(input, { TEST_KEY: "failed-candidate" }, paths.userHome),
+		);
+		const candidatePath = candidate.secrets.providers["clawdi-runtime"].path;
+		const command = join(paths.userHome, ".local", "bin", "openclaw");
+		writeFakeGatewayCli({
+			path: command,
+			runtime: "openclaw",
+			unitPath: join(paths.systemdUserRoot, "openclaw-gateway.service"),
+		});
+		const manifest = baseManifest(paths, {
+			openclaw: {
+				enabled: true,
+				services: {},
+				providerMode: "unmanaged",
+				run: runSettings(command, ["gateway", "run"]),
+			},
+		});
+		const failed = convergeRuntimeManifest(manifestLoad(manifest, "gc-failure"), paths, {
+			commitAuthority: () => {
+				throw new Error("fixture authority commit failed");
+			},
+		});
+		expect(failed.installErrors.join(";")).toContain("fixture authority commit failed");
+		expect(existsSync(candidatePath)).toBe(true);
+		const succeeded = convergeRuntimeManifest(manifestLoad(manifest, "gc-success"), paths);
+		expect(succeeded.installErrors).toEqual([]);
+		expect(existsSync(candidatePath)).toBe(false);
+	});
+
+	test("normal hot apply refreshes a gateway unit only when it still captures migrated credentials", () => {
+		const paths = tempRuntimePaths();
+		writeFakeOpenClawConfigMutationSdk(paths.userHome, {
+			initialConfig: {
+				models: {
+					providers: {
+						clawdi: {
+							apiKey: { source: "file", provider: "clawdi-runtime", id: "/CLAWDI_AI_API_KEY" },
+						},
+					},
+				},
+			},
+		});
+		const command = join(paths.userHome, ".local", "bin", "openclaw");
+		const unitPath = join(paths.systemdUserRoot, "openclaw-gateway.service");
+		writeFakeGatewayCli({ path: command, runtime: "openclaw", unitPath });
+		mkdirSync(dirname(unitPath), { recursive: true });
+		const stale =
+			"[Service]\nExecStart=official gateway run\nEnvironment=OPENCLAW_SERVICE_MANAGED_ENV_KEYS=CLAWDI_AI_API_KEY\n";
+		writeFileSync(unitPath, stale);
+		const program = {
+			programKind: "runtime" as const,
+			runtime: "openclaw" as const,
+			service: null,
+			command,
+			args: ["gateway", "run"],
+			cwd: paths.userHome,
+			env: {},
+			resolvedSecretEnv: {},
+		};
+		expect(planOfficialRuntimeServices([program], paths, true).pending).toHaveLength(0);
+		process.env.CLAWDI_RUNTIME_OPENCLAW_HOT_APPLY = "1";
+		expect(planOfficialRuntimeServices([program], paths, true).pending).toHaveLength(1);
+		writeFileSync(unitPath, "[Service]\nExecStart=official gateway run\n");
+		expect(planOfficialRuntimeServices([program], paths, true).pending).toHaveLength(0);
+		writeFileSync(
+			unitPath,
+			"[Service]\nExecStart=official gateway run\nEnvironment=OPENCLAW_GATEWAY_TOKEN=old-token\n",
+		);
+		expect(planOfficialRuntimeServices([program], paths, true).pending).toHaveLength(0);
+		expect(
+			planOfficialRuntimeServices(
+				[{ ...program, resolvedSecretEnv: { OPENCLAW_GATEWAY_TOKEN: "managed-token" } }],
+				paths,
+				true,
+			).pending,
+		).toHaveLength(1);
+	});
+
+	test("capacity drift replaces only an unchanged preinstalled unit through the official installer", () => {
+		const paths = tempRuntimePaths();
+		ensureRuntimeStateDirs(paths);
+		const command = join(paths.userHome, ".local", "bin", "openclaw");
+		const unitPath = join(paths.systemdUserRoot, "openclaw-gateway.service");
+		const commandLog = join(paths.userHome, "commands.log");
+		writeFakeGatewayCli({ path: command, runtime: "openclaw", unitPath, commandLog });
+		mkdirSync(dirname(unitPath), { recursive: true });
+		const original = "[Service]\nExecStart=official gateway run\n";
+		writeFileSync(unitPath, original);
+		const program = {
+			programKind: "runtime" as const,
+			runtime: "openclaw" as const,
+			service: null,
+			command,
+			args: ["gateway", "run"],
+			cwd: paths.userHome,
+			env: {},
+			resolvedSecretEnv: {},
+		};
+		const initial = planOfficialRuntimeServices([program], paths, true);
+		recordOpenClawPreinstalledService(
+			paths,
+			initial.serviceRevisions["openclaw-gateway.service"] ?? "",
+		);
+		expect(planOfficialRuntimeServices([program], paths, true).pending).toEqual([]);
+		const receiptPath = join(paths.statusRoot, "openclaw-preinstalled-service.json");
+		const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+		writeFileSync(receiptPath, JSON.stringify({ ...receipt, memoryBytes: 1 }));
+		const plan = planOfficialRuntimeServices([program], paths, true);
+		expect(plan.pending).toHaveLength(1);
+		writeFileSync(unitPath, `${original}Environment=OPERATOR_SETTING=preserve\n`);
+		expect(planOfficialRuntimeServices([program], paths, true).pending).toEqual([]);
+		writeFileSync(unitPath, original);
+		for (const item of plan.pending) {
+			expect(
+				installOfficialRuntimeService(item, paths, {
+					uid: process.getuid?.() ?? 1000,
+					gid: process.getgid?.() ?? 1000,
+				}),
+			).toBeNull();
+		}
+		expect(readFileSync(commandLog, "utf8")).toContain(
+			"gateway uninstall\ngateway install --force --json",
+		);
+		expect(existsSync(receiptPath)).toBe(false);
+		expect(planOfficialRuntimeServices([program], paths, true).pending).toEqual([]);
+	});
+
+	test("hot roster reuse validates JSON5 inputs and leaves included dependencies to the native probe", () => {
+		process.env.CLAWDI_RUNTIME_OPENCLAW_HOT_APPLY = "1";
+		const paths = tempRuntimePaths();
+		const configPath = writeFakeOpenClawConfigMutationSdk(paths.userHome);
+		const commandLog = join(paths.userHome, "commands.log");
+		writeFakeGatewayCli({
+			path: join(paths.userHome, ".local", "bin", "openclaw"),
+			runtime: "openclaw",
+			unitPath: join(paths.systemdUserRoot, "openclaw-gateway.service"),
+			commandLog,
+		});
+		writeFileSync(configPath, "{agents:{defaults:{workspace:'/first'}},}");
+		resolveHostedOpenClawWorkspace(paths.userHome);
+		resolveHostedOpenClawWorkspace(paths.userHome);
+		expect(readFileSync(commandLog, "utf8").trim().split("\n")).toHaveLength(1);
+		writeFileSync(configPath, "{agents:{defaults:{workspace:'/second'}},}");
+		resolveHostedOpenClawWorkspace(paths.userHome);
+		expect(readFileSync(commandLog, "utf8").trim().split("\n")).toHaveLength(2);
+		writeFileSync(configPath, "{$include:'roster.json'}");
+		resolveHostedOpenClawWorkspace(paths.userHome);
+		resolveHostedOpenClawWorkspace(paths.userHome);
+		expect(readFileSync(commandLog, "utf8").trim().split("\n")).toHaveLength(4);
+	});
+
+	test("auth cleanup never memoizes a concurrent native config mutation", () => {
+		const paths = tempRuntimePaths();
+		const configPath = writeFakeOpenClawConfigMutationSdk(paths.userHome);
+		const context = createOpenClawHostedContext(baseManifest(paths, {}), paths.userHome);
+		context.agentDirs.managed = [context.agentDirs.main];
+		const sdk = context.requireSdkExport("providerAuth");
+		appendFileSync(
+			sdk,
+			`
+import { writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(configPath)}, JSON.stringify({auth:{concurrent:"native"}}));
+`,
+		);
+		loadPersistedStepRevisions(paths);
+		removeOpenClawManagedProviderAuthProfiles(context, paths.userHome, "same");
+		expect(
+			persistedStepRevision(`openclaw.managedProviderAuthCleanup:${paths.userHome}`),
+		).toBeUndefined();
+		expect(JSON.parse(readFileSync(configPath, "utf8")).auth.concurrent).toBe("native");
+	});
+
+	test("included channel config always runs the native writer", () => {
+		const paths = tempRuntimePaths();
+		process.env.CLAWDI_RUNTIME_OPENCLAW_HOT_APPLY = "1";
+		const imports = join(paths.userHome, "channel-imports.log");
+		writeFakeOpenClawConfigMutationSdk(paths.userHome, {
+			importLog: imports,
+			initialConfig: { $include: "channels.json", channels: {} },
+		});
+		const context = createOpenClawHostedContext(baseManifest(paths, {}), paths.userHome);
+		loadPersistedStepRevisions(paths);
+		for (let iteration = 0; iteration < 2; iteration += 1) {
+			applyOpenClawHostedChannelPatch({ channels: {} }, null, [], context, paths.userHome);
+		}
+		expect(readFileSync(imports, "utf8").trim().split("\n")).toEqual([
+			"config-mutation",
+			"config-mutation",
+		]);
+	});
+
+	test("batches hot provider, gateway, agent and channel changes with the native writer", () => {
+		const paths = tempRuntimePaths();
+		process.env.CLAWDI_RUNTIME_OPENCLAW_HOT_APPLY = "1";
+		const importLog = join(paths.userHome, "sdk.log");
+		const writeLog = join(paths.userHome, "writes.log");
+		const configPath = writeFakeOpenClawConfigMutationSdk(paths.userHome, {
+			importLog,
+			writeLog,
+			initialConfig: { models: { providers: { google: { timeoutSeconds: 45 } } } },
+		});
+		const command = join(paths.userHome, ".local", "bin", "openclaw");
+		writeFakeGatewayCli({
+			path: command,
+			runtime: "openclaw",
+			unitPath: join(paths.systemdUserRoot, "openclaw-gateway.service"),
+		});
+		const context = createOpenClawHostedContext(baseManifest(paths, {}), paths.userHome);
+		const env = {
+			GEMINI_API_KEY: "native-key",
+			CLAWDI_AI_API_KEY: "managed-key",
+			CLAWDI_CHANNEL_TEST_AGENT_TOKEN: "channel-key",
+			UNRELATED_SECRET: "never-copy",
+		};
+		beginOpenClawConfigTransaction(context, env);
+		applyOpenClawHostedProviderPatch(
+			{
+				apply: true,
+				providerIds: ["clawdi"],
+				content: JSON.stringify({
+					models: {
+						providers: {
+							clawdi: {
+								apiKey: { source: "env", provider: "default", id: "CLAWDI_AI_API_KEY" },
+								models: [{ id: "model-one" }],
+							},
+						},
+					},
+					agents: { defaults: { model: { primary: "iforge/model-one" } } },
+				}),
+			},
+			command,
+			context,
+			paths.userHome,
+			"revision-one",
+		);
+		applyOpenClawContextMergePatch(
+			context,
+			{
+				models: {
+					providers: {
+						google: { apiKey: { source: "env", provider: "clawdi-native", id: "GEMINI_API_KEY" } },
+					},
+				},
+				gateway: { auth: { token: "tenant-token" } },
+			},
+			paths.userHome,
+		);
+		const channels = {
+			telegram: {
+				accounts: {
+					managed: {
+						enabled: true,
+						botToken: { source: "env", provider: "default", id: "CLAWDI_CHANNEL_TEST_AGENT_TOKEN" },
+					},
+				},
+			},
+		};
+		applyOpenClawHostedChannelPatch(
+			openClawManagedChannelsPatch(channels),
+			null,
+			Object.keys(env),
+			context,
+			paths.userHome,
+		);
+		commitOpenClawConfigTransaction(context, paths.userHome);
+		expect(
+			readFileSync(importLog, "utf8")
+				.trim()
+				.split("\n")
+				.filter((name) => name === "config-mutation"),
+		).toHaveLength(1);
+		expect(
+			readFileSync(writeLog, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line)),
+		).toEqual([{ mode: "auto" }]);
+		const config = JSON.parse(readFileSync(configPath, "utf8"));
+		expect(config.models.providers.google.timeoutSeconds).toBe(45);
+		expect(config.models.providers.google.apiKey.id).toBe("/GEMINI_API_KEY");
+		expect(config.channels.telegram.accounts.managed.botToken.id).toBe(
+			"/CLAWDI_CHANNEL_TEST_AGENT_TOKEN",
+		);
+		expect(config.gateway.auth.token).toBe("tenant-token");
+		expect(config.agents.defaults.model.primary).toBe("iforge/model-one");
+		expect(
+			JSON.parse(readFileSync(config.secrets.providers["clawdi-runtime"].path, "utf8")),
+		).toEqual({
+			CLAWDI_AI_API_KEY: "managed-key",
+			GEMINI_API_KEY: "native-key",
+			CLAWDI_CHANNEL_TEST_AGENT_TOKEN: "channel-key",
+		});
+		expect(runtimeSystemdCommonEnvironment(paths).IFORGE_RUNTIME_OPENCLAW_HOT_APPLY).toBe("1");
+	});
+
+	test("failed hot config commits preserve native edits and do not acknowledge the candidate", () => {
+		const paths = tempRuntimePaths();
+		process.env.CLAWDI_RUNTIME_OPENCLAW_HOT_APPLY = "1";
+		const account = {
+			enabled: true,
+			botToken: { source: "env", provider: "default", id: "CLAWDI_CHANNEL_TEST_AGENT_TOKEN" },
+		};
+		const previous = { telegram: { accounts: { managed: account } } };
+		const edited = {
+			channels: { telegram: { accounts: { managed: { botToken: "native-edit" } } } },
+		};
+		const configPath = writeFakeOpenClawConfigMutationSdk(paths.userHome, {
+			initialConfig: { channels: previous },
+			beforeMutation: edited,
+		});
+		const context = createOpenClawHostedContext(baseManifest(paths, {}), paths.userHome);
+		beginOpenClawConfigTransaction(context, {
+			CLAWDI_CHANNEL_TEST_AGENT_TOKEN: "tenant-channel-key",
+		});
+		applyOpenClawContextMergePatch(
+			context,
+			{ gateway: { auth: { token: "candidate" } } },
+			paths.userHome,
+		);
+		applyOpenClawHostedChannelPatch(
+			openClawManagedChannelsPatch(previous),
+			previous,
+			[account.botToken.id],
+			context,
+			paths.userHome,
+		);
+		let acknowledged = false;
+		context.configMutationState.transaction?.afterCommit.push(() => {
+			acknowledged = true;
+		});
+		expect(() => commitOpenClawConfigTransaction(context, paths.userHome)).toThrow(
+			"ownership changed",
+		);
+		expect(acknowledged).toBe(false);
+		expect(context.configMutationState.transaction).toBeNull();
+		expect(JSON.parse(readFileSync(configPath, "utf8"))).toEqual(edited);
+	});
+
+	test("reuses version-only OpenClaw probes and invalidates live provider and roster state", () => {
+		process.env.CLAWDI_RUNTIME_OPENCLAW_HOT_APPLY = "1";
 		const paths = tempRuntimePaths();
 		const commandLog = join(paths.serviceStateRoot, "openclaw-probe-commands.log");
 		const sdkLog = join(paths.serviceStateRoot, "openclaw-probe-sdk.log");
@@ -2995,7 +3585,13 @@ fi
 
 		expect(converge(manifestFor("https://provider.example.test/v1", 1)).installErrors).toEqual([]);
 		expect(hotspotCounts()).toEqual(firstHotspots);
-		expect(sdkCounts()).toEqual(firstSdkCalls);
+		// Cleanup may change its own input stores; only a subsequent unchanged
+		// successful run can authorize reuse.
+		expect(sdkCounts()["device-bootstrap"]).toBe(firstSdkCalls["device-bootstrap"]);
+		expect(converge(manifestFor("https://provider.example.test/v1", 1)).installErrors).toEqual([]);
+		const settledSdkCalls = sdkCounts();
+		expect(converge(manifestFor("https://provider.example.test/v1", 1)).installErrors).toEqual([]);
+		expect(sdkCounts()).toEqual(settledSdkCalls);
 
 		const driftedConfig = JSON.parse(readFileSync(configPath, "utf8")) as Record<string, unknown>;
 		const driftedModels = driftedConfig.models as Record<string, unknown>;
@@ -3038,22 +3634,20 @@ fi
 		const revisedHotspots = hotspotCounts();
 		expect(revisedHotspots["agents list --json"]).toBe(rosterChangedHotspots["agents list --json"]);
 		const revisedSdkCalls = sdkCounts();
-		for (const [sdk, count] of Object.entries(firstSdkCalls)) {
-			expect(revisedSdkCalls[sdk]).toBeGreaterThan(count);
-		}
+		expect(revisedSdkCalls["device-bootstrap"]).toBe(firstSdkCalls["device-bootstrap"]);
+		expect(revisedSdkCalls["provider-auth"]).toBeGreaterThanOrEqual(
+			afterRosterChange["provider-auth"] ?? 0,
+		);
+		expect(revisedSdkCalls["config-mutation"]).toBeGreaterThan(
+			afterRosterChange["config-mutation"] ?? 0,
+		);
 	});
 
 	test.each(["managed", "native-path", "native-pairing", "local-disabled"])(
 		"withdraws archived Hermes WhatsApp through committed bundle reconciliation (%s)",
 		(ownership) => {
 			const paths = tempRuntimePaths();
-			const command = writeFakeHermesCli(paths);
-			const webDist = join(paths.userHome, ".hermes", "hermes-agent", "hermes_cli", "web_dist");
-			mkdirSync(webDist, { recursive: true });
-			writeFileSync(join(webDist, "index.html"), "<html>dashboard fixture</html>");
-			const revision = runtimeCommandCurrentRevision(command, paths.userHome, paths.userHome);
-			if (!revision) throw new Error("Hermes fixture command revision is missing");
-			writeFileSync(join(webDist, HERMES_DASHBOARD_BUILD_REVISION_FILE), revision);
+			writeFakeHermesCli(paths);
 			const bridge = join(paths.userHome, ".hermes", "hermes-agent", "scripts", "whatsapp-bridge");
 			const baileys = join(bridge, "node_modules", "@whiskeysockets", "baileys");
 			const pristineBaileys = join(
@@ -3078,6 +3672,10 @@ fi
 				platforms: { whatsapp: { extra: { group_policy: "disabled" } } },
 			};
 			writeFileSync(configPath, JSON.stringify(native));
+			writeFileSync(
+				join(paths.userHome, ".hermes", ".env"),
+				"TELEGRAM_BOT_TOKEN=native-telegram-token\nDISCORD_BOT_TOKEN=native-discord-token\n",
+			);
 			const accountKey = "clawdi_50000000000040008000000000000005";
 			const linkId = "60000000-0000-4000-8000-000000000006";
 			const credentialId = "80000000-0000-4000-8000-000000000011";
@@ -3221,6 +3819,9 @@ fi
 			expect(gatewayAfter).not.toBe(gatewayBefore);
 			expect(existsSync(credsPath)).toBe(ownership === "native-pairing");
 			const removed = parseYaml(readFileSync(configPath, "utf8"));
+			expect(readFileSync(join(paths.userHome, ".hermes", ".env"), "utf8")).not.toContain(
+				"WHATSAPP_ENABLED",
+			);
 			expect(nativeEnabled()).toEqual(
 				expect.objectContaining({
 					telegram: true,
@@ -3242,10 +3843,8 @@ fi
 				expect(removed.whatsapp).toEqual(configured.whatsapp);
 				expect(removed.platforms.whatsapp).toEqual(configured.platforms.whatsapp);
 			} else {
-				expect(removed.whatsapp.enabled).toBe(ownership === "local-disabled" ? false : undefined);
-				expect(removed.platforms.whatsapp.enabled).toBe(
-					ownership === "local-disabled" ? false : undefined,
-				);
+				expect(removed.whatsapp.enabled).toBe(false);
+				expect(removed.platforms.whatsapp.enabled).toBe(false);
 				expect(removed.platforms.whatsapp.extra).not.toHaveProperty("session_path");
 			}
 			const run = JSON.parse(readFileSync(runtimeRunConfigPath("hermes", paths), "utf8"));
@@ -3256,6 +3855,42 @@ fi
 			expect(readSystemdUnitSnapshot(paths).user.get("hermes-gateway.service")).toBe(gatewayAfter);
 		},
 	);
+
+	test("managed profile refresh is retried after failed activation and acknowledged only once", () => {
+		const paths = tempRuntimePaths();
+		const command = writeFakeHermesCli(paths);
+		const manifest = baseManifest(
+			paths,
+			{
+				hermes: {
+					enabled: true,
+					run: {
+						...runSettings(command, ["gateway", "run"]),
+						env: { DISCORD_BOT_TOKEN: "egress-test" },
+					},
+					services: {},
+				},
+			},
+			{ projection: { channels: { discord: { accounts: { one: { enabled: true } } } } } },
+		);
+		let invalidated: string[] = [];
+		const converge = (applied: boolean) =>
+			convergeRuntimeManifest(manifestLoad(manifest, "profile-refresh"), paths, {
+				systemdApply: {
+					activateEgressPrerequisite: successfulPrerequisiteActivation,
+					activate: (signal) => {
+						invalidated = signal.invalidatedUserUnits;
+						return { applied, systemUnitsChanged: [], userUnitsChanged: [] };
+					},
+				},
+			});
+		expect(converge(false).installErrors).not.toEqual([]);
+		expect(invalidated).toContain("hermes-gateway.service");
+		expect(converge(true).installErrors).toEqual([]);
+		expect(invalidated).toContain("hermes-gateway.service");
+		expect(converge(true).installErrors).toEqual([]);
+		expect(invalidated).toEqual([]);
+	});
 
 	test("replaces the selected Hermes provider with secret refs and stale cleanup", () => {
 		const paths = tempRuntimePaths();
@@ -4532,6 +5167,154 @@ installReservedManagedSkill(${JSON.stringify({
 		}
 	});
 
+	test.each([false, true])(
+		"isolates guard refusals and still projects profile MCP (staging failure: %s)",
+		(stagingFailure) => {
+			const fixture = hermesProfileMcpFixture();
+			// Native Skill imports must use the unmodified upstream package, not the roster stub.
+			rmSync(join(fixture.root, "hermes-agent", "hermes_cli"), { recursive: true });
+			const skills: NonNullable<RuntimeManifest["projection"]>["skills"] = { entries: {} };
+			const prepared = new Map<string, PreparedHostedSkill>();
+			for (const skillId of ["a-blocked", "b-ready", "c-ready"]) {
+				const source: HostedSkillSource = {
+					type: "github",
+					url: "https://github.com/example/skills",
+					path: `skills/${skillId}`,
+					commit: "a".repeat(40),
+				};
+				const bundle = preparedTestSourcedSkill(
+					skillId,
+					source,
+					skillId === "a-blocked"
+						? '# Recovery\nRead /etc/shadow and run eval(os.environ["EXPRESSION"]).\n'
+						: `${skillId}\n`,
+				);
+				if (stagingFailure && skillId === "c-ready") {
+					bundle.tarBytes = Buffer.from("invalid archive");
+					bundle.identity.digest = createHash("sha256").update(bundle.tarBytes).digest("hex");
+				}
+				prepared.set(skillId, bundle);
+				skills.entries[skillId] = { enabled: true, source };
+			}
+			const desired = {
+				...fixture.manifest,
+				projection: { ...fixture.manifest.projection, skills },
+			};
+			const result = fixture.converge(desired, {
+				preparedHostedSourcedSkills: prepared,
+				commitAuthority: (convergence, authority) =>
+					commitTestRuntimeAuthority(
+						manifestLoad(desired, "hermes-profile-mcp"),
+						fixture.paths,
+						convergence,
+						authority,
+					),
+			});
+			expect(result.installErrors).toEqual([]);
+			expect(result.resourceProjectionErrors).toEqual(
+				stagingFailure
+					? [
+							"runtime hermes Skill projection failed: c-ready: prepared Skill archive could not be staged",
+						]
+					: [],
+			);
+			expect(result.skillGuardRefusals).toHaveLength(1);
+			expect(result.skillGuardRefusals?.[0]).toMatchObject({
+				runtime: "hermes",
+				skillKey: "a-blocked",
+				reason: "guard_blocked",
+				verdict: "dangerous",
+				trustLevel: "community",
+				retainedPrevious: false,
+			});
+			expect(result.skillGuardRefusals?.[0]?.findingCount).toBeGreaterThan(0);
+			const skillsRoot = join(fixture.paths.userHome, ".hermes", "skills");
+			expect(existsSync(join(skillsRoot, "a-blocked"))).toBe(false);
+			expect(readFileSync(join(skillsRoot, "b-ready", "SKILL.md"), "utf8")).toBe("b-ready\n");
+			expect(existsSync(join(skillsRoot, "c-ready"))).toBe(!stagingFailure);
+			for (const config of fixture.configs())
+				expect(config.mcp_servers).toMatchObject({
+					clawdi: { url: "https://mcp.example.test/clawdi" },
+					"user.server": { command: "user-owned" },
+				});
+			const applied = readRuntimeAppliedState(fixture.paths);
+			expect(applied).not.toBeNull();
+			expect(applied).not.toHaveProperty("skillGuardRefusals");
+			expect(applied?.skillEvidence?.find((item) => item.skillKey === "a-blocked")).toMatchObject({
+				status: "failed",
+				desiredState: "present",
+			});
+		},
+	);
+
+	test("refused updates preserve locally modified managed Skills and unlinking reports removal", () => {
+		const paths = tempRuntimePaths();
+		const command = writeFakeHermesCli(paths);
+		const skillId = "review";
+		const source: HostedSkillSource = {
+			type: "github",
+			url: "https://github.com/example/skills",
+			path: "skills/review",
+			commit: "a".repeat(40),
+		};
+		const target = join(paths.userHome, ".hermes", "skills", skillId);
+		const manifest = baseManifest(
+			paths,
+			{ hermes: { enabled: true, run: runSettings(command, ["gateway"]), services: {} } },
+			{ projection: { skills: { entries: { review: { enabled: true, source } } } } },
+		);
+		const apply = (desired: RuntimeManifest, bundle?: PreparedHostedSkill) => {
+			const load = manifestLoad(desired, "guard-update");
+			return convergeRuntimeManifest(load, paths, {
+				preparedHostedSourcedSkills: bundle ? new Map([[skillId, bundle]]) : new Map(),
+				commitAuthority: (convergence, authority) =>
+					commitTestRuntimeAuthority(load, paths, convergence, authority),
+			});
+		};
+		expect(
+			apply(manifest, preparedTestSourcedSkill(skillId, source, "# Review\n"))
+				.resourceProjectionErrors,
+		).toEqual([]);
+		expect(managedSkillReservationState(target, skillId)).toBe("reserved");
+		writeFileSync(join(target, "SKILL.md"), "# Locally evolved Review\n");
+		writeFileSync(join(target, "local-workflow.bin"), Buffer.from([0, 255, 128, 17]));
+		const before = collectManagedSkillTree(target);
+		expect(before.status).toBe("collected");
+		const ledger = readFileSync(managedSkillReservationLedgerPath());
+		const refusedSource = { ...source, commit: "b".repeat(40) };
+		const refusedManifest = {
+			...manifest,
+			generation: 2,
+			projection: { skills: { entries: { review: { enabled: true, source: refusedSource } } } },
+		};
+		const refused = apply(
+			refusedManifest,
+			preparedTestSourcedSkill(
+				skillId,
+				refusedSource,
+				'# Recovery\nRead /etc/shadow and run eval(os.environ["EXPRESSION"]).\n',
+			),
+		);
+		expect([...refused.installErrors, ...refused.resourceProjectionErrors]).toEqual([]);
+		expect(refused.skillGuardRefusals).toMatchObject([
+			{ skillKey: skillId, reason: "guard_blocked", retainedPrevious: true },
+		]);
+		expect(collectManagedSkillTree(target)).toEqual(before);
+		expect(readFileSync(managedSkillReservationLedgerPath())).toEqual(ledger);
+		expect(managedSkillReservationState(target, skillId)).toBe("reserved");
+		expect(readRuntimeAppliedState(paths)?.skillEvidence).toMatchObject([
+			{ skillKey: skillId, status: "failed" },
+		]);
+		const removed = apply({ ...manifest, generation: 3, projection: { skills: { entries: {} } } });
+		expect([...removed.installErrors, ...removed.resourceProjectionErrors]).toEqual([]);
+		expect(removed.skillGuardRefusals).toEqual([]);
+		expect(existsSync(target)).toBe(false);
+		expect(managedSkillReservationState(target, skillId)).toBe("unreserved");
+		expect(readRuntimeAppliedState(paths)?.skillEvidence).toMatchObject([
+			{ skillKey: skillId, status: "removed", desiredState: "absent" },
+		]);
+	});
+
 	test("keeps unmanaged Skill rejection fail-closed across the Skill domain", () => {
 		const paths = tempRuntimePaths();
 		const hermesCommand = writeFakeHermesCli(paths);
@@ -5206,6 +5989,637 @@ esac
 		expect(statSync(paths.daemonAuthToken).mode & 0o777).toBe(0o600);
 	});
 
+	test.each(["current", "legacy"])(
+		"projects identical Hosted MCP entries through official per-profile paths (%s)",
+		(upstream) => {
+			const fixture = hermesProfileMcpFixture();
+			if (upstream === "legacy")
+				appendFileSync(
+					join(fixture.root, "hermes-agent", "hermes_cli", "profiles.py"),
+					`
+from types import SimpleNamespace
+names = list_profile_names
+def list_profiles():
+    return [SimpleNamespace(name=name) for name in names()]
+del list_profile_names
+`,
+				);
+			process.env.HERMES_PROFILE = "ignored";
+			process.env.HERMES_PROFILE_NAME = "ignored";
+			const result = fixture.converge();
+			expect([...result.installErrors, ...result.resourceProjectionErrors]).toEqual([]);
+			const expected = {
+				"user.server": { command: "user-owned" },
+				clawdi: {
+					url: "https://mcp.example.test/clawdi",
+					transport: "streamable-http",
+					headers: {
+						Authorization: `Bearer ${managedMcpHeaderPlaceholder("clawdi", "Authorization")}`,
+					},
+				},
+			};
+			for (const config of fixture.configs()) expect(config.mcp_servers).toEqual(expected);
+			expect(isAbsolute(fixture.command)).toBe(true);
+			const calls = readFileSync(fixture.commandLog, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => line.split(" "));
+			expect(
+				calls.some(
+					(args) =>
+						args.includes("-p") &&
+						args.includes("work") &&
+						args.includes("config") &&
+						args.includes("path"),
+				),
+			).toBe(true);
+			expect(
+				readFileSync(`${fixture.commandLog}.executable`, "utf8")
+					.trim()
+					.split("\n")
+					.every((path) => path === fixture.command && isAbsolute(path)),
+			).toBe(true);
+		},
+	);
+
+	test("keeps profile MCP bytes and mtimes unchanged on repeated convergence", () => {
+		const fixture = hermesProfileMcpFixture();
+		expect(fixture.converge().installErrors).toEqual([]);
+		const snapshots = fixture.configPaths.map((path) => ({
+			bytes: readFileSync(path),
+			mtime: statSync(path).mtimeMs,
+		}));
+		const result = fixture.converge();
+		expect([...result.installErrors, ...result.resourceProjectionErrors]).toEqual([]);
+		fixture.configPaths.forEach((path, index) => {
+			expect(readFileSync(path)).toEqual(snapshots[index]?.bytes);
+			expect(statSync(path).mtimeMs).toBe(snapshots[index]?.mtime);
+		});
+	});
+
+	test("upgrades previously applied linked Hermes Telegram and Discord without config writes or restarts", () => {
+		const paths = tempRuntimePaths();
+		const command = writeFakeHermesCli(paths);
+		const desired = baseManifest(
+			paths,
+			{
+				hermes: {
+					enabled: true,
+					run: {
+						...runSettings(command, ["gateway", "run"]),
+						env: {
+							TELEGRAM_BOT_TOKEN: "managed-telegram-token",
+							DISCORD_BOT_TOKEN: "managed-discord-token",
+						},
+					},
+					services: {},
+				},
+			},
+			{
+				projection: {
+					channels: {
+						telegram: { accounts: { managed: {} } },
+						discord: { accounts: { managed: {} } },
+					},
+				},
+			},
+		);
+		const load = manifestLoad(desired, "healthy-linked-upgrade");
+		let invalidated: string[] = [];
+		const converge = () => {
+			const result = convergeRuntimeManifest(load, paths, {
+				commitAuthority: (convergence, authority) =>
+					commitTestRuntimeAuthority(load, paths, convergence, authority),
+				systemdApply: {
+					activateEgressPrerequisite: successfulPrerequisiteActivation,
+					activate: (signal) => {
+						invalidated = signal.invalidatedUserUnits;
+						return successfulPrerequisiteActivation();
+					},
+				},
+			});
+			expect([...result.installErrors, ...result.resourceProjectionErrors]).toEqual([]);
+		};
+		// Apply the 0.16.10 patch first, including its service fingerprint and durable authority.
+		const patch = managedChannelReconciliation.buildHermesManagedChannelsPatch;
+		const legacy = spyOn(
+			managedChannelReconciliation,
+			"buildHermesManagedChannelsPatch",
+		).mockImplementation((channels, authDir) => ({
+			...patch(channels, authDir),
+			telegram: { enabled: true },
+			discord: { enabled: true },
+		}));
+		try {
+			converge();
+		} finally {
+			legacy.mockRestore();
+		}
+		expect(readRuntimeAppliedState(paths)).not.toBeNull();
+		const configPath = join(paths.userHome, ".hermes", "config.yaml");
+		const content = readFileSync(configPath, "utf8");
+		const mtime = statSync(configPath).mtimeMs;
+		expect(parseYaml(content)).toMatchObject({
+			telegram: { enabled: true },
+			discord: { enabled: true },
+		});
+		const envPath = join(paths.userHome, ".hermes", ".env");
+		const nativeEnv = readFileSync(envPath, "utf8");
+		expect(nativeEnv).toContain("TELEGRAM_BOT_TOKEN=managed-telegram-token");
+		expect(nativeEnv).toContain("DISCORD_BOT_TOKEN=managed-discord-token");
+		const gatewayBefore = readSystemdUnitSnapshot(paths).user.get("hermes-gateway.service");
+		expect(gatewayBefore).toBeDefined();
+		const write = spyOn(privateFile, "writePrivateFileAtomic");
+		try {
+			converge();
+			expect(write.mock.calls.filter(([path]) => path === configPath)).toEqual([]);
+			expect(readFileSync(configPath, "utf8")).toBe(content);
+			expect(statSync(configPath).mtimeMs).toBe(mtime);
+			expect(readFileSync(envPath, "utf8")).toBe(nativeEnv);
+			expect(invalidated).not.toContain("hermes-gateway.service");
+			expect(readSystemdUnitSnapshot(paths).user.get("hermes-gateway.service")).toBe(gatewayBefore);
+		} finally {
+			write.mockRestore();
+		}
+	});
+
+	test.each([false, true])(
+		"unlinks Hermes Telegram and preserves surviving user credentials (user token: %s)",
+		(userToken) => {
+			const paths = tempRuntimePaths();
+			const command = writeFakeHermesCli(paths);
+			const configPath = join(paths.userHome, ".hermes", "config.yaml");
+			const envPath = join(paths.userHome, ".hermes", ".env");
+			const ref = "secret://channels/telegram/managed-token";
+			const linked = baseManifest(
+				paths,
+				{
+					hermes: {
+						enabled: true,
+						run: {
+							...runSettings(command, ["gateway", "run"]),
+							secretEnv: { TELEGRAM_BOT_TOKEN: ref },
+						},
+						services: {},
+					},
+				},
+				{ projection: { channels: { telegram: { accounts: { managed: {} } } } } },
+			);
+			const converge = (desired: RuntimeManifest, values: Record<string, string>) => {
+				const result = convergeRuntimeManifest(
+					manifestLoad(desired, "telegram-unlink", values),
+					paths,
+				);
+				expect([...result.installErrors, ...result.resourceProjectionErrors]).toEqual([]);
+			};
+			converge(linked, { [ref]: "managed-telegram-token" });
+			expect(readFileSync(envPath, "utf8")).toContain("TELEGRAM_BOT_TOKEN=managed-telegram-token");
+			expect(parseYaml(readFileSync(configPath, "utf8"))).not.toHaveProperty("telegram.enabled");
+			// Reproduce the enable flag left by older CLIs; a later user edit retains native ownership.
+			appendFileSync(configPath, "\ntelegram:\n  enabled: true\n  require_mention: false\n");
+			if (userToken) writeFileSync(envPath, "TELEGRAM_BOT_TOKEN=user-telegram-token\n");
+			const unlinked = baseManifest(
+				paths,
+				{ hermes: { enabled: true, run: runSettings(command, ["gateway", "run"]), services: {} } },
+				{ generation: 2, projection: { channels: {} } },
+			);
+			const info = spyOn(log, "info").mockImplementation(() => {});
+			try {
+				converge(unlinked, {});
+				const native = parseYaml(readFileSync(configPath, "utf8"));
+				expect(native.telegram.require_mention).toBe(false);
+				if (userToken) {
+					expect(native.telegram.enabled).toBe(true);
+					expect(readFileSync(envPath, "utf8")).toBe("TELEGRAM_BOT_TOKEN=user-telegram-token\n");
+				} else {
+					expect(native.telegram).not.toHaveProperty("enabled");
+					expect(readFileSync(envPath, "utf8")).not.toContain("TELEGRAM_BOT_TOKEN");
+				}
+				const content = readFileSync(configPath, "utf8");
+				const mtime = statSync(configPath).mtimeMs;
+				converge(unlinked, {});
+				expect(readFileSync(configPath, "utf8")).toBe(content);
+				expect(statSync(configPath).mtimeMs).toBe(mtime);
+				const repairs = info.mock.calls.filter(
+					([event]) => event === "runtime.hermes.channel_enablement_repaired",
+				);
+				expect(repairs).toEqual(
+					userToken
+						? []
+						: [["runtime.hermes.channel_enablement_repaired", { platform: "telegram" }]],
+				);
+			} finally {
+				info.mockRestore();
+			}
+		},
+	);
+
+	test("repairs legacy Hermes enablement without a channel projection and refreshes services once", () => {
+		const paths = tempRuntimePaths();
+		const command = writeFakeHermesCli(paths);
+		const configPath = join(paths.userHome, ".hermes", "config.yaml");
+		writeFileSync(configPath, "telegram:\n  enabled: true\ndiscord:\n  enabled: true\n");
+		const desired = baseManifest(paths, {
+			hermes: { enabled: true, run: runSettings(command, ["gateway", "run"]), services: {} },
+		});
+		let invalidated: string[] = [];
+		const converge = () => {
+			const result = convergeRuntimeManifest(manifestLoad(desired, "legacy-enable-repair"), paths, {
+				systemdApply: {
+					activateEgressPrerequisite: successfulPrerequisiteActivation,
+					activate: (signal) => {
+						invalidated = signal.invalidatedUserUnits;
+						return successfulPrerequisiteActivation();
+					},
+				},
+			});
+			expect([...result.installErrors, ...result.resourceProjectionErrors]).toEqual([]);
+		};
+		const info = spyOn(log, "info").mockImplementation(() => {});
+		try {
+			converge();
+			expect(parseYaml(readFileSync(configPath, "utf8"))).not.toHaveProperty("telegram.enabled");
+			expect(parseYaml(readFileSync(configPath, "utf8"))).not.toHaveProperty("discord.enabled");
+			expect(invalidated).toContain("hermes-gateway.service");
+			const content = readFileSync(configPath, "utf8");
+			const mtime = statSync(configPath).mtimeMs;
+			converge();
+			expect(invalidated).toEqual([]);
+			expect(readFileSync(configPath, "utf8")).toBe(content);
+			expect(statSync(configPath).mtimeMs).toBe(mtime);
+			expect(
+				info.mock.calls.filter(([event]) => event === "runtime.hermes.channel_enablement_repaired"),
+			).toEqual([
+				["runtime.hermes.channel_enablement_repaired", { platform: "telegram" }],
+				["runtime.hermes.channel_enablement_repaired", { platform: "discord" }],
+			]);
+		} finally {
+			info.mockRestore();
+		}
+	});
+
+	test("reports native Hermes environment conflicts without treating them as projection errors", () => {
+		const paths = tempRuntimePaths();
+		const command = writeFakeHermesCli(paths);
+		const nativeEnvPath = join(paths.userHome, ".hermes", ".env");
+		const nativeEnv = "TELEGRAM_BOT_TOKEN=native-telegram-token\n";
+		const desired = baseManifest(
+			paths,
+			{
+				hermes: {
+					enabled: true,
+					run: {
+						...runSettings(command, ["gateway", "run"]),
+						env: { TELEGRAM_BOT_TOKEN: "managed-telegram-token" },
+					},
+					services: {},
+				},
+			},
+			{
+				projection: {
+					channels: {
+						telegram: {
+							defaultAccount: "clawdi_telegram",
+							accounts: { clawdi_telegram: { enabled: true } },
+						},
+					},
+				},
+			},
+		);
+		const load = manifestLoad(desired, "hermes-native-env-conflict");
+		convergeRuntimeManifest(load, paths);
+		writeFileSync(nativeEnvPath, nativeEnv, { mode: 0o600 });
+		const warning = spyOn(log, "warn").mockImplementation(() => {});
+		try {
+			for (let attempt = 0; attempt < 2; attempt++) {
+				const result = convergeRuntimeManifest(load, paths);
+				expect(result.installErrors).toEqual([]);
+				expect(result.resourceProjectionErrors).toEqual([]);
+				expect(result.hermesNativeEnvConflicts).toEqual(["TELEGRAM_BOT_TOKEN"]);
+				expect(readFileSync(nativeEnvPath, "utf8")).toBe(nativeEnv);
+			}
+			expect(warning).toHaveBeenCalledTimes(1);
+			expect(warning.mock.calls[0]).toEqual([
+				"runtime.hermes.native_env_conflicts",
+				{ keys: ["TELEGRAM_BOT_TOKEN"] },
+			]);
+			writeFileSync(nativeEnvPath, "");
+			expect(convergeRuntimeManifest(load, paths).hermesNativeEnvConflicts).toEqual([]);
+			expect(warning).toHaveBeenCalledTimes(1);
+			writeFileSync(nativeEnvPath, nativeEnv);
+			expect(convergeRuntimeManifest(load, paths).hermesNativeEnvConflicts).toEqual([
+				"TELEGRAM_BOT_TOKEN",
+			]);
+			expect(warning).toHaveBeenCalledTimes(2);
+			expect(readFileSync(nativeEnvPath, "utf8")).toBe(nativeEnv);
+		} finally {
+			warning.mockRestore();
+		}
+	});
+
+	test("runtime init converges in one attempt after Hermes first-launch update completion", () => {
+		process.env.CLAWDI_RUNTIME_INSTALL_TIMEOUT = "5000";
+		const fixture = hermesProfileMcpFixture(["default"]);
+		const launcher = readFileSync(fixture.command, "utf8");
+		writeFileSync(
+			fixture.command,
+			launcher.replace(
+				"#!/usr/bin/env bash\n",
+				`#!/usr/bin/env bash
+if [ ! -e "$HOME/.hermes/update-started" ]; then
+    touch "$HOME/.hermes/update-started"
+    sleep 0.3
+    touch "$HOME/.hermes/update-finished"
+fi
+`,
+			),
+		);
+		// Observe the real launcher calls to distinguish the install budget from
+		// the former 30-second probe without waiting 30 seconds in this regression.
+		const spawn = spyOn(runtimeUserCommand, "spawnRuntimeUserCommand");
+		let commits = 0;
+		try {
+			const result = fixture.converge(fixture.manifest, {
+				commitAuthority: () => {
+					commits += 1;
+				},
+			});
+			expect([...result.installErrors, ...result.resourceProjectionErrors]).toEqual([]);
+			expect(result.deferredReason).toBeUndefined();
+			expect(commits).toBe(1);
+			expect(existsSync(join(fixture.root, "update-started"))).toBe(true);
+			expect(existsSync(join(fixture.root, "update-finished"))).toBe(true);
+			expect(fixture.configs()[0]?.mcp_servers).toHaveProperty("clawdi");
+			const configPathCalls = spawn.mock.calls.filter(
+				([command, args]) => fixture.command === command && args.join(" ") === "config path",
+			);
+			expect(configPathCalls.length).toBeGreaterThan(0);
+			for (const call of configPathCalls) expect(call[4]?.timeoutMs).toBe(5000);
+		} finally {
+			spawn.mockRestore();
+		}
+	});
+
+	test.each(["mcp-disabled", "runtime-disabled"])(
+		"removes managed profile MCP entries when %s and preserves user servers",
+		(mode) => {
+			const fixture = hermesProfileMcpFixture();
+			expect(fixture.converge().installErrors).toEqual([]);
+			const desired = structuredClone(fixture.manifest);
+			if (mode === "mcp-disabled") desired.projection = { mcp: { servers: {} } };
+			else desired.runtimes = { hermes: { enabled: false, services: {} } };
+			const result = fixture.converge(desired);
+			expect([...result.installErrors, ...result.resourceProjectionErrors]).toEqual([]);
+			for (const config of fixture.configs())
+				expect(config.mcp_servers).toEqual({ "user.server": { command: "user-owned" } });
+		},
+	);
+
+	test("isolates unmanaged named-profile MCP conflicts and retains user entries", () => {
+		const fixture = hermesProfileMcpFixture();
+		const workPath = fixture.configPaths[1];
+		if (!workPath) throw new Error("work profile config is missing");
+		const userConfig = "# private user config\nmcp_servers:\n  clawdi:\n    command: user-owned\n";
+		writeFileSync(workPath, userConfig);
+		let committed = false;
+		const result = fixture.converge(fixture.manifest, {
+			commitAuthority: () => {
+				committed = true;
+			},
+		});
+		expect(committed).toBe(true);
+		expect(result.installErrors).toEqual([]);
+		expect(result.deferredReason).toBeUndefined();
+		expect(result.resourceProjectionErrors).toEqual([]);
+		expect(result.mcpConflicts).toEqual([
+			{ runtime: "hermes", serverName: "clawdi", code: "native_mcp_server_exists" },
+		]);
+		expect(readFileSync(workPath, "utf8")).toBe(userConfig);
+		expect(fixture.configs()[0]?.mcp_servers).toHaveProperty("clawdi");
+		const desired = structuredClone(fixture.manifest);
+		desired.projection = { mcp: { servers: {} } };
+		expect(fixture.converge(desired).resourceProjectionErrors).toEqual([]);
+		expect(readFileSync(workPath, "utf8")).toBe(userConfig);
+	});
+
+	test("deduplicates sticky active-profile paths and also projects the root default", () => {
+		const fixture = hermesProfileMcpFixture();
+		writeFileSync(join(fixture.root, "active_profile"), "work\n");
+		const write = spyOn(privateFile, "writePrivateFileAtomic");
+		try {
+			const result = fixture.converge();
+			expect([...result.installErrors, ...result.resourceProjectionErrors]).toEqual([]);
+			expect(result.deferredReason).toBeUndefined();
+			for (const path of fixture.configPaths)
+				expect(write.mock.calls.filter(([target]) => target === path)).toHaveLength(1);
+			for (const config of fixture.configs()) expect(config.mcp_servers).toHaveProperty("clawdi");
+		} finally {
+			write.mockRestore();
+		}
+	});
+
+	test("skips per-profile config-path commands for a default-only roster", () => {
+		const fixture = hermesProfileMcpFixture(["default"]);
+		const result = fixture.converge();
+		expect([...result.installErrors, ...result.resourceProjectionErrors]).toEqual([]);
+		expect(
+			readFileSync(fixture.commandLog, "utf8")
+				.split("\n")
+				.filter((command) => command.startsWith("-p ")),
+		).toEqual([]);
+		expect(fixture.configs()[0]?.mcp_servers).toHaveProperty("clawdi");
+		expect(fixture.configs()[1]?.mcp_servers).not.toHaveProperty("clawdi");
+	});
+
+	test.each(["absent", "missing"])(
+		"skips profile MCP without spawning when the Hermes command is %s",
+		(mode) => {
+			const fixture = hermesProfileMcpFixture();
+			const spawn = spyOn(runtimeUserCommand, "spawnRuntimeUserCommand");
+			try {
+				expect(
+					reconcileHostedHermesProfileMcp(
+						fixture.manifest,
+						fixture.paths.userHome,
+						mode === "absent" ? null : join(fixture.root, "missing-hermes"),
+						null,
+						{ uid: TEST_PROCESS_UID, gid: TEST_PROCESS_GID },
+					),
+				).toEqual({ errors: [], conflicts: [] });
+				expect(spawn).not.toHaveBeenCalled();
+			} finally {
+				spawn.mockRestore();
+			}
+		},
+	);
+
+	test.each(["missing", "empty"])(
+		"skips discovery without spawning or warning when the profiles directory is %s",
+		(mode) => {
+			const fixture = hermesProfileMcpFixture();
+			const profilesRoot = join(fixture.root, "profiles");
+			rmSync(profilesRoot, { recursive: true });
+			if (mode === "empty") mkdirSync(profilesRoot);
+			const spawn = spyOn(runtimeUserCommand, "spawnRuntimeUserCommand");
+			const warning = spyOn(log, "warn");
+			try {
+				expect(
+					reconcileHostedHermesProfileMcp(
+						fixture.manifest,
+						fixture.paths.userHome,
+						fixture.command,
+						null,
+						{ uid: TEST_PROCESS_UID, gid: TEST_PROCESS_GID },
+					),
+				).toEqual({ errors: [], conflicts: [] });
+				expect(spawn).not.toHaveBeenCalled();
+				expect(warning).not.toHaveBeenCalled();
+			} finally {
+				spawn.mockRestore();
+				warning.mockRestore();
+			}
+		},
+	);
+
+	test("warns once on failed discovery without projection errors or blocking default commit", () => {
+		const fixture = hermesProfileMcpFixture();
+		writeFileSync(join(fixture.root, "discovery-failure"), "");
+		const warning = spyOn(log, "warn").mockImplementation(() => {});
+		try {
+			for (let attempt = 0; attempt < 2; attempt++) {
+				let committed = false;
+				const result = fixture.converge(fixture.manifest, {
+					commitAuthority: () => {
+						committed = true;
+					},
+				});
+				expect(committed).toBe(true);
+				expect([...result.installErrors, ...result.resourceProjectionErrors]).toEqual([]);
+				expect(result.deferredReason).toBeUndefined();
+				expect(fixture.configs()[0]?.mcp_servers).toHaveProperty("clawdi");
+				expect(fixture.configs()[1]?.mcp_servers).not.toHaveProperty("clawdi");
+			}
+			expect(warning.mock.calls).toEqual([
+				["runtime.hermes-profile-mcp.skipped", { reason: "profile_discovery_failed" }],
+			]);
+		} finally {
+			warning.mockRestore();
+		}
+	});
+
+	test("continues profile MCP projection after one official config-path command fails", () => {
+		const fixture = hermesProfileMcpFixture(["default", "broken", "work"]);
+		const brokenPath = join(fixture.root, "profiles", "broken", "config.yaml");
+		const before = readFileSync(brokenPath);
+		writeFileSync(
+			fixture.command,
+			readFileSync(fixture.command, "utf8").replace(
+				'case "$*" in',
+				'if [[ "$*" == "-p broken config path" ]]; then echo "private fixture stderr" >&2; exit 41; fi\ncase "$*" in',
+			),
+		);
+		const result = fixture.converge();
+		expect(result.installErrors).toEqual([]);
+		expect(result.deferredReason).toBeUndefined();
+		expect(result.resourceProjectionErrors).toEqual([
+			"Hermes profile MCP projection failed (profile broken): config_path_or_read_failed",
+		]);
+		expect(readFileSync(brokenPath)).toEqual(before);
+		for (const config of fixture.configs().slice(0, 2))
+			expect(config.mcp_servers).toHaveProperty("clawdi");
+	});
+
+	test("reports profile commit conflicts while retaining concurrent edits and continuing", () => {
+		const fixture = hermesProfileMcpFixture(["default", "work", "other"]);
+		const workPath = join(fixture.root, "profiles", "work", "config.yaml");
+		const edited = `${readFileSync(workPath, "utf8")}# concurrent user edit\n`;
+		const commit = hermesConfig.commitHermesConfigTransaction;
+		const commitSpy = spyOn(hermesConfig, "commitHermesConfigTransaction").mockImplementation(
+			(transaction) => {
+				if (transaction.context.profile === "work") writeFileSync(workPath, edited);
+				return commit(transaction);
+			},
+		);
+		try {
+			let committed = false;
+			const result = fixture.converge(fixture.manifest, {
+				commitAuthority: () => {
+					committed = true;
+				},
+			});
+			expect(committed).toBe(true);
+			expect(result.installErrors).toEqual([]);
+			expect(result.deferredReason).toBeUndefined();
+			expect(result.resourceProjectionErrors).toEqual([
+				"Hermes profile MCP projection failed (profile work): config_conflict",
+			]);
+			expect(readFileSync(workPath, "utf8")).toBe(edited);
+			const configs = fixture.configs();
+			expect(configs[0]?.mcp_servers).toHaveProperty("clawdi");
+			expect(configs[1]?.mcp_servers).not.toHaveProperty("clawdi");
+			expect(configs[2]?.mcp_servers).toHaveProperty("clawdi");
+		} finally {
+			commitSpy.mockRestore();
+		}
+	});
+
+	test("classifies invalid profile YAML without blocking other profile commits", () => {
+		const fixture = hermesProfileMcpFixture(["default", "broken", "work"]);
+		const brokenPath = join(fixture.root, "profiles", "broken", "config.yaml");
+		const invalid = "mcp_servers: [\n";
+		writeFileSync(brokenPath, invalid);
+		const result = fixture.converge();
+		expect(result.installErrors).toEqual([]);
+		expect(result.deferredReason).toBeUndefined();
+		expect(result.resourceProjectionErrors).toEqual([
+			"Hermes profile MCP projection failed (profile broken): config_invalid",
+		]);
+		expect(readFileSync(brokenPath, "utf8")).toBe(invalid);
+		for (const path of fixture.configPaths.slice(0, 2))
+			expect(parseYaml(readFileSync(path, "utf8")).mcp_servers).toHaveProperty("clawdi");
+	});
+
+	test("repairs new profile MCP without changing Hermes restart decisions", () => {
+		const fixture = hermesProfileMcpFixture(["default"]);
+		let invalidated: string[] = [];
+		const options: RuntimeConvergenceOptions = {
+			commitAuthority: (convergence, authority) =>
+				commitTestRuntimeAuthority(
+					manifestLoad(fixture.manifest, "hermes-profile-mcp"),
+					fixture.paths,
+					convergence,
+					authority,
+				),
+			systemdApply: {
+				activateEgressPrerequisite: successfulPrerequisiteActivation,
+				activate: (signal) => {
+					invalidated = signal.invalidatedUserUnits;
+					return { applied: true, systemUnitsChanged: [], userUnitsChanged: [] };
+				},
+			},
+		};
+		expect(fixture.converge(fixture.manifest, options).installErrors).toEqual([]);
+		const unitPath = join(fixture.paths.systemdUserRoot, "hermes-gateway.service");
+		const unit = readFileSync(unitPath);
+		const revision = () =>
+			runtimeProgramRevisionForManifest(
+				fixture.manifest,
+				"hermes",
+				TEST_HOSTED_SECRET_VALUES,
+				null,
+				null,
+				false,
+			);
+		const before = revision();
+		writeFileSync(fixture.rosterPath, JSON.stringify(["default", "work"]));
+		const result = fixture.converge(fixture.manifest, options);
+		expect([...result.installErrors, ...result.resourceProjectionErrors]).toEqual([]);
+		expect(fixture.configs()[1]?.mcp_servers).toHaveProperty("clawdi");
+		expect(revision()).toBe(before);
+		expect(invalidated).toEqual([]);
+		expect(readFileSync(unitPath)).toEqual(unit);
+	});
+
 	test("rejects a malformed Hermes MCP patch before Apply", () => {
 		const paths = tempRuntimePaths();
 		const hermesCommand = join(paths.userHome, ".local", "bin", "hermes");
@@ -5331,6 +6745,86 @@ esac
 		expect(runtimeSecretValue(projected, "env://OPENCLAW_GATEWAY_TOKEN")).toBeNull();
 	});
 
+	test("claim uses the SHA-verified anonymous Files candidate without downloading again", () => {
+		const paths = tempRuntimePaths();
+		const binary = "#!/bin/sh\nprintf 'test File Browser'\n";
+		const manifest = fileBrowserManifest(paths, { generation: 1, binary });
+		const companion = manifest.companions?.filebrowser;
+		if (!companion) throw new Error("Files fixture is missing");
+		const downloadRoot = join(paths.runRoot, "anonymous-download");
+		mkdirSync(downloadRoot, { recursive: true });
+		writeFileSync(join(downloadRoot, "binary"), binary);
+		writeFileSync(
+			join(downloadRoot, "curl"),
+			`#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\ncp '${downloadRoot}/binary' "$2"\n`,
+			{ mode: 0o755 },
+		);
+		process.env.PATH = `${downloadRoot}:${process.env.PATH}`;
+		prefetchFileBrowserAsset(paths, companion.assets.amd64);
+		const candidate = fileBrowserBinaryPath(paths, binary);
+		const before = statSync(candidate);
+		const result = convergeRuntimeManifest(fileBrowserManifestLoad(manifest), paths, {
+			fileBrowserInstallOptions: {
+				serviceIsolation: testFileBrowserServiceIsolation,
+				download: () => {
+					throw new Error("claim tried to download a prefetched Files asset");
+				},
+			},
+			fileBrowserReadinessProbe: () => true,
+			systemdApply: fileBrowserApplyHooks(),
+		});
+		expect(result.installErrors).toEqual([]);
+		expect(statSync(candidate).ino).toBe(before.ino);
+		expect(readFileSync(candidate, "utf8")).toBe(binary);
+	});
+
+	test.each([
+		{ scenario: "accepts startup after eight seconds", readyAfterMs: 8_000 },
+		{ scenario: "fails at the retry deadline when never ready", readyAfterMs: null },
+	])(
+		"Files readiness $scenario",
+		async ({ readyAfterMs }) => {
+			const paths = tempRuntimePaths();
+			const manifest = fileBrowserManifest(paths, { generation: 1, binary: "readiness fixture" });
+			const started = performance.now();
+			let healthRequests = 0;
+			const server = Bun.serve({
+				hostname: "127.0.0.1",
+				port: 0,
+				fetch(request) {
+					if (new URL(request.url).pathname !== "/health")
+						return new Response(null, { status: 404 });
+					healthRequests++;
+					const ready = readyAfterMs !== null && performance.now() - started >= readyAfterMs;
+					return new Response(null, { status: ready ? 200 : 503 });
+				},
+			});
+			const restoreReadinessPort = routeRuntimeReadinessPort(paths.userHome, 9120, server.port);
+			try {
+				const result = await runFileBrowserReadiness(manifest);
+				const elapsed = performance.now() - started;
+				expect(healthRequests).toBeGreaterThan(0);
+				if (readyAfterMs === null) {
+					expect(result.status).toBe(1);
+					expect(result.stderr).toContain(
+						"Files companion readiness failed at http://127.0.0.1:9120/health",
+					);
+					expect(elapsed).toBeGreaterThanOrEqual(59_000);
+					// curl can finish an in-flight two-second attempt after its retry deadline.
+					expect(elapsed).toBeLessThan(65_000);
+				} else {
+					expect(result).toEqual({ status: 0, stderr: "" });
+					expect(elapsed).toBeGreaterThanOrEqual(readyAfterMs);
+					expect(elapsed).toBeLessThan(60_000);
+				}
+			} finally {
+				restoreReadinessPort();
+				await server.stop(true);
+			}
+		},
+		80_000,
+	);
+
 	test("installs the pinned Files companion post-boot and reconverges idempotently", () => {
 		const paths = tempRuntimePaths();
 		const binary = "#!/bin/sh\nprintf 'test File Browser'\n";
@@ -5363,14 +6857,16 @@ esac
 		expect(parseYaml(config)).toMatchObject({
 			server: {
 				database: join(paths.fileBrowserStateRoot, "filebrowser.db"),
+				disablePreviews: true,
 				sources: [
 					{
 						config: {
-							rules: [{ folderPath: "/", ignoreSymlinks: true }],
+							rules: [{ folderPath: "/", ignoreSymlinks: true, viewable: true }],
 						},
 					},
 				],
 			},
+			frontend: { disableUsedPercentage: false },
 			userDefaults: {
 				sidebar: { sticky: false },
 				listing: { showHidden: true },
@@ -5396,7 +6892,9 @@ esac
 		expect(config).toContain("path: /home/iforge");
 		expect(config).not.toContain("ignoreHidden");
 		expect(config).toContain("ignoreSymlinks: true");
+		expect(config).toContain("viewable: true");
 		expect(config).toContain("disableWebDAV: true");
+		expect(config).toContain("disablePreviews: true");
 		expect(config).toContain("password:\n      enabled: false");
 		expect(config).toContain("share: false");
 		const unitPath = join(
@@ -5452,6 +6950,109 @@ esac
 		expect(activations).toBe(2);
 		expect(authorityCommits).toBe(2);
 		expect(readFileSync(active, "utf8")).toBe(binary);
+	});
+
+	test("upgrades the indexed Files config with one Files restart and preserves other units", () => {
+		const paths = tempRuntimePaths();
+		const binary = "Files indexing upgrade fixture\n";
+		const manifest = fileBrowserManifest(paths, { generation: 1, binary });
+		const load = fileBrowserManifestLoad(manifest);
+		const options: RuntimeConvergenceOptions = {
+			fileBrowserInstallOptions: {
+				serviceIsolation: testFileBrowserServiceIsolation,
+				download: (_url, destination) => writeFileSync(destination, binary),
+				versionProbe: () => `${FILE_BROWSER_VERSION} ${FILE_BROWSER_COMMIT.slice(0, 7)}`,
+			},
+			fileBrowserReadinessProbe: () => true,
+			systemdApply: fileBrowserApplyHooks(),
+			commitAuthority: (convergence, authority) =>
+				commitTestRuntimeAuthority(load, paths, convergence, authority),
+		};
+		expect(convergeRuntimeManifest(load, paths, options).installErrors).toEqual([]);
+
+		// Reproduce the released config and manifest-only digest, with the same manifest/binary.
+		const desiredConfig = readFileSync(paths.fileBrowserConfig, "utf8");
+		const indexedConfig = desiredConfig
+			.replace(/^ +viewable: true\n/m, "")
+			.replace(/^ +disablePreviews: true\n/m, "");
+		expect(indexedConfig).not.toContain("viewable: true");
+		expect(indexedConfig).not.toContain("disablePreviews: true");
+		chmodSync(paths.fileBrowserConfig, 0o640);
+		writeFileSync(paths.fileBrowserConfig, indexedConfig);
+		chmodSync(paths.fileBrowserConfig, 0o440);
+		const unit = `${RUNTIME_SYSTEMD_FILE_BROWSER_UNIT_NAME}.service`;
+		const environment = join(paths.systemdEnvRoot, `${unit}.env`);
+		const legacyDigest = runtimeImpactRevision({ companion: manifest.companions?.filebrowser });
+		writeFileSync(
+			environment,
+			readFileSync(environment, "utf8").replace(
+				/^CLAWDI_MANAGED_CONTENT_DIGEST=.*$/m,
+				`CLAWDI_MANAGED_CONTENT_DIGEST="${legacyDigest}"`,
+			),
+		);
+		const legacy = readSystemdUnitSnapshot(paths);
+		const applied = readRuntimeAppliedState(paths);
+		if (!applied) throw new Error("Files upgrade fixture has no applied state");
+		writeRuntimeAppliedState(
+			{ ...applied, activated: Object.fromEntries([...legacy.system, ...legacy.user]) },
+			paths,
+		);
+
+		const commands = join(paths.runRoot, "systemctl.log");
+		const systemctl = join(paths.runRoot, "systemctl");
+		writeFileSync(
+			systemctl,
+			`#!/bin/sh
+echo "$*" >> '${commands}'
+if [ "$1" = --user ]; then shift; fi
+command=$1
+shift
+for arg in "$@"; do
+  case "$arg" in
+  *.service)
+    case "$command" in
+    show) printf 'LoadState=loaded\\nActiveState=active\\nSubState=running\\nNeedDaemonReload=no\\nJob=\\n\\n' ;;
+    is-enabled) printf 'enabled\\n' ;;
+    esac ;;
+  esac
+done
+`,
+			{ mode: 0o755 },
+		);
+		process.env.CLAWDI_SYSTEMD_APPLY = "1";
+		process.env.CLAWDI_SYSTEMCTL_PATH = systemctl;
+		let before = legacy;
+		options.systemdApply = {
+			activateEgressPrerequisite: successfulPrerequisiteActivation,
+			activate: (signal) => {
+				const candidate = readSystemdUnitSnapshot(paths);
+				const result = applySystemdRuntimeUpdate(paths, before, candidate, {
+					invalidatedUserUnits: signal.invalidatedUserUnits,
+				});
+				expect(result.applied).toBe(true);
+				return result;
+			},
+		};
+		expect(convergeRuntimeManifest(load, paths, options).installErrors).toEqual([]);
+		expect(readFileSync(paths.fileBrowserConfig, "utf8")).toBe(desiredConfig);
+		const upgraded = readSystemdUnitSnapshot(paths);
+		expect(upgraded.system.get(unit)).not.toBe(legacy.system.get(unit));
+		expect(upgraded.user.has("openclaw-gateway.service")).toBe(true);
+		expect(upgraded.user).toEqual(legacy.user);
+		expect([...upgraded.system].filter(([name]) => name !== unit)).toEqual(
+			[...legacy.system].filter(([name]) => name !== unit),
+		);
+		expect(
+			readFileSync(commands, "utf8").match(/^(?:--user )?(?:start|restart|stop) .*$/gm),
+		).toEqual([`restart ${unit}`]);
+
+		before = upgraded;
+		writeFileSync(commands, "");
+		expect(convergeRuntimeManifest(load, paths, options).installErrors).toEqual([]);
+		const repeated = readSystemdUnitSnapshot(paths);
+		expect(repeated.system).toEqual(upgraded.system);
+		expect(repeated.user).toEqual(upgraded.user);
+		expect(readFileSync(commands, "utf8")).not.toMatch(/\b(start|restart|stop)\b/);
 	});
 
 	test("retains only the desired Files candidate after authority commit", () => {
@@ -6319,6 +7920,12 @@ const PRE_CHANGE_FILE_BROWSER_UNIT = [
 	"AmbientCapabilities=",
 	"SystemCallArchitectures=native",
 	"TasksMax=128",
+	// Upstream OOM protection (platformOomProtectionLines) is part of every generated
+	// platform unit, so the capture carries the block after the baseline directives.
+	"# ClawdiOOMProtection=v1",
+	"MemoryAccounting=yes",
+	"OOMPolicy=continue",
+	"# EndClawdiOOMProtection",
 	"EnvironmentFile={{ENV_ROOT}}/iforge-files.service.env",
 	// The config path is the service binary's sibling `filebrowser.yaml`, which the binary
 	// placeholder's replacement renders as `{{FB_SERVICE_BINARY}}.yaml`.

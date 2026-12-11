@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal, Protocol
 from urllib.parse import urlsplit
 
@@ -14,12 +14,12 @@ from cryptography.hazmat.primitives.asymmetric.ec import (
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey, RSAPublicKey
 from fastapi import Depends, Header, HTTPException, Request, status
 from pydantic import JsonValue, TypeAdapter, ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import require_admin_api_key
+from app.core.auth import verify_admin_api_key
 from app.core.config import settings
 from app.core.database import get_control_session
 from app.models.platform_workload_auth import (
@@ -30,6 +30,7 @@ from app.models.platform_workload_auth import (
     PlatformWorkloadClient,
     PlatformWorkloadSigningKey,
 )
+from app.services.metrics import record_authenticated_request
 
 PLATFORM_WORKLOAD_ACCESS_TOKEN_AUDIENCE = "clawdi-cloud-platform-admin"
 PLATFORM_WORKLOAD_ACCESS_TOKEN_TTL_SECONDS = 300
@@ -414,6 +415,44 @@ async def store_platform_workload_assertion_replay(
     return (await db.execute(statement)).scalar_one_or_none() is not None
 
 
+async def prune_platform_workload_assertion_replays(
+    db: AsyncSession,
+    *,
+    now: datetime,
+    limit: int,
+) -> int:
+    """Delete replay receipts that can no longer authorize a replay.
+
+    Preserve receipts for twice the verification leeway, with a ten-minute
+    minimum, after assertion expiry to cover skew between verifiers and the
+    cleanup worker. The caller commits the bounded batch.
+    """
+    if limit <= 0:
+        raise ValueError("replay retention limit must be positive")
+    cutoff = now - timedelta(seconds=max(2 * PLATFORM_WORKLOAD_CLOCK_SKEW_SECONDS, 10 * 60))
+    replay_ids = list(
+        (
+            await db.execute(
+                select(PlatformWorkloadAssertionReplay.id)
+                .where(PlatformWorkloadAssertionReplay.assertion_expires_at < cutoff)
+                .order_by(
+                    PlatformWorkloadAssertionReplay.assertion_expires_at,
+                    PlatformWorkloadAssertionReplay.id,
+                )
+                .limit(limit)
+            )
+        ).scalars()
+    )
+    if not replay_ids:
+        return 0
+    await db.execute(
+        delete(PlatformWorkloadAssertionReplay).where(
+            PlatformWorkloadAssertionReplay.id.in_(replay_ids)
+        )
+    )
+    return len(replay_ids)
+
+
 async def _safe_rollback(db: AsyncSession) -> None:
     try:
         await db.rollback()
@@ -727,6 +766,7 @@ def _require_platform_auth(required_scope: str, *, allow_legacy_admin: bool):
         db: AsyncSession = Depends(get_control_session),
         resolver: PlatformWorkloadKeyResolver = Depends(get_platform_workload_key_resolver),
     ) -> PlatformMutationAuth:
+        surface = "v2_runtime" if request.url.path.startswith("/v2/runtime/") else "platform"
         admin_values = _credential_values(request, "x-admin-key")
         authorization_values = _credential_values(request, "authorization")
         if len(admin_values) > 1 or len(authorization_values) > 1:
@@ -755,6 +795,9 @@ def _require_platform_auth(required_scope: str, *, allow_legacy_admin: bool):
                     token.strip(),
                     required_scope=required_scope,
                 )
+                # Authentication is SELECT-only. Release the single control slot
+                # before a route opens its separate observation session.
+                await db.rollback()
             except PlatformWorkloadAccessError as exc:
                 headers = (
                     {"WWW-Authenticate": 'Bearer error="invalid_token"'}
@@ -762,7 +805,13 @@ def _require_platform_auth(required_scope: str, *, allow_legacy_admin: bool):
                     else None
                 )
                 raise HTTPException(exc.status_code, exc.detail, headers=headers) from exc
+            except SQLAlchemyError:
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "workload auth storage or signing service is unavailable",
+                ) from None
             request.state.platform_mutation_auth = auth
+            record_authenticated_request("platform_workload", surface)
             return auth
 
         if admin_values:
@@ -781,13 +830,14 @@ def _require_platform_auth(required_scope: str, *, allow_legacy_admin: bool):
                     status.HTTP_401_UNAUTHORIZED,
                     "legacy platform admin auth is disabled",
                 )
-            await require_admin_api_key(x_admin_key=admin_values[0])
+            verify_admin_api_key(admin_values[0])
             auth = PlatformMutationAuth(kind="admin")
             request.state.platform_mutation_auth = auth
+            record_authenticated_request("admin_key", surface)
             return auth
 
         if allow_legacy_admin and settings.platform_legacy_admin_auth_enabled:
-            await require_admin_api_key(x_admin_key=x_admin_key)
+            verify_admin_api_key(x_admin_key)
         detail = (
             "platform credentials are required"
             if allow_legacy_admin

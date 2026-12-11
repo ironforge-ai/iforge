@@ -10,7 +10,7 @@ import { recordValue } from "./manifest-shared";
 import { executableExists, spawnRuntimeUserCommand } from "./runtime-user-command";
 
 const OPENCLAW_AGENT_ID = "main";
-const OPENCLAW_INSTALLED_TREE_EXCLUDES = new Set([".openclaw/source-origin.json"]);
+export const OPENCLAW_INSTALLED_TREE_EXCLUDES = new Set([".openclaw/source-origin.json"]);
 
 export function hostedOpenClawSkillSourceMatches(
 	targetDir: string,
@@ -55,7 +55,7 @@ function commandPath(home: string): string {
 const targetDir = (workspaceRoot: string, skillId: string) =>
 	join(workspaceRoot, "skills", skillId);
 
-function commandFailureDetail(result: ReturnType<typeof spawnRuntimeUserCommand>): string {
+export function commandFailureDetail(result: ReturnType<typeof spawnRuntimeUserCommand>): string {
 	const details: string[] = [];
 	if (result.error) details.push(`spawn error: ${result.error.message}`);
 	if (result.signal) details.push(`terminated by signal ${result.signal}`);

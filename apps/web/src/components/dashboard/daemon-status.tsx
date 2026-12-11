@@ -1,3 +1,14 @@
+"use client";
+
+import {
+	type DaemonStatusKind,
+	type DaemonStatusSource,
+	daemonStatusVisual,
+	FRESH_WINDOW_MS,
+	formatErrorForDisplay,
+	isPermanentError,
+	isRetryExhaustedError,
+} from "@iforge/shared/view";
 /**
  * Live-sync indicator for agents on the dashboard.
  *
@@ -6,193 +17,17 @@
  * render the same dot without drifting from this badge.
  */
 
-"use client";
-
 import type { components } from "@iforge/shared/api";
+import { agentTypeLabel, relativeTime } from "@iforge/shared/view";
 import { Rocket, Terminal } from "lucide-react";
 import { useState } from "react";
-import { agentTypeLabel } from "@/components/dashboard/agent-label";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { statusDotVariants } from "@/components/ui/status-badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { cn, relativeTime } from "@/lib/utils";
+import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
+import { cn } from "@/lib/utils";
 
 type Env = components["schemas"]["AgentResponse"];
-type DaemonSyncEvidence = Pick<Env, "sync_enabled" | "last_sync_at" | "last_sync_error">;
-
-// Runtime reports every 60 +/- 15 seconds. Match the backend's two-interval window.
-const FRESH_WINDOW_MS = 150_000;
-
-export type DaemonStatusKind = "live" | "set-up" | "errored" | "paused";
-export type DaemonStatusSource = "self-managed" | "on-clawdi";
-
-export type DaemonStatusVisual = {
-	kind: DaemonStatusKind;
-	label: string;
-	badgeLabel: string;
-	compactLabel: string;
-	tooltip: string;
-	dotClass: string;
-	textClass: string;
-};
-
-// Tolerate small clock skew between server and browser (server
-// timestamps can land 1-2s ahead of `Date.now()` on a fast NTP
-// drift). We only flip to "paused" when the future-ness exceeds
-// this window; anything within is clamped to "fresh".
-const CLOCK_SKEW_TOLERANCE_MS = 30_000;
-
-// `last_sync_error` is daemon-controlled (caps at 2KB server-side)
-// and rendered raw inside <code>. JSX escapes HTML so XSS isn't
-// the worry, but a 2 KB error with embedded newlines / ANSI codes
-// would explode the card layout. Clamp client-side and replace
-// control chars with a single space.
-const ERROR_DISPLAY_MAX = 240;
-function formatErrorForDisplay(raw: string): string {
-	// Strip the daemon-side `permanent:` / `retry_exhausted:`
-	// prefix from the user-visible error string. The prefix is a
-	// UI signal (drives which copy renders below) and showing it
-	// verbatim in the error <code> block reads as a typo /
-	// internal token. The error itself ("API error 413: ...")
-	// still appears.
-	const stripped = raw.startsWith("permanent: ")
-		? raw.slice("permanent: ".length)
-		: raw.startsWith("retry_exhausted: ")
-			? raw.slice("retry_exhausted: ".length)
-			: raw;
-	// biome-ignore lint/suspicious/noControlCharactersInRegex: targeting log noise
-	const cleaned = stripped.replace(/[\x00-\x09\x0B-\x1F\x7F]/g, " ");
-	if (cleaned.length <= ERROR_DISPLAY_MAX) return cleaned;
-	return `${cleaned.slice(0, ERROR_DISPLAY_MAX)}…`;
-}
-
-/** Daemon stamps `permanent: <msg>` on `last_sync_error` when a
- * queue item hits a 4xx that won't change on retry (skill too
- * big, malformed, validation reject). "It will keep retrying"
- * copy is wrong — the daemon has dropped the item and the user
- * must take action (trim the skill, fix auth, etc.). */
-function isPermanentError(raw: string | null | undefined): boolean {
-	return typeof raw === "string" && raw.startsWith("permanent: ");
-}
-
-/** Daemon stamps `retry_exhausted: <msg>` when MAX_QUEUE_ATTEMPTS
- * retries have failed for a transient condition (network outage,
- * 5xx, 408/429). Distinct from `permanent:` because the periodic
- * rescan auto-re-enqueues the same content once the underlying
- * condition clears — no user action required. UI shows that the
- * daemon stopped this retry cycle and will pick the item up again
- * automatically when connectivity is back. */
-function isRetryExhaustedError(raw: string | null | undefined): boolean {
-	return typeof raw === "string" && raw.startsWith("retry_exhausted: ");
-}
-
-function classify(env: DaemonSyncEvidence | null | undefined): DaemonStatusKind {
-	if (!env) return "set-up";
-	// Treat "never heartbeated" the same as "sync disabled" from
-	// the user's POV — both mean the daemon isn't running on this
-	// machine, both have the same fix (install + run it).
-	if (!env.sync_enabled || !env.last_sync_at) return "set-up";
-	const ts = new Date(env.last_sync_at).getTime();
-	// Malformed ISO → NaN. Treat as paused so the user notices,
-	// rather than silently falling through to "live".
-	if (!Number.isFinite(ts)) return "paused";
-	const age = Date.now() - ts;
-	// `errored` outranks `paused`: a daemon that last checked in
-	// 3 minutes ago WITH an error should surface the error, not
-	// the staleness. The error is the actionable signal; paused
-	// is just "we haven't heard". Without this ordering the badge
-	// said "paused" while the body still rendered the error,
-	// which read inconsistently.
-	if (env.last_sync_error) return "errored";
-	// Future timestamps within the skew tolerance are normal NTP
-	// drift; only flip to paused when the daemon is implausibly
-	// far ahead (probably bad data, not legit state).
-	if (age < -CLOCK_SKEW_TOLERANCE_MS) return "paused";
-	if (age > FRESH_WINDOW_MS) return "paused";
-	return "live";
-}
-
-const STATUS_TOOLTIP: Record<DaemonStatusKind, string> = {
-	live: "Sync is live.",
-	"set-up": "Run setup to enable sync.",
-	errored: "Last sync failed.",
-	paused: "Daemon isn't checking in.",
-};
-
-const DOT_TONE: Record<DaemonStatusKind, string> = {
-	live: statusDotVariants({ status: "success" }),
-	"set-up": statusDotVariants({ status: "neutral" }),
-	errored: statusDotVariants({ status: "destructive" }),
-	paused: statusDotVariants({ status: "warning" }),
-};
-
-const TEXT_TONE: Record<DaemonStatusKind, string> = {
-	live: "text-muted-foreground",
-	"set-up": "text-muted-foreground",
-	errored: "text-destructive-muted-foreground font-medium",
-	paused: "text-warning-muted-foreground font-medium",
-};
-
-/** Inline meta item — sits in the SAME meta/sub-line as
- * "Codex · darwin · last seen 16m ago", styled as a small dot +
- * short text in muted tone so it reads as one more entry in that
- * row, not as a competing visual element. The label is short on
- * purpose ("Live", "Set up", "Error", "Paused") because the row
- * is already crowded; full phrasing lives in the tooltip + dialog.
- *
- * Click on a non-live state opens the help dialog with the right
- * fix command. Click on `live` is a no-op (informational only). */
-const SHORT_LABEL: Record<DaemonStatusKind, string> = {
-	live: "Live sync",
-	"set-up": "Set up live sync",
-	errored: "Sync error",
-	paused: "Sync paused",
-};
-
-const COMPACT_LABEL: Record<DaemonStatusKind, string> = {
-	live: "Live",
-	"set-up": "Setup",
-	errored: "Error",
-	paused: "Paused",
-};
-
-const DOT_LABEL: Record<DaemonStatusKind, string> = {
-	live: "Live",
-	"set-up": "Setup",
-	errored: "Sync error",
-	paused: "Sync paused",
-};
-
-export function daemonStatusVisual(
-	env: DaemonSyncEvidence | null | undefined,
-	source: DaemonStatusSource = "self-managed",
-): DaemonStatusVisual {
-	const kind = classify(env);
-	const isHosted = source === "on-clawdi";
-	const setupLabel = isHosted ? "Sync pending" : DOT_LABEL[kind];
-	const label = kind === "set-up" ? setupLabel : DOT_LABEL[kind];
-	const badgeLabel = isHosted && kind === "set-up" ? "Sync pending" : SHORT_LABEL[kind];
-	const compactLabel = isHosted && kind === "set-up" ? "Pending" : COMPACT_LABEL[kind];
-	const tooltip = isHosted
-		? kind === "set-up"
-			? "Sync will start with the Agent’s next update."
-			: kind === "paused"
-				? "Sync status is unavailable. Manage this Agent in Agent settings."
-				: STATUS_TOOLTIP[kind]
-		: STATUS_TOOLTIP[kind];
-
-	return {
-		kind,
-		label,
-		badgeLabel,
-		compactLabel,
-		tooltip,
-		dotClass: DOT_TONE[kind],
-		textClass: TEXT_TONE[kind],
-	};
-}
-
 export function DaemonStatusBadge({
 	env,
 	source = "self-managed",
@@ -314,6 +149,21 @@ function TechRow({ label, value }: { label: string; value: string }) {
 	);
 }
 
+export function daemonSyncErrorHint(error: string | null | undefined, source: DaemonStatusSource) {
+	if (source === "on-clawdi" || !error) return null;
+	if (error.includes("OpenClaw workspace resolution requires")) return "openclaw";
+	if (error.includes("Project Skills skipped due to local conflicts:")) return "local-conflicts";
+	if (
+		/\bSkill [^\r\n]+ already exists in this Agent's Workspace\. Move or rename it\b/.test(error) ||
+		(isPermanentError(error) &&
+			(error.includes("session_origin_required") ||
+				(/\b(?:API error|HTTP) 422\b/.test(error) && error.includes("Invalid skill_key"))))
+	) {
+		return "update";
+	}
+	return null;
+}
+
 /** Modal that pops from the badge click. Single surface for all
  * states — set-up renders the install tutorial; live shows the
  * technical observability fields; errored adds the error blob +
@@ -343,6 +193,8 @@ function SyncHelpDialog({
 	const ts = env.last_sync_at ? new Date(env.last_sync_at).getTime() : null;
 	const isStale = ts !== null && Number.isFinite(ts) && Date.now() - ts > FRESH_WINDOW_MS;
 	const isErroredAndStale = status === "errored" && isStale;
+	const syncError = env.last_sync_error;
+	const hint = daemonSyncErrorHint(syncError, source);
 
 	const title =
 		status === "live"
@@ -350,7 +202,7 @@ function SyncHelpDialog({
 			: status === "set-up"
 				? isHosted
 					? "Live sync is activating"
-					: "Turn on live sync for this Agent"
+					: "Turn on live sync for this agent"
 				: status === "errored"
 					? "Sync hit an error"
 					: isHosted
@@ -374,17 +226,17 @@ function SyncHelpDialog({
 							// a dead-end.
 							<div className="space-y-3">
 								<p className="text-sm text-muted-foreground">
-									Live sync activates automatically with this Agent&apos;s next update.
+									Live sync activates automatically with this agent&apos;s next update.
 								</p>
 								<p className="text-xs text-muted-foreground">
-									No action is required. This status should change to{" "}
+									No action needed. This should change to{" "}
 									<span className="font-medium">Live sync</span> within a few minutes.
 								</p>
 							</div>
 						) : (
 							<>
 								<p className="text-sm text-muted-foreground">
-									A background service keeps this Agent in sync.
+									A background service keeps this agent in sync.
 								</p>
 								<SyncSetupSnippet env={env} />
 							</>
@@ -397,7 +249,7 @@ function SyncHelpDialog({
 								</p>
 							) : null}
 
-							{status === "errored" && env.last_sync_error ? (
+							{status === "errored" && syncError ? (
 								<div className="space-y-2">
 									<p className="text-sm font-medium text-destructive">What went wrong</p>
 									{isHosted ? (
@@ -406,14 +258,34 @@ function SyncHelpDialog({
 										</p>
 									) : (
 										<code className="block rounded-md border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive/90">
-											{formatErrorForDisplay(env.last_sync_error)}
+											{formatErrorForDisplay(syncError)}
 										</code>
 									)}
-									{isErroredAndStale ? (
+									{hint === "update" ? (
+										<>
+											<p className="text-xs text-muted-foreground">
+												Upgrade iforge CLI on the machine running this agent.
+											</p>
+											<CommandLine command="iforge update" />
+										</>
+									) : hint === "openclaw" ? (
+										<>
+											<p className="text-xs text-muted-foreground">
+												Make sure <code>openclaw</code> runs in a terminal on the machine running
+												this agent. Then update iforge and reinstall the daemon.
+											</p>
+											<CommandLine command="iforge update" />
+											<CommandLine command="iforge daemon install" />
+										</>
+									) : hint === "local-conflicts" ? (
+										<p className="text-xs text-muted-foreground">
+											Move or rename the listed local skills.
+										</p>
+									) : isErroredAndStale ? (
 										isHosted ? (
 											<>
 												<p className="text-xs text-muted-foreground">
-													Sync stopped after this error. Restart the Agent from Agent settings.
+													Sync stopped after this error. Restart the agent from agent settings.
 												</p>
 												<ManageOnClawdiLink manageHref={manageHref} />
 											</>
@@ -426,7 +298,7 @@ function SyncHelpDialog({
 												<AuthLoginHint />
 											</>
 										)
-									) : isPermanentError(env.last_sync_error) ? (
+									) : isPermanentError(syncError) ? (
 										// Same product story on both sides: permanent drop means the
 										// daemon is still healthy and will pick up the next edit.
 										// Self-managed offers `iforge daemon status` as a sanity check;
@@ -435,12 +307,12 @@ function SyncHelpDialog({
 										<>
 											<p className="text-xs text-muted-foreground">
 												{isHosted
-													? "This change could not be synced. Confirm that each Skill is under 25 MB, then save again."
-													: "This change could not be synced. Correct the source, then save again to retry."}
+													? "This change couldn't be synced. Confirm that each skill is under 25 MB, then save again."
+													: "This change couldn't be synced. Correct the source, then save again to retry."}
 											</p>
 											{isHosted ? null : <CommandLine command="iforge daemon status" />}
 										</>
-									) : isRetryExhaustedError(env.last_sync_error) ? (
+									) : isRetryExhaustedError(syncError) ? (
 										<>
 											<p className="text-xs text-muted-foreground">
 												Sync will resume automatically when the connection recovers.
@@ -451,8 +323,8 @@ function SyncHelpDialog({
 									) : isHosted ? (
 										<>
 											<p className="text-xs text-muted-foreground">
-												iforge will continue retrying. If the error persists, restart the Agent from
-												Agent settings.
+												iforge will continue retrying. If the error persists, restart the agent from
+												agent settings.
 											</p>
 											<ManageOnClawdiLink manageHref={manageHref} />
 										</>
@@ -472,7 +344,7 @@ function SyncHelpDialog({
 								isHosted ? (
 									<div className="space-y-2">
 										<p className="text-sm text-muted-foreground">
-											Sync status is unavailable. The Agent may be starting, stopped, or temporarily
+											Sync status is unavailable. The agent may be starting, stopped, or temporarily
 											unavailable.
 										</p>
 										<ManageOnClawdiLink manageHref={manageHref} />
@@ -513,7 +385,7 @@ function SyncHelpDialog({
 										value={queuePeak.toString()}
 									/>
 									<TechRow
-										label="Latest Skills revision received"
+										label="Latest skills revision received"
 										value={env.last_revision_seen?.toString() ?? "—"}
 									/>
 									<TechRow
@@ -563,9 +435,9 @@ function SyncSetupSnippet({ env }: { env: Env }) {
 function useSyncAgentPrompt(env: Env): string {
 	const typeLabel = agentTypeLabel(env.agent_type);
 	return [
-		`Turn on iforge live sync on this machine for ${typeLabel}.`,
-		"Run `iforge daemon install` to install one per-user daemon that syncs every iforge-registered agent on this machine.",
-		"Then confirm with `iforge daemon status` and report whether the daemon is live.",
+		`Turn on iforge live sync for ${typeLabel} on this machine.`,
+		"Run `iforge daemon install`; one per-user daemon syncs every iforge-registered agent here.",
+		"Then run `iforge daemon status` and report whether the daemon is live.",
 	].join(" ");
 }
 
@@ -587,7 +459,7 @@ function SyncSetupCliTab(_props: { env: Env }) {
 		<div className="space-y-3">
 			<p className="text-sm text-muted-foreground">In a terminal on this machine, run:</p>
 			<div className="space-y-1.5">
-				<CommandLine command={installCmd} hint="one sync service for every Agent on this machine" />
+				<CommandLine command={installCmd} hint="one sync service for every agent on this machine" />
 			</div>
 			<p className="text-xs text-muted-foreground">
 				Installs a launchd (macOS) or systemd (Linux) unit so sync continues after a reboot.
@@ -596,28 +468,25 @@ function SyncSetupCliTab(_props: { env: Env }) {
 	);
 }
 
-function PromptBlock({ text }: { text: string }) {
-	const [copied, setCopied] = useState(false);
+export function PromptBlock({ text }: { text: string }) {
+	const { copied, copy } = useCopyToClipboard({
+		success: false,
+		error: "Couldn't copy. Select the prompt and copy it manually.",
+	});
 	// Match the visual treatment of <AgentTab>'s prompt block in
 	// add-agent-setup.tsx — same Copy chip, same border + muted bg —
 	// so the dialog reads as a peer to the onboarding card, not a
 	// separate one-off design.
-	const onCopy = () => {
-		navigator.clipboard
-			.writeText(text)
-			.then(() => {
-				setCopied(true);
-				setTimeout(() => setCopied(false), 1500);
-			})
-			.catch(() => {});
-	};
 	return (
 		<div className="rounded-lg border bg-muted/30">
 			<div className="flex items-center justify-between border-b border-border/40 px-3 py-1.5">
 				<span className="text-xs uppercase tracking-wide text-muted-foreground">Prompt</span>
+				<span className="sr-only" aria-live="polite">
+					{copied ? "Copied" : ""}
+				</span>
 				<button
 					type="button"
-					onClick={onCopy}
+					onClick={() => copy(text)}
 					className="text-xs text-muted-foreground hover:text-foreground"
 				>
 					{copied ? "Copied" : "Copy"}
@@ -634,7 +503,7 @@ function PromptBlock({ text }: { text: string }) {
 function AuthLoginHint() {
 	return (
 		<p className="text-xs text-muted-foreground">
-			Token turned off or expired? Log in again with{" "}
+			Token turned off or expired? Sign in again with{" "}
 			<code className="rounded bg-muted px-1 py-0.5 text-2xs">iforge auth login</code>.
 		</p>
 	);
@@ -648,7 +517,7 @@ function ManageOnClawdiLink({ manageHref }: { manageHref?: string }) {
 	if (!manageHref) {
 		return (
 			<p className="text-xs text-muted-foreground">
-				Open agent settings to restart or check the hosted runtime.
+				Open agent settings to restart or check this Cloud Agent.
 			</p>
 		);
 	}

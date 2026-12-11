@@ -12,11 +12,12 @@ import {
 
 const BACKEND_ROOT = "backend";
 const NATIVE_PROVIDER_INPUT = "packages/shared/src/native-ai-providers.json";
-const IMAGE_RELEASE_WORKFLOW = ".github/workflows/clawdi-image-release.yml";
+const IMAGE_RELEASE_WORKFLOW = ".github/workflows/iforge-image-release.yml";
+// The fork deploys the app with `kamal deploy` (config/deploy.yml), so upstream's
+// scripts/deploy-backend.sh is not an input (06.5-22).
 const DEPLOYMENT_FILE_INPUTS = [
 	".github/actions/setup-bun-ci/action.yml",
 	"config/deploy.yml",
-	"scripts/deploy-backend.sh",
 	"scripts/deploy-whatsapp-sidecar.sh",
 ] as const;
 
@@ -164,7 +165,7 @@ export function classifyClawdiImageRelease(input: {
 	return { ...input, changed, releaseRequired: Object.values(changed).some(Boolean) };
 }
 
-function gitSnapshot(repositoryRoot: string, revision: string): RevisionSnapshot {
+export function gitSnapshot(repositoryRoot: string, revision: string): RevisionSnapshot {
 	if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error(`invalid Git revision: ${revision}`);
 	return {
 		listFiles: (root) =>

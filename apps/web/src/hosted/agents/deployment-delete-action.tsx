@@ -1,8 +1,13 @@
 "use client";
 
+import {
+	agentDisplayName,
+	deploymentDeleteCopy,
+	deploymentDeleteSubscriptionPolicy,
+	formatShortDate,
+} from "@iforge/shared/view";
 import { useRouter } from "@tanstack/react-router";
 import { type ReactElement, useRef, useState } from "react";
-import { agentDisplayName } from "@/components/dashboard/agent-label";
 import {
 	AlertDialog,
 	AlertDialogAction,
@@ -18,13 +23,9 @@ import { buttonVariants } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useDeleteDeployment } from "@/hosted/agents/deployment-hooks";
 import type { DeploymentDeleteRequest, HostedDeployment } from "@/hosted/billing/contracts";
-import {
-	computeFundingMode,
-	computeSubscriptionCancellationCopy,
-	isComputeSubscriptionRenewing,
-} from "@/hosted/billing/subscription/subscription-utils";
-import { formatShortDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
+
+type DeleteSubscriptionChoice = DeploymentDeleteRequest["subscription_choice"];
 
 export function HostedDeploymentDeleteAction({
 	children,
@@ -40,16 +41,12 @@ export function HostedDeploymentDeleteAction({
 		onAccepted ?? (() => router.navigate({ href: "/", replace: true })),
 	);
 	const [open, setOpen] = useState(false);
-	const [choice, setChoice] =
-		useState<DeploymentDeleteRequest["subscription_choice"]>("cancel_subscription");
+	const [choice, setChoice] = useState<DeleteSubscriptionChoice>("cancel_subscription");
 	const [pending, setPending] = useState(false);
 	const locked = useRef(false);
 	const subscription = deployment.commercial_display?.compute_subscription;
-	const includedBasic =
-		computeFundingMode(deployment.current_plan_slug, subscription) === "included_basic";
-	const offerChoice =
-		computeFundingMode(deployment.current_plan_slug, subscription) === "subscription" &&
-		isComputeSubscriptionRenewing(subscription);
+	const { offerChoice, defaultChoice, storeNotice } =
+		deploymentDeleteSubscriptionPolicy(deployment);
 	const periodEnd = formatShortDate(subscription?.current_period_end);
 	const name = agentDisplayName({
 		name: deployment.resource.name,
@@ -66,11 +63,7 @@ export function HostedDeploymentDeleteAction({
 					id: deployment.resource.id,
 					resourceVersion: deployment.resource.metadata.resourceVersion,
 					request: {
-						subscription_choice: offerChoice
-							? choice
-							: includedBasic
-								? "cancel_subscription"
-								: "keep_subscription",
+						subscription_choice: offerChoice ? choice : defaultChoice,
 					},
 				});
 			} catch {
@@ -84,14 +77,15 @@ export function HostedDeploymentDeleteAction({
 		}
 	}
 
-	const keepDescription = `Keep subscription — it becomes available to choose for a future Agent.${
-		periodEnd === "—" ? "" : ` Valid through ${periodEnd}.`
-	}`;
-	const cancelDescription = computeSubscriptionCancellationCopy({
+	const copy = deploymentDeleteCopy({
+		name,
+		choice,
+		offerChoice,
+		storeNotice,
+		cancelAtPeriodEnd: Boolean(subscription?.cancel_at_period_end),
 		isTrial: subscription?.status === "trialing",
 		periodEndLabel: periodEnd === "—" ? null : periodEnd,
-		hasRetainedDeployment: false,
-	}).description;
+	});
 
 	return (
 		<AlertDialog
@@ -105,37 +99,29 @@ export function HostedDeploymentDeleteAction({
 			<AlertDialogTrigger render={children} />
 			<AlertDialogContent data-hosted="true">
 				<AlertDialogHeader>
-					<AlertDialogTitle>{`Delete ${name}?`}</AlertDialogTitle>
-					<AlertDialogDescription>
-						This permanently deletes the agent and its saved data. This can’t be undone.
-					</AlertDialogDescription>
+					<AlertDialogTitle>{copy.title}</AlertDialogTitle>
+					<AlertDialogDescription>{copy.warning}</AlertDialogDescription>
 				</AlertDialogHeader>
 
-				{offerChoice ? (
+				{copy.choices.length > 0 ? (
 					<fieldset className="grid gap-2" disabled={pending}>
 						<legend className="sr-only">Subscription handling</legend>
-						<DeleteChoice
-							checked={choice === "keep_subscription"}
-							onChange={() => setChoice("keep_subscription")}
-							title="Delete agent"
-							description={keepDescription}
-						/>
-						<DeleteChoice
-							checked={choice === "cancel_subscription"}
-							onChange={() => setChoice("cancel_subscription")}
-							title="Delete agent and cancel subscription"
-							description={cancelDescription}
-						/>
+						{copy.choices.map((option) => (
+							<DeleteChoice
+								key={option.value}
+								checked={choice === option.value}
+								onChange={() => setChoice(option.value)}
+								title={option.title}
+								description={option.description}
+							/>
+						))}
 					</fieldset>
-				) : subscription?.cancel_at_period_end ? (
-					<p className="text-sm text-muted-foreground">
-						The subscription is already scheduled to stop at period end; deleting the agent does not
-						undo that cancellation.
-					</p>
+				) : copy.notice ? (
+					<p className="text-sm text-muted-foreground">{copy.notice}</p>
 				) : null}
 
 				<AlertDialogFooter>
-					<AlertDialogCancel disabled={pending}>Go back</AlertDialogCancel>
+					<AlertDialogCancel disabled={pending}>{copy.dismissLabel}</AlertDialogCancel>
 					<AlertDialogAction
 						onClick={(event) => {
 							event.preventDefault();
@@ -145,11 +131,7 @@ export function HostedDeploymentDeleteAction({
 						className={buttonVariants({ variant: "destructive" })}
 					>
 						{pending ? <Spinner /> : null}
-						{offerChoice && choice === "keep_subscription"
-							? "Delete agent (keep subscription)"
-							: offerChoice
-								? "Delete agent and cancel subscription"
-								: "Delete agent"}
+						{copy.confirmLabel}
 					</AlertDialogAction>
 				</AlertDialogFooter>
 			</AlertDialogContent>

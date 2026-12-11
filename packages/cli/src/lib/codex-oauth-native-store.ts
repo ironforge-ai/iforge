@@ -71,12 +71,6 @@ export function oauthCredentialFingerprint(
 		.digest("hex")}`;
 }
 
-export function nativeOAuthCredentialEvidenceFingerprint(value: unknown): string {
-	return `sha256:${createHash("sha256")
-		.update(JSON.stringify(["clawdi.nativeOAuthCredentialEvidence.v1", value]))
-		.digest("hex")}`;
-}
-
 export const OPENCLAW_SDK_EXPORT_PATHS = {
 	configMutation: "config-mutation",
 	deviceBootstrap: "device-bootstrap",
@@ -84,11 +78,10 @@ export const OPENCLAW_SDK_EXPORT_PATHS = {
 	sessionTranscript: "session-transcript-runtime",
 } as const;
 
-export function resolveOpenClawSdkExport(
+export function openClawPackageRoots(
 	home: string,
 	startPaths: ReadonlyArray<string | null | undefined>,
-	exportPath: (typeof OPENCLAW_SDK_EXPORT_PATHS)[keyof typeof OPENCLAW_SDK_EXPORT_PATHS],
-): string | null {
+): Set<string> {
 	const packageRoots = new Set<string>();
 	const stateRoot = join(home, ".openclaw");
 	for (const startPath of [
@@ -123,7 +116,15 @@ export function resolveOpenClawSdkExport(
 			current = parent;
 		}
 	}
-	for (const packageRoot of packageRoots) {
+	return packageRoots;
+}
+
+export function resolveOpenClawSdkExport(
+	home: string,
+	startPaths: ReadonlyArray<string | null | undefined>,
+	exportPath: (typeof OPENCLAW_SDK_EXPORT_PATHS)[keyof typeof OPENCLAW_SDK_EXPORT_PATHS],
+): string | null {
+	for (const packageRoot of openClawPackageRoots(home, startPaths)) {
 		try {
 			const resolved = createRequire(join(packageRoot, "package.json")).resolve(
 				`openclaw/plugin-sdk/${exportPath}`,
@@ -319,7 +320,9 @@ const fingerprint = (credential, revision) => valid(credential)
   ? digest(["clawdi.runtimeOAuthCredential.v1", revision, credential.access, credential.refresh])
   : digest(["clawdi.nativeOAuthCredentialEvidence.v1", credential]);
 if (action === "inspect") {
-  const store = sdk.ensureAuthProfileStoreForLocalUpdate(agentDir);
+  const store = typeof sdk.ensureAuthProfileStoreForLocalUpdateAsync === "function"
+    ? await sdk.ensureAuthProfileStoreForLocalUpdateAsync(agentDir)
+    : sdk.ensureAuthProfileStoreForLocalUpdate(agentDir);
   const present = Object.prototype.hasOwnProperty.call(store.profiles, profileId);
   const credential = present ? store.profiles[profileId] : undefined;
   const credentialFingerprint = present ? fingerprint(credential, credentialRevision) : undefined;
@@ -520,7 +523,9 @@ if (cleanupConfigAuth(snapshot.sourceConfig, false)) {
 let cleanedStores = 0;
 for (const discoveredAgentDir of discoveredAgentDirs) {
   const agentDir = discoveredAgentDir === defaultAgentDir ? undefined : discoveredAgentDir;
-  const store = providerAuth.ensureAuthProfileStoreForLocalUpdate(agentDir);
+  const store = typeof providerAuth.ensureAuthProfileStoreForLocalUpdateAsync === "function"
+    ? await providerAuth.ensureAuthProfileStoreForLocalUpdateAsync(agentDir)
+    : providerAuth.ensureAuthProfileStoreForLocalUpdate(agentDir);
   if (!isRecord(store) || !isRecord(store.profiles)) {
     throw new Error("OpenClaw provider-auth store is invalid");
   }

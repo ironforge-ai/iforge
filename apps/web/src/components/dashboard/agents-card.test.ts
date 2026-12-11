@@ -1,11 +1,7 @@
 import { beforeAll, describe, expect, it } from "bun:test";
 import type { components } from "@iforge/shared/api";
-import {
-	type AgentTile,
-	agentTileCardProjection,
-	agentTileMatchesRouteId,
-	selfManagedAgentTiles,
-} from "@/components/dashboard/agents-card";
+import type { AgentTile } from "@iforge/shared/view";
+import { agentTileMatchesRouteId } from "@/components/dashboard/agents-card";
 
 type FocusHeaderSyncSource = typeof import("@/components/app-sidebar").focusHeaderSyncSource;
 type FocusHeaderComputeStatus = typeof import("@/components/app-sidebar").focusHeaderComputeStatus;
@@ -49,123 +45,6 @@ function env(overrides: Partial<Env> = {}): Env {
 	} as Env;
 }
 
-describe("selfManagedAgentTiles", () => {
-	it("projects cloud-api environments without reading deployment ownership fields", () => {
-		const first = env();
-		const second = env({
-			id: "33333333-3333-4333-8333-333333333333",
-			name: "workstation-two",
-			default_name: "workstation-two",
-			machine_name: "workstation-two",
-		});
-
-		expect(selfManagedAgentTiles([second, first]).map((tile) => tile.id)).toEqual([
-			second.id,
-			first.id,
-		]);
-	});
-
-	it("keeps identity labels separate from machine metadata", () => {
-		const [tile] = selfManagedAgentTiles([
-			env({
-				name: "Research Agent",
-				default_name: "Research Agent",
-				display_name: "Launch runner",
-				machine_name: "shared-host",
-			}),
-		]);
-
-		expect(tile).toMatchObject({
-			name: "Launch runner",
-		});
-	});
-});
-
-describe("agentTileCardProjection", () => {
-	it("prioritizes hosted card status over activity and runtime identity", () => {
-		const projected = env({
-			last_seen_at: new Date(Date.now() - 30_000).toISOString(),
-			last_sync_at: new Date().toISOString(),
-			sync_enabled: true,
-		});
-		const tile: AgentTile = {
-			id: projected.id,
-			source: "on-clawdi",
-			name: "Research agent",
-			agentType: "openclaw",
-			href: `/agents/${projected.id}`,
-			env: projected,
-			cardStatus: {
-				visual: { label: "Running", tooltip: "Compute status: Running.", dotClass: "dot" },
-				labels: ["Running", "Restart required"],
-			},
-		};
-
-		const projection = agentTileCardProjection(tile);
-
-		expect(projection.statusVisual).toMatchObject({
-			label: "Running",
-			tooltip: "Compute status: Running.",
-		});
-		expect(projection.meta).toEqual(["Running"]);
-	});
-
-	it("does not manufacture hosted sync status without an environment projection", () => {
-		const tile: AgentTile = {
-			id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-			source: "on-clawdi",
-			name: "Research agent",
-			agentType: "openclaw",
-			href: "/agents/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
-			env: null,
-		};
-
-		expect(agentTileCardProjection(tile)).toEqual({
-			meta: ["OpenClaw"],
-			statusVisual: null,
-		});
-	});
-
-	it("keeps self-managed setup and legacy live-sync semantics", () => {
-		const selfManaged: AgentTile = {
-			id: "self",
-			source: "self-managed",
-			name: "Workstation",
-			agentType: "codex",
-			href: "/agents/self",
-			env: env(),
-		};
-		const legacy: AgentTile = {
-			...selfManaged,
-			id: "legacy",
-			source: "legacy-hosted",
-			env: env({ last_sync_at: new Date().toISOString(), sync_enabled: true }),
-		};
-
-		expect(agentTileCardProjection(selfManaged).statusVisual?.label).toBe("Setup");
-		expect(agentTileCardProjection(legacy).statusVisual?.label).toBe("Live");
-	});
-
-	it("falls back to activity ahead of runtime identity", () => {
-		const [syncedTile, seenTile] = selfManagedAgentTiles([
-			env({ last_sync_at: new Date().toISOString() }),
-			env({
-				id: "33333333-3333-4333-8333-333333333333",
-				last_seen_at: new Date().toISOString(),
-				last_sync_at: null,
-			}),
-		]);
-
-		const syncedMeta = agentTileCardProjection(syncedTile).meta;
-		const seenMeta = agentTileCardProjection(seenTile).meta;
-
-		expect(syncedMeta).toHaveLength(1);
-		expect(syncedMeta[0]).toStartWith("Synced ");
-		expect(seenMeta).toHaveLength(1);
-		expect(seenMeta[0]).toStartWith("Seen ");
-	});
-});
-
 describe("focused sidebar status projection", () => {
 	it("uses compute status for hosted agents and never reclassifies it from sync", () => {
 		if (!getFocusHeaderSyncSource) throw new Error("focusHeaderSyncSource was not loaded");
@@ -178,7 +57,7 @@ describe("focused sidebar status projection", () => {
 			href: "/agents/hosted",
 			env: env({ sync_enabled: true, last_sync_at: "2020-01-01T00:00:00Z" }),
 			cardStatus: {
-				visual: { label: "Running", tooltip: "Compute status: Running.", dotClass: "dot" },
+				visual: { label: "Running", tooltip: "Agent status: Running.", dotClass: "dot" },
 				labels: ["Running"],
 			},
 		};

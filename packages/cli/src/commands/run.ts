@@ -4,13 +4,13 @@ import { dirname } from "node:path";
 import chalk from "chalk";
 import { readAiProviderCatalog } from "../lib/ai-provider-catalog";
 import { inspectAiProviderAuth } from "../lib/ai-provider-test";
-import { ApiClient, ApiError } from "../lib/api-client";
-import type { VaultResolved } from "../lib/api-schemas";
+import { ApiClient } from "../lib/api-client";
 import { isLoggedIn } from "../lib/config";
 import { parseDotenv } from "../lib/dotenv";
 import { errMessage } from "../lib/errors";
 import { findProjectFolderLink } from "../lib/project-folders";
 import { listProjects, resolveProjectId } from "../lib/project-resolver";
+import { requireAuth } from "../lib/require-auth";
 import {
 	type ClawdiReference,
 	previewReferenceMap,
@@ -20,12 +20,6 @@ import {
 	scanClawdiReferences,
 	type VaultReferencePreview,
 } from "../lib/secret-references";
-import { getEnvIdByAgent } from "../lib/select-adapter";
-import {
-	isVaultProjectNotFoundBody,
-	VAULT_PROJECT_ACCESS_ERROR,
-	VAULT_PROJECT_ACCESS_HINT,
-} from "../lib/vault-errors";
 import { applyEgressTransparentRuntimeEnv } from "../runtime/egress-env";
 import { detectRuntimeMode, getRuntimePaths } from "../runtime/paths";
 import { clearPlatformCredentialEnv } from "../runtime/platform-credential-env";
@@ -48,7 +42,6 @@ interface RunOpts {
 	projectFolder?: boolean;
 	envFile?: string[];
 	inheritEnv?: boolean;
-	allVaultEnv?: boolean;
 	allowConflicts?: boolean;
 	dryRun?: boolean;
 	runtimeService?: string;
@@ -77,7 +70,7 @@ interface RuntimeChildWrapOptions {
 
 export async function run(args: string[], opts: RunOpts = {}, spawnImpl: SpawnFn = spawn) {
 	if (args.length === 0 && !opts.runtimeService) {
-		console.log(chalk.red("No command specified. Usage: iforge run -- <command>"));
+		console.error(chalk.red("No command specified. Usage: iforge run -- <command>"));
 		process.exit(1);
 	}
 
@@ -101,7 +94,7 @@ export async function run(args: string[], opts: RunOpts = {}, spawnImpl: SpawnFn
 		hostedServiceRun.status !== "ok" &&
 		!requiresCloudResolution(opts)
 	) {
-		console.log(chalk.red(hostedRuntimeRunError(hostedServiceRun)));
+		console.error(chalk.red(hostedRuntimeRunError(hostedServiceRun)));
 		process.exit(1);
 	}
 
@@ -120,25 +113,26 @@ export async function run(args: string[], opts: RunOpts = {}, spawnImpl: SpawnFn
 		hostedRuntimeRun.status !== "ok" &&
 		!requiresCloudResolution(opts)
 	) {
-		console.log(chalk.red(hostedRuntimeRunError(hostedRuntimeRun)));
+		console.error(chalk.red(hostedRuntimeRunError(hostedRuntimeRun)));
 		process.exit(1);
 	}
 	if (hostedGenericRun && !requiresCloudResolution(opts)) {
 		await spawnRuntimeInvocation(hostedGenericRun, spawnImpl);
 		return;
 	}
-	if (!isLoggedIn()) {
-		if (hostedRuntimeRun.status !== "not-runtime" && hostedRuntimeRun.status !== "ok") {
-			console.log(chalk.red(hostedRuntimeRunError(hostedRuntimeRun)));
-			process.exit(1);
-		}
-		console.log(chalk.red("Not logged in. Run `iforge auth login` first."));
+	if (
+		!isLoggedIn() &&
+		hostedRuntimeRun.status !== "not-runtime" &&
+		hostedRuntimeRun.status !== "ok"
+	) {
+		console.error(chalk.red(hostedRuntimeRunError(hostedRuntimeRun)));
 		process.exit(1);
 	}
+	requireAuth();
 
 	const api = new ApiClient();
 	const selectedProject = await selectProject(api, opts);
-	let vaultEnv: VaultResolved = {};
+	const vaultEnv: Record<string, string> = {};
 
 	if (opts.dryRun) {
 		const baseEnv = opts.inheritEnv === false ? {} : { ...process.env };
@@ -146,42 +140,6 @@ export async function run(args: string[], opts: RunOpts = {}, spawnImpl: SpawnFn
 		const envWithReferences = { ...baseEnv, ...envFileVars };
 		await previewRun(args, envWithReferences, selectedProject, opts);
 		return;
-	}
-
-	if (opts.allVaultEnv) {
-		try {
-			if (selectedProject) {
-				console.log(
-					chalk.green(`✓ Using Project ${selectedProject.label} for vault env injection.`),
-				);
-			}
-			const resolved = await api.postJson<unknown>(
-				"/v1/vault/resolve",
-				opts.agent
-					? { agent_id: resolveAgentId(opts.agent), allow_conflicts: conflictQuery(opts) }
-					: selectedProject
-						? { project_id: selectedProject.projectId }
-						: undefined,
-			);
-			vaultEnv = assertVaultResolved(resolved);
-		} catch (e) {
-			if (e instanceof ApiError && e.status === 403) {
-				console.log(chalk.red("vault/resolve requires CLI authentication (ApiKey)."));
-				process.exit(1);
-			}
-			if (e instanceof ApiError && e.status === 404 && isVaultProjectNotFoundBody(e.body)) {
-				console.log(chalk.yellow(`⚠ Could not fetch vault secrets: ${VAULT_PROJECT_ACCESS_ERROR}`));
-				console.log(chalk.gray(`  ${VAULT_PROJECT_ACCESS_HINT}`));
-			} else {
-				console.log(chalk.yellow(`⚠ Could not fetch vault secrets: ${errMessage(e)}`));
-			}
-			console.log(chalk.gray("  Running without vault injection."));
-		}
-
-		const injectedCount = Object.keys(vaultEnv).length;
-		if (injectedCount > 0) {
-			console.log(chalk.green(`✓ Injected ${injectedCount} vault secrets`));
-		}
 	}
 
 	const baseEnv = opts.inheritEnv === false ? {} : { ...process.env };
@@ -196,12 +154,12 @@ export async function run(args: string[], opts: RunOpts = {}, spawnImpl: SpawnFn
 			allowConflicts: opts.allowConflicts,
 		});
 	} catch (e) {
-		console.log(chalk.red(`Could not resolve iforge references: ${errMessage(e)}`));
+		console.error(chalk.red(`Could not resolve iforge references: ${errMessage(e)}`));
 		process.exit(1);
 	}
 	const spawnEnv = { ...envWithReferences, ...vaultEnv, ...referenceEnv };
 	if (hostedRuntimeRun.status !== "not-runtime" && hostedRuntimeRun.status !== "ok") {
-		console.log(chalk.red(hostedRuntimeRunError(hostedRuntimeRun)));
+		console.error(chalk.red(hostedRuntimeRunError(hostedRuntimeRun)));
 		process.exit(1);
 	}
 
@@ -240,7 +198,7 @@ async function resolveManagedAiProviderEnv(
 	try {
 		catalog = readAiProviderCatalog({ allowNoAuthPublic: true });
 	} catch (error) {
-		console.log(chalk.yellow(`⚠ Could not read AI provider catalog: ${errMessage(error)}`));
+		console.error(chalk.yellow(`⚠ Could not read AI provider catalog: ${errMessage(error)}`));
 		return {};
 	}
 
@@ -252,7 +210,7 @@ async function resolveManagedAiProviderEnv(
 		if (!envName || env[envName]) continue;
 		const auth = await inspectAiProviderAuth(provider);
 		if (auth.status !== "available" || !auth.value) {
-			console.log(
+			console.error(
 				chalk.yellow(
 					`⚠ Could not resolve AI provider key for ${provider.id}: ${auth.detail ?? auth.status}`,
 				),
@@ -271,11 +229,7 @@ async function resolveManagedAiProviderEnv(
 
 function requiresCloudResolution(opts: RunOpts): boolean {
 	return Boolean(
-		opts.project ||
-			opts.agent ||
-			opts.allVaultEnv ||
-			opts.dryRun ||
-			(opts.envFile && opts.envFile.length > 0),
+		opts.project || opts.agent || opts.dryRun || (opts.envFile && opts.envFile.length > 0),
 	);
 }
 
@@ -341,7 +295,7 @@ async function spawnRuntimeInvocation(
 		childSpawn = buildRuntimeChildSpawn(invocation);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		console.log(chalk.red(`Failed to prepare ${invocation.runtime}: ${message}`));
+		console.error(chalk.red(`Failed to prepare ${invocation.runtime}: ${message}`));
 		process.exit(1);
 	}
 	const child = spawnImpl(childSpawn.command, childSpawn.args, {
@@ -428,7 +382,7 @@ function waitForChildExit(child: ReturnType<SpawnFn>, label: string): Promise<nu
 		};
 
 		child.once("error", (err) => {
-			console.log(chalk.red(`Failed to start ${label}: ${err.message}`));
+			console.error(chalk.red(`Failed to start ${label}: ${err.message}`));
 			settle(1);
 		});
 
@@ -463,11 +417,6 @@ async function previewRun(
 	} else {
 		console.log(chalk.gray("  Project context: default write project"));
 	}
-	if (opts.allVaultEnv) {
-		console.log(
-			chalk.yellow("  Legacy all-vault-env requested; broad env values were not fetched."),
-		);
-	}
 	if (resolved.size === 0) {
 		console.log(chalk.gray("  No iforge references found in env input."));
 		return;
@@ -490,18 +439,6 @@ function formatPreview(hit: VaultReferencePreview): string {
 	const path = [hit.vault_slug, hit.section, hit.item_name].filter(Boolean).join("/");
 	const suffix = path ? ` ${path}` : "";
 	return `${hit.reference} -> ${hit.source_alias}${suffix} (redacted)`;
-}
-
-function assertVaultResolved(value: unknown): VaultResolved {
-	if (value === null || typeof value !== "object" || Array.isArray(value)) {
-		throw new Error("vault/resolve returned an invalid response");
-	}
-	for (const [key, val] of Object.entries(value)) {
-		if (typeof val !== "string") {
-			throw new Error(`vault/resolve returned a non-string value for ${key}`);
-		}
-	}
-	return value as VaultResolved;
 }
 
 async function selectProject(api: ApiClient, opts: RunOpts): Promise<SelectedProject | null> {
@@ -530,14 +467,6 @@ async function projectLabel(api: ApiClient, projectId: string): Promise<string |
 		return `@${project.owner_handle}/${project.slug}`;
 	}
 	return project.slug;
-}
-
-function resolveAgentId(agent: string): string {
-	return getEnvIdByAgent(agent) ?? agent;
-}
-
-function conflictQuery(opts: RunOpts): string | undefined {
-	return opts.allowConflicts ? "true" : undefined;
 }
 
 function loadEnvFiles(paths: string[]): Record<string, string> {

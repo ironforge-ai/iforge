@@ -1,9 +1,26 @@
 "use client";
 
 import type { components } from "@iforge/shared/api";
+import { connectorDetailClasses } from "@iforge/shared/ui";
+import {
+	connectedAccountsLabel,
+	connectorDetailCopy,
+	connectorDisconnectTitle,
+	connectorFormCopy,
+	formatCount,
+	LIBRARY_COPY,
+} from "@iforge/shared/view";
 import { AlertCircle, Check, Link2Off, Plug, Wrench } from "lucide-react";
 import { parseAsString, useQueryStates } from "nuqs";
-import { Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import {
+	type ReactNode,
+	Suspense,
+	useDeferredValue,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { toast } from "sonner";
 import { ApiErrorPanel } from "@/components/api-error-panel";
 import { useSetBreadcrumbTitle } from "@/components/breadcrumb-title";
@@ -60,15 +77,17 @@ export default function ConnectorDetailPage({
 	scope?: ResourceNavigationScope;
 }) {
 	return (
-		<Suspense fallback={<DetailSkeletonShell />}>
+		<Suspense fallback={<DetailSkeletonShell scope={scope} />}>
 			<ConnectorDetail key={name} name={name} scope={scope} />
 		</Suspense>
 	);
 }
 
-function DetailSkeletonShell() {
+function DetailSkeletonShell({ scope }: { scope: ResourceNavigationScope }) {
+	const collectionTarget = resourceCollectionTarget(scope, "connectors");
 	return (
 		<div className={cn(CENTERED_PAGE_WIDTH_CLASS.page, "flex flex-col gap-4 px-4 lg:px-6")}>
+			<DetailBackLink href={collectionTarget.href} label={collectionTarget.label} />
 			<DetailSkeleton />
 		</div>
 	);
@@ -90,7 +109,7 @@ function ConnectorDetail({ name, scope }: { name: string; scope: ResourceNavigat
 			oauthState.error !== null || oauthState.status === "error" || oauthState.status === "failed";
 		if (!failed) return;
 		toast.error("Connection failed", {
-			description: "The account could not be connected. Try again from this page.",
+			description: "The account couldn't be connected. Try again from this page.",
 		});
 		void setOauthState({ error: null, status: null }, { history: "replace" });
 	}, [oauthState.error, oauthState.status, setOauthState]);
@@ -149,19 +168,19 @@ function ConnectorDetail({ name, scope }: { name: string; scope: ResourceNavigat
 	const isLoading = isAppLoading || appQ.isPending;
 
 	const renderAccount = (c: components["schemas"]["ConnectorConnectionResponse"]) => (
-		<div key={c.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
-			<div className="min-w-0">
-				<p className="truncate text-sm font-medium" title={c.alias || c.account_display || c.id}>
+		<div key={c.id} className={connectorDetailClasses.accountHeader}>
+			<div className={connectorDetailClasses.rowBody}>
+				<p className={connectorDetailClasses.title} title={c.alias || c.account_display || c.id}>
 					{c.alias || c.account_display || `Account ${c.id.slice(-6)}`}
 				</p>
 				{c.alias && c.account_display && c.account_display !== c.alias ? (
-					<p className="truncate text-xs text-muted-foreground" title={c.account_display}>
+					<p className={connectorDetailClasses.subtitle} title={c.account_display}>
 						{c.account_display}
 					</p>
 				) : null}
-				<p className="mt-0.5 text-xs text-muted-foreground">Connected</p>
+				<p className={connectorDetailClasses.hint}>Connected</p>
 			</div>
-			<div className="flex flex-wrap items-center gap-2">
+			<div className={connectorDetailClasses.actions}>
 				<Button
 					variant="ghost"
 					size="xs"
@@ -171,11 +190,9 @@ function ConnectorDetail({ name, scope }: { name: string; scope: ResourceNavigat
 					Rename
 				</Button>
 				<ConfirmAction
-					title={`Disconnect ${c.alias || c.account_display || "this account"}?`}
-					description={
-						<p>All agents will lose access immediately. To restore access, sign in again.</p>
-					}
-					confirmLabel="Disconnect"
+					title={connectorDisconnectTitle(c.alias || c.account_display || "this account")}
+					description={<p>{connectorFormCopy.disconnectDescription}</p>}
+					confirmLabel={connectorFormCopy.disconnect}
 					destructive
 					onConfirm={() => handleDisconnect(c.id)}
 				>
@@ -183,14 +200,14 @@ function ConnectorDetail({ name, scope }: { name: string; scope: ResourceNavigat
 						variant="ghost"
 						size="xs"
 						disabled={isDisconnecting(c.id)}
-						className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+						className={connectorDetailClasses.disconnectAction}
 					>
 						{isDisconnecting(c.id) ? (
-							<Spinner className="size-3.5" />
+							<Spinner className={connectorDetailClasses.actionIcon} />
 						) : (
-							<Link2Off className="size-3.5" />
+							<Link2Off className={connectorDetailClasses.actionIcon} />
 						)}
-						Disconnect
+						{connectorFormCopy.disconnect}
 					</Button>
 				</ConfirmAction>
 			</div>
@@ -251,10 +268,8 @@ function ConnectorDetail({ name, scope }: { name: string; scope: ResourceNavigat
 			{scope.kind === "agent" ? (
 				<Alert>
 					<Plug />
-					<AlertTitle>Shared across all agents</AlertTitle>
-					<AlertDescription>
-						Connections and names belong to this account. Changes here affect all agents.
-					</AlertDescription>
+					<AlertTitle>{LIBRARY_COPY.sharedAcrossAgents}</AlertTitle>
+					<AlertDescription>{LIBRARY_COPY.connectorSharedAcrossAgents}</AlertDescription>
 				</Alert>
 			) : null}
 			<PageHeader
@@ -264,7 +279,7 @@ function ConnectorDetail({ name, scope }: { name: string; scope: ResourceNavigat
 					isReady ? (
 						<Badge variant="secondary">
 							<Check />
-							{usesNoAuth ? "Ready" : "Connected"}
+							{usesNoAuth ? connectorDetailCopy.ready : connectorDetailCopy.connected}
 						</Badge>
 					) : undefined
 				}
@@ -274,18 +289,16 @@ function ConnectorDetail({ name, scope }: { name: string; scope: ResourceNavigat
 			<DashboardSection priority="primary">
 				<DashboardSectionHeader
 					icon={Plug}
-					title="Accounts"
+					title={LIBRARY_COPY.accounts}
 					count={
 						usesNoAuth
-							? "No account required"
+							? connectorDetailCopy.noAccountRequired
 							: isConnectionsLoading
-								? "Checking accounts"
-								: `${appConnections.length} connected`
+								? connectorDetailCopy.checkingAccounts
+								: connectedAccountsLabel(appConnections.length)
 					}
 					description={
-						usesNoAuth
-							? "This connector does not require an account connection."
-							: "Connect an account once. Approved tools become available to agents through this connector."
+						usesNoAuth ? connectorDetailCopy.noAuthDescription : LIBRARY_COPY.accountsDescription
 					}
 					actions={
 						app &&
@@ -293,7 +306,7 @@ function ConnectorDetail({ name, scope }: { name: string; scope: ResourceNavigat
 						!isSetupBlocked &&
 						!isConnectionsLoading &&
 						appConnections.length > 0 ? (
-							<ConnectorConnectAction app={app} label="Connect account" />
+							<ConnectorConnectAction app={app} label={LIBRARY_COPY.connectAccount} />
 						) : null
 					}
 				/>
@@ -308,50 +321,46 @@ function ConnectorDetail({ name, scope }: { name: string; scope: ResourceNavigat
 							onRetry={() => {
 								void connectionsQ.refetch();
 							}}
-							title="Couldn't load connections"
+							title={connectorDetailCopy.loadConnectionsFailed}
 						/>
 					) : !usesNoAuth && isConnectionsLoading ? (
-						<div className="p-4">
-							<div className="flex items-center gap-3">
-								<Skeleton className="size-9 shrink-0 rounded-lg" />
-								<div className="min-w-0 flex-1 space-y-2">
-									<Skeleton className="h-3.5 w-40" />
-									<Skeleton className="h-3 w-28" />
-								</div>
-							</div>
-						</div>
+						<AccountRowSkeleton />
 					) : usesNoAuth ? (
-						<EmptyState variant="inset" description="No account connection is required." />
+						<EmptyState variant="inset" description={connectorDetailCopy.noAuthEmpty} />
 					) : hasUnsupportedAuthType && appConnections.length === 0 ? (
 						<ApiErrorPanel
-							error="This connector uses an authentication method iforge does not support."
+							error={connectorDetailCopy.unsupported}
 							onRetry={() => {
 								void appQ.refetch();
 							}}
-							title="Connection unavailable"
+							title={connectorDetailCopy.unsupportedTitle}
 						/>
 					) : appConnections.length === 0 ? (
 						isSetupBlocked ? (
 							<Alert>
 								<AlertCircle />
-								<AlertTitle>Connector unavailable</AlertTitle>
-								<AlertDescription>
-									Additional configuration is required. Contact support to continue.
-								</AlertDescription>
+								<AlertTitle>{connectorDetailCopy.setupBlockedTitle}</AlertTitle>
+								<AlertDescription>{connectorDetailCopy.setupBlocked}</AlertDescription>
 							</Alert>
 						) : (
 							<EmptyState
 								variant="inset"
-								description="No connected accounts yet."
+								description={connectorDetailCopy.noAccounts}
 								action={
 									app ? (
-										<ConnectorConnectAction app={app} label="Connect account" emphasis="primary" />
+										<ConnectorConnectAction
+											app={app}
+											label={LIBRARY_COPY.connectAccount}
+											emphasis="primary"
+										/>
 									) : null
 								}
 							/>
 						)
 					) : (
-						<div className="divide-y">{appConnections.map(renderAccount)}</div>
+						<div className={connectorDetailClasses.accountList}>
+							{appConnections.map(renderAccount)}
+						</div>
 					)}
 				</div>
 			</DashboardSection>
@@ -382,31 +391,81 @@ function ConnectorDetail({ name, scope }: { name: string; scope: ResourceNavigat
 // Sub-components
 // ---------------------------------------------------------------------------
 
+/** Mirrors the loaded page: header, Accounts section, Available tools section. */
 function DetailSkeleton() {
 	return (
-		<div className="flex flex-col gap-4">
+		<>
 			<PageHeaderSkeleton icon iconClassName="size-14 rounded-xl" />
-			{/* Connection section */}
-			<div className="space-y-3">
-				<Skeleton className="h-3.5 w-32" />
-				<Skeleton className="h-3 w-20" />
-				<div className="rounded-lg border border-dashed p-6">
-					<Skeleton className="mx-auto h-9 w-28 rounded-lg" />
+			<DashboardSection priority="primary">
+				<DashboardSectionHeader
+					icon={Plug}
+					title={LIBRARY_COPY.accounts}
+					count="Checking accounts"
+					description={LIBRARY_COPY.accountsDescription}
+				/>
+				<div className="p-4">
+					<AccountRowSkeleton />
 				</div>
-			</div>
-			{/* Tools */}
-			<div className="space-y-3">
-				<Skeleton className="h-3.5 w-32" />
-				<div className="rounded-lg border">
-					{Array.from({ length: 5 }).map((_, i) => (
-						<div key={i} className={cn("px-3 py-2.5 space-y-1.5", i > 0 && "border-t")}>
-							<Skeleton className="h-3.5 w-32" />
-							<Skeleton className="h-3 w-56" />
-						</div>
-					))}
+			</DashboardSection>
+			<ConnectorToolsSection requiresConnection>
+				<ToolRowsSkeleton />
+			</ConnectorToolsSection>
+		</>
+	);
+}
+
+function AccountRowSkeleton() {
+	return (
+		<div className="flex items-center gap-3">
+			<div className="min-w-0 flex-1">
+				<div className="text-sm">
+					<Skeleton className="h-lh w-40" />
+				</div>
+				<div className="mt-0.5 text-xs">
+					<Skeleton className="h-lh w-28" />
 				</div>
 			</div>
 		</div>
+	);
+}
+
+function ToolRowsSkeleton() {
+	return (
+		<div aria-hidden="true">
+			{Array.from({ length: 5 }).map((_, i) => (
+				<div key={i} className={cn("px-3 py-2.5", i > 0 && "border-t")}>
+					<div className="text-sm">
+						<Skeleton className="h-lh w-32" />
+					</div>
+					<div className="mt-0.5 text-xs">
+						<Skeleton className="h-lh w-56 max-w-full" />
+					</div>
+				</div>
+			))}
+		</div>
+	);
+}
+
+function ConnectorToolsSection({
+	requiresConnection,
+	children,
+}: {
+	requiresConnection: boolean;
+	children: ReactNode;
+}) {
+	return (
+		<DashboardSection>
+			<DashboardSectionHeader
+				icon={Wrench}
+				title={LIBRARY_COPY.tools}
+				description={
+					requiresConnection
+						? "Tools available once an account is connected."
+						: "Tools this connector exposes."
+				}
+			/>
+			{children}
+		</DashboardSection>
 	);
 }
 
@@ -436,20 +495,9 @@ function ConnectorToolsList({
 
 	if (isLoading) {
 		return (
-			<DashboardSection>
-				<DashboardSectionHeader
-					icon={Wrench}
-					title="Available tools"
-					description={
-						requiresConnection
-							? "Tools available once an account is connected."
-							: "Tools this connector exposes."
-					}
-				/>
-				<div className="flex items-center justify-center py-6">
-					<Spinner className="size-5 text-muted-foreground" />
-				</div>
-			</DashboardSection>
+			<ConnectorToolsSection requiresConnection={requiresConnection}>
+				<ToolRowsSkeleton />
+			</ConnectorToolsSection>
 		);
 	}
 
@@ -457,20 +505,11 @@ function ConnectorToolsList({
 	// doesn't masquerade as "this connector has no tools".
 	if (error) {
 		return (
-			<DashboardSection>
-				<DashboardSectionHeader
-					icon={Wrench}
-					title="Available tools"
-					description={
-						requiresConnection
-							? "Tools available once an account is connected."
-							: "Tools this connector exposes."
-					}
-				/>
+			<ConnectorToolsSection requiresConnection={requiresConnection}>
 				<div className="p-4">
 					<ApiErrorPanel error={error} onRetry={onRetry} title="Couldn't load tools" />
 				</div>
-			</DashboardSection>
+			</ConnectorToolsSection>
 		);
 	}
 
@@ -479,7 +518,7 @@ function ConnectorToolsList({
 			<DashboardSection>
 				<DashboardSectionHeader
 					icon={Wrench}
-					title="Available tools"
+					title={LIBRARY_COPY.tools}
 					count="0 tools"
 					description={
 						requiresConnection
@@ -496,8 +535,8 @@ function ConnectorToolsList({
 		<DashboardSection>
 			<DashboardSectionHeader
 				icon={Wrench}
-				title="Available tools"
-				count={`${tools.length} tools`}
+				title={LIBRARY_COPY.tools}
+				count={formatCount(tools.length, "tool")}
 				description={
 					requiresConnection
 						? "Review the actions agents can request through this connector."
@@ -509,41 +548,31 @@ function ConnectorToolsList({
 							value={search}
 							onChange={setSearch}
 							placeholder="Search…"
-							className="w-full sm:w-56"
+							className={connectorDetailClasses.search}
 						/>
 					) : null
 				}
 			/>
-			<div className="max-h-[32rem] overflow-y-auto">
+			<div className={connectorDetailClasses.toolList}>
 				{filtered.map((tool, i) => (
-					<div
-						key={tool.name}
-						className={cn(
-							"flex items-start justify-between gap-3 px-3 py-2.5",
-							i > 0 && "border-t",
-						)}
-					>
-						<div className="min-w-0 flex-1">
-							<div className="flex items-center gap-2">
-								<span className="truncate text-sm font-medium">{tool.display_name}</span>
+					<div key={tool.name} className={cn(connectorDetailClasses.toolRow, i > 0 && "border-t")}>
+						<div className={connectorDetailClasses.toolBody}>
+							<div className={connectorDetailClasses.toolHeading}>
+								<span className={connectorDetailClasses.title}>{tool.display_name}</span>
 								{tool.is_deprecated && (
-									<Badge variant="outline" className="shrink-0">
+									<Badge variant="outline" className={connectorDetailClasses.badge}>
 										Deprecated
 									</Badge>
 								)}
 							</div>
 							{tool.description && (
-								<p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
-									{tool.description}
-								</p>
+								<p className={connectorDetailClasses.toolDescription}>{tool.description}</p>
 							)}
 						</div>
 					</div>
 				))}
 				{filtered.length === 0 && (
-					<p className="py-4 text-center text-sm text-muted-foreground">
-						No tools match your search.
-					</p>
+					<p className={connectorDetailClasses.emptyTools}>No tools match your search.</p>
 				)}
 			</div>
 		</DashboardSection>

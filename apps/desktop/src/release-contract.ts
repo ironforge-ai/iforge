@@ -1,9 +1,9 @@
+import { parseDn } from "builder-util-runtime";
 import {
 	type DesktopPlatform,
 	requireDesktopArchitecture,
 	requireDesktopPlatform,
 } from "./platform";
-import { isDesktopWindowsPublisherDn, normalizeDesktopUpdateFeedUrl } from "./update-policy";
 
 export interface DesktopReleaseConfiguration {
 	version: string;
@@ -19,11 +19,11 @@ export function readDesktopReleaseConfiguration(
 	platform: NodeJS.Platform,
 ): DesktopReleaseConfiguration {
 	const desktopPlatform = requireDesktopPlatform(platform);
-	const arch = requireDesktopArchitecture(env.CLAWDI_DESKTOP_ARCH?.trim() || process.arch);
-	const version = env.CLAWDI_DESKTOP_VERSION?.trim() ?? "";
-	const channel = env.CLAWDI_DESKTOP_UPDATE_CHANNEL?.trim() || "stable";
+	const arch = requireDesktopArchitecture(env.IFORGE_DESKTOP_ARCH?.trim() || process.arch);
+	const version = env.IFORGE_DESKTOP_VERSION?.trim() ?? "";
+	const channel = env.IFORGE_DESKTOP_UPDATE_CHANNEL?.trim() || "stable";
 	if (channel !== "stable" && channel !== "beta") {
-		throw new Error("CLAWDI_DESKTOP_UPDATE_CHANNEL must be stable or beta.");
+		throw new Error("IFORGE_DESKTOP_UPDATE_CHANNEL must be stable or beta.");
 	}
 	const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.(0|[1-9]\d*))?$/.exec(version);
 	if (!match || Boolean(match[4]) !== (channel === "beta")) {
@@ -41,10 +41,10 @@ export function readDesktopReleaseConfiguration(
 			"A Developer ID signing identity is required through CSC_KEYCHAIN, CSC_NAME, or CSC_LINK with CSC_KEY_PASSWORD.",
 		);
 	}
-	const updateFeedUrl = normalizeDesktopUpdateFeedUrl(env.CLAWDI_DESKTOP_UPDATE_FEED_URL);
+	const updateFeedUrl = normalizeDesktopUpdateFeedUrl(env.IFORGE_DESKTOP_UPDATE_FEED_URL);
 	if (!updateFeedUrl) {
 		throw new Error(
-			"CLAWDI_DESKTOP_UPDATE_FEED_URL must be an explicit strict HTTPS generic feed URL.",
+			"IFORGE_DESKTOP_UPDATE_FEED_URL must be an explicit strict HTTPS generic feed URL.",
 		);
 	}
 
@@ -59,12 +59,12 @@ export function readDesktopReleaseConfiguration(
 	const windowsSigning = [
 		env.WIN_CSC_LINK?.trim(),
 		env.WIN_CSC_KEY_PASSWORD?.trim(),
-		env.CLAWDI_WINDOWS_PUBLISHER?.trim(),
+		env.IFORGE_WINDOWS_PUBLISHER?.trim(),
 	];
 	const windowsSigningConfigured = windowsSigning.every(Boolean);
 	if (desktopPlatform === "win32" && windowsSigning.some(Boolean) && !windowsSigningConfigured) {
 		throw new Error(
-			"Windows signing requires WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD and CLAWDI_WINDOWS_PUBLISHER together.",
+			"Windows signing requires WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD and IFORGE_WINDOWS_PUBLISHER together.",
 		);
 	}
 	const windowsPublisher = windowsSigningConfigured ? windowsSigning[2] : undefined;
@@ -74,7 +74,7 @@ export function readDesktopReleaseConfiguration(
 		!isDesktopWindowsPublisherDn(windowsPublisher)
 	) {
 		throw new Error(
-			"CLAWDI_WINDOWS_PUBLISHER must be the complete certificate Subject DN, not a CN-only display name.",
+			"IFORGE_WINDOWS_PUBLISHER must be the complete certificate Subject DN, not a CN-only display name.",
 		);
 	}
 	return {
@@ -90,7 +90,6 @@ export function readDesktopReleaseConfiguration(
 export function desktopReleaseBuilderArgs(configuration: DesktopReleaseConfiguration): string[] {
 	const signedWindows =
 		configuration.platform === "win32" && Boolean(configuration.windowsPublisher);
-	const updatesEnabled = configuration.platform !== "win32" || signedWindows;
 	const artifactNameOption =
 		configuration.platform === "darwin"
 			? "artifactName"
@@ -108,34 +107,64 @@ export function desktopReleaseBuilderArgs(configuration: DesktopReleaseConfigura
 		"never",
 		...(configuration.platform === "darwin"
 			? ["--config.forceCodeSigning=true", "--config.mac.notarize=true", "--config.dmg.sign=true"]
-			: configuration.platform === "win32"
-				? signedWindows
-					? [
-							"--config.forceCodeSigning=true",
-							`--config.win.signtoolOptions.publisherName=${configuration.windowsPublisher}`,
-							`--config.extraMetadata.clawdiWindowsPublisher=${configuration.windowsPublisher}`,
-						]
-					: [
-							"--config.forceCodeSigning=false",
-							"--config.win.verifyUpdateCodeSignature=false",
-							"--config.nsis.differentialPackage=false",
-						]
+			: signedWindows
+				? [
+						"--config.forceCodeSigning=true",
+						`--config.win.signtoolOptions.publisherName=${configuration.windowsPublisher}`,
+					]
 				: []),
 		// electron-builder expands these placeholders after selecting the target.
 		`--config.${artifactNameOption}=iforge-\${version}-${configuration.platform}-\${arch}${configuration.platform === "win32" && !signedWindows ? "-unsigned" : ""}.\${ext}`,
 		`--config.extraMetadata.version=${configuration.version}`,
-		`--config.extraMetadata.clawdiUpdateChannel=${updatesEnabled ? configuration.channel : "disabled"}`,
-		...(updatesEnabled
-			? [
-					"--config.publish.provider=generic",
-					"--config.generateUpdatesFilesForAllChannels=false",
-					`--config.publish.channel=${configuration.channel === "stable" ? "latest" : "beta"}`,
-					`--config.publish.url=${configuration.updateFeedUrl}`,
-				]
-			: []),
+		`--config.extraMetadata.clawdiUpdateChannel=${configuration.channel}`,
+		"--config.publish.provider=generic",
+		"--config.generateUpdatesFilesForAllChannels=false",
+		`--config.publish.channel=${configuration.channel === "stable" ? "latest" : "beta"}`,
+		`--config.publish.url=${configuration.updateFeedUrl}`,
 	];
 }
 
 function allPresent(env: Record<string, string | undefined>, names: string[]): boolean {
 	return names.every((name) => Boolean(env[name]?.trim()));
+}
+
+export function normalizeDesktopUpdateFeedUrl(value: unknown): string | null {
+	if (typeof value !== "string" || value !== value.trim()) return null;
+	let url: URL;
+	try {
+		url = new URL(value);
+	} catch {
+		return null;
+	}
+	if (
+		url.protocol !== "https:" ||
+		url.username ||
+		url.password ||
+		url.search ||
+		url.hash ||
+		!url.hostname ||
+		!url.pathname.endsWith("/")
+	) {
+		return null;
+	}
+	return url.href;
+}
+
+// Require DN notation here. The release verifier checks the complete Subject;
+// electron-updater remains responsible for downloaded-installer verification.
+export function isDesktopWindowsPublisherDn(value: unknown): value is string {
+	if (
+		typeof value !== "string" ||
+		value !== value.trim() ||
+		["\r", "\n", "\0"].some((character) => value.includes(character))
+	)
+		return false;
+	try {
+		// Use the same RFC2253 parser as electron-updater 6.8.9, including quoted
+		// and escaped values. Reject both a bare CN label and a CN-only DN.
+		const fields = parseDn(value);
+		return fields.has("CN") && fields.size > 1;
+	} catch {
+		return false;
+	}
 }

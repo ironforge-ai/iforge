@@ -1,6 +1,6 @@
-import { DESTINATIONS } from "@iforge/shared";
 import { ExternalLink, LayoutDashboard } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
+import { env } from "@/lib/env";
 import { cn } from "@/lib/utils";
 
 export function AppNotFound() {
@@ -15,7 +15,10 @@ export function AppNotFound() {
 						<LayoutDashboard data-icon="inline-start" />
 						Back to dashboard
 					</a>
-					<a href={DESTINATIONS.webOrigin} className={cn(buttonVariants({ variant: "outline" }))}>
+					<a
+						href={env.VITE_IFORGE_MARKETING_URL}
+						className={cn(buttonVariants({ variant: "outline" }))}
+					>
 						Go to iforge website
 						<ExternalLink data-icon="inline-end" />
 					</a>

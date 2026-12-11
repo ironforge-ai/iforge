@@ -4,45 +4,45 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "anyio>=4.15.1",
-    "fastapi>=0.115",
+    "fastapi>=0.143.0",
     "uvicorn[standard]>=0.54.0",
-    "sqlalchemy[asyncio]>=2.0",
-    "asyncpg==0.31.0",
+    "sqlalchemy[asyncio]>=2.1.9",
+    "asyncpg==0.32.0",
     "alembic>=1.20.0",
     "pydantic-settings>=2.14.0",
-    "pyjwt[crypto]==2.15.0",
-    "cryptography>=50.0.1",
+    "pyjwt[crypto]==2.15.1",
+    "cryptography>=50.0.2",
     # SafePublicHttpClient relies on request extension forwarding and
     # sni_hostname handling verified in these exact paired releases.
     "httpcore==1.0.9",
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     "httpx2>=2.13.1,<3.0.0",
     "idna>=3.20",
     "python-multipart>=0.0.20",
     "aiofiles>=24.1",
     "psycopg2-binary>=2.9.13",
-    "pgvector>=0.2.5",
-    "openai>=3.19.2",
-    "fastembed>=0.8.1",
-    "sentry-sdk[fastapi]==2.70.0",
-    # https://pypi.org/pypi/websockets/17.0.1/json
-    "websockets==17.1",
+    "pgvector>=0.5.1",
+    "openai>=3.28.0",
+    "fastembed>=0.9.0",
+    "sentry-sdk==3.0.2",
+    "websockets==17.4",
     "zstandard>=0.25.0",
     "pyyaml>=6.0",
-    # Keep the published pair exact: PyPI composio 0.21.1 metadata pins
-    # composio-client 1.43.0. https://pypi.org/pypi/composio/0.21.1/json
-    "composio==0.21.1",
-    "composio-client==1.43.0",
+    # Keep the published pair exact: PyPI composio 0.35.0 metadata pins
+    # composio-client 2.1.36. https://pypi.org/pypi/composio/0.35.0/json
+    "composio==0.35.0",
+    "composio-client==2.1.36",
     # Official Streamable HTTP client lifecycle for Composio Tool Router.
-    "mcp==2.2.0",
+    "mcp==2.3.0",
     "prometheus-client>=0.25.0",
+    "posthog==8.4.3",
     # Keep the runtime and generated typing distributions on their latest
-    # common public patch. https://pypi.org/pypi/boto3/1.43.67/json
-    "boto3==1.43.67",
-    "botocore==1.43.67",
+    # common public patch. https://pypi.org/pypi/boto3/1.43.126/json
+    "boto3==1.43.126",
+    "botocore==1.43.126",
     "xeddsa==1.2.0",
     # ZoneInfo fallback for slim production images without system zoneinfo.
-    "tzdata==2026.4",
+    "tzdata==2026.6",
 ]
 
 [project.optional-dependencies]
@@ -55,18 +55,20 @@ dependencies = [
 # back to the builtin provider with a warning when the import
 # fails — so this extra controls whether mem0 is *available*,
 # not whether memories work at all.
-mem0 = ["mem0ai==2.0.18"]
+mem0 = ["mem0ai==2.2.1"]
 
 [dependency-groups]
 dev = [
-    "basedpyright==1.39.10",
+    "basedpyright==1.40.2",
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
+    # Directly exercised by the native-DNS executor-contention regression.
+    "uvloop==0.23.0",
     "aiosqlite>=0.20",
     # The /v2 contract suite validates responses against the filtered contract
     # document's component schemas (06.2 RESEARCH F2). Already locked transitively.
     "jsonschema==4.26.0",
-    "ruff>=0.16.9",
+    "ruff>=0.17.0",
     # Catch "import declared in code but not in deps" drift —
     # the same class of bug that let mem0/mem0ai stay
     # undeclared for months without CI noticing.
@@ -74,12 +76,13 @@ dev = [
     # Generated from boto3/botocore service models and pinned to the runtime
     # SDK line. The full bundle resolves every generated client overload for
     # strict Pyright consumers; the base stubs own boto3's public surface.
-    "boto3-stubs==1.43.67",
-    "boto3-stubs-full==1.43.67",
-    "botocore-stubs==1.43.67",
-    # Public annotations for the pinned asyncpg 0.31 runtime contract.
-    "asyncpg-stubs==0.31.3",
-    "types-pyyaml==6.0.12.20260906",
+    "boto3-stubs==1.43.126",
+    "boto3-stubs-full==1.43.126",
+    "botocore-stubs==1.43.126",
+    # Public annotations for the pinned asyncpg 0.32 runtime contract.
+    "asyncpg-stubs==0.32.0",
+    # Newer stubs require _typeshed.FloatInt, absent from basedpyright 1.40.2.
+    "types-pyyaml==6.0.12.20261113",
 ]
 
 [tool.basedpyright]
@@ -125,10 +128,12 @@ include = [
 strict = [
     "app/__init__.py",
     "app/core/__init__.py",
+    "app/core/agent_types.py",
     "app/core/api_scopes.py",
     "app/core/asyncpg_dialect.py",
     "app/core/auth.py",
     "app/core/brand_env.py",
+    "app/core/cleanup.py",
     "app/core/client_ip.py",
     "app/core/companion_caps.py",
     "app/core/companion_catalog.py",
@@ -136,6 +141,7 @@ strict = [
     "app/core/config.py",
     "app/core/database.py",
     "app/core/logging_config.py",
+    "app/core/posthog.py",
     "app/core/project.py",
     "app/core/query_utils.py",
     "app/core/sentry.py",
@@ -165,7 +171,6 @@ strict = [
     "app/models/companion_session_budget.py",
     "app/models/companion_tool_call.py",
     "app/models/companion_tool_policy.py",
-    "app/models/device_authorization.py",
     "app/models/distributed_state.py",
     "app/models/hosted_runtime.py",
     "app/models/memory.py",
@@ -178,7 +183,6 @@ strict = [
     "app/models/project_share_link.py",
     "app/models/runtime_observation.py",
     "app/models/session.py",
-    "app/models/session_permission.py",
     "app/models/session_share.py",
     "app/models/share_redeem_attempt.py",
     "app/models/skill.py",
@@ -190,6 +194,7 @@ strict = [
     "app/routes/__init__.py",
     "app/routes/access.py",
     "app/routes/admin.py",
+    "app/routes/agent_profiles.py",
     "app/routes/agent_project_bindings.py",
     "app/routes/agent_skills.py",
     "app/routes/ai_providers.py",
@@ -217,7 +222,6 @@ strict = [
     "app/routes/platform.py",
     "app/routes/plugin_catalog.py",
     "app/routes/projects.py",
-    "app/routes/public_sessions.py",
     "app/routes/runtime.py",
     "app/routes/runtime_observation_v2.py",
     "app/routes/search.py",
@@ -238,6 +242,7 @@ strict = [
     "app/schemas/admin_billing_reconcile.py",
     "app/schemas/admin_export.py",
     "app/schemas/admin_tenant_lifecycle.py",
+    "app/schemas/agent_profile.py",
     "app/schemas/ai_provider.py",
     "app/schemas/api_key.py",
     "app/schemas/audit.py",
@@ -310,6 +315,7 @@ strict = [
     "app/services/companion_temporal.py",
     "app/services/composio.py",
     "app/services/connected_agent_fence.py",
+    "app/services/control_plane_audit_retention_worker.py",
     "app/services/discord_advisory_session.py",
     "app/services/discord_command_reconciliation_worker.py",
     "app/services/discord_gateway_worker.py",
@@ -360,9 +366,11 @@ strict = [
     "app/services/session_event_retention_worker.py",
     "app/services/session_events.py",
     "app/services/session_export.py",
+    "app/services/session_profile.py",
     "app/services/session_refs.py",
     "app/services/session_search.py",
     "app/services/session_shares.py",
+    "app/services/session_snapshot_retention_worker.py",
     "app/services/sharing.py",
     "app/services/skill_installer.py",
     "app/services/skill_search.py",
@@ -395,6 +403,7 @@ strict = [
     "app/workers/channels.py",
     "app/workers/discord_gateway.py",
     "app/workers/embedding.py",
+    "app/workers/session_snapshots.py",
 ]
 
 [tool.deptry]

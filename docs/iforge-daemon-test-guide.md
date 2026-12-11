@@ -278,6 +278,21 @@ curl -s http://127.0.0.1:17654/rpc \
   -d '{"jsonrpc":"2.0","id":1,"method":"operation.status","params":{"id":"<operation-id>"}}'
 ```
 
+`auth.login` without an API key starts device authorization and returns
+`status: "pending"`, `verification_uri`, optional `verification_uri_complete`,
+`user_code`, `expires_at`, `interval`, and `api_url`. Relay only the printed link
+and user code; verify the same code on Clerk's page and approve only a sign-in
+just started on this machine. `auth.status.pending_auth` contains
+`verification_uri`, `user_code`, `expires_at`, and `api_url`. `auth.complete` accepts no parameters and makes one token
+poll, returning `pending`, `logged_in`, `denied`, `expired`, or `no_pending_auth`.
+Poll no faster than `interval` seconds; `slow_down` increases it by five seconds.
+A `logged_in` result includes `cloud_verified: false` when the grant is saved
+but Cloud verification is temporarily unavailable. The private device code is
+never returned. API-key imports retain their secret-access confirmation.
+
+Done: use `auth.login`, approve the link after checking the user code, then call
+`auth.complete` until `logged_in`; `auth.status` reports `clerk-oauth`.
+
 Vault operations are intentionally absent from the daemon control RPC.
 Agents use the authenticated iforge MCP endpoint; human operators use the
 foreground CLI commands directly.
@@ -320,10 +335,10 @@ default path in new documentation.
 ## Running `iforge daemon` inside a managed runtime
 
 The daemon was designed for laptops but also works inside a managed runtime
-with three caveats. First-party hosted control planes can drive the dashboard's
-`POST /v1/auth/keys` flow on the user's behalf to mint a deploy key bound to
-the Agent, then inject that key into the runtime environment. No
-backend-to-backend secret is required; the user's Clerk JWT is the conduit.
+with three caveats. First-party hosted control planes issue Agent-bound keys
+through internal admin/platform contracts, then inject them into the runtime
+environment. Personal `POST /v1/auth/keys` is retired and returns 410; user
+login uses `iforge auth login` (or `--no-open` on a server).
 
 ### Env vars the runtime must set
 

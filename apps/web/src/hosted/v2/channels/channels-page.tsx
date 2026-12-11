@@ -1,4 +1,6 @@
 "use client";
+import { channelsPageClasses } from "@iforge/shared/ui";
+import { agentSurfaceCopy } from "@iforge/shared/view";
 
 import { Link } from "@tanstack/react-router";
 import { MessagesSquare, Plus, Trash2 } from "lucide-react";
@@ -6,7 +8,7 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 import { ApiErrorPanel } from "@/components/api-error-panel";
 import { EmptyState } from "@/components/empty-state";
-import { ENTITY_STRETCHED_LINK_CLASS, EntityCardSkeleton } from "@/components/entity-card";
+import { ENTITY_STRETCHED_LINK_CLASS } from "@/components/entity-card";
 import { FilterChip } from "@/components/filter-chip";
 import { ListToolbar } from "@/components/list-toolbar";
 import { PageHeader } from "@/components/page-header";
@@ -17,6 +19,7 @@ import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Spinner } from "@/components/ui/spinner";
 import {
 	CHANNEL_CARD_GRID_CLASS,
+	ChannelCardSkeleton,
 	ChannelCard as SharedChannelCard,
 } from "@/hosted/v2/channels/channel-card";
 import { providerMeta } from "@/hosted/v2/channels/channel-providers";
@@ -27,6 +30,7 @@ import type {
 } from "@/hosted/v2/channels/channel-types";
 import {
 	ChannelStatusBadge,
+	DiscordConnectionIssueAlert,
 	HealthBadge,
 	isNormalChannelHealth,
 	isNormalChannelStatus,
@@ -49,7 +53,7 @@ import { LinkChannelAgentAction } from "@/hosted/v2/channels/link-channel-agent-
 import { shouldBlockQueryError } from "@/lib/query-state";
 import { cn } from "@/lib/utils";
 
-const DESCRIPTION = "Manage Custom bots and discover iforge bots for your Agents.";
+const DESCRIPTION = agentSurfaceCopy.manageCustomBotsAndDiscoverClawdiBotsForYour;
 const PAGE_CLASS = cn(CENTERED_PAGE_WIDTH_CLASS.page, "flex flex-col gap-6 px-4 lg:px-6");
 
 export function ChannelsPage() {
@@ -79,7 +83,7 @@ export function ChannelsPage() {
 	return (
 		<div data-hosted="true" data-v2="true" className={PAGE_CLASS}>
 			<PageHeader
-				title="Channels"
+				title={agentSurfaceCopy.channels}
 				description={DESCRIPTION}
 				actions={
 					<Button size="sm" onClick={() => setConnectOpen(true)}>
@@ -94,7 +98,7 @@ export function ChannelsPage() {
 					<>
 						<FilterChip active={filter === "all"} onClick={() => setFilter("all")}>
 							All
-							<span className="text-muted-foreground tabular-nums">{totalCount}</span>
+							<span className={channelsPageClasses.filterCount}>{totalCount}</span>
 						</FilterChip>
 						{visibleProviders.map((provider) => (
 							<FilterChip
@@ -103,7 +107,7 @@ export function ChannelsPage() {
 								onClick={() => setFilter(provider)}
 							>
 								{providerMeta(provider).label}
-								<span className="text-muted-foreground tabular-nums">{counts[provider]}</span>
+								<span className={channelsPageClasses.filterCount}>{counts[provider]}</span>
 							</FilterChip>
 						))}
 					</>
@@ -113,8 +117,8 @@ export function ChannelsPage() {
 			{inventoryEmpty ? (
 				<EmptyState
 					icon={MessagesSquare}
-					title="No bots yet"
-					description="Add a Custom Telegram, Discord, or WhatsApp account you manage."
+					title={agentSurfaceCopy.noBotsYet}
+					description={agentSurfaceCopy.addACustomTelegramDiscordOrWhatsapp}
 				/>
 			) : (
 				<>
@@ -172,12 +176,14 @@ function OwnedBotsSection({
 		content = (
 			<div className={CHANNEL_CARD_GRID_CLASS}>
 				{[0, 1, 2].map((i) => (
-					<EntityCardSkeleton key={i} trailingBadge />
+					<ChannelCardSkeleton key={i} />
 				))}
 			</div>
 		);
 	} else if (error) {
-		content = <ApiErrorPanel error={error} onRetry={onRetry} title="Couldn't load channels" />;
+		content = (
+			<ApiErrorPanel error={error} onRetry={onRetry} title={agentSurfaceCopy.couldnTLoadChannels} />
+		);
 	} else if (visibleCount === 0) {
 		return null;
 	} else {
@@ -196,13 +202,15 @@ function OwnedBotsSection({
 	}
 
 	return (
-		<section data-owned-bots-section className="flex flex-col gap-3">
-			<SectionLabel count={!isLoading ? visibleCount : undefined}>Custom bots</SectionLabel>
+		<section data-owned-bots-section className={channelsPageClasses.ownedSection}>
+			<SectionLabel count={!isLoading ? visibleCount : undefined}>
+				{agentSurfaceCopy.customBots}
+			</SectionLabel>
 			{healthError ? (
 				<ApiErrorPanel
 					error={healthError}
 					onRetry={onRetryHealth}
-					title="Couldn't load channel health"
+					title={agentSurfaceCopy.couldnTLoadChannelHealth}
 				/>
 			) : null}
 			{content}
@@ -228,11 +236,17 @@ function SharedBotsSection({
 	if (isLoading) {
 		content = (
 			<div className={CHANNEL_CARD_GRID_CLASS}>
-				<EntityCardSkeleton trailingBadge />
+				<ChannelCardSkeleton />
 			</div>
 		);
 	} else if (error) {
-		content = <ApiErrorPanel error={error} onRetry={onRetry} title="Couldn't load iforge bots" />;
+		content = (
+			<ApiErrorPanel
+				error={error}
+				onRetry={onRetry}
+				title={agentSurfaceCopy.couldnTLoadClawdiBots}
+			/>
+		);
 	} else if (visibleBots.length === 0) {
 		return null;
 	} else {
@@ -246,11 +260,13 @@ function SharedBotsSection({
 	}
 
 	return (
-		<section data-shared-bots-section className="flex min-w-0 flex-col gap-3">
+		<section data-shared-bots-section className={channelsPageClasses.sharedSection}>
 			<div>
-				<SectionLabel count={!isLoading ? visibleBots.length : undefined}>iforge bots</SectionLabel>
-				<p className="mt-1 text-xs text-muted-foreground">
-					Link an Agent and pair a chat without leaving this page.
+				<SectionLabel count={!isLoading ? visibleBots.length : undefined}>
+					{agentSurfaceCopy.clawdiBots}
+				</SectionLabel>
+				<p className={channelsPageClasses.sharedDescription}>
+					{agentSurfaceCopy.linkAnAgentAndPairAChatWithoutLeaving}
 				</p>
 			</div>
 			{content}
@@ -266,10 +282,10 @@ function SharedBotCard({ bot }: { bot: ChannelBotPoolItem }) {
 		: !bot.capabilities.link_agent
 			? "You don't have permission to link this bot."
 			: atCapacity
-				? "This bot has reached its Agent limit."
+				? "This bot has reached its agent limit."
 				: undefined;
 	return (
-		<div data-shared-channel-account-id={bot.id} className="h-full min-w-0">
+		<div data-shared-channel-account-id={bot.id} className={channelsPageClasses.sharedCard}>
 			<SharedChannelCard
 				provider={bot.provider}
 				title={bot.name}
@@ -290,11 +306,11 @@ function SharedBotCard({ bot }: { bot: ChannelBotPoolItem }) {
 function ChannelCard({ channel, health }: { channel: ChannelAccount; health?: ChannelHealthItem }) {
 	const del = useDeleteChannel();
 	return (
-		<div data-channel-account-id={channel.id} className="group relative z-0 h-full min-w-0">
+		<div data-channel-account-id={channel.id} className={channelsPageClasses.cardContainer}>
 			<SharedChannelCard
 				provider={channel.provider}
 				title={channel.name}
-				className="transition-colors group-hover:bg-muted/50"
+				className={channelsPageClasses.card}
 				state={[
 					health && !isNormalChannelHealth(health.health_status) ? (
 						<HealthBadge key="health" health={health} />
@@ -312,7 +328,7 @@ function ChannelCard({ channel, health }: { channel: ChannelAccount; health?: Ch
 						/>
 						<ConfirmAction
 							title={`Delete ${channel.name}?`}
-							description="This deletes the Custom bot, its Agent links, and its paired chats. This can't be undone."
+							description="This deletes the custom bot, its agent links, and its paired chats. This can't be undone."
 							confirmLabel="Delete custom bot"
 							destructive
 							onConfirm={() => del.mutateAsync({ params: { path: { account_id: channel.id } } })}
@@ -321,18 +337,25 @@ function ChannelCard({ channel, health }: { channel: ChannelAccount; health?: Ch
 								type="button"
 								variant="ghost"
 								size="icon-sm"
-								className="text-muted-foreground hover:text-destructive"
+								className={channelsPageClasses.removeAction}
 								disabled={del.isPending}
 								aria-label={`Delete ${channel.name}`}
 							>
-								{del.isPending ? <Spinner className="size-3.5" /> : <Trash2 className="size-3.5" />}
+								{del.isPending ? (
+									<Spinner className={channelsPageClasses.actionIcon} />
+								) : (
+									<Trash2 className={channelsPageClasses.actionIcon} />
+								)}
 							</Button>
 						</ConfirmAction>
 					</>
 				}
 			/>
+			{channel.provider === "discord" ? (
+				<DiscordConnectionIssueAlert issue={channel.connection_issue} />
+			) : null}
 			<Link to="/channels/$id" params={{ id: channel.id }} className={ENTITY_STRETCHED_LINK_CLASS}>
-				<span className="sr-only">Open {channel.name}</span>
+				<span className={channelsPageClasses.screenReaderOnly}>Open {channel.name}</span>
 			</Link>
 		</div>
 	);

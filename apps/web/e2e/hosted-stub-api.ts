@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DeployComponents, DeploymentRead } from "@iforge/shared/api";
 import { expect, type Page, type Route } from "@playwright/test";
-import type { WalletState } from "../src/hosted/billing/contracts";
+import type { WalletState, WalletTransaction } from "../src/hosted/billing/contracts";
 
 export type DeploymentComputeSubscription = NonNullable<
 	NonNullable<DeploymentRead["commercial_display"]>["compute_subscription"]
@@ -16,6 +16,17 @@ type PlanChangeBillingEffect = PlanChangeProgress["billingEffect"];
 type PlanChangeQuote = DeployComponents["schemas"]["V2ComputePlanChangeQuoteResponse"];
 type PlanChangeOperation = DeployComponents["schemas"]["LongRunningOperation"];
 type AccountNotification = DeployComponents["schemas"]["AccountNotificationResponse"];
+type ReadAllRequest = { up_to_id?: string | null };
+
+function notificationIsAtOrOlder(
+	item: AccountNotification,
+	watermark: AccountNotification,
+): boolean {
+	const itemTime = Date.parse(item.created_at);
+	const watermarkTime = Date.parse(watermark.created_at);
+	if (itemTime !== watermarkTime) return itemTime < watermarkTime;
+	return item.id <= watermark.id;
+}
 
 function planChangeBillingEffect(changeKind: PlanChangeKind): PlanChangeBillingEffect {
 	switch (changeKind) {
@@ -59,6 +70,7 @@ export type DeploymentMutationFixture = {
 	/** A serving advisory projected as a current `Degraded=True` condition. */
 	serving_advisory?: "ProviderConflict" | "RuntimeUiUnavailable";
 	provider_conflicts?: DeploymentRead["provider_conflicts"];
+	provisioning_path?: DeploymentRead["provisioning_path"];
 	hermes_control_ui_url?: string | null;
 	openclaw_control_ui_url?: string | null;
 	last_funding_event?: {
@@ -283,6 +295,8 @@ export function mutationDeploymentReadFixture(
 							"https://api.example.test/v2/deployments/hdep_fixture/hermes-oidc/session",
 						access_revision: 1,
 						browser_mode: "embedded_and_top_level",
+						serving_ready: true,
+						serving_reason: "Ok",
 					}
 				: {
 						runtime,
@@ -290,6 +304,8 @@ export function mutationDeploymentReadFixture(
 						url: runtimeUiUrl,
 						auth_mode: "openclaw_token",
 						browser_mode: "embedded_and_top_level",
+						serving_ready: true,
+						serving_reason: "Ok",
 					}
 			: null,
 		accepted_operation: null,
@@ -305,6 +321,7 @@ export function mutationDeploymentReadFixture(
 		},
 		current_plan_slug: config.compute_plan_slug,
 		...(deployment.provider_conflicts ? { provider_conflicts: deployment.provider_conflicts } : {}),
+		provisioning_path: deployment.provisioning_path ?? "standard",
 		upgrade_available: deployment.upgrade_available,
 		upgrade_eligibility: deployment.upgrade_eligibility ?? {
 			eligible: deployment.upgrade_available,
@@ -323,7 +340,7 @@ export function readDeploymentFixture(value: unknown): unknown {
 	return isDeploymentMutationFixture(value) ? mutationDeploymentReadFixture(value) : value;
 }
 
-// HOSTED (iforge Cloud) smoke against the vite dev server with dev-auth-bypass
+// HOSTED (iforge hosted deployment) smoke against the vite dev server with dev-auth-bypass
 // (NO Clerk key needed) + deploy-api enabled so /deploy renders. Exercises the
 // deploy wizard's Base UI Select asserting ZERO browser console/page errors.
 //
@@ -669,6 +686,57 @@ export const walletAnnualDeployment = {
 	},
 };
 
+export const appStoreManagement = {
+	contract_id: "11111111-1111-4111-8111-111111111111",
+	provider: "app_store",
+	product_id: "ai.clawdi.app.compute.performance.monthly",
+	management_url: "https://apps.apple.com/account/subscriptions",
+	auto_renews: true,
+	renews_or_ends_at: "2099-08-12T12:00:00Z",
+	state: "active",
+} satisfies NonNullable<DeploymentComputeSubscription["store_management"]>;
+
+export const storeFundedDeployment = {
+	...paidBasicDeployment,
+	id: "hdep_store",
+	name: "App Store Performance",
+	compute_subscription: {
+		subscription_id: 77,
+		status: "active",
+		funding_source: "store",
+		payment_state: "ok",
+		billing_term_months: 1,
+		price_cents: null,
+		currency: "usd",
+		cancel_at_period_end: false,
+		actions: { cancel: null, resume: false, command_state: null },
+		current_period_end: "2099-08-12T12:00:00Z",
+		store_management: appStoreManagement,
+	},
+	config_info: {
+		...paidBasicDeployment.config_info,
+		compute_plan_slug: "compute_performance",
+	},
+} satisfies DeploymentMutationFixture;
+
+export const storeEndedDeployment = {
+	...storeFundedDeployment,
+	id: "hdep_store_ended",
+	name: "Ended App Store agent",
+	status: "stopped",
+	compute_subscription: {
+		...storeFundedDeployment.compute_subscription,
+		status: "canceled",
+		recovery_action: "start_new",
+		store_management: {
+			...appStoreManagement,
+			auto_renews: false,
+			renews_or_ends_at: "2026-09-12T12:00:00Z",
+			state: "expired",
+		},
+	},
+} satisfies DeploymentMutationFixture;
+
 export function walletSubscriptionQuote({
 	planSlug,
 	billingTermMonths,
@@ -848,6 +916,9 @@ export type HostedApiStubOptions = {
 	deployments?: readonly unknown[];
 	deploymentsResponse?: StubResponse;
 	accountNotifications?: readonly AccountNotification[];
+	readAllRequests?: ReadAllRequest[];
+	readAllResponses?: StubResponse[];
+	deleteNotificationResponses?: StubResponse[];
 	fixPaymentRequests?: string[];
 	plans?: readonly unknown[];
 	planCMutationRequests?: string[];
@@ -872,6 +943,7 @@ export type HostedApiStubOptions = {
 	topUpRequests?: string[];
 	topUpResponses?: StubResponse[];
 	walletState?: WalletState;
+	walletTransactions?: readonly WalletTransaction[];
 	onTopUpSuccess?: () => void;
 	onWalletCheckoutSuccess?: () => void;
 };
@@ -907,11 +979,24 @@ export async function stubHostedApi(page: Page, options: HostedApiStubOptions = 
 			});
 		}
 		if (p === "/v1/me/notifications/read-all" && method === "POST") {
+			const body = JSON.parse(r.request().postData() ?? "{}") as ReadAllRequest;
+			options.readAllRequests?.push(body);
+			const response = options.readAllResponses?.shift();
+			if (response) return fulfillJson(r, response.body, response.status);
+			const watermark = body.up_to_id
+				? accountNotifications.find((item) => item.id === body.up_to_id)
+				: undefined;
+			if (body.up_to_id && !watermark) {
+				return fulfillJson(r, { detail: "Notification not found" }, 404);
+			}
 			const readAt = new Date().toISOString();
-			const unreadCount = accountNotifications.filter((item) => item.read_at == null).length;
+			const unreadCount = accountNotifications.filter(
+				(item) => item.read_at == null && (!watermark || notificationIsAtOrOlder(item, watermark)),
+			).length;
 			accountNotifications = accountNotifications.map((item) => ({
 				...item,
-				read_at: item.read_at ?? readAt,
+				read_at:
+					item.read_at ?? (watermark && !notificationIsAtOrOlder(item, watermark) ? null : readAt),
 			}));
 			return fulfillJson(r, { updated_count: unreadCount });
 		}
@@ -930,10 +1015,16 @@ export async function stubHostedApi(page: Page, options: HostedApiStubOptions = 
 		}
 		if (notificationMatch && method === "DELETE") {
 			const notificationId = decodeURIComponent(notificationMatch[1] ?? "");
+			const response = options.deleteNotificationResponses?.shift();
+			if (response) return fulfillJson(r, response.body, response.status);
 			accountNotifications = accountNotifications.filter((item) => item.id !== notificationId);
 			return r.fulfill({ status: 204, body: "" });
 		}
 		if (p === "/v2/subscription/plans") return fulfillJson(r, plans);
+		if (p === "/v2/subscription/trial-offer") {
+			const channel = new URL(r.request().url()).searchParams.get("channel");
+			return fulfillJson(r, { cardless_trial: channel === "sui" });
+		}
 		if (p === "/v2/subscriptions" && r.request().method() === "GET") {
 			const cursor = new URL(r.request().url()).searchParams.get("cursor") ?? "initial";
 			return fulfillJson(
@@ -976,7 +1067,11 @@ export async function stubHostedApi(page: Page, options: HostedApiStubOptions = 
 			return fulfillJson(r, currentWallet);
 		}
 		if (p === "/v2/wallet/transactions" && r.request().method() === "GET") {
-			return fulfillJson(r, { items: [], has_more: false, next_cursor: null });
+			return fulfillJson(r, {
+				items: options.walletTransactions ?? [],
+				has_more: false,
+				next_cursor: null,
+			});
 		}
 		if (p === "/v2/deployments" && r.request().method() === "GET") {
 			if (new URL(r.request().url()).searchParams.get("eventStreamHandoff") === "true") {
@@ -1294,6 +1389,14 @@ export async function stubHostedApi(page: Page, options: HostedApiStubOptions = 
 		if (p === "/v1/auth/keys") return fulfillJson(r, []);
 		return fulfillJson(r, {});
 	});
+	return {
+		addAccountNotification(notification: AccountNotification) {
+			accountNotifications = [notification, ...accountNotifications];
+		},
+		getAccountNotifications() {
+			return accountNotifications;
+		},
+	};
 }
 
 export function collectBrowserErrors(page: Page): string[] {
@@ -1316,7 +1419,7 @@ export async function gotoHostedAgentSettings(
 	for (let attempt = 0; attempt < 2; attempt += 1) {
 		await page.goto(`/agents/${agentId}/settings${search}`);
 		try {
-			await expect(page.getByText(`${tier} compute`, { exact: true })).toBeVisible();
+			await expect(page.getByText(`${tier} plan`, { exact: true })).toBeVisible();
 			// Do not open a modal while React is still hydrating the sidebar; Base UI's
 			// focus isolation mutates aria-hidden and can create a false mismatch.
 			await page.waitForLoadState("networkidle");

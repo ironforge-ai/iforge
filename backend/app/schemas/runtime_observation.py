@@ -4,7 +4,15 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
 
 from app.schemas.platform import PlatformOwner
 from app.schemas.runtime_observed import (
@@ -163,7 +171,13 @@ class HostedRuntimeObservedAgentPluginsV1(RuntimeObservationRequestModel):
                 raise ValueError("Agent Plugin observation must match applied identity")
 
 
-SkillObservationErrorCode = Literal["reconcile_failed", "evidence_missing", "evidence_mismatch"]
+SkillObservationErrorCode = Literal[
+    "reconcile_failed",
+    "guard_blocked",
+    "guard_confirmation_required",
+    "evidence_missing",
+    "evidence_mismatch",
+]
 
 
 class HostedRuntimeObservedSkillV1(RuntimeObservationRequestModel):
@@ -189,8 +203,12 @@ class HostedRuntimeObservedSkillV1(RuntimeObservationRequestModel):
             raise ValueError("installed Skill observation requires present intent and digest")
         if self.status == "removed" and self.desired_state != "absent":
             raise ValueError("removed Skill observation requires absent intent")
-        if self.status == "failed" and self.error_code != "reconcile_failed":
-            raise ValueError("failed Skill observation requires reconcile_failed")
+        if self.status == "failed" and self.error_code not in {
+            "reconcile_failed",
+            "guard_blocked",
+            "guard_confirmation_required",
+        }:
+            raise ValueError("failed Skill observation requires a reconciliation or guard error")
         if self.status == "unknown" and self.error_code not in {
             "evidence_missing",
             "evidence_mismatch",
@@ -284,6 +302,72 @@ class HostedRuntimeObservedServiceWithdrawalsV1(RuntimeObservationRequestModel):
         return entries
 
 
+class HostedRuntimeObservedIntegrationV1(RuntimeObservationRequestModel):
+    """Native channel state, independent of core runtime serving readiness."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, strict=True)
+
+    kind: Literal["channel"]
+    runtime: Literal["hermes"]
+    integration: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")
+    state: Literal[
+        "connected", "connecting", "retrying", "disconnected", "fatal", "paused", "unknown"
+    ]
+
+
+class HostedRuntimeObservedIntegrationsV1(RuntimeObservationRequestModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, strict=True)
+
+    schema_version: Literal[1] = Field(alias="schemaVersion")
+    entries: list[HostedRuntimeObservedIntegrationV1] = Field(min_length=1, max_length=16)
+
+    @field_validator("entries")
+    @classmethod
+    def validate_entries(
+        cls, entries: list[HostedRuntimeObservedIntegrationV1]
+    ) -> list[HostedRuntimeObservedIntegrationV1]:
+        keys = [(item.kind, item.runtime, item.integration) for item in entries]
+        if keys != sorted(set(keys)):
+            raise ValueError(
+                "Integrations must be unique and sorted by kind, runtime and integration"
+            )
+        return entries
+
+
+class HostedRuntimeObservedRuntimeRestartEntryV1(RuntimeObservationRequestModel):
+    """A bounded, upstream-requested runtime restart drain."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, strict=True)
+
+    runtime: Literal["hermes"]
+    reason: Literal["upstream_restart_drain"]
+    active_work: StrictInt = Field(alias="activeWork", ge=0)
+    budget_seconds: StrictInt = Field(alias="budgetSeconds", ge=1, le=2400)
+
+
+class HostedRuntimeObservedRuntimeRestartV1(RuntimeObservationRequestModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True, strict=True)
+
+    schema_version: Literal[1] = Field(alias="schemaVersion")
+    entries: list[HostedRuntimeObservedRuntimeRestartEntryV1] = Field(min_length=1, max_length=8)
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def validate_schema_version(cls, value: object) -> int:
+        if type(value) is not int or value != 1:
+            raise ValueError("Runtime restart schemaVersion must be integer 1")
+        return value
+
+    @field_validator("entries")
+    @classmethod
+    def validate_entries(
+        cls, entries: list[HostedRuntimeObservedRuntimeRestartEntryV1]
+    ) -> list[HostedRuntimeObservedRuntimeRestartEntryV1]:
+        if len({entry.runtime for entry in entries}) != len(entries):
+            raise ValueError("Runtime restart entries must be unique by runtime")
+        return entries
+
+
 RuntimeUserActivityClassification = Literal[
     "known_last_user_input",
     "known_no_user_input",
@@ -295,9 +379,12 @@ class HostedRuntimeObservedUserActivityV1(RuntimeObservationRequestModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True, strict=True)
 
     schema_version: Literal[1] = Field(alias="schemaVersion")
-    classifier_version: Literal[1] = Field(alias="classifierVersion")
+    classifier_version: Literal[1, 2] = Field(alias="classifierVersion")
     classification: RuntimeUserActivityClassification
     last_user_input_at: datetime | None = Field(alias="lastUserInputAt")
+    recent_user_input_count: StrictInt | None = Field(
+        default=None, alias="recentUserInputCount", ge=0, exclude_if=lambda count: count is None
+    )
     observed_at: datetime = Field(alias="observedAt")
     complete_at: datetime | None = Field(alias="completeAt")
     enabled_runtimes: list[Literal["hermes", "openclaw"]] = Field(
@@ -327,6 +414,8 @@ class HostedRuntimeObservedUserActivityV1(RuntimeObservationRequestModel):
 
     @model_validator(mode="after")
     def validate_activity_state(self) -> HostedRuntimeObservedUserActivityV1:
+        if self.classifier_version == 1 and self.recent_user_input_count is not None:
+            raise ValueError("recentUserInputCount requires classifierVersion 2")
         if len(self.enabled_runtimes) != len(set(self.enabled_runtimes)):
             raise ValueError("enabledRuntimes must be unique")
         if self.enabled_runtimes != sorted(self.enabled_runtimes):
@@ -385,6 +474,10 @@ class RuntimeObservationEventV2(RuntimeObservationRequestModel):
     service_withdrawals: HostedRuntimeObservedServiceWithdrawalsV1 | None = Field(
         alias="serviceWithdrawals",
         default=None,
+    )
+    integrations: HostedRuntimeObservedIntegrationsV1 | None = None
+    runtime_restart: HostedRuntimeObservedRuntimeRestartV1 | None = Field(
+        alias="runtimeRestart", default=None
     )
     error: str | None = Field(default=None, max_length=4000)
     converge_error: str | None = Field(alias="convergeError", default=None, max_length=4000)
@@ -631,14 +724,22 @@ class RuntimeDriftObservationDiagnostics(RuntimeObservationResponseModel):
 
     active_cli_version: str | None = Field(alias="activeCliVersion", min_length=1, max_length=200)
     applied: HostedRuntimeObservedAppliedV2 | None
+    components: HostedRuntimeObservedComponentsV1 | None = None
+    truncated: bool | None = None
     skills: HostedRuntimeObservedSkillsV1 | None = None
     agent_plugins: HostedRuntimeObservedAgentPluginsV1 | None = Field(alias="agentPlugins")
     user_activity: HostedRuntimeObservedUserActivityV1 | None = Field(alias="userActivity")
+    error: str | None = Field(default=None, max_length=4000)
+    converge_error: str | None = Field(alias="convergeError", default=None, max_length=4000)
     provider_conflicts: HostedRuntimeObservedProviderConflictsV1 | None = Field(
         alias="providerConflicts", default=None
     )
     service_withdrawals: HostedRuntimeObservedServiceWithdrawalsV1 | None = Field(
         alias="serviceWithdrawals", default=None
+    )
+    integrations: HostedRuntimeObservedIntegrationsV1 | None = None
+    runtime_restart: HostedRuntimeObservedRuntimeRestartV1 | None = Field(
+        alias="runtimeRestart", default=None
     )
 
     @model_validator(mode="after")

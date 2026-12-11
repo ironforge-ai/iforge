@@ -14,12 +14,14 @@ import pytest_asyncio
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 from httpx import ASGITransport
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.routes.cli_auth as cli_auth_module
-from app.core.auth import _auth_via_clerk_jwt, require_cli_auth, require_user_cli
+import app.services.clerk_backend as clerk_backend_module
+from app.core.auth import _auth_via_clerk_jwt, get_auth, require_cli_auth, require_user_cli
 from app.core.config import settings
 from app.core.database import get_session
 from app.main import app
@@ -30,13 +32,13 @@ from app.services.clerk_cli_oauth_settings import (
     CLERK_CLI_OAUTH_SETTING_ADAPTER,
     CLERK_CLI_OAUTH_SETTING_KEY,
 )
+from app.services.metrics import registry
 from app.services.principal_lifecycle import set_clerk_principal_suspension
 
 _ISSUER = "https://clerk.example.test"
 _CLIENT_ID = "client_clawdi_cli"
 _AUDIENCE = "clawdi-cloud-api"
 _AUTHORIZED_PARTY = "https://accounts.clawdi.test"
-_REDIRECT_URI = "http://127.0.0.1:18473/oauth/callback"
 _APPLICATION_ID = "oauthapp_clawdi_cli"
 _SECRET_KEY = "sk_test_clerk_backend"
 
@@ -66,7 +68,6 @@ def _oauth_setting_value(**overrides: object) -> dict[str, object]:
         "issuer": _ISSUER,
         "client_id": _CLIENT_ID,
         "application_id": _APPLICATION_ID,
-        "redirect_uri": _REDIRECT_URI,
         "audience": _AUDIENCE,
         "authorized_parties": [_AUTHORIZED_PARTY],
     }
@@ -160,19 +161,34 @@ def _oauth_access_token(
 async def test_oauth_access_and_session_tokens_are_classified_separately(
     db_session: AsyncSession, clerk_oauth_signing_key: str, token_type: str
 ):
-    session = await _auth_via_clerk_jwt(
-        _session_token(
-            clerk_oauth_signing_key,
-            f"user_session_{uuid.uuid4().hex}",
-            {"iss": _ISSUER, "aud": _AUDIENCE},
+    session_labels = {"kind": "clerk_session", "surface": "user"}
+    oauth_labels = {"kind": "clerk_oauth_cli", "surface": "user"}
+    session_before = (
+        registry.get_sample_value("clawdi_backend_authenticated_requests_total", session_labels)
+        or 0
+    )
+    oauth_before = (
+        registry.get_sample_value("clawdi_backend_authenticated_requests_total", oauth_labels) or 0
+    )
+    session = await get_auth(
+        HTTPAuthorizationCredentials(
+            scheme="Bearer",
+            credentials=_session_token(
+                clerk_oauth_signing_key,
+                f"user_session_{uuid.uuid4().hex}",
+                {"iss": _ISSUER, "aud": _AUDIENCE},
+            ),
         ),
         db_session,
     )
-    oauth = await _auth_via_clerk_jwt(
-        _oauth_access_token(
-            clerk_oauth_signing_key,
-            f"user_oauth_{uuid.uuid4().hex}",
-            token_type=token_type,
+    oauth = await get_auth(
+        HTTPAuthorizationCredentials(
+            scheme="Bearer",
+            credentials=_oauth_access_token(
+                clerk_oauth_signing_key,
+                f"user_oauth_{uuid.uuid4().hex}",
+                token_type=token_type,
+            ),
         ),
         db_session,
     )
@@ -183,6 +199,15 @@ async def test_oauth_access_and_session_tokens_are_classified_separately(
     assert oauth is not None
     assert oauth.oauth_cli is True
     assert oauth.is_cli is False
+
+    assert (
+        registry.get_sample_value("clawdi_backend_authenticated_requests_total", session_labels)
+        == session_before + 1
+    )
+    assert (
+        registry.get_sample_value("clawdi_backend_authenticated_requests_total", oauth_labels)
+        == oauth_before + 1
+    )
 
 
 @pytest.mark.asyncio
@@ -375,22 +400,23 @@ async def test_oauth_access_token_accepts_optional_iat_and_nbf(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "claims",
+    ("claim", "offset"),
     [
-        {"exp": datetime.now(UTC) - timedelta(seconds=10)},
-        {"nbf": datetime.now(UTC) + timedelta(minutes=5)},
-        {"iat": datetime.now(UTC) + timedelta(minutes=5)},
+        ("exp", -timedelta(seconds=10)),
+        ("nbf", timedelta(minutes=5)),
+        ("iat", timedelta(minutes=5)),
     ],
 )
 async def test_oauth_access_token_validates_time_claim_values(
     db_session: AsyncSession,
     clerk_oauth_signing_key: str,
-    claims: dict[str, datetime],
+    claim: str,
+    offset: timedelta,
 ):
     token = _oauth_access_token(
         clerk_oauth_signing_key,
         f"user_bad_time_{uuid.uuid4().hex}",
-        claims=claims,
+        claims={claim: datetime.now(UTC) + offset},
     )
 
     assert await _auth_via_clerk_jwt(token, db_session) is None
@@ -558,7 +584,9 @@ async def test_oauth_and_session_issuers_cannot_rebind_the_same_clerk_sub(
 
 @pytest.mark.asyncio
 async def test_oauth_config_returns_only_public_values(
-    raw_auth_client: httpx.AsyncClient, clerk_oauth_signing_key: str
+    raw_auth_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    clerk_oauth_signing_key: str,
 ):
     response = await raw_auth_client.get("/v1/cli/auth/oauth/config")
 
@@ -566,16 +594,13 @@ async def test_oauth_config_returns_only_public_values(
     assert response.json() == {
         "issuer": _ISSUER,
         "client_id": _CLIENT_ID,
-        "audience": _AUDIENCE,
-        "authorized_parties": [_AUTHORIZED_PARTY],
-        "redirect_uri": _REDIRECT_URI,
     }
     assert _SECRET_KEY not in response.text
     assert _APPLICATION_ID not in response.text
 
 
 @pytest.mark.asyncio
-async def test_oauth_config_canonicalizes_public_issuer_and_authorized_parties(
+async def test_oauth_config_canonicalizes_public_issuer(
     raw_auth_client: httpx.AsyncClient,
     db_session: AsyncSession,
     clerk_oauth_signing_key: str,
@@ -593,10 +618,7 @@ async def test_oauth_config_canonicalizes_public_issuer_and_authorized_parties(
 
     assert response.status_code == 200
     assert response.json()["issuer"] == "https://xn--bcher-kva.example"
-    assert response.json()["authorized_parties"] == [
-        "http://127.0.0.1:18473",
-        "https://accounts.clawdi.test",
-    ]
+    assert set(response.json()) == {"issuer", "client_id"}
 
 
 @pytest.mark.asyncio
@@ -631,7 +653,6 @@ async def test_oauth_config_fails_closed_when_public_app_is_not_configured(
         issuer="",
         client_id="",
         application_id="",
-        redirect_uri="",
         audience="",
         authorized_parties=[],
     )
@@ -653,7 +674,6 @@ async def test_disabled_oauth_setting_fails_closed_for_access_tokens(
         issuer="",
         client_id="",
         application_id="",
-        redirect_uri="",
         audience="",
         authorized_parties=[],
     )
@@ -665,49 +685,6 @@ async def test_disabled_oauth_setting_fails_closed_for_access_tokens(
         )
 
     assert raised.value.status_code == 503
-
-
-@pytest.mark.asyncio
-async def test_oauth_desktop_ticket_is_short_lived_and_not_cached(
-    raw_auth_client: httpx.AsyncClient,
-    clerk_oauth_signing_key: str,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    captured: dict[str, Any] = {}
-    clerk_sub = f"user_desktop_{uuid.uuid4().hex}"
-
-    class FakeResponse:
-        status_code = 200
-        content = b'{"token":"desktop_ticket"}'
-
-    class FakeAsyncClient:
-        def __init__(self, **kwargs: Any):
-            captured["timeout"] = kwargs["timeout"]
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc_value, traceback):
-            return False
-
-        async def post(self, url: str, **kwargs: Any) -> FakeResponse:
-            captured["url"] = url
-            captured.update(kwargs)
-            return FakeResponse()
-
-    monkeypatch.setattr(cli_auth_module.httpx, "AsyncClient", FakeAsyncClient)
-    response = await raw_auth_client.post(
-        "/v1/cli/auth/oauth/desktop-ticket",
-        headers={
-            "Authorization": f"Bearer {_oauth_access_token(clerk_oauth_signing_key, clerk_sub)}"
-        },
-    )
-
-    assert response.status_code == 200
-    assert response.json() == {"ticket": "desktop_ticket", "expires_in": 60}
-    assert response.headers["cache-control"] == "no-store"
-    assert captured["url"] == "https://api.clerk.com/v1/sign_in_tokens"
-    assert captured["json"] == {"user_id": clerk_sub, "expires_in_seconds": 60}
 
 
 @pytest.mark.asyncio
@@ -738,7 +715,7 @@ async def test_oauth_revoke_uses_validated_oauth_identity_and_safe_proxy(
             captured.update(kwargs)
             return FakeResponse()
 
-    monkeypatch.setattr(cli_auth_module.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(clerk_backend_module.httpx, "AsyncClient", FakeAsyncClient)
     access_token = _oauth_access_token(clerk_oauth_signing_key, f"user_revoke_{uuid.uuid4().hex}")
     response = await raw_auth_client.post(
         "/v1/cli/auth/oauth/revoke",
@@ -827,7 +804,7 @@ async def test_oauth_revoke_hides_upstream_failure_details(
             _ = (url, kwargs)
             return FakeResponse()
 
-    monkeypatch.setattr(cli_auth_module.httpx, "AsyncClient", FakeAsyncClient)
+    monkeypatch.setattr(clerk_backend_module.httpx, "AsyncClient", FakeAsyncClient)
     access_token = _oauth_access_token(
         clerk_oauth_signing_key, f"user_revoke_error_{uuid.uuid4().hex}"
     )
@@ -843,15 +820,12 @@ async def test_oauth_revoke_hides_upstream_failure_details(
 
 
 @pytest.mark.asyncio
-async def test_session_share_cli_auth_ownership_and_exact_legacy_revocation(
+async def test_session_share_cli_auth_ownership_and_revocation(
     raw_auth_client, db_session, seed_user, clerk_oauth_signing_key
 ):
     from app.models.session import Session
     from tests.test_session_shares import _seed_session
 
-    browser = _session_token(
-        clerk_oauth_signing_key, seed_user.clerk_id, {"iss": _ISSUER, "aud": _AUDIENCE}
-    )
     token = _oauth_access_token(clerk_oauth_signing_key, seed_user.clerk_id)
     raw_auth_client.headers["Authorization"] = f"Bearer {token}"
     session_id, _, _ = await _seed_session(raw_auth_client)
@@ -883,7 +857,6 @@ async def test_session_share_cli_auth_ownership_and_exact_legacy_revocation(
             for method, path, kwargs in (
                 ("POST", f"/v1/sessions/{session_id}/shares", {"json": {}}),
                 ("DELETE", f"/v1/session-shares/{share_id}", {}),
-                ("DELETE", f"/v1/session-shares/{share_id}?kind=live", {}),
             ):
                 denied = await raw_auth_client.request(method, path, headers=headers, **kwargs)
                 assert denied.status_code == 403, denied.text
@@ -905,36 +878,8 @@ async def test_session_share_cli_auth_ownership_and_exact_legacy_revocation(
         )
     ).status_code == 404
 
-    live = await raw_auth_client.post(
-        f"/v1/sessions/{session_id}/permissions",
-        json={"kind": "link"},
-        headers={"Authorization": f"Bearer {browser}"},
-    )
-    assert live.status_code == 200, live.text
-    live_id = live.json()["id"]
-    assert (await raw_auth_client.delete(f"/v1/session-shares/{live_id}")).status_code == 404
-    assert (
-        await raw_auth_client.delete(
-            f"/v1/session-shares/{live_id}?kind=live", headers=foreign_headers
-        )
-    ).status_code == 404
-    assert (
-        await raw_auth_client.delete(f"/v1/session-shares/{live_id}?kind=live")
-    ).status_code == 204
-    new_live = await raw_auth_client.post(
-        f"/v1/sessions/{session_id}/permissions",
-        json={"kind": "link"},
-        headers={"Authorization": f"Bearer {browser}"},
-    )
-    assert new_live.status_code == 200
-    assert new_live.json()["id"] != live_id
-    assert (
-        await raw_auth_client.delete(f"/v1/session-shares/{live_id}?kind=live")
-    ).status_code == 204
-    remaining = (
-        await raw_auth_client.get("/v1/session-shares", params={"session_id": session_id})
-    ).json()
-    assert {item["id"] for item in remaining["items"]} == {share_id, new_live.json()["id"]}
+    assert (await raw_auth_client.delete(f"/v1/session-shares/{share_id}")).status_code == 204
+    assert (await raw_auth_client.get("/v1/session-shares")).json()["items"] == []
 
 
 @pytest.mark.asyncio
@@ -1011,3 +956,183 @@ async def test_memory_update_cli_preserves_metadata_and_enforces_scope_owner_and
     assert (await raw_auth_client.patch(path, json={"content": "   "})).status_code == 422
     await db_session.refresh(memory)
     assert memory.content == "Keep tabs"
+
+
+@pytest.mark.asyncio
+async def test_oauth_desktop_ticket_is_short_lived_and_not_cached(
+    raw_auth_client: httpx.AsyncClient,
+    clerk_oauth_signing_key: str,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    captured: dict[str, Any] = {}
+    clerk_sub = f"user_desktop_{uuid.uuid4().hex}"
+
+    class FakeClient:
+        async def post(self, url, **kwargs):
+            captured["url"] = url
+            captured.update(kwargs)
+            return httpx.Response(200, json={"token": "desktop_ticket"})
+
+    monkeypatch.setattr(cli_auth_module, "get_clerk_backend_client", lambda: FakeClient())
+    response = await raw_auth_client.post(
+        "/v1/cli/auth/oauth/desktop-ticket",
+        headers={
+            "Authorization": f"Bearer {_oauth_access_token(clerk_oauth_signing_key, clerk_sub)}"
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ticket",
+        "ticket": "desktop_ticket",
+        "expires_in": 60,
+        "clerk_user_id": clerk_sub,
+    }
+    assert response.headers["cache-control"] == "no-store"
+    assert captured["url"] == "https://api.clerk.com/v1/sign_in_tokens"
+    assert captured["json"] == {"user_id": clerk_sub, "expires_in_seconds": 60}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prefix", ["/v1", "/api"])
+async def test_desktop_ticket_refuses_session_and_api_key(
+    raw_auth_client, db_session, seed_user, clerk_oauth_signing_key, monkeypatch, prefix
+):
+    def unexpected_clerk_client():
+        pytest.fail("Untrusted credentials must not mint tickets")
+
+    monkeypatch.setattr(cli_auth_module, "get_clerk_backend_client", unexpected_clerk_client)
+    session = _session_token(
+        clerk_oauth_signing_key, f"user_session_{uuid.uuid4().hex}", {"iss": _ISSUER}
+    )
+    raw_key = "clawdi_desktop_exchange_legacy"
+    db_session.add(
+        ApiKey(
+            user_id=seed_user.id,
+            key_hash=hashlib.sha256(raw_key.encode()).hexdigest(),
+            key_prefix=raw_key[:16],
+            label="fixture",
+        )
+    )
+    await db_session.commit()
+    for token in [session, raw_key]:
+        response = await raw_auth_client.post(
+            f"{prefix}/cli/auth/oauth/desktop-ticket", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code == 403
+    assert (await raw_auth_client.post(f"{prefix}/cli/auth/oauth/desktop-ticket")).status_code in {
+        401,
+        403,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "upstream_status, content",
+    [
+        (200, b"{}"),
+        (200, b'{"token":""}'),
+        (200, b"not json"),
+        (403, b"private"),
+        (500, b"private"),
+    ],
+)
+async def test_desktop_ticket_hides_invalid_upstream_responses(
+    raw_auth_client, clerk_oauth_signing_key, monkeypatch, caplog, upstream_status, content
+):
+    class FakeClient:
+        async def post(self, *args, **kwargs):
+            return httpx.Response(upstream_status, content=content)
+
+    monkeypatch.setattr(cli_auth_module, "get_clerk_backend_client", lambda: FakeClient())
+    token = _oauth_access_token(clerk_oauth_signing_key, f"user_bad_ticket_{uuid.uuid4().hex}")
+    response = await raw_auth_client.post(
+        "/v1/cli/auth/oauth/desktop-ticket", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert response.status_code == (503 if upstream_status >= 500 else 502)
+    assert "private" not in response.text
+    assert "private" not in caplog.text
+    assert token not in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "same_user,session_status,expected",
+    [
+        (True, "active", "signed-in"),
+        (True, "revoked", "sign-out"),
+        (False, "active", "sign-out"),
+    ],
+)
+async def test_desktop_compares_session_before_minting(
+    raw_auth_client, clerk_oauth_signing_key, monkeypatch, same_user, session_status, expected
+):
+    clerk_sub = f"user_desktop_{uuid.uuid4().hex}"
+
+    class FakeClient:
+        async def get(self, url, **kwargs):
+            assert url.endswith("/sessions/sess_fixture")
+            return httpx.Response(200, json={"user_id": clerk_sub, "status": session_status})
+
+        async def post(self, *args, **kwargs):
+            pytest.fail("An existing session must be compared before minting")
+
+    monkeypatch.setattr(cli_auth_module, "get_clerk_backend_client", lambda: FakeClient())
+    response = await raw_auth_client.post(
+        "/v1/cli/auth/oauth/desktop-ticket",
+        headers={
+            "Authorization": f"Bearer {_oauth_access_token(clerk_oauth_signing_key, clerk_sub)}"
+        },
+        json={"user_id": clerk_sub if same_user else "user_other", "session_id": "sess_fixture"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": expected,
+        "ticket": None,
+        "expires_in": 0,
+        "clerk_user_id": clerk_sub,
+    }
+    assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("owner,status_code", [(True, 200), (False, 403)])
+async def test_desktop_revokes_only_the_cli_accounts_session(
+    raw_auth_client, clerk_oauth_signing_key, monkeypatch, owner, status_code
+):
+    clerk_sub = f"user_desktop_{uuid.uuid4().hex}"
+    revoked = []
+
+    class FakeClient:
+        async def get(self, url, **kwargs):
+            return httpx.Response(
+                200, json={"user_id": clerk_sub if owner else "user_other", "status": "active"}
+            )
+
+        async def post(self, url, **kwargs):
+            revoked.append(url)
+            return httpx.Response(200, json={"status": "revoked"})
+
+    monkeypatch.setattr(cli_auth_module, "get_clerk_backend_client", lambda: FakeClient())
+    response = await raw_auth_client.post(
+        "/v1/cli/auth/oauth/desktop-session/revoke",
+        headers={
+            "Authorization": f"Bearer {_oauth_access_token(clerk_oauth_signing_key, clerk_sub)}"
+        },
+        json={"session_id": "sess_fixture"},
+    )
+    assert response.status_code == status_code
+    assert revoked == (["https://api.clerk.com/v1/sessions/sess_fixture/revoke"] if owner else [])
+
+
+@pytest.mark.asyncio
+async def test_desktop_session_revoke_refuses_browser_session(
+    raw_auth_client, clerk_oauth_signing_key
+):
+    token = _session_token(clerk_oauth_signing_key, "user_browser", {"iss": _ISSUER})
+    response = await raw_auth_client.post(
+        "/v1/cli/auth/oauth/desktop-session/revoke",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"session_id": "sess_fixture"},
+    )
+    assert response.status_code == 403

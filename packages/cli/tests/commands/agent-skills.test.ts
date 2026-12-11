@@ -188,7 +188,7 @@ test("Library install/read/remove follows Cloud authority and protects linked Sk
 	try {
 		await agentSkillsInstall(agentId, { library: "library-id", json: true });
 		await agentSkillsRead(agentId, "library-review", { json: true });
-		await agentSkillsRemove(agentId, "library-review", { json: true });
+		await agentSkillsRemove(agentId, "library-review", { json: true, yes: true });
 		await expect(agentSkillsRemove(agentId, "linked")).rejects.toThrow("cannot be removed");
 		expect(captured.filter((item) => item.method === "DELETE")).toHaveLength(1);
 		expect(
@@ -218,7 +218,7 @@ test("list exposes failed removals and sets failure exit status without claiming
 	try {
 		await agentSkillsList(agentId, { json: true });
 		expect(process.exitCode).toBe(1);
-		expect(JSON.parse(output[0] ?? "").removal_failures).toEqual([
+		expect(JSON.parse(output[0] ?? "").desired.removal_failures).toEqual([
 			{ skill_key: "removed", observation_error_code: "reconcile_failed" },
 		]);
 	} finally {

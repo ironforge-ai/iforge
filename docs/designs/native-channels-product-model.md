@@ -604,9 +604,9 @@ CLI control plane:
 | `iforge channel pair-code <channel-id> --link <link-id>` | Creates a pair code for an existing caller-owned link. |
 | `iforge channel bindings <channel-id>` | Lists only the caller's active chat bindings. |
 
-`iforge bot` is an alias for `iforge channel`. Public bot publishing and
-provider credential rotation remain admin API operations, not user CLI
-operations.
+The former `iforge bot` alias is retired; use `iforge channel`. Public bot
+publishing and provider credential rotation remain admin API operations, not
+user CLI operations.
 
 Ordinary channel setup uses the imperative `iforge channel ...` commands above.
 Managed Hosted runtimes receive channel intent through controller desired state

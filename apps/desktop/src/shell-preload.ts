@@ -1,24 +1,18 @@
-import type { ClawdiDesktopShellBridge } from "@iforge/shared/desktop";
-import { DESTINATIONS } from "@iforge/shared/destinations";
+import type { ClawdiDesktopBridge } from "@iforge/shared/desktop";
 import { contextBridge, ipcRenderer } from "electron";
 import { DESKTOP_IPC } from "./ipc";
 
-const bridge: ClawdiDesktopShellBridge = {
-	apiVersion: 1,
-	signIn: () => ipcRenderer.invoke(DESKTOP_IPC.signIn),
+const bridge: ClawdiDesktopBridge = {
+	version: 1,
 	signOut: () => ipcRenderer.invoke(DESKTOP_IPC.signOut),
-	openFilesWindow: (url) => ipcRenderer.invoke(DESKTOP_IPC.openFilesWindow, url),
-	openRuntimeWindow: (url) => ipcRenderer.invoke(DESKTOP_IPC.openRuntimeWindow, url),
-	openTerminalWindow: (url) => ipcRenderer.invoke(DESKTOP_IPC.openTerminalWindow, url),
-	openConnectWizard: () => ipcRenderer.invoke(DESKTOP_IPC.openConnectWizard),
-	retryDashboard: () => ipcRenderer.invoke(DESKTOP_IPC.retryDashboard),
-	createDashboardSession: () => ipcRenderer.invoke(DESKTOP_IPC.createDashboardSession),
+	openConnector: () => ipcRenderer.send(DESKTOP_IPC.openConnector),
+	createDashboardSession: (session = null) =>
+		ipcRenderer.invoke(DESKTOP_IPC.createDashboardSession, session),
 };
 
-if (
-	process.isMainFrame &&
-	(location.origin === DESTINATIONS.dashboardOrigin ||
-		location.href === "iforge-app://connect/renderer.html?surface=dashboard-failure")
-) {
+const origin = process.argv
+	.find((argument) => argument.startsWith("--iforge-dashboard-origin="))
+	?.slice("--iforge-dashboard-origin=".length);
+if (process.isMainFrame && location.origin === origin) {
 	contextBridge.exposeInMainWorld("clawdiDesktop", bridge);
 }

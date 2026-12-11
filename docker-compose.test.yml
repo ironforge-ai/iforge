@@ -18,6 +18,8 @@ services:
       IFORGE_NO_UPDATE_CHECK: "1"
       BUN_INSTALL_CACHE_DIR: /var/cache/bun
       BUN_TMPDIR: /tmp/bun
+      # Keep the default; allow isolated retries to bound registry connections.
+      BUN_CONFIG_MAX_HTTP_REQUESTS: ${BUN_CONFIG_MAX_HTTP_REQUESTS:-256}
       # Parallel native TypeScript checks share the container PID budget.
       GOMAXPROCS: "2"
       TMPDIR: /tmp
@@ -29,7 +31,6 @@ services:
       - .:/repo:ro
     tmpfs:
       - /tmp:rw,exec,nosuid,nodev,size=2g,mode=1777,uid=1000,gid=1000
-      - /var/cache/bun:rw,nosuid,nodev,noexec,size=2g,mode=1777,uid=1000,gid=1000
       - /var/cache/uv:rw,nosuid,nodev,noexec,size=2g,mode=1777,uid=1000,gid=1000
     depends_on:
       postgres:

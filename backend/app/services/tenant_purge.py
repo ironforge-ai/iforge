@@ -80,7 +80,7 @@ _transport_override: httpx.AsyncBaseTransport | None = None
 
 # Column names that mark a table as tenant-scoped. Shared vocabulary with
 # the D-17 completeness guard (column-name sweep, NOT FK introspection —
-# Memory/Skill/Vault/RuntimeObservation/DeviceAuthorization carry FK-less
+# Memory/Skill/Vault/RuntimeObservation carry FK-less
 # user columns; Pitfall 7).
 TENANT_SCOPE_COLUMNS = frozenset(
     {
@@ -104,6 +104,10 @@ TENANT_OBJECT_PREFIX_TEMPLATES: tuple[str, ...] = (
     "sessions/{user_id}/",
     # routes/session_events.py (the events-v1 chunk PUT and the append).
     "session-events/v1/{user_id}/",
+    # routes/sessions.py snapshot upload (#1910): per-attempt immutable
+    # `session-snapshots/v1/<user id>/<session id>/<hash>-<attempt>.json`. The retention worker's
+    # SNAPSHOT_PREFIX names the same root; the worker only deletes objects.
+    "session-snapshots/v1/{user_id}/",
     # session_shares.session_share_snapshot_key, written by `create_session_share`.
     "session-share-sources/{user_id}/",
     # routes/skills.py `_file_key`.
@@ -130,7 +134,6 @@ PURGE_COVERAGE: dict[str, str] = {
     "agent_environments": "purge",
     "api_keys": "purge",
     "sessions": "purge",
-    "session_permissions": "purge",
     "skills": "purge",
     "memories": "purge",  # embeddings are columns of memories — they die with the rows
     "projects": "purge",
@@ -139,7 +142,6 @@ PURGE_COVERAGE: dict[str, str] = {
     "project_share_links": "purge",
     "vaults": "purge",
     "vault_credential_profiles": "purge",
-    "device_authorizations": "purge",
     "ai_providers": "purge",
     "ai_provider_auth_payloads": "purge",
     "ai_provider_oauth_attempts": "purge",
@@ -181,6 +183,7 @@ PURGE_COVERAGE: dict[str, str] = {
     # carries a tenant column, so both are named by the agent they hang off (INT-3).
     "agent_plugin_installations": "via-parent:agent_environments",
     "agent_skill_references": "via-parent:agent_environments",
+    "agent_profiles": "via-parent:agent_environments",
     "vault_project_attachments": "via-parent:vaults",
     "vault_project_slug_aliases": "via-parent:vaults",
     "hosted_runtime_states": "via-parent:agent_environments",
@@ -302,6 +305,10 @@ PURGE_COVERAGE: dict[str, str] = {
     "platform_workload_clients": "global",
     "platform_workload_signing_keys": "global",
     "platform_workload_assertion_replays": "global",
+    # System queue of snapshot keys awaiting collection (migration e6b4d2a8c913). One `file_key`
+    # and a timestamp, no tenant column; the worker deletes the object and the row, and the
+    # tenant's snapshot objects are swept by prefix above.
+    "session_snapshot_gc_candidates": "global",
 }
 
 _PURGE_DISPOSITIONS = frozenset({"purge", "tombstone", "anonymize", "global"})

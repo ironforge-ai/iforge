@@ -1,8 +1,10 @@
 import type { components } from "@iforge/shared/api";
 import chalk from "chalk";
 import { ApiClient, unwrap } from "../lib/api-client";
-import { askYesNo } from "../lib/prompts";
-import { isInteractive } from "../lib/tty";
+import { parsePositiveInteger, requireUuid } from "../lib/cli-options";
+import { emit } from "../lib/command-output";
+import { confirmOrRequireYes } from "../lib/prompts";
+import { requireAuth } from "../lib/require-auth";
 
 type ChannelAccount = components["schemas"]["ChannelAccountResponse"];
 type ChannelAccountCreated = components["schemas"]["ChannelAccountCreatedResponse"];
@@ -34,7 +36,7 @@ interface ChannelLinkOptions extends JsonOption {
 interface ChannelPairCodeOptions extends JsonOption {
 	agent?: string;
 	link?: string;
-	ttl?: string;
+	ttl?: string | number;
 }
 
 interface ChannelRotateTokenOptions extends JsonOption {
@@ -56,11 +58,74 @@ interface ChannelDeleteOptions extends JsonOption {
 	yes?: boolean;
 }
 
+export async function channelUnlinkCommand(
+	accountId: string,
+	opts: { link: string; yes?: boolean; json?: boolean },
+): Promise<void> {
+	requireAuth();
+	requireUuid(accountId, "Channel ID");
+	requireUuid(opts.link, "Link ID");
+	if (
+		!(await confirmOrRequireYes(`Unlink agent link ${opts.link}?`, {
+			yes: opts.yes,
+			action: "unlink this agent from the channel",
+		}))
+	)
+		return;
+	unwrap(
+		await new ApiClient().DELETE("/v1/channels/{account_id}/agent-links/{link_id}", {
+			params: { path: { account_id: accountId, link_id: opts.link } },
+		}),
+	);
+	if (opts.json) {
+		emit({
+			schemaVersion: "clawdi.channelUnlink.v1",
+			account_id: accountId,
+			link_id: opts.link,
+			status: "unlinked",
+		});
+	} else {
+		console.log(`Unlinked agent link ${opts.link} from channel ${accountId}.`);
+	}
+}
+
+export async function channelUnpairCommand(
+	accountId: string,
+	opts: { binding: string; yes?: boolean; json?: boolean },
+): Promise<void> {
+	requireAuth();
+	requireUuid(accountId, "Channel ID");
+	requireUuid(opts.binding, "Binding ID");
+	if (
+		!(await confirmOrRequireYes(`Unpair chat binding ${opts.binding}?`, {
+			yes: opts.yes,
+			action: "unpair this chat from the channel",
+		}))
+	)
+		return;
+	unwrap(
+		await new ApiClient().DELETE("/v1/channels/{account_id}/bindings/{binding_id}", {
+			params: { path: { account_id: accountId, binding_id: opts.binding } },
+		}),
+	);
+	if (opts.json) {
+		emit({
+			schemaVersion: "clawdi.channelUnpair.v1",
+			account_id: accountId,
+			binding_id: opts.binding,
+			status: "unpaired",
+		});
+	} else {
+		console.log(`Unpaired chat binding ${opts.binding} from channel ${accountId}.`);
+	}
+}
+
 export async function channelListCommand(opts: JsonOption = {}): Promise<void> {
+	requireAuth();
 	const api = new ApiClient();
 	const channels = unwrap(await api.GET("/v1/channels"));
 	if (opts.json) {
-		console.log(JSON.stringify({ channels }, null, 2));
+		emit({ schemaVersion: "clawdi.channelList.v1", channels });
 		return;
 	}
 	if (channels.length === 0) {
@@ -72,7 +137,7 @@ export async function channelListCommand(opts: JsonOption = {}): Promise<void> {
 	printTable(
 		["ID", "PROVIDER", "VISIBILITY", "STATUS", "NAME"],
 		channels.map((channel) => [
-			shortId(channel.id),
+			channel.id,
 			channel.provider,
 			channel.visibility,
 			channel.status,
@@ -82,16 +147,18 @@ export async function channelListCommand(opts: JsonOption = {}): Promise<void> {
 }
 
 export async function channelAvailableCommand(opts: JsonOption = {}): Promise<void> {
+	requireAuth();
 	const api = new ApiClient();
 	const pool = unwrap(await api.GET("/v1/channels/bot-pool"));
 	if (opts.json) {
-		console.log(JSON.stringify({ bot_pool: pool }, null, 2));
+		emit({ schemaVersion: "clawdi.channelAvailable.v1", bot_pool: pool });
 		return;
 	}
 	printBotPool(pool);
 }
 
 export async function channelGetCommand(accountId: string, opts: JsonOption = {}): Promise<void> {
+	requireAuth();
 	const api = new ApiClient();
 	const channel = unwrap(
 		await api.GET("/v1/channels/{account_id}", {
@@ -99,7 +166,7 @@ export async function channelGetCommand(accountId: string, opts: JsonOption = {}
 		}),
 	);
 	if (opts.json) {
-		console.log(JSON.stringify({ channel }, null, 2));
+		emit({ schemaVersion: "clawdi.channelGet.v1", channel });
 		return;
 	}
 	printChannel(channel);
@@ -110,6 +177,7 @@ export async function channelCreateCommand(
 	name: string,
 	opts: ChannelCreateOptions = {},
 ): Promise<void> {
+	requireAuth();
 	const api = new ApiClient();
 	const body = {
 		provider: parseProvider(provider),
@@ -121,13 +189,14 @@ export async function channelCreateCommand(
 	};
 	const channel = unwrap(await api.POST("/v1/channels", { body }));
 	if (opts.json) {
-		console.log(JSON.stringify({ channel }, null, 2));
+		emit({ schemaVersion: "clawdi.channelCreate.v1", channel });
 		return;
 	}
 	printCreatedChannel(channel);
 }
 
 export async function channelLinksCommand(accountId: string, opts: JsonOption = {}): Promise<void> {
+	requireAuth();
 	const api = new ApiClient();
 	const links = unwrap(
 		await api.GET("/v1/channels/{account_id}/agent-links", {
@@ -135,7 +204,7 @@ export async function channelLinksCommand(accountId: string, opts: JsonOption = 
 		}),
 	);
 	if (opts.json) {
-		console.log(JSON.stringify({ account_id: accountId, links }, null, 2));
+		emit({ schemaVersion: "clawdi.channelLinks.v1", account_id: accountId, links });
 		return;
 	}
 	if (links.length === 0) {
@@ -145,7 +214,7 @@ export async function channelLinksCommand(accountId: string, opts: JsonOption = 
 	}
 	printTable(
 		["LINK ID", "AGENT ID", "STATUS", "CREATED"],
-		links.map((link) => [shortId(link.id), shortId(link.agent_id), link.status, link.created_at]),
+		links.map((link) => [link.id, link.agent_id, link.status, link.created_at]),
 	);
 }
 
@@ -153,6 +222,7 @@ export async function channelLinkCommand(
 	accountId: string,
 	opts: ChannelLinkOptions,
 ): Promise<void> {
+	requireAuth();
 	const api = new ApiClient();
 	const link = unwrap(
 		await api.POST("/v1/channels/{account_id}/agent-links", {
@@ -161,7 +231,7 @@ export async function channelLinkCommand(
 		}),
 	);
 	if (opts.json) {
-		console.log(JSON.stringify({ link }, null, 2));
+		emit({ schemaVersion: "clawdi.channelLink.v1", link });
 		return;
 	}
 	printAgentLink(link);
@@ -171,6 +241,7 @@ export async function channelRotateTokenCommand(
 	accountId: string,
 	opts: ChannelRotateTokenOptions,
 ): Promise<void> {
+	requireAuth();
 	const api = new ApiClient();
 	const link = unwrap(
 		await api.POST("/v1/channels/{account_id}/agent-links/{link_id}/token", {
@@ -178,7 +249,7 @@ export async function channelRotateTokenCommand(
 		}),
 	);
 	if (opts.json) {
-		console.log(JSON.stringify({ link }, null, 2));
+		emit({ schemaVersion: "clawdi.channelRotateToken.v1", link });
 		return;
 	}
 	printRotatedAgentLink(link);
@@ -188,6 +259,7 @@ export async function channelPairCodeCommand(
 	accountId: string,
 	opts: ChannelPairCodeOptions = {},
 ): Promise<void> {
+	requireAuth();
 	if (opts.agent && opts.link) {
 		console.error(chalk.red("Pass either --agent or --link, not both."));
 		process.exitCode = 1;
@@ -206,7 +278,7 @@ export async function channelPairCodeCommand(
 		}),
 	);
 	if (opts.json) {
-		console.log(JSON.stringify({ pair_code: pairCode }, null, 2));
+		emit({ schemaVersion: "clawdi.channelPairCode.v1", pair_code: pairCode });
 		return;
 	}
 	printPairCode(pairCode);
@@ -216,6 +288,7 @@ export async function channelSendCommand(
 	accountId: string,
 	opts: ChannelSendOptions,
 ): Promise<void> {
+	requireAuth();
 	if (opts.binding && opts.chat) {
 		console.error(chalk.red("Pass either --binding or --chat, not both."));
 		process.exitCode = 1;
@@ -238,7 +311,7 @@ export async function channelSendCommand(
 		}),
 	);
 	if (opts.json) {
-		console.log(JSON.stringify({ message }, null, 2));
+		emit({ schemaVersion: "clawdi.channelSend.v1", message });
 		return;
 	}
 	printSentMessage(message);
@@ -248,6 +321,7 @@ export async function channelBindingsCommand(
 	accountId: string,
 	opts: JsonOption = {},
 ): Promise<void> {
+	requireAuth();
 	const api = new ApiClient();
 	const bindings = unwrap(
 		await api.GET("/v1/channels/{account_id}/bindings", {
@@ -255,7 +329,7 @@ export async function channelBindingsCommand(
 		}),
 	);
 	if (opts.json) {
-		console.log(JSON.stringify({ account_id: accountId, bindings }, null, 2));
+		emit({ schemaVersion: "clawdi.channelBindings.v1", account_id: accountId, bindings });
 		return;
 	}
 	if (bindings.length === 0) {
@@ -265,10 +339,10 @@ export async function channelBindingsCommand(
 	printTable(
 		["BINDING ID", "CHAT", "TYPE", "LINK", "STATUS"],
 		bindings.map((binding) => [
-			shortId(binding.id),
+			binding.id,
 			binding.external_chat_name ?? binding.external_chat_id,
 			binding.external_chat_type ?? "-",
-			binding.agent_link_id ? shortId(binding.agent_link_id) : "-",
+			binding.agent_link_id ?? "-",
 			binding.status,
 		]),
 	);
@@ -278,6 +352,7 @@ export async function channelSyncCommandsCommand(
 	accountId: string,
 	opts: ChannelSyncCommandsOptions = {},
 ): Promise<void> {
+	requireAuth();
 	const api = new ApiClient();
 	const synced = unwrap(
 		await api.POST("/v1/channels/{account_id}/commands/sync", {
@@ -289,7 +364,7 @@ export async function channelSyncCommandsCommand(
 		}),
 	);
 	if (opts.json) {
-		console.log(JSON.stringify({ sync: synced }, null, 2));
+		emit({ schemaVersion: "clawdi.channelSyncCommands.v1", sync: synced });
 		return;
 	}
 	printSyncedCommands(synced);
@@ -299,18 +374,17 @@ export async function channelDeleteCommand(
 	accountId: string,
 	opts: ChannelDeleteOptions = {},
 ): Promise<void> {
-	if (!opts.yes) {
-		if (!isInteractive()) {
-			throw new Error(
-				"Cannot prompt for channel deletion in a non-interactive shell. Pass --yes to confirm explicitly.",
-			);
-		}
-		const ok = await askYesNo(`Archive channel ${accountId}?`, false);
-		if (!ok) {
-			console.log("Cancelled.");
-			return;
-		}
+	requireAuth();
+	if (
+		!(await confirmOrRequireYes(`Archive channel ${accountId}?`, {
+			yes: opts.yes,
+			action: "archive this channel",
+		}))
+	) {
+		console.log("Cancelled.");
+		return;
 	}
+
 	const api = new ApiClient();
 	unwrap(
 		await api.DELETE("/v1/channels/{account_id}", {
@@ -318,7 +392,7 @@ export async function channelDeleteCommand(
 		}),
 	);
 	if (opts.json) {
-		console.log(JSON.stringify({ account_id: accountId, deleted: true }, null, 2));
+		emit({ schemaVersion: "clawdi.channelDelete.v1", account_id: accountId, deleted: true });
 		return;
 	}
 	console.log(`${chalk.green("✓")} Archived channel ${accountId}.`);
@@ -418,7 +492,7 @@ function printSyncedCommands(sync: ChannelCommandSync): void {
 function printBotPool(pool: ChannelBotPoolResponse): void {
 	const rows = Object.entries(pool.providers).flatMap(([provider, items]) =>
 		items.map((item) => [
-			shortId(item.id),
+			item.id,
 			provider,
 			item.access,
 			item.visibility,
@@ -453,10 +527,10 @@ function parseProvider(value: string): ChannelProvider {
 	throw new Error("provider must be one of: telegram, discord, whatsapp");
 }
 
-function parseTtl(raw: string | undefined): number {
+function parseTtl(raw: string | number | undefined): number {
 	if (raw === undefined) return 300;
-	const ttl = Number(raw);
-	if (!Number.isInteger(ttl) || ttl < 60 || ttl > 86_400) {
+	const ttl = parsePositiveInteger(raw);
+	if (ttl < 60 || ttl > 86_400) {
 		throw new Error("--ttl must be an integer number of seconds between 60 and 86400.");
 	}
 	return ttl;
@@ -560,10 +634,6 @@ function formatUnknown(value: unknown): string {
 	if (typeof value === "string") return value;
 	if (value === null || value === undefined) return "-";
 	return JSON.stringify(value);
-}
-
-function shortId(id: string): string {
-	return id.length > 12 ? id.slice(0, 8) : id;
 }
 
 function printTable(headers: string[], rows: string[][]): void {

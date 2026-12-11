@@ -1,9 +1,9 @@
 import type { components, paths } from "@iforge/shared/api";
+import { relativeTime } from "@iforge/shared/view";
 import type { Client } from "openapi-fetch";
 import type { StatusTone } from "@/components/ui/status-badge";
 import { unwrap } from "@/lib/api";
 import { ApiError, parseApiDetail } from "@/lib/api-errors";
-import { relativeTime } from "@/lib/utils";
 import {
 	type ChipModel,
 	type CompanionCatalogItem,

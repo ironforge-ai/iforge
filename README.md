@@ -87,6 +87,13 @@ that URL on stdin; never put the authorization code in a command-line flag.
 `--manual` is retained only for legacy Cloud API keys and cannot deploy Hosted
 agents.
 
+## Uninstall
+
+Run `iforge uninstall` to remove local services, agent integrations, sign-in, and
+state. Add `--remove-cli` to remove a native CLI; npm and Homebrew packages stay.
+Desktop offers **Uninstall iforge…** in its app/Help menu and tray. Account data stays.
+See [Uninstall](docs/uninstall.md) for details and scripted cleanup.
+
 ## Why iforge
 
 AI agents are still treated like isolated apps. Claude Code has one set of sessions and instructions. Codex has another. Secrets sit in shell profiles and `.env` files. Useful memories get trapped in whichever agent happened to learn them. App integrations get rebuilt from scratch every time you switch tools.

@@ -4,6 +4,7 @@ import { AGENT_TYPES, type AgentType } from "./agent-types";
 import type { AgentAdapter } from "./base";
 import { ClaudeCodeAdapter } from "./claude-code";
 import { CodexAdapter } from "./codex";
+import { DshAdapter } from "./dsh";
 import { HermesAdapter } from "./hermes";
 import { IronHermesAdapter } from "./ironhermes";
 import {
@@ -12,6 +13,7 @@ import {
 	hermesMcpLifecycle,
 	type McpLifecycle,
 	openClawMcpLifecycle,
+	piMcpLifecycle,
 } from "./mcp-lifecycle";
 import { OpenClawAdapter } from "./openclaw";
 import { resolveOpenClawAgentWorkspace } from "./openclaw-workspace";
@@ -19,6 +21,7 @@ import { OpenCodeAdapter } from "./opencode";
 import {
 	getClaudeHome,
 	getCodexHome,
+	getDshHome,
 	getHermesHome,
 	getIronHermesHome,
 	getOpenClawHome,
@@ -39,6 +42,8 @@ export interface AdapterRegistryEntry {
 	create: () => AgentAdapter;
 	/** Optional local MCP lifecycle. Both actions are one indivisible contract. */
 	mcpLifecycle?: McpLifecycle;
+	/** Guidance for agents whose native MCP configuration must be managed manually. */
+	manualMcpHint?: string;
 }
 
 // Registry: every `AgentType` must have exactly one entry — `Record<AgentType, …>`
@@ -77,12 +82,21 @@ export const adapterRegistry: Record<AgentType, AdapterRegistryEntry> = {
 		envFileName: "pi.json",
 		home: getPiHome,
 		create: () => new PiAdapter(),
+		mcpLifecycle: piMcpLifecycle,
 	},
 	opencode: {
 		displayName: "OpenCode",
 		envFileName: "opencode.json",
 		home: getOpenCodeDataDir,
 		create: () => new OpenCodeAdapter(),
+	},
+	dsh: {
+		displayName: "DeepSeek Harness",
+		envFileName: "dsh.json",
+		home: getDshHome,
+		create: () => new DshAdapter(),
+		manualMcpHint:
+			"DeepSeek Harness: configure iforge MCP manually in your Cordis patch. Setup does not edit MCP configuration.",
 	},
 	// A distinct runtime from upstream Hermes, never a variant of it: separate
 	// install root, separate agent identity, separate registration key.
@@ -120,9 +134,8 @@ export function getAdapterEntry(type: AgentType): AdapterRegistryEntry | null {
  * Both `setup` (write) and `teardown` (delete) use this so the two
  * commands can never disagree about the path.
  *
- * This is the ONLY write path for the bundled skill. The
- * `migrateLegacyLocalSetupSkill` call sites in the adapters are upstream's own
- * local-setup-skill migration and name upstream's `clawdi` directory.
+ * This is the ONLY write path for the bundled skill. Upstream's legacy local-setup-skill
+ * migration was retired in #1794 and is not carried (D-14).
  */
 export function builtinSkillTargetDir(agentType: AgentType, homeOverride?: string): string | null {
 	return agentSkillTargetDir(agentType, "iforge", homeOverride);
@@ -152,7 +165,12 @@ export function agentSkillTargetDir(
 		assertAgentRootContains(home, target, context);
 		return target;
 	}
-	if (agentType === "claude_code" || agentType === "codex") {
+	if (
+		agentType === "claude_code" ||
+		agentType === "codex" ||
+		agentType === "pi" ||
+		agentType === "dsh"
+	) {
 		return join(home, "skills", skillName);
 	}
 	// NOTE: this dispatch is string comparison, NOT `Record<AgentType, …>`, so a

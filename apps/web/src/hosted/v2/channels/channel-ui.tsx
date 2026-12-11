@@ -1,12 +1,15 @@
 "use client";
 
+import { channelCardClasses } from "@iforge/shared/ui";
+import { channelHealthTone, DISCORD_CONNECTION_ISSUE_COPY } from "@iforge/shared/view";
 import { Check, CircleAlert, CircleCheck, Copy, TriangleAlert } from "lucide-react";
 import { EntityIcon, type EntityIconSize } from "@/components/entity-icon";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { StatusBadge, type StatusTone } from "@/components/ui/status-badge";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { channelHealthSummary } from "@/hosted/v2/channels/channel-health-summary";
 import { providerMeta } from "@/hosted/v2/channels/channel-providers";
-import type { ChannelHealthItem } from "@/hosted/v2/channels/channel-types";
+import type { ChannelAccount, ChannelHealthItem } from "@/hosted/v2/channels/channel-types";
 import { cn } from "@/lib/utils";
 
 export const CHANNEL_DESTRUCTIVE_ACTION_CLASS =
@@ -28,10 +31,10 @@ export function ProviderChip({
 	);
 }
 
-const HEALTH_META: Record<string, { tone: StatusTone; icon: typeof CircleCheck }> = {
-	ok: { tone: "success", icon: CircleCheck },
-	warning: { tone: "warning", icon: TriangleAlert },
-	error: { tone: "destructive", icon: CircleAlert },
+const HEALTH_META: Record<string, { icon: typeof CircleCheck }> = {
+	ok: { icon: CircleCheck },
+	warning: { icon: TriangleAlert },
+	error: { icon: CircleAlert },
 };
 
 /** Health chip (ok / warning / error) from `GET /v1/channels/health`. */
@@ -47,7 +50,7 @@ export function HealthBadge({
 	const Icon = m.icon;
 	return (
 		<StatusBadge
-			status={m.tone}
+			status={channelHealthTone(health.health_status)}
 			className={className}
 			title={summary.detail}
 			aria-label={`${summary.label}. ${summary.detail}`}
@@ -96,6 +99,22 @@ export function ChannelStatusBadge({ status, className }: { status: string; clas
 
 export function isNormalChannelStatus(status: string | null | undefined): boolean {
 	return ["active", "connected", "paired"].includes(status?.toLowerCase() ?? "");
+}
+
+export function DiscordConnectionIssueAlert({
+	issue,
+}: {
+	issue: ChannelAccount["connection_issue"];
+}) {
+	if (!issue) return null;
+	const copy = DISCORD_CONNECTION_ISSUE_COPY[issue];
+	return (
+		<Alert className={channelCardClasses.connectionIssue}>
+			<TriangleAlert aria-hidden="true" />
+			<AlertTitle>{copy.title}</AlertTitle>
+			<AlertDescription>{copy.message}</AlertDescription>
+		</Alert>
+	);
 }
 
 const DELIVERY_TONE: Record<string, StatusTone> = {

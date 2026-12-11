@@ -1,10 +1,16 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { log } from "../serve/log";
+import type { RuntimeMcpConflict } from "./applied-state";
 import {
+	beginHermesConfigTransaction,
+	commitHermesConfigTransaction,
 	getHermesRawConfigValue,
 	type HermesConfigTransaction,
+	HermesConfigYamlInvalidError,
 	reconcileHermesConfigValue,
 } from "./hermes-config";
+import { listHermesProfileNames } from "./hermes-profiles";
 import { managedMcpHeaderPlaceholder } from "./hosted-egress-profiles";
 import type { RuntimeManifest } from "./manifest-contract";
 import { type RuntimeInstallObservation, runtimeCommandPath } from "./manifest-install";
@@ -16,11 +22,13 @@ import { canonicalJsonEqual, isPlainRecord } from "./manifest-shared";
 import type { RuntimePaths } from "./paths";
 import { hostedRuntimeProjectionHome } from "./projection-home";
 import type { RuntimeName } from "./run-config";
-import { executableExists, runRuntimeUserCommand } from "./runtime-user-command";
+import {
+	executableExists,
+	type RuntimeUserIdentity,
+	runRuntimeUserCommand,
+	withRuntimeUserFileAccess,
+} from "./runtime-user-command";
 
-export function hostedMcpProjectionDeclared(manifest: RuntimeManifest): boolean {
-	return manifest.projection?.mcp !== undefined;
-}
 interface HostedMcpIntent {
 	servers: Record<string, HostedMcpServerDesiredState>;
 }
@@ -39,7 +47,7 @@ export function applyHostedMcpProjections(
 	observations: ReadonlyMap<string, RuntimeInstallObservation>,
 	workspaceRoot: string,
 	hermesConfig: HermesConfigTransaction | null,
-): void {
+): RuntimeMcpConflict[] {
 	const plan = buildHostedMcpReconciliationPlan(manifest, paths, observations, hermesConfig);
 	for (const runtime of [...plan.runtimes].sort((left, right) =>
 		left.name === right.name ? 0 : left.name === "hermes" ? -1 : 1,
@@ -49,16 +57,7 @@ export function applyHostedMcpProjections(
 			if (!runtime.commandPath || !executableExists(runtime.commandPath) || !hermesConfig) {
 				throw new Error("could not mutate managed Hermes MCP servers: runtime is unavailable");
 			}
-			const nextServers = { ...runtime.native.servers };
-			for (const mutation of runtime.mutations) {
-				if (mutation.kind === "remove") delete nextServers[mutation.serverName];
-				else nextServers[mutation.serverName] = mutation.server;
-			}
-			reconcileHermesConfigValue(
-				hermesConfig,
-				"mcp_servers",
-				Object.keys(nextServers).length > 0 ? nextServers : undefined,
-			);
+			applyHermesMcpMutations(hermesConfig, runtime.native.servers, runtime.mutations);
 			continue;
 		}
 		if (!runtime.commandPath || !executableExists(runtime.commandPath)) {
@@ -72,6 +71,7 @@ export function applyHostedMcpProjections(
 			runRuntimeUserCommand(runtime.commandPath, args, "", plan.home, workspaceRoot);
 		}
 	}
+	return plan.runtimes.flatMap((runtime) => runtime.conflicts);
 }
 type HostedMcpTarget = (typeof HOSTED_RUNTIME_TARGETS)[number];
 type HostedMcpNativeServer = ReturnType<typeof hostedMcpNativeServerConfig>;
@@ -85,6 +85,7 @@ interface HostedMcpRuntimePlan {
 	name: HostedMcpTarget;
 	native: HostedMcpNativeState;
 	mutations: HostedMcpMutation[];
+	conflicts: RuntimeMcpConflict[];
 	commandPath: string | null;
 }
 interface HostedMcpReconciliationPlan {
@@ -111,38 +112,118 @@ function buildHostedMcpReconciliationPlan(
 			name === "openclaw" || runtimeAvailable
 				? readHostedMcpNativeState(name, home, commandPath, hermesConfig)
 				: { servers: {} };
-		const managedServerNames = new Set(
-			Object.entries(native.servers).flatMap(([serverName, server]) =>
-				hostedMcpNativeServerIsManaged(serverName, server) ? [serverName] : [],
-			),
-		);
-		for (const serverName of Object.keys(desiredServers).sort()) {
-			if (Object.hasOwn(native.servers, serverName) && !managedServerNames.has(serverName)) {
-				throw new Error(`refusing to replace unmanaged ${name} MCP server ${serverName}`);
-			}
-		}
-		const mutations: HostedMcpMutation[] = [];
-		for (const serverName of [...managedServerNames].sort()) {
-			if (!Object.hasOwn(desiredServers, serverName) && Object.hasOwn(native.servers, serverName)) {
-				mutations.push({ kind: "remove", serverName });
-			}
-		}
-		for (const [serverName, desired] of Object.entries(desiredServers).sort(([a], [b]) =>
-			a.localeCompare(b),
-		)) {
-			const server = hostedMcpNativeServerConfig(name, serverName, desired);
-			if (!canonicalJsonEqual(native.servers[serverName], server)) {
-				mutations.push({ kind: "set", serverName, server });
-			}
-		}
+		const { mutations, conflicts } = planHostedMcpMutations(name, native.servers, desiredServers);
 		const hasSet = mutations.some((mutation) => mutation.kind === "set");
 		if (hasSet && (!observation?.enabled || observation.status === "install_failed")) {
 			throw new Error(`could not apply managed ${name} MCP servers: runtime is unavailable`);
 		}
-		return { name, native, mutations, commandPath };
+		return { name, native, mutations, conflicts, commandPath };
 	});
 	return { home, runtimes };
 }
+function planHostedMcpMutations(
+	name: HostedMcpTarget,
+	servers: Record<string, unknown>,
+	desiredServers: Record<string, HostedMcpServerDesiredState>,
+): { mutations: HostedMcpMutation[]; conflicts: RuntimeMcpConflict[] } {
+	const managedServerNames = new Set(
+		Object.entries(servers).flatMap(([serverName, server]) =>
+			hostedMcpNativeServerIsManaged(serverName, server) ? [serverName] : [],
+		),
+	);
+	const mutations: HostedMcpMutation[] = [];
+	const conflicts: RuntimeMcpConflict[] = [];
+	for (const serverName of [...managedServerNames].sort()) {
+		if (!Object.hasOwn(desiredServers, serverName) && Object.hasOwn(servers, serverName)) {
+			mutations.push({ kind: "remove", serverName });
+		}
+	}
+	for (const [serverName, desired] of Object.entries(desiredServers).sort(([a], [b]) =>
+		a.localeCompare(b),
+	)) {
+		if (Object.hasOwn(servers, serverName) && !managedServerNames.has(serverName)) {
+			conflicts.push({ runtime: name, serverName, code: "native_mcp_server_exists" });
+			continue;
+		}
+		const server = hostedMcpNativeServerConfig(name, serverName, desired);
+		if (!canonicalJsonEqual(servers[serverName], server)) {
+			mutations.push({ kind: "set", serverName, server });
+		}
+	}
+	return { mutations, conflicts };
+}
+function applyHermesMcpMutations(
+	transaction: HermesConfigTransaction,
+	servers: Record<string, unknown>,
+	mutations: HostedMcpMutation[],
+): void {
+	if (mutations.length === 0) return;
+	const nextServers = { ...servers };
+	for (const mutation of mutations) {
+		if (mutation.kind === "remove") delete nextServers[mutation.serverName];
+		else nextServers[mutation.serverName] = mutation.server;
+	}
+	reconcileHermesConfigValue(
+		transaction,
+		"mcp_servers",
+		Object.keys(nextServers).length > 0 ? nextServers : undefined,
+	);
+}
+let profileDiscoveryWarningLogged = false;
+export function reconcileHostedHermesProfileMcp(
+	manifest: RuntimeManifest,
+	home: string,
+	command: string | null,
+	defaultConfig: HermesConfigTransaction | null,
+	identity: RuntimeUserIdentity,
+): { errors: string[]; conflicts: RuntimeMcpConflict[] } {
+	const errors: string[] = [];
+	const conflicts: RuntimeMcpConflict[] = [];
+	const result = { errors, conflicts };
+	if (!command || !executableExists(command)) return result;
+	let names: string[];
+	try {
+		// Upstream _get_profiles_root() anchors profiles to the same root used by discovery.
+		const profilesRoot = join(home, ".hermes", "profiles");
+		if (!existsSync(profilesRoot) || readdirSync(profilesRoot).length === 0) return result;
+		names = listHermesProfileNames(home);
+	} catch {
+		if (!profileDiscoveryWarningLogged) {
+			profileDiscoveryWarningLogged = true;
+			log.warn("runtime.hermes-profile-mcp.skipped", { reason: "profile_discovery_failed" });
+		}
+		return result;
+	}
+	if (names.length === 1 && names[0] === "default") return result;
+	const desired =
+		manifest.runtimes.hermes?.enabled === true ? hostedMcpIntent(manifest).servers : {};
+	const seenPaths = new Set(defaultConfig ? [defaultConfig.path] : []);
+	for (const profile of names) {
+		let reason = "config_path_or_read_failed";
+		try {
+			const transaction = beginHermesConfigTransaction({ command, profile, home, cwd: home });
+			if (seenPaths.has(transaction.path)) continue;
+			seenPaths.add(transaction.path);
+			reason = "config_invalid";
+			const native = readHostedMcpNativeState("hermes", home, command, transaction);
+			const plan = planHostedMcpMutations("hermes", native.servers, desired);
+			conflicts.push(...plan.conflicts);
+			applyHermesMcpMutations(transaction, native.servers, plan.mutations);
+			reason = "config_commit_failed";
+			const result = withRuntimeUserFileAccess(
+				() => commitHermesConfigTransaction(transaction),
+				identity,
+			);
+			if (result === "conflict")
+				errors.push(`Hermes profile MCP projection failed (profile ${profile}): config_conflict`);
+		} catch (error) {
+			if (error instanceof HermesConfigYamlInvalidError) reason = "config_invalid";
+			errors.push(`Hermes profile MCP projection failed (profile ${profile}): ${reason}`);
+		}
+	}
+	return result;
+}
+
 function hostedMcpNativeServerIsManaged(serverName: string, server: unknown): boolean {
 	if (!isPlainRecord(server) || !isPlainRecord(server.headers)) return false;
 	return Object.entries(server.headers).some(

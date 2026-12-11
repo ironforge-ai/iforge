@@ -1,3 +1,4 @@
+import { DESTINATIONS } from "@iforge/shared";
 import { createEnv } from "@t3-oss/env-core";
 import { z } from "zod";
 
@@ -61,6 +62,10 @@ export const env = createEnv({
 		// exposes the localhost default during local development.
 		VITE_IFORGE_LEGACY_DASHBOARD_URL: httpsOrHttp().default("http://localhost:3000/dashboard"),
 
+		// Public marketing link URL. Signed-out hosted homepage admission uses
+		// this site's root; OSS and desktop keep their existing auth entry points.
+		VITE_IFORGE_MARKETING_URL: httpsOrHttp().default(DESTINATIONS.webOrigin),
+
 		// Clerk publishable key. Local auth bypass can run without
 		// Clerk; every normal dashboard run still requires a real key.
 		VITE_CLERK_PUBLISHABLE_KEY: isLocalDevAuthBypass
@@ -72,13 +77,6 @@ export const env = createEnv({
 		// channels/AI providers, hosted deployments, billing, and analytics.
 		// Anything else = OSS.
 		VITE_IFORGE_HOSTED: z
-			.string()
-			.optional()
-			.transform((v) => v === "true"),
-
-		// Packaged Electron SPA. This changes auth/bootstrap behavior but does
-		// not grant the renderer any native capabilities by itself.
-		VITE_IFORGE_DESKTOP_BUILD: z
 			.string()
 			.optional()
 			.transform((v) => v === "true"),

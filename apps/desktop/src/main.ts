@@ -4,11 +4,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type {
 	DesktopAgentConnection,
 	DesktopAgentType,
+	DesktopAuthenticationResult,
 	DesktopBootstrapState,
+	DesktopConnectView,
+	DesktopExcludedProjectAddResult,
 	DesktopInstallationState,
 	DesktopMoveToApplicationsResult,
 } from "@iforge/shared/desktop";
-import { isDesktopAgentType } from "@iforge/shared/desktop";
+import { DESKTOP_DEEP_LINK_SCHEME, isDesktopAgentType } from "@iforge/shared/desktop";
 import { DESTINATIONS } from "@iforge/shared/destinations";
 import {
 	app,
@@ -19,79 +22,135 @@ import {
 	Menu,
 	type MenuItemConstructorOptions,
 	type MessageBoxOptions,
+	Notification,
 	nativeImage,
+	nativeTheme,
 	net,
+	powerMonitor,
 	protocol,
 	type Session,
 	session,
 	shell,
 	Tray,
 } from "electron";
+import electronUpdater from "electron-updater";
 import {
 	authenticateDesktopAccount,
-	type DesktopAuthenticationFlowResult,
-	DesktopAuthenticationTransitionError,
 	prepareDesktopStartup,
 	reconcileDesktopStartupSync,
 } from "./auth-orchestrator";
 import {
-	allowsChildClipboard,
-	allowsChildDownload,
-	type DashboardChildKind,
-	type DashboardChildState,
-	dashboardChildUrl,
-	evaluateChildNavigation,
-} from "./child-window-policy";
-import { type DesktopCliCommandOptions, installDesktopCliCommand } from "./cli-command";
+	type DesktopCliCommandOptions,
+	installDesktopCliCommand,
+	reconcileWindowsNativeCliCommand,
+} from "./cli-command";
+import { DesktopCliCompatibilityError } from "./cli-compat";
+import {
+	assertConnectSender,
+	readExcludedProjectRemoval,
+	verificationPageToOpen,
+} from "./connect-ipc";
+import {
+	allowsDashboardNavigation,
+	allowsDashboardPermission,
+	assertDashboardSender,
+	DASHBOARD_PARTITION,
+	dashboardAuthRedirect,
+	dashboardSessionIds,
+	dashboardWindowOptions,
+	desktopDashboardConfig,
+	readDesktopWebSession,
+	strictHttpsUrl,
+} from "./dashboard-window";
+import { connectViewFromArgv, connectViewFromDeepLink } from "./deep-link";
+
+import {
+	applicationMenuTemplate,
+	type DesktopMenuActions,
+	type DesktopMenuState,
+	type DesktopSyncStatus,
+	desktopSyncStatusLabel,
+	trayMenuTemplate,
+} from "./desktop-menus";
+import { claimFirstConnection } from "./first-connection";
+import { desktopShellEnv } from "./iforge-brand-env";
 import { DESKTOP_IPC } from "./ipc";
+import { getDesktopLogDirectory, initializeDesktopLogging } from "./logging";
+import {
+	readDesktopLoginItemSettings,
+	setDesktopLaunchAtLogin,
+	supportsDesktopLoginItems,
+	wasDesktopOpenedAtLogin,
+} from "./login-item";
+import { DesktopMutationBlockedError, DesktopMutations } from "./mutations";
 import { DesktopCliError, DesktopCliService } from "./native-cli";
 import { requireDesktopPlatform } from "./platform";
+import {
+	cleanupDesktop,
+	clearDesktopDirectories,
+	type DesktopCleanupActions,
+	launchWindowsUninstaller,
+	macApplicationBundle,
+	uninstallDesktop,
+} from "./uninstall";
 import { DesktopUpdateController } from "./update-controller";
+import { DesktopUpdateInstallation } from "./update-install";
+import { desktopUpdateDownloadUrl, desktopUpdateNotification } from "./update-notification";
 import { evaluateDesktopUpdatePolicy } from "./update-policy";
-import { readMacCodeSignature } from "./update-signature";
 import { type DesktopUpdateState, desktopUpdateStatusLabel } from "./update-state";
 
 const APP_SCHEME = "iforge-app";
 const APP_HOST = "connect";
-const DASHBOARD_ORIGIN = DESTINATIONS.dashboardOrigin;
-// Chromium retains Clerk's browser session; CLI remains the account authority.
-const DASHBOARD_PARTITION = "persist:iforge-dashboard";
-const DASHBOARD_ACCOUNT_COOKIE = "__Host-iforge_desktop_account";
 const CONNECT_URL = `${APP_SCHEME}://${APP_HOST}/renderer.html`;
-const DASHBOARD_FAILURE_URL = `${CONNECT_URL}?surface=dashboard-failure`;
-const DASHBOARD_LOAD_TIMEOUT_MS = 30_000;
-const ERR_ABORTED = -3;
 const APP_ASSETS = new Map([
 	["/renderer.html", "renderer.html"],
 	["/connect-renderer.js", "connect-renderer.js"],
 	["/connect-renderer.css", "connect-renderer.css"],
 	["/iforge-logo.png", "iforge-logo.png"],
 ]);
+// Geist files copied by scripts/build.ts; the pattern admits no path separators.
+const APP_FONT = /^\/files\/(geist-(?:sans|mono)-latin-\d{3}-normal\.woff2?)$/;
+const DOCS_URL = DESTINATIONS.docsUrl;
+const SUPPORT_URL = `mailto:${DESTINATIONS.supportEmail}`;
+// --background from packages/shared/src/style/theme.css, shown before the renderer paints.
+const WINDOW_BACKGROUND = { light: "#fafaf8", dark: "#11100f" } as const;
+const shellEnv = desktopShellEnv(process.env);
+const { origin: WEB_ORIGIN, clerkOrigins: CLERK_ORIGINS } = desktopDashboardConfig(
+	app.isPackaged,
+	shellEnv.webUrl,
+	shellEnv.clerkOrigins,
+);
 const cli = new DesktopCliService(app);
-let mainWindow: BrowserWindow | null = null;
 let connectWindow: BrowserWindow | null = null;
+let dashboardWindow: BrowserWindow | null = null;
+let dashboardOpening: Promise<void> | null = null;
+let dashboardAccountId: string | null = null;
+let signingOut = false;
+// Cleared only when the renderer takes it, so a request survives window creation.
+let requestedConnectView: DesktopConnectView | null = null;
+// An iforge-desktop:// link that launched the app: argv on Windows and Linux,
+// open-url before ready on macOS.
+let launchConnectView = connectViewFromArgv(process.argv);
+let verificationPage: string | null = null;
 let tray: Tray | null = null;
 let trayState: DesktopBootstrapState | null = null;
 let trayStateChecking = true;
 let trayStateRefresh: Promise<void> | null = null;
 let availableWindowOpening: Promise<void> | null = null;
-let dashboardWindowOpening: Promise<DashboardLoadResult> | null = null;
-let cancelDashboardReady: (() => void) | null = null;
-let dashboardFailureOpening: Promise<void> | null = null;
-let dashboardSession: Session | null = null;
-let dashboardAccountId: string | null = null;
-const dashboardChildWindows = new Map<BrowserWindow, DashboardChildState>();
-let restoreMainWindowAfterConnect = false;
 let updateController: DesktopUpdateController | null = null;
+let updateInstallation: DesktopUpdateInstallation | null = null;
+let updateNotification: Notification | null = null;
 let updateState: DesktopUpdateState = { status: "disabled", reason: "development" };
 let updatePromptedVersion: string | null = null;
-let activeCriticalOperations = 0;
+const mutations = new DesktopMutations(() => {
+	renderUpdateMenus();
+});
 let quitting = false;
+let uninstalling = false;
+let disableUpdateOnQuit: (() => void) | undefined;
+let stopDesktopLogging: (() => void) | undefined;
 
 class DesktopConnectError extends Error {}
-class DashboardLoadCancelled extends Error {}
-
-type DashboardLoadResult = "opened" | "connect-required" | "failed";
 function runAsync(label: string, operation: Promise<unknown>): void {
 	void operation.catch((error) => console.error(`Could not ${label}`, error));
 }
@@ -99,7 +158,7 @@ function runAsync(label: string, operation: Promise<unknown>): void {
 function activeDialogParent(preferred?: BrowserWindow | null): BrowserWindow | null {
 	if (preferred && !preferred.isDestroyed()) return preferred;
 	return (
-		[mainWindow, connectWindow, ...dashboardChildWindows.keys()].find(
+		[dashboardWindow, connectWindow].find(
 			(window) => window && !window.isDestroyed() && window.isVisible(),
 		) ?? null
 	);
@@ -132,29 +191,85 @@ if (!app.requestSingleInstanceLock()) {
 	app.quit();
 } else {
 	const applicationStarted = app.whenReady().then(startApplication);
+	// Registered before ready so macOS delivers the link that launched the app.
+	// https://www.electronjs.org/docs/latest/tutorial/launch-app-from-url-in-another-app
+	app.on("open-url", (event, url) => {
+		event.preventDefault();
+		const view = connectViewFromDeepLink(url);
+		if (!view) {
+			console.warn("Ignored an unsupported iforge Desktop link");
+		} else if (!app.isReady()) {
+			launchConnectView = view;
+		} else {
+			runAsync(
+				"open Connect from a link",
+				applicationStarted.then(() => showAvailableWindow(view)),
+			);
+		}
+	});
 	app.on("window-all-closed", () => undefined);
-	app.on("second-instance", () =>
-		runAsync("show the existing window", applicationStarted.then(showAvailableWindow)),
+	app.on("second-instance", (_event, argv) =>
+		runAsync(
+			"show the existing window",
+			applicationStarted.then(() => showAvailableWindow(connectViewFromArgv(argv) ?? undefined)),
+		),
 	);
 	void applicationStarted.catch((error) => {
 		console.error("Could not start iforge", error);
-		dialog.showErrorBox("iforge couldn't start", "Reinstall iforge and try again.");
+		dialog.showErrorBox(
+			error instanceof DesktopCliCompatibilityError
+				? "Update iforge Desktop"
+				: "iforge couldn't start",
+			error instanceof DesktopCliCompatibilityError
+				? error.message
+				: "Reinstall iforge and try again.",
+		);
 		app.quit();
 	});
 }
 
 async function startApplication(): Promise<void> {
 	app.setName("iforge");
-	const startHidden = wasOpenedAtLogin();
+	// https://www.electronjs.org/docs/latest/api/app#appsetapplogspathpath
+	let logDirectory: string | undefined;
+	try {
+		app.setAppLogsPath();
+		logDirectory = getDesktopLogDirectory(app);
+	} catch {
+		// Logging still redacts console output if Electron cannot create its directory.
+	}
+	stopDesktopLogging = initializeDesktopLogging(logDirectory);
+	console.info("Desktop starting", { platform: process.platform, version: app.getVersion() });
+	if (process.argv.includes("--iforge-uninstall-cleanup")) {
+		cli.useBundledCliForCleanup();
+		const admission = mutations.block("iforge is uninstalling.");
+		await admission.drained;
+		const failed = await cleanupDesktop(
+			desktopCleanupActions(),
+			process.env.CLAWDI_UNINSTALL_KEEP_CLI !== "1" && (await cli.installedByDesktop()),
+		);
+		if (failed.length) console.error("Desktop uninstall cleanup incomplete", failed);
+		app.exit(failed.length ? 1 : 0);
+		return;
+	}
+	registerDeepLinkProtocol();
+	const startHidden = !launchConnectView && wasOpenedAtLogin();
 	if (startHidden && process.platform === "darwin") app.dock?.hide();
-	dashboardSession = session.fromPartition(DASHBOARD_PARTITION);
 	registerAppProtocol(session.defaultSession);
-	registerAppProtocol(dashboardSession);
 	registerIpc();
-	configurePermissions(dashboardSession);
+	configurePermissions();
 	createApplicationMenu();
 	createTray();
-	app.on("before-quit", () => {
+	nativeTheme.on("updated", () => {
+		if (connectWindow && !connectWindow.isDestroyed())
+			connectWindow.setBackgroundColor(windowBackground());
+	});
+	app.on("before-quit", (event) => {
+		if (!uninstalling && updateInstallation?.shouldDeferQuit()) {
+			event.preventDefault();
+			runAsync("install the update on quit", updateInstallation.install(true));
+			return;
+		}
 		quitting = true;
 		updateController?.stop();
 		runAsync("cancel sign-in", cli.cancelAuthentication());
@@ -162,33 +277,47 @@ async function startApplication(): Promise<void> {
 
 	if (installationState().requiresMove) {
 		setTrayState(null);
-		if (!startHidden) await showConnectWindow();
+		if (!startHidden) await showConnectWindow(launchConnectView ?? undefined);
 	} else {
-		const startup = await prepareDesktopStartup(cli);
+		const startup = await withCriticalOperation(() => prepareDesktopStartup(cli));
 		setTrayState(startup.state);
-		if (!startHidden) {
-			if (startup.requiresWizard) await showConnectWindow();
-			else await loadDashboardWithRecovery();
-		}
+		// The dashboard opens after sign-in and on explicit clicks, not on every launch.
+		if (!startHidden) await showConnectWindow(launchConnectView ?? undefined);
 		if (!startup.requiresWizard) {
 			runAsync("reconcile sync after startup", reconcileBackgroundSyncAfterStartup());
 		}
 		setImmediate(() =>
 			runAsync(
 				"reconcile the CLI command",
-				reconcileDesktopCliCommand(startup.state.daemon.installed),
+				withCriticalOperation(() => reconcileDesktopCliCommand(startup.state.daemon.installed)),
 			),
 		);
 	}
-	runAsync("initialize Desktop updates", initializeUpdates());
+	runAsync(
+		"initialize Desktop updates",
+		withCriticalOperation(() => initializeUpdates()),
+	);
 
 	app.on("activate", () => runAsync("show the active window", showAvailableWindow()));
+}
+
+function registerDeepLinkProtocol(): void {
+	// Packaged builds only: a development registration would point the OS at this checkout.
+	// macOS and Linux packages also declare the scheme through electron-builder `protocols`.
+	if (!app.isPackaged) return;
+	if (!app.setAsDefaultProtocolClient(DESKTOP_DEEP_LINK_SCHEME)) {
+		console.warn("Could not register iforge Desktop links");
+	}
 }
 
 function registerAppProtocol(targetSession: Session): void {
 	targetSession.protocol.handle(APP_SCHEME, (request) => {
 		const url = new URL(request.url);
-		const asset = url.host === APP_HOST ? APP_ASSETS.get(url.pathname) : null;
+		const font = APP_FONT.exec(url.pathname)?.[1];
+		const asset =
+			url.host === APP_HOST
+				? (APP_ASSETS.get(url.pathname) ?? (font ? join("files", font) : null))
+				: null;
 		if (request.method !== "GET" || !asset) return new Response(null, { status: 404 });
 		return net.fetch(pathToFileURL(join(app.getAppPath(), "dist", asset)).toString());
 	});
@@ -196,31 +325,95 @@ function registerAppProtocol(targetSession: Session): void {
 
 async function initializeUpdates(): Promise<void> {
 	const channel = readPackageMetadataField("clawdiUpdateChannel");
-	const shouldInspectSignature =
-		app.isPackaged &&
-		process.platform === "darwin" &&
-		process.mas !== true &&
-		(channel === "stable" || channel === "beta");
-	const signature = shouldInspectSignature ? await readMacCodeSignature(process.execPath) : null;
 	const policy = evaluateDesktopUpdatePolicy({
 		isPackaged: app.isPackaged,
 		platform: process.platform,
 		isMacAppStore: process.mas === true,
 		channel,
-		signature,
 		isAppImage: Boolean(process.env.APPIMAGE),
-		windowsPublisher: readPackageMetadataField("clawdiWindowsPublisher"),
 	});
-	if (!policy.enabled) console.info(`Desktop updates disabled: ${policy.reason}`);
+	if (policy.mode === "disabled") {
+		console.info(`Desktop updates disabled: ${policy.reason}`);
+		updateState = { status: "disabled", reason: policy.reason };
+		renderUpdateMenus();
+		return;
+	}
+	const updater = electronUpdater.autoUpdater;
+	updater.logger = console;
+	disableUpdateOnQuit = () => {
+		updater.autoInstallOnAppQuit = false;
+	};
 	updateController = new DesktopUpdateController({
 		policy,
+		updater,
 		onStateChange: (state) => {
+			console.info("Desktop update state", state.status);
 			updateState = state;
 			renderUpdateMenus();
 		},
-		onUpdateReady: () => runAsync("offer the downloaded update", maybePromptForUpdate()),
+		onUpdateReady: (version) => {
+			showUpdateNotification(version, true);
+			runAsync("offer the downloaded update", maybePromptForUpdate());
+		},
+		onUpdateAvailable: (version) => showUpdateNotification(version, false),
+		onInstallError: () =>
+			runAsync(
+				"recover from update installation failure",
+				updateInstallation?.recoverAfterFailure() ?? Promise.resolve(),
+			),
+	});
+	updateInstallation = new DesktopUpdateInstallation({
+		platform: process.platform,
+		isReady: () => updateState.status === "ready",
+		mutations,
+		stopBackgroundServices: async () => {
+			const state = await cli.bootstrapState();
+			// Release executable locks. Retain the installed unit as durable Sync intent.
+			if (state.daemon.installed) await cli.stopDaemon();
+			return state.daemon.installed;
+		},
+		restoreBackgroundServices: () => cli.restartDaemon(),
+		install: (onQuit) => {
+			if (onQuit) {
+				app.quit(); // electron-updater autoInstallOnAppQuit; no relaunch.
+				return true;
+			}
+			return updateController?.installDownloadedUpdate() ?? false;
+		},
 	});
 	updateController.start();
+	powerMonitor.on("resume", () =>
+		runAsync(
+			"check for updates after resume",
+			updateController?.checkForUpdates() ?? Promise.resolve(),
+		),
+	);
+}
+
+function showUpdateNotification(version: string, ready: boolean): void {
+	// https://www.electronjs.org/docs/latest/api/notification
+	if (!Notification.isSupported()) return;
+	try {
+		updateNotification?.close();
+		updateNotification = new Notification({
+			...desktopUpdateNotification(version, ready),
+			icon: desktopIcon(),
+		});
+		updateNotification.once("click", () => {
+			if (ready) restartToInstallUpdate();
+			else
+				runAsync(
+					"open the Desktop download",
+					shell.openExternal(desktopUpdateDownloadUrl(version)),
+				);
+		});
+		updateNotification.on("failed", (_event, error) =>
+			console.error("Could not show the Desktop update notification", error),
+		);
+		updateNotification.show();
+	} catch (error) {
+		console.error("Could not show the Desktop update notification", error);
+	}
 }
 
 function readPackageMetadataField(name: string): unknown {
@@ -241,25 +434,39 @@ function renderUpdateMenus(): void {
 	renderTrayMenu();
 }
 
-function updateMenuItems(): MenuItemConstructorOptions[] {
-	const items = updateActionMenuItems();
-	return items.length > 0 ? [{ type: "separator" }, ...items] : [];
-}
-
 function updateActionMenuItems(): MenuItemConstructorOptions[] {
 	if (updateState.status === "disabled") return [];
 	const status = desktopUpdateStatusLabel(updateState);
 	const items: MenuItemConstructorOptions[] = status ? [{ label: status, enabled: false }] : [];
 	if (updateState.status === "ready") {
 		items.push({
-			label: "Restart to Install Update",
-			enabled: activeCriticalOperations === 0,
+			label: "Restart to Update",
+			enabled: mutations.activeCount === 0 && !mutations.blocked,
 			click: restartToInstallUpdate,
 		});
-	} else if (updateState.status === "idle" || updateState.status === "error") {
+	} else if (updateState.status === "available") {
+		const version = updateState.version;
+		items.push({
+			label: "Download New Version…",
+			click: () =>
+				runAsync(
+					"open the Desktop download",
+					shell.openExternal(desktopUpdateDownloadUrl(version)),
+				),
+		});
+	}
+	if (
+		updateState.status === "idle" ||
+		updateState.status === "error" ||
+		updateState.status === "available"
+	) {
 		items.push({
 			label: "Check for Updates…",
-			click: () => runAsync("check for updates", checkForUpdatesManually()),
+			click: () =>
+				runAsync(
+					"check for updates",
+					withCriticalOperation(() => checkForUpdatesManually()),
+				),
 		});
 	}
 	return items;
@@ -286,22 +493,22 @@ async function checkForUpdatesManually(): Promise<void> {
 async function maybePromptForUpdate(): Promise<void> {
 	if (
 		updateState.status !== "ready" ||
-		activeCriticalOperations > 0 ||
+		mutations.blocked ||
+		mutations.activeCount > 0 ||
 		updatePromptedVersion === updateState.version
 	) {
 		return;
 	}
-	const parent = [mainWindow, connectWindow].find(
-		(window) => window && !window.isDestroyed() && window.isVisible(),
-	);
+	const parent = activeDialogParent();
 	if (!parent) return;
 	updatePromptedVersion = updateState.version;
 	const choice = await showMessageBox(
 		{
 			type: "info",
 			message: `iforge ${updateState.version} is ready`,
-			detail:
-				"Choose Later to keep working, then use Restart to Install Update from the iforge menu.",
+			detail: `Choose Later to keep working, then use Restart to Update from ${
+				process.platform === "darwin" ? "the iforge menu" : "the File menu or the tray"
+			}.`,
 			buttons: ["Restart and Install", "Later"],
 			defaultId: 0,
 			cancelId: 1,
@@ -313,36 +520,52 @@ async function maybePromptForUpdate(): Promise<void> {
 }
 
 function restartToInstallUpdate(): void {
-	if (activeCriticalOperations > 0 || !updateController || updateState.status !== "ready") return;
-	runAsync(
-		"prepare the update",
-		withCriticalOperation(async () => {
-			const state = await cli.bootstrapState();
-			// Release Windows executable locks and prevent the old runtime surviving
-			// an update. Keep the installed unit as durable Sync intent.
-			if (state.daemon.installed) await cli.stopDaemon();
-			quitting = true;
-			if (!updateController?.installDownloadedUpdate()) {
-				quitting = false;
-				if (state.daemon.installed) await cli.restartDaemon();
-			}
-		}),
-	);
+	if (updateInstallation) runAsync("prepare the update", updateInstallation.install(false));
 }
 
 function registerIpc(): void {
-	ipcMain.handle(DESKTOP_IPC.createDashboardSession, (event) =>
-		safeDashboardAction(event, "restore dashboard sign-in", async () => {
-			if (new URL(event.senderFrame?.url ?? "").pathname !== "/desktop-auth") {
-				throw new Error("Session recovery is only available on the authentication page.");
-			}
-			const auth = await cli.getAuthState();
-			if (!auth.authenticated || !auth.user || auth.user.id !== dashboardAccountId) {
-				throw new Error("The local account changed. Reopen the dashboard.");
-			}
-			return cli.createDashboardSession();
-		}),
-	);
+	ipcMain.handle(DESKTOP_IPC.createDashboardSession, async (event, raw: unknown) => {
+		assertDashboardSender(event, dashboardWindow?.webContents, true, WEB_ORIGIN);
+		try {
+			return await withCriticalOperation(async () => {
+				const state = await cli.bootstrapState();
+				if (signingOut || !state.auth.authenticated || state.auth.user?.id !== dashboardAccountId) {
+					throw new Error("Local account changed.");
+				}
+				const result = await cli.createDashboardSession(readDesktopWebSession(raw));
+				// Recheck after the exchange: concurrent CLI logout/account switching cannot restore stale cookies.
+				const current = await cli.bootstrapState();
+				if (
+					signingOut ||
+					current.auth.user?.id !== dashboardAccountId ||
+					!current.auth.authenticated
+				) {
+					throw new Error("Local account changed.");
+				}
+				assertDashboardSender(event, dashboardWindow?.webContents, true, WEB_ORIGIN);
+				return result;
+			});
+		} catch {
+			throw new Error("Couldn't restore dashboard sign-in. Reopen Dashboard from iforge.");
+		}
+	});
+	ipcMain.handle(DESKTOP_IPC.signOut, async (event) => {
+		assertDashboardSender(event, dashboardWindow?.webContents, false, WEB_ORIGIN);
+		try {
+			await signOutOfDesktop();
+		} catch {
+			throw new Error("Couldn't finish signing out. Retry from the iforge menu.");
+		}
+	});
+	ipcMain.on(DESKTOP_IPC.openConnector, (event) => {
+		runAsync(
+			"open Connect",
+			(async () => {
+				assertDashboardSender(event, dashboardWindow?.webContents, false, WEB_ORIGIN);
+				await showAvailableWindow("connect");
+			})(),
+		);
+	});
 	ipcMain.handle(DESKTOP_IPC.bootstrapState, (event) =>
 		safeConnectAction(event, "prepare the local runtime", async () => {
 			assertRuntimeLocation();
@@ -355,13 +578,13 @@ function registerIpc(): void {
 		safeConnectAction(event, "check the app location", async () => installationState()),
 	);
 	ipcMain.handle(DESKTOP_IPC.detectAgents, (event) =>
-		safeConnectAction(event, "inspect local Agents", () => {
+		safeConnectAction(event, "inspect local agents", () => {
 			assertRuntimeLocation();
 			return cli.detectAgents();
 		}),
 	);
 	ipcMain.handle(DESKTOP_IPC.listReconnectableAgents, (event) =>
-		safeConnectAction(event, "find reconnectable Agents", () => {
+		safeConnectAction(event, "find reconnectable agents", () => {
 			assertRuntimeLocation();
 			return cli.listReconnectableAgents();
 		}),
@@ -369,13 +592,53 @@ function registerIpc(): void {
 	ipcMain.handle(DESKTOP_IPC.authenticate, (event) =>
 		safeConnectAction(event, "sign in", async () => {
 			assertRuntimeLocation();
-			const result = await authenticateAndResumeSync();
+			let result: DesktopAuthenticationResult;
+			try {
+				result = await authenticateAccount();
+			} finally {
+				verificationPage = null;
+			}
+			console.info("Desktop sign-in result", result.status);
 			if (result.status === "cancelled") {
 				return { status: "cancelled" as const };
 			}
-			const state = await cli.bootstrapState();
-			setTrayState(state);
-			return { status: "authenticated" as const, state };
+			setTrayState(result.state);
+			return result;
+		}),
+	);
+	ipcMain.handle(DESKTOP_IPC.reopenVerificationPage, (event) =>
+		safeConnectAction(event, "open the sign-in page", async () => {
+			const page = verificationPageToOpen(verificationPage);
+			if (!page) return { status: "not-active" as const };
+			await shell.openExternal(page);
+			return { status: "opened" as const };
+		}),
+	);
+	ipcMain.handle(DESKTOP_IPC.takeRequestedView, (event) =>
+		safeConnectAction(event, "open the requested view", async () => {
+			const view = requestedConnectView;
+			requestedConnectView = null;
+			return view;
+		}),
+	);
+	ipcMain.handle(DESKTOP_IPC.listExcludedProjects, (event) =>
+		safeConnectAction(event, "load excluded projects", () => {
+			assertRuntimeLocation();
+			return cli.listExcludedProjects();
+		}),
+	);
+	ipcMain.handle(DESKTOP_IPC.addExcludedProject, (event) =>
+		safeConnectAction(event, "exclude the project", () => {
+			assertRuntimeLocation();
+			return addExcludedProject();
+		}),
+	);
+	ipcMain.handle(DESKTOP_IPC.removeExcludedProject, (event, path: unknown) =>
+		safeConnectAction(event, "stop excluding the project", async () => {
+			assertRuntimeLocation();
+			const current = await cli.listExcludedProjects();
+			const removed = readExcludedProjectRemoval(path, current);
+			return cli.setExcludedProjects(current.filter((project) => project !== removed));
 		}),
 	);
 	ipcMain.handle(DESKTOP_IPC.cancelAuthentication, (event) =>
@@ -384,12 +647,14 @@ function registerIpc(): void {
 		})),
 	);
 	ipcMain.handle(DESKTOP_IPC.connectAgents, (event, rawConnections: unknown) =>
-		safeConnectAction(event, "connect the selected Agents", async () => {
-			assertSafeDaemonMutation();
-			const result = await withCriticalOperation(() =>
-				cli.connectAgents(readAgentConnections(rawConnections)),
-			);
+		safeConnectAction(event, "connect the selected agents", async () => {
+			assertRuntimeLocation();
+			const result = await cli.connectAgents(readAgentConnections(rawConnections));
 			runAsync("refresh sync status", refreshTrayState());
+			runAsync(
+				"open the dashboard after the first connection",
+				openDashboardAfterFirstConnection(),
+			);
 			return result;
 		}),
 	);
@@ -400,152 +665,30 @@ function registerIpc(): void {
 		safeConnectAction(event, "open the dashboard", async () => {
 			assertRuntimeLocation();
 			const window = connectWindow;
-			const result = await loadDashboardWithRecovery();
-			if (result === "connect-required") return;
+			await openDashboard(true);
 			runAsync("reconcile sync after opening Dashboard", reconcileBackgroundSyncAfterStartup());
-			restoreMainWindowAfterConnect = false;
-			if (window && !window.isDestroyed()) window.destroy();
-		}),
-	);
-	ipcMain.handle(DESKTOP_IPC.signIn, (event) =>
-		safeDashboardAction(event, "sign in", async () => {
-			assertRuntimeLocation();
-			cancelPendingDashboardAuthentication(event);
-			let result: DesktopAuthenticationFlowResult;
-			try {
-				result = await authenticateAndResumeSync(true);
-			} catch (error) {
-				if (error instanceof DesktopAuthenticationTransitionError) {
-					await applyAuthenticationRecovery(error.recovery);
-				}
-				throw error;
-			}
-			if (result.status === "cancelled") {
-				await applyAuthenticationRecovery(result);
-				return { status: "cancelled" as const };
-			}
-			if (result.requiresWizard) {
-				await applyAuthenticationRecovery({
-					restoreDashboard: false,
-					requiresWizard: true,
-					needsAttention: result.needsAttention,
-				});
-				return { status: "authenticated" as const };
-			}
-			if ((await loadDashboardWithRecovery(true)) !== "opened") {
-				throw new Error("Dashboard sign-in did not complete.");
-			}
-			return { status: "authenticated" as const };
-		}),
-	);
-	ipcMain.handle(DESKTOP_IPC.signOut, (event) =>
-		safeDashboardAction(event, "sign out", async () => {
-			await withCriticalOperation(async () => {
-				await cli.cancelAuthentication();
-				await cli.logout();
-			});
-			restoreMainWindowAfterConnect = false;
-			if (connectWindow && !connectWindow.isDestroyed()) connectWindow.destroy();
-			await clearDashboardSession();
-			setTrayState(trayState ? { ...trayState, auth: { authenticated: false, user: null } } : null);
-			if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
-			await showConnectWindow();
-		}),
-	);
-	registerDashboardChildWindowIpc(DESKTOP_IPC.openFilesWindow, "files", "Files");
-	registerDashboardChildWindowIpc(DESKTOP_IPC.openRuntimeWindow, "runtime", "runtime UI");
-	registerDashboardChildWindowIpc(DESKTOP_IPC.openTerminalWindow, "terminal", "Terminal");
-	ipcMain.handle(DESKTOP_IPC.openConnectWizard, (event) =>
-		safeDashboardAction(event, "open Connect an Agent", async () => {
-			const shouldRestore = mainWindow?.isVisible() === true;
-			await showConnectWindow();
-			restoreMainWindowAfterConnect ||= shouldRestore;
-			mainWindow?.hide();
-		}),
-	);
-	ipcMain.handle(DESKTOP_IPC.retryDashboard, (event) =>
-		safeDashboardAction(event, "reconnect the dashboard", async () => {
-			cancelPendingDashboardAuthentication(event);
-			if ((await loadDashboardWithRecovery(true)) === "failed") {
-				throw new Error("Dashboard reconnection failed.");
-			}
+			if (dashboardWindow && window && !window.isDestroyed()) window.destroy();
 		}),
 	);
 }
 
-function registerDashboardChildWindowIpc(
-	channel: string,
-	kind: DashboardChildKind,
-	label: string,
-): void {
-	ipcMain.handle(channel, (event, rawUrl: unknown) =>
-		safeDashboardAction(event, `open ${label}`, async () => {
-			if (typeof rawUrl !== "string") throw new Error(`Invalid ${label} URL.`);
-			const url = dashboardChildUrl(rawUrl, kind, DASHBOARD_ORIGIN);
-			if (!url) {
-				throw new Error(`Invalid ${label} URL.`);
-			}
-			const child = createDashboardChildWindow({ kind, origin: url.origin });
-			try {
-				await child.loadURL(url.href);
-				return true;
-			} catch (error) {
-				if (!child.isDestroyed()) child.destroy();
-				throw error;
-			}
-		}),
-	);
-}
-
-async function authenticateAndResumeSync(force = false): Promise<DesktopAuthenticationFlowResult> {
-	return authenticateDesktopAccount(
-		{
-			bootstrapState: () => cli.bootstrapState(),
-			getAuthState: () => cli.getAuthState(),
-			authenticate: (forceAuthentication) => cli.authenticate(forceAuthentication),
-			stopDaemon: () => withCriticalOperation(() => cli.stopDaemon()),
-			restartDaemon: () => withCriticalOperation(() => cli.restartDaemon()),
-		},
-		{
-			force,
-			beforeAuthentication: force
-				? async () => {
-						await waitForDashboardOpening();
-						await clearDashboardSession();
-						mainWindow?.hide();
-					}
-				: undefined,
-		},
-	);
-}
-
-async function applyAuthenticationRecovery(recovery: {
-	restoreDashboard: boolean;
-	requiresWizard: boolean;
-	needsAttention: boolean;
-}): Promise<void> {
-	try {
-		setTrayState(await cli.bootstrapState());
-	} catch (error) {
-		console.error("Could not refresh state after sign-in recovery", error);
-		setTrayState(null);
-	}
-	if (recovery.requiresWizard) {
-		await showConnectRequired();
-		return;
-	}
-	if (recovery.restoreDashboard) await loadDashboardWithRecovery(true);
+async function authenticateAccount(): Promise<DesktopAuthenticationResult> {
+	return authenticateDesktopAccount({
+		bootstrapState: () => cli.bootstrapState(),
+		authenticate: () =>
+			cli.authenticate((progress) => {
+				verificationPage = progress.verificationUri;
+				if (connectWindow && !connectWindow.isDestroyed())
+					connectWindow.webContents.send(DESKTOP_IPC.authenticationProgress, progress);
+			}),
+	});
 }
 
 async function withCriticalOperation<T>(action: () => Promise<T>): Promise<T> {
-	activeCriticalOperations += 1;
-	renderUpdateMenus();
 	try {
-		return await action();
+		return await mutations.run(action);
 	} finally {
-		activeCriticalOperations -= 1;
-		renderUpdateMenus();
-		if (activeCriticalOperations === 0)
+		if (mutations.activeCount === 0 && !mutations.blocked && !uninstalling && !quitting)
 			runAsync("offer the downloaded update", maybePromptForUpdate());
 	}
 }
@@ -556,63 +699,47 @@ async function safeConnectAction<T>(
 	action: () => Promise<T>,
 ): Promise<T> {
 	try {
-		assertConnectSender(event);
-		return await action();
+		assertConnectSender(event, connectWindow?.webContents, CONNECT_URL);
+		if (uninstalling) throw new DesktopConnectError("iforge is uninstalling.");
+		return await withCriticalOperation(action);
 	} catch (error) {
 		console.error(`Could not ${label}`, error);
-		if (error instanceof DesktopCliError || error instanceof DesktopConnectError) throw error;
-		throw new Error(`Could not ${label}. Try again.`);
+		if (
+			error instanceof DesktopCliError ||
+			error instanceof DesktopConnectError ||
+			error instanceof DesktopMutationBlockedError
+		)
+			throw error;
+		throw new Error(`Couldn't ${label}. Try again.`);
 	}
 }
 
-async function safeDashboardAction<T>(
-	event: IpcMainInvokeEvent,
-	label: string,
-	action: () => Promise<T>,
-): Promise<T> {
-	try {
-		assertDashboardSender(event);
-		return await action();
-	} catch (error) {
-		console.error(`Could not ${label}`, error);
-		throw new Error(`Could not ${label}. Try again.`);
-	}
-}
-
-function assertDashboardSender(event: IpcMainInvokeEvent): void {
-	if (event.sender !== mainWindow?.webContents) throw new Error("Unexpected desktop client.");
-	const senderFrame = event.senderFrame;
-	if (!senderFrame || senderFrame !== event.sender.mainFrame)
-		throw new Error("Unexpected desktop client frame.");
-	if (
-		senderFrame.url !== DASHBOARD_FAILURE_URL &&
-		urlOrigin(senderFrame.url) !== DASHBOARD_ORIGIN
-	) {
-		throw new Error("Unexpected desktop client origin.");
-	}
-}
-
-function assertConnectSender(event: IpcMainInvokeEvent): void {
-	if (event.sender !== connectWindow?.webContents)
-		throw new Error("Unexpected Connect an Agent client.");
-	const senderFrame = event.senderFrame;
-	if (!senderFrame || senderFrame !== event.sender.mainFrame)
-		throw new Error("Unexpected Connect an Agent frame.");
-	const senderUrl = senderFrame.url;
-	if (senderUrl !== CONNECT_URL) {
-		throw new Error("Unexpected Connect an Agent URL.");
-	}
+async function addExcludedProject(): Promise<DesktopExcludedProjectAddResult> {
+	const current = await cli.listExcludedProjects();
+	const parent = activeDialogParent();
+	const options = {
+		title: "Exclude a Project",
+		buttonLabel: "Exclude",
+		properties: ["openDirectory" as const],
+	};
+	const choice = parent
+		? await dialog.showOpenDialog(parent, options)
+		: await dialog.showOpenDialog(options);
+	const path = choice.filePaths[0];
+	if (choice.canceled || !path) return { status: "cancelled", projects: current };
+	if (current.includes(path)) return { status: "exists", projects: current };
+	return { status: "added", projects: await cli.setExcludedProjects([...current, path]) };
 }
 
 function readAgentConnections(value: unknown): DesktopAgentConnection[] {
 	if (!Array.isArray(value) || value.length === 0) {
-		throw new Error("Choose at least one supported Agent.");
+		throw new Error("Choose at least one supported agent.");
 	}
 	const connections: DesktopAgentConnection[] = [];
 	const types = new Set<DesktopAgentType>();
 	for (const item of value) {
 		if (!isRecord(item) || !isDesktopAgentType(item.type) || types.has(item.type)) {
-			throw new Error("Choose each supported Agent once.");
+			throw new Error("Choose each supported agent once.");
 		}
 		const reconnectAgentId = item.reconnectAgentId;
 		const confirmTakeover = item.confirmTakeover;
@@ -622,10 +749,10 @@ function readAgentConnections(value: unknown): DesktopAgentConnection[] {
 				!reconnectAgentId.trim() ||
 				reconnectAgentId.length > 256)
 		) {
-			throw new Error("Choose a valid Agent to reconnect.");
+			throw new Error("Choose a valid agent to reconnect.");
 		}
 		if (confirmTakeover !== undefined && typeof confirmTakeover !== "boolean") {
-			throw new Error("Choose a valid Agent takeover confirmation.");
+			throw new Error("Choose a valid agent takeover confirmation.");
 		}
 		if (confirmTakeover === true && typeof reconnectAgentId !== "string") {
 			throw new Error("Agent takeover confirmation requires a reconnect target.");
@@ -642,125 +769,115 @@ function readAgentConnections(value: unknown): DesktopAgentConnection[] {
 	return connections;
 }
 
-function configurePermissions(dashboardSession: Session): void {
-	session.defaultSession.setPermissionCheckHandler(() => false);
-	session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) => {
-		callback(false);
-	});
-	session.defaultSession.on("will-download", (event) => event.preventDefault());
-
-	const allowsClipboardWrite = (
-		webContents: Electron.WebContents | null,
-		permission: string,
-		requestingUrl: string,
-		embeddingUrl: string,
-	) => {
-		if (permission !== "clipboard-sanitized-write" || !webContents) return false;
-		if (webContents === mainWindow?.webContents) {
-			return (
-				urlOrigin(requestingUrl) === DASHBOARD_ORIGIN &&
-				urlOrigin(embeddingUrl) === DASHBOARD_ORIGIN
-			);
-		}
-		const owner = BrowserWindow.fromWebContents(webContents);
-		const state = owner ? dashboardChildWindows.get(owner) : undefined;
-		return Boolean(
-			state && allowsChildClipboard(state, webContents.getURL(), requestingUrl, embeddingUrl),
-		);
-	};
-	dashboardSession.setPermissionCheckHandler((webContents, permission, requestingOrigin, details) =>
-		allowsClipboardWrite(
-			webContents,
-			permission,
-			requestingOrigin,
-			details.embeddingOrigin ?? requestingOrigin,
+function configurePermissions(): void {
+	const dashboard = session.fromPartition(DASHBOARD_PARTITION);
+	dashboard.setPermissionCheckHandler(
+		(contents, permission, requestingOrigin, details) =>
+			contents === dashboardWindow?.webContents &&
+			allowsDashboardPermission(permission, requestingOrigin, details.isMainFrame, WEB_ORIGIN),
+	);
+	dashboard.setPermissionRequestHandler((contents, permission, callback, details) =>
+		callback(
+			contents === dashboardWindow?.webContents &&
+				allowsDashboardPermission(
+					permission,
+					details.requestingUrl,
+					details.isMainFrame,
+					WEB_ORIGIN,
+				),
 		),
 	);
-	dashboardSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
-		callback(
-			allowsClipboardWrite(webContents, permission, details.requestingUrl, webContents.getURL()),
-		);
-	});
-	dashboardSession.on("will-download", (event, item, webContents) => {
-		const owner = BrowserWindow.fromWebContents(webContents);
-		const state = owner ? dashboardChildWindows.get(owner) : undefined;
-		if (!state || !allowsChildDownload(state, webContents.getURL(), item.getURL())) {
-			event.preventDefault();
-		}
-	});
+	dashboard.setDevicePermissionHandler(() => false);
+	dashboard.on("will-download", (event) => event.preventDefault());
+	session.defaultSession.setPermissionCheckHandler(() => false);
+	session.defaultSession.setPermissionRequestHandler((_webContents, _permission, callback) =>
+		callback(false),
+	);
+	session.defaultSession.on("will-download", (event) => event.preventDefault());
 }
 
 function createApplicationMenu(): void {
-	const editMenu: MenuItemConstructorOptions = {
-		label: "Edit",
-		submenu: [
-			{ role: "undo" },
-			{ role: "redo" },
-			{ type: "separator" },
-			{ role: "cut" },
-			{ role: "copy" },
-			{ role: "paste" },
-			{ role: "selectAll" },
-		],
+	Menu.setApplicationMenu(
+		Menu.buildFromTemplate(applicationMenuTemplate(menuState(), menuActions)),
+	);
+}
+
+function menuState(): DesktopMenuState {
+	const loginItem = readLoginItemSettings();
+	return {
+		platform: process.platform,
+		appName: app.name,
+		account: trayState?.auth.authenticated ? { email: trayState.auth.user?.email ?? null } : null,
+		syncStatus: syncStatus(),
+		syncChecked: trayState?.daemon.installed === true,
+		syncToggleEnabled:
+			trayState !== null && !trayStateChecking && mutations.activeCount === 0 && !mutations.blocked,
+		busy: mutations.activeCount > 0 || mutations.blocked,
+		updateItems: updateActionMenuItems(),
+		...(supportsDesktopLoginItems()
+			? {
+					loginItem: {
+						checked: loginItem?.openAtLogin === true,
+						enabled: app.isPackaged && loginItem !== null && !mutations.blocked,
+						note: !loginItem
+							? "Login Item: Unavailable"
+							: loginItem.status === "requires-approval"
+								? "Login Item Requires Approval"
+								: null,
+					},
+				}
+			: {}),
 	};
-	const windowMenu: MenuItemConstructorOptions = {
-		label: "Window",
-		submenu: [
-			{ role: "close" },
-			{ role: "minimize" },
-			{ role: "zoom" },
-			...(process.platform === "darwin"
-				? ([{ type: "separator" }, { role: "front" }] satisfies MenuItemConstructorOptions[])
-				: []),
-		],
-	};
-	const viewMenu: MenuItemConstructorOptions = {
-		label: "View",
-		submenu: [
-			{
-				label: "Reload Dashboard",
-				accelerator: "CmdOrCtrl+R",
-				click: () => runAsync("reload Dashboard", loadDashboardWithRecovery(true)),
-			},
-			{ type: "separator" },
-			{ role: "resetZoom" },
-			{ role: "zoomIn" },
-			{ role: "zoomOut" },
-			{ type: "separator" },
-			{ role: "togglefullscreen" },
-		],
-	};
-	const template: MenuItemConstructorOptions[] = [editMenu, viewMenu, windowMenu];
-	if (process.platform === "darwin") {
-		template.unshift({
-			label: app.name,
-			submenu: [
-				{ role: "about" },
-				...updateMenuItems(),
-				{ type: "separator" },
-				{ role: "services" },
-				{ type: "separator" },
-				{ role: "hide" },
-				{ role: "hideOthers" },
-				{ role: "unhide" },
-				{ type: "separator" },
-				{ role: "quit", enabled: activeCriticalOperations === 0 },
-			],
-		});
-	}
-	if (process.platform !== "darwin")
-		template.unshift({
-			label: "File",
-			submenu: [
-				...updateActionMenuItems(),
-				{ role: "quit", enabled: activeCriticalOperations === 0 },
-			],
-		});
-	Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+const menuActions: DesktopMenuActions = {
+	openDashboard: () => runAsync("open the dashboard", openDashboard()),
+	connectAgents: () =>
+		runAsync(
+			"open Connect Agents",
+			withCriticalOperation(() => showConnectWindow("connect")),
+		),
+	fixSync: () =>
+		runAsync(
+			"open Fix Sync",
+			withCriticalOperation(() => showConnectWindow("fix-sync")),
+		),
+	excludeProjects: () =>
+		runAsync(
+			"open Exclude Projects",
+			withCriticalOperation(() => showConnectWindow("exclude-projects")),
+		),
+	setSync: (enabled) => runAsync("change sync", setSyncEnabled(enabled)),
+	setLaunchAtLogin: (enabled) =>
+		runAsync(
+			"change the login item",
+			withCriticalOperation(() => setLaunchAtLogin(enabled)),
+		),
+	openDocs: () => runAsync("open the docs", shell.openExternal(DOCS_URL)),
+	contactSupport: () => runAsync("contact support", shell.openExternal(SUPPORT_URL)),
+	showLogs: () => runAsync("show logs", showLogs()),
+	uninstall: () => runAsync("uninstall iforge", uninstallClawdi()),
+	signOut: () => runAsync("sign out of Desktop", signOutOfDesktop()),
+	quit: () => app.quit(),
+};
+
+async function showLogs(): Promise<void> {
+	// app.setAppLogsPath() creates this directory at startup.
+	const failure = await shell.openPath(getDesktopLogDirectory(app));
+	if (failure) throw new Error(failure);
 }
 
 async function reconcileDesktopCliCommand(daemonInstalled: boolean): Promise<void> {
 	if (!app.isPackaged) return;
+	if (await cli.usesNativeCli()) {
+		if (process.platform === "win32") {
+			await reconcileWindowsNativeCliCommand(
+				desktopCliCommandOptions(await cli.shellCommandTarget()),
+			);
+		}
+		if (!daemonInstalled) await cli.pruneUnusedAppImageRuntimes();
+		return;
+	}
 	const result = await installDesktopCliCommand(
 		desktopCliCommandOptions(await cli.shellCommandTarget()),
 	);
@@ -782,136 +899,8 @@ function desktopCliCommandOptions(target: string): DesktopCliCommandOptions {
 	};
 }
 
-async function createMainWindow(initialUrl: string): Promise<void> {
-	const preload = join(fileURLToPath(new URL(".", import.meta.url)), "shell-preload.cjs");
-	const icon = desktopIcon();
-	const window = new BrowserWindow({
-		width: 1320,
-		height: 860,
-		minWidth: 960,
-		minHeight: 640,
-		show: false,
-		backgroundColor: "#ffffff",
-		...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const } : {}),
-		...(icon.isEmpty() ? {} : { icon }),
-		webPreferences: {
-			preload,
-			partition: DASHBOARD_PARTITION,
-			contextIsolation: true,
-			nodeIntegration: false,
-			sandbox: true,
-			spellcheck: false,
-		},
-	});
-	mainWindow = window;
-
-	window.webContents.setWindowOpenHandler((details) => {
-		if (isSafeExternalUrl(details.url)) {
-			runAsync("open the external link", shell.openExternal(details.url));
-		}
-		return { action: "deny" };
-	});
-	const preventUntrustedNavigation = (event: Electron.Event, url: string) => {
-		if (url === DASHBOARD_FAILURE_URL || urlOrigin(url) === DASHBOARD_ORIGIN) return;
-		event.preventDefault();
-		if (isSafeExternalUrl(url)) runAsync("open the external link", shell.openExternal(url));
-	};
-	window.webContents.on("will-navigate", preventUntrustedNavigation);
-	window.webContents.on("will-redirect", preventUntrustedNavigation);
-	window.webContents.on(
-		"did-fail-load",
-		(_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
-			if (
-				quitting ||
-				!isMainFrame ||
-				errorCode === ERR_ABORTED ||
-				validatedUrl === DASHBOARD_FAILURE_URL ||
-				window.isDestroyed() ||
-				mainWindow !== window
-			) {
-				return;
-			}
-			console.error(`Dashboard failed to load: ${errorDescription} (${errorCode})`);
-			runAsync("show the dashboard failure", showDashboardFailure());
-		},
-	);
-	window.webContents.on("render-process-gone", (_event, details) => {
-		if (quitting || window.isDestroyed() || mainWindow !== window) return;
-		console.error(`Dashboard renderer exited: ${details.reason}`);
-		runAsync("recover the dashboard renderer", showDashboardFailure(true, window.isVisible()));
-	});
-	window.on("close", (event) => {
-		if (quitting) return;
-		event.preventDefault();
-		window.hide();
-	});
-	window.on("closed", () => {
-		closeDashboardChildWindows();
-		if (mainWindow === window) mainWindow = null;
-	});
-
-	await loadWindowUrl(window, initialUrl);
-}
-
-function createDashboardChildWindow(state: DashboardChildState): BrowserWindow {
-	const icon = desktopIcon();
-	const window = new BrowserWindow({
-		show: false,
-		width: 1120,
-		height: 760,
-		minWidth: 720,
-		minHeight: 480,
-		...(icon.isEmpty() ? {} : { icon }),
-		webPreferences: {
-			partition: DASHBOARD_PARTITION,
-			contextIsolation: true,
-			nodeIntegration: false,
-			sandbox: true,
-			spellcheck: false,
-		},
-	});
-	configureDashboardChildWindow(window, state);
-	return window;
-}
-
-function configureDashboardChildWindow(window: BrowserWindow, state: DashboardChildState): void {
-	dashboardChildWindows.set(window, state);
-	window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-	const guardNavigation = (event: Electron.Event, url: string) => {
-		const decision = evaluateChildNavigation(url, state);
-		if (decision.action === "allow") return;
-		event.preventDefault();
-		if (decision.action === "external") {
-			runAsync("open the child window link externally", shell.openExternal(url));
-		}
-	};
-	window.webContents.on("will-navigate", guardNavigation);
-	window.webContents.on("will-redirect", guardNavigation);
-	window.once("ready-to-show", () => {
-		if (!window.isDestroyed()) window.show();
-	});
-	window.webContents.on("render-process-gone", (_event, details) => {
-		if (quitting || window.isDestroyed()) return;
-		console.error(`Dashboard child renderer exited: ${details.reason}`);
-		window.destroy();
-	});
-	window.on("closed", () => dashboardChildWindows.delete(window));
-}
-
-function closeDashboardChildWindows(): void {
-	for (const window of dashboardChildWindows.keys()) {
-		if (!window.isDestroyed()) window.destroy();
-	}
-	dashboardChildWindows.clear();
-}
-
-function hardenLocalWindow(
-	window: BrowserWindow,
-	allowedUrl: string,
-	label: string,
-	maxRendererReloads = 0,
-): void {
-	let rendererReloads = 0;
+function hardenLocalWindow(window: BrowserWindow, allowedUrl: string, label: string): void {
+	let rendererReloaded = false;
 	window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
 	const preventUnexpectedNavigation = (event: Electron.Event, url: string) => {
 		if (url !== allowedUrl) event.preventDefault();
@@ -928,8 +917,8 @@ function hardenLocalWindow(
 	window.webContents.on("render-process-gone", (_event, details) => {
 		if (quitting || window.isDestroyed()) return;
 		console.error(`${label} renderer exited: ${details.reason}`);
-		if (rendererReloads < maxRendererReloads) {
-			rendererReloads += 1;
+		if (!rendererReloaded) {
+			rendererReloaded = true;
 			window.webContents.reload();
 			return;
 		}
@@ -938,7 +927,7 @@ function hardenLocalWindow(
 			showMessageBox(
 				{
 					type: "warning",
-					message: `${label} could not recover`,
+					message: `The ${label} couldn't recover`,
 					detail: "Close this window and open it again from iforge.",
 				},
 				window,
@@ -947,9 +936,12 @@ function hardenLocalWindow(
 	});
 }
 
-async function showConnectWindow(): Promise<void> {
+async function showConnectWindow(view?: DesktopConnectView): Promise<void> {
 	if (process.platform === "darwin") await app.dock?.show();
+	if (view) requestedConnectView = view;
 	if (connectWindow) {
+		if (view && !connectWindow.isDestroyed())
+			connectWindow.webContents.send(DESKTOP_IPC.viewRequested);
 		if (connectWindow.isMinimized()) connectWindow.restore();
 		connectWindow.show();
 		connectWindow.focus();
@@ -964,28 +956,23 @@ async function showConnectWindow(): Promise<void> {
 		minWidth: 480,
 		minHeight: 560,
 		show: false,
-		backgroundColor: "#faf9f7",
-		title: "Connect an Agent",
+		backgroundColor: windowBackground(),
+		title: "iforge",
 		...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const } : {}),
 		...(icon.isEmpty() ? {} : { icon }),
 		webPreferences: {
 			preload,
-			contextIsolation: true,
-			nodeIntegration: false,
-			sandbox: true,
 			spellcheck: false,
 		},
 	});
 	connectWindow = window;
-	hardenLocalWindow(window, CONNECT_URL, "Connect an Agent", 1);
+	hardenLocalWindow(window, CONNECT_URL, "Connect window");
 	window.once("ready-to-show", () => window.show());
 	window.on("closed", () => {
-		const shouldRestore = restoreMainWindowAfterConnect;
-		restoreMainWindowAfterConnect = false;
 		runAsync("cancel sign-in", cli.cancelAuthentication());
-		if (connectWindow === window) connectWindow = null;
-		if (shouldRestore && !quitting) {
-			runAsync("restore the dashboard", showMainWindow());
+		if (connectWindow === window) {
+			connectWindow = null;
+			requestedConnectView = null;
 		}
 	});
 	await window.loadURL(CONNECT_URL);
@@ -1008,7 +995,7 @@ function createTray(): void {
 	tray.setToolTip("iforge");
 	renderTrayMenu();
 	const statusRefresh = setInterval(() => {
-		if (!quitting && activeCriticalOperations === 0) {
+		if (!quitting && mutations.activeCount === 0) {
 			runAsync("refresh sync status", refreshTrayState());
 		}
 	}, 60_000);
@@ -1021,75 +1008,26 @@ function createTray(): void {
 
 function renderTrayMenu(): void {
 	if (!tray) return;
-	tray.setToolTip(`iforge · ${trayStatus()}`);
-	const template: MenuItemConstructorOptions[] = [
-		{ label: trayStatus(), enabled: false },
-		{
-			type: "checkbox",
-			label: "Sync",
-			checked: trayState?.daemon.installed === true,
-			enabled: trayState !== null && !trayStateChecking && activeCriticalOperations === 0,
-			click: (item) => runAsync("change sync", setSyncEnabled(item.checked)),
-		},
-		{ type: "separator" },
-		{
-			label: "Open iforge",
-			click: () => runAsync("show iforge", showAvailableWindow()),
-		},
-		{
-			label: "Connect an Agent…",
-			click: () => runAsync("open Connect an Agent", showConnectWindow()),
-		},
-	];
-	template.push(...updateMenuItems());
-
-	if (process.platform === "darwin") {
-		const loginItem = readLoginItemSettings();
-		template.push(
-			{ type: "separator" },
-			{
-				type: "checkbox",
-				label: "Open iforge at Login",
-				checked: loginItem?.openAtLogin === true,
-				enabled: app.isPackaged && loginItem !== null,
-				click: (item) => runAsync("change the login item", setLaunchAtLogin(item.checked)),
-			},
-		);
-		if (!loginItem) {
-			template.push({ label: "Login Item: Unavailable", enabled: false });
-		} else if (loginItem.status === "requires-approval") {
-			template.push({ label: "Login Item Requires Approval", enabled: false });
-		}
-	}
-
-	template.push(
-		{ type: "separator" },
-		{
-			label: "Quit iforge",
-			enabled: activeCriticalOperations === 0,
-			click: () => {
-				app.quit();
-			},
-		},
-	);
-	tray.setContextMenu(Menu.buildFromTemplate(template));
+	tray.setToolTip(`iforge · ${desktopSyncStatusLabel(syncStatus())}`);
+	tray.setContextMenu(Menu.buildFromTemplate(trayMenuTemplate(menuState(), menuActions)));
 }
 
-function trayStatus(): string {
-	if (trayStateChecking) return "Sync: Checking…";
-	if (!trayState) return "Sync: Unavailable";
-	if (!trayState.auth.authenticated) return "Sync: Sign In Required";
-	if (!trayState.daemon.installed) return "Sync: Off";
-	return trayState.daemon.running ? "Sync: Running" : "Sync: Needs Attention";
+function syncStatus(): DesktopSyncStatus {
+	if (trayStateChecking) return "checking";
+	if (!trayState) return "unavailable";
+	if (!trayState.auth.authenticated) return "signed-out";
+	if (!trayState.daemon.installed) return "off";
+	return trayState.daemon.running ? "running" : "attention";
 }
 
 function setTrayState(state: DesktopBootstrapState | null): void {
 	trayState = state;
 	trayStateChecking = false;
-	renderTrayMenu();
+	renderUpdateMenus();
 }
 
 async function refreshTrayState(): Promise<void> {
+	if (quitting || uninstalling || mutations.blocked) return;
 	if (trayStateRefresh) return trayStateRefresh;
 	if (installationState().requiresMove) {
 		setTrayState(null);
@@ -1099,7 +1037,17 @@ async function refreshTrayState(): Promise<void> {
 	renderTrayMenu();
 	const refresh = (async () => {
 		try {
-			setTrayState(await cli.bootstrapState());
+			const state = await withCriticalOperation(() => cli.bootstrapState());
+			if (dashboardAccountId && !state.auth.authenticated) {
+				await signOutOfDesktop();
+				return;
+			}
+			if (dashboardAccountId && state.auth.user?.id !== dashboardAccountId) {
+				dashboardAccountId = state.auth.user?.id ?? null;
+				if (dashboardWindow && !dashboardWindow.isDestroyed())
+					await dashboardWindow.loadURL(`${WEB_ORIGIN}/desktop-auth`);
+			}
+			setTrayState(state);
 		} catch (error) {
 			console.error("Could not refresh sync status", error);
 			setTrayState(null);
@@ -1117,7 +1065,7 @@ async function setSyncEnabled(enabled: boolean): Promise<void> {
 	if (!enabled) return turnOffBackgroundSync();
 	try {
 		await withCriticalOperation(async () => {
-			assertSafeDaemonMutation();
+			assertRuntimeLocation();
 			const state = await cli.bootstrapState();
 			if (!state.auth.authenticated) {
 				await showConnectWindow();
@@ -1134,8 +1082,8 @@ async function setSyncEnabled(enabled: boolean): Promise<void> {
 		console.error("Could not enable sync", error);
 		await showMessageBox({
 			type: "warning",
-			message: "Sync could not be enabled",
-			detail: "Open Connect an Agent to check the local setup.",
+			message: "Sync couldn't be enabled",
+			detail: "Open Connect Agents to check the local setup.",
 		});
 	} finally {
 		await refreshTrayState();
@@ -1153,14 +1101,14 @@ async function turnOffBackgroundSync(): Promise<void> {
 		await refreshTrayState();
 		await showMessageBox({
 			type: "warning",
-			message: "Sync could not be turned off",
-			detail: "Try again, or open Connect an Agent to inspect the local setup.",
+			message: "Sync couldn't be turned off",
+			detail: "Try again, or open Connect Agents to check the local setup.",
 		});
 	}
 }
 
 async function setLaunchAtLogin(enabled: boolean): Promise<void> {
-	if (process.platform !== "darwin" || !app.isPackaged) {
+	if (!supportsDesktopLoginItems() || !app.isPackaged) {
 		renderTrayMenu();
 		return;
 	}
@@ -1170,7 +1118,7 @@ async function setLaunchAtLogin(enabled: boolean): Promise<void> {
 		return;
 	}
 	try {
-		app.setLoginItemSettings({ openAtLogin: enabled, type: "mainAppService" });
+		setDesktopLaunchAtLogin(app, enabled);
 		const actual = readLoginItemSettings();
 		if (!actual || actual.openAtLogin !== enabled) {
 			await showLoginItemError();
@@ -1183,9 +1131,9 @@ async function setLaunchAtLogin(enabled: boolean): Promise<void> {
 }
 
 function readLoginItemSettings(): ReturnType<typeof app.getLoginItemSettings> | null {
-	if (process.platform !== "darwin" || !app.isPackaged) return null;
+	if (!supportsDesktopLoginItems() || !app.isPackaged) return null;
 	try {
-		return app.getLoginItemSettings({ type: "mainAppService" });
+		return readDesktopLoginItemSettings(app);
 	} catch (error) {
 		console.error("Could not read the login item", error);
 		return null;
@@ -1193,14 +1141,22 @@ function readLoginItemSettings(): ReturnType<typeof app.getLoginItemSettings> | 
 }
 
 function wasOpenedAtLogin(): boolean {
-	return app.isPackaged && readLoginItemSettings()?.wasOpenedAtLogin === true;
+	try {
+		return wasDesktopOpenedAtLogin(app);
+	} catch (error) {
+		console.error("Could not read the login launch state", error);
+		return false;
+	}
 }
 
 async function showLoginItemError(): Promise<void> {
 	await showMessageBox({
 		type: "warning",
-		message: "The login item could not be changed",
-		detail: "Review iforge in System Settings > General > Login Items and try again.",
+		message: "The login item couldn't be changed",
+		detail:
+			process.platform === "win32"
+				? "Review iforge in Settings > Apps > Startup and try again."
+				: "Review iforge in System Settings > General > Login Items and try again.",
 	});
 }
 
@@ -1213,13 +1169,6 @@ function installationState(): DesktopInstallationState {
 function assertRuntimeLocation(): void {
 	if (!installationState().requiresMove) return;
 	throw new DesktopConnectError("Move iforge to Applications before starting its local runtime.");
-}
-
-function assertSafeDaemonMutation(): void {
-	if (!installationState().requiresMove) return;
-	throw new DesktopConnectError(
-		"Move iforge to Applications before connecting Agents or repairing sync.",
-	);
 }
 
 function moveToApplicationsFolder(): DesktopMoveToApplicationsResult {
@@ -1264,19 +1213,25 @@ async function promptToMove(detail: string): Promise<void> {
 		console.error("Could not move iforge to Applications", error);
 		await showMessageBox({
 			type: "warning",
-			message: "iforge could not be moved",
+			message: "iforge couldn't be moved",
 			detail: "Move iforge to Applications in Finder, reopen it, and try again.",
 		});
 	}
 }
 
-async function showAvailableWindow(): Promise<void> {
-	if (connectWindow) {
-		await showConnectWindow();
+async function showAvailableWindow(view?: DesktopConnectView): Promise<void> {
+	if (quitting || uninstalling || mutations.blocked) return;
+	if (view) {
+		await showConnectWindow(view);
 		return;
 	}
-	if (mainWindow) {
-		await showWindowFromTrayState();
+	if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+		await openDashboard();
+		return;
+	}
+
+	if (connectWindow) {
+		await showConnectWindow(view);
 		return;
 	}
 	if (availableWindowOpening) return availableWindowOpening;
@@ -1295,250 +1250,244 @@ async function showWindowFromTrayState(): Promise<void> {
 		await showConnectWindow();
 		return;
 	}
-	const startup = await prepareDesktopStartup(cli);
+	const startup = await withCriticalOperation(() => prepareDesktopStartup(cli));
 	setTrayState(startup.state);
-	if (startup.requiresWizard) {
-		await showConnectWindow();
-		return;
+	await showConnectWindow();
+	if (!startup.requiresWizard) {
+		runAsync("reconcile sync after opening iforge", reconcileBackgroundSyncAfterStartup());
 	}
-	await loadDashboardWithRecovery();
-	runAsync("reconcile sync after opening iforge", reconcileBackgroundSyncAfterStartup());
 }
 
 async function reconcileBackgroundSyncAfterStartup(): Promise<void> {
-	const recovery = await reconcileDesktopStartupSync(cli);
+	if (quitting || uninstalling || mutations.blocked) return;
+	const recovery = await withCriticalOperation(() => reconcileDesktopStartupSync(cli));
 	setTrayState(recovery.state);
 }
 
-async function showMainWindow(): Promise<void> {
-	const window = mainWindow;
-	if (!window || window.isDestroyed()) {
-		await loadDashboardWithRecovery();
-		return;
-	}
-	await presentMainWindow(window);
+async function openDashboardAfterFirstConnection(): Promise<void> {
+	if (claimFirstConnection(join(app.getPath("userData"), "first-connection")))
+		await openDashboard();
 }
 
-async function loadDashboardWithRecovery(
-	forceAuthentication = false,
-): Promise<DashboardLoadResult> {
-	if (dashboardWindowOpening) {
-		if (!forceAuthentication) return dashboardWindowOpening;
-		await waitForDashboardOpening();
-	}
-	const opening = (async () => {
-		try {
-			const state = await cli.bootstrapState();
-			setTrayState(state);
-			if (!state.auth.authenticated || !state.auth.user) {
-				await showConnectRequired();
-				return "connect-required" as const;
-			}
-
-			const window = mainWindow;
-			const currentUrl = window && !window.isDestroyed() ? window.webContents.getURL() : "";
-			if (
-				window &&
-				!window.isDestroyed() &&
-				!forceAuthentication &&
-				dashboardAccountId === state.auth.user.id &&
-				isDashboardContentUrl(currentUrl)
-			) {
-				await presentMainWindow(window);
-				return "opened" as const;
-			}
-
-			await prepareDashboardSession(state.auth.user.id);
-			const readyWindow = mainWindow;
-			if (!readyWindow || readyWindow.isDestroyed()) throw new Error("Dashboard window was closed");
-			await presentMainWindow(readyWindow);
-			return "opened" as const;
-		} catch (error) {
-			if (error instanceof DashboardLoadCancelled) return "failed" as const;
-			console.error("Could not open the dashboard", error);
-			try {
-				const auth = await cli.getAuthState();
-				if (!auth.authenticated || !auth.user) {
-					setTrayState(
-						trayState ? { ...trayState, auth, daemon: { installed: false, running: false } } : null,
-					);
-					await showConnectRequired();
-					return "connect-required" as const;
-				}
-			} catch (authError) {
-				console.error("Could not re-check the local sign-in state", authError);
-			}
-			await showDashboardFailure();
-			return "failed" as const;
-		}
-	})();
-	dashboardWindowOpening = opening;
-	try {
-		return await opening;
-	} finally {
-		if (dashboardWindowOpening === opening) dashboardWindowOpening = null;
-	}
-}
-
-async function showDashboardFailure(forceReload = false, present = true): Promise<void> {
-	if (dashboardFailureOpening && !forceReload) return dashboardFailureOpening;
-	const opening = (async () => {
-		let window = mainWindow;
-		if (!window || window.isDestroyed()) {
-			await createMainWindow(DASHBOARD_FAILURE_URL);
-			window = mainWindow;
-		} else if (forceReload || window.webContents.getURL() !== DASHBOARD_FAILURE_URL) {
-			await window.loadURL(DASHBOARD_FAILURE_URL);
-		}
-		if (!window || window.isDestroyed()) throw new Error("Dashboard recovery window was closed");
-		if (present) await presentMainWindow(window);
-	})();
-	dashboardFailureOpening = opening;
+async function openDashboard(admitted = false): Promise<void> {
+	if (signingOut || quitting || uninstalling || (!admitted && mutations.blocked)) return;
+	if (dashboardOpening) return dashboardOpening;
+	const opening = admitted
+		? openDashboardWindow()
+		: withCriticalOperation(() => openDashboardWindow());
+	dashboardOpening = opening;
 	try {
 		await opening;
 	} finally {
-		if (dashboardFailureOpening === opening) dashboardFailureOpening = null;
+		if (dashboardOpening === opening) dashboardOpening = null;
 	}
 }
 
-async function presentMainWindow(window: BrowserWindow): Promise<void> {
-	if (process.platform === "darwin") await app.dock?.show();
-	if (window.isDestroyed()) throw new Error("Dashboard window was closed");
-	if (window.isMinimized()) window.restore();
-	window.show();
-	window.focus();
-	runAsync("offer the downloaded update", maybePromptForUpdate());
-}
-
-async function prepareDashboardSession(accountId: string): Promise<void> {
-	if (!dashboardSession) throw new Error("Dashboard session is unavailable.");
-	const accounts = await dashboardSession.cookies.get({
-		url: DASHBOARD_ORIGIN,
-		name: DASHBOARD_ACCOUNT_COOKIE,
-	});
-	if (accounts[0]?.value !== accountId) {
+async function openDashboardWindow(): Promise<void> {
+	const state = await cli.bootstrapState();
+	setTrayState(state);
+	if (signingOut) return;
+	if (!state.auth.authenticated || !state.auth.user) {
 		await clearDashboardSession();
+		await showConnectWindow();
+		return;
 	}
-	dashboardAccountId = accountId;
-	await dashboardSession.cookies.set({
-		url: DASHBOARD_ORIGIN,
-		name: DASHBOARD_ACCOUNT_COOKIE,
-		value: accountId,
-		path: "/",
-		secure: true,
-		httpOnly: true,
-		sameSite: "strict",
-		expirationDate: Math.floor(Date.now() / 1000) + 365 * 24 * 60 * 60,
+	const accountChanged = dashboardAccountId !== state.auth.user.id;
+	dashboardAccountId = state.auth.user.id;
+	if (dashboardWindow && !dashboardWindow.isDestroyed()) {
+		if (dashboardWindow.isMinimized()) dashboardWindow.restore();
+		dashboardWindow.show();
+		dashboardWindow.focus();
+		if (accountChanged) await dashboardWindow.loadURL(`${WEB_ORIGIN}/desktop-auth`);
+		return;
+	}
+	if (process.platform === "darwin") await app.dock?.show();
+	const preload = join(fileURLToPath(new URL(".", import.meta.url)), "shell-preload.cjs");
+	const window = new BrowserWindow({
+		...dashboardWindowOptions(preload, WEB_ORIGIN),
+		backgroundColor: windowBackground(),
 	});
-	await dashboardSession.cookies.flushStore();
-	let window = mainWindow;
-	if (!window || window.isDestroyed()) {
-		await createMainWindow(DASHBOARD_FAILURE_URL);
-		window = mainWindow;
-	}
-	if (!window || window.isDestroyed()) throw new Error("Dashboard window was closed");
-
-	const url = new URL("/desktop-auth", DASHBOARD_ORIGIN);
-	url.hash = new URLSearchParams({ account: accountId }).toString();
-	const retryingAuthPage =
-		window.webContents.getURL().split(/[?#]/)[0] === `${DASHBOARD_ORIGIN}/desktop-auth`;
-	const ready = waitForDashboardReady(window, DASHBOARD_LOAD_TIMEOUT_MS);
+	dashboardWindow = window;
+	window.webContents.setWindowOpenHandler(({ url }) => {
+		const external = strictHttpsUrl(url);
+		if (external) runAsync("open the external link", shell.openExternal(external.href));
+		return { action: "deny" };
+	});
+	const navigate = (event: Electron.Event, url: string, mainFrame: boolean) => {
+		const redirect = mainFrame && dashboardAuthRedirect(url, WEB_ORIGIN);
+		if (redirect) {
+			event.preventDefault();
+			runAsync("restore dashboard sign-in", window.loadURL(redirect));
+		} else if (!allowsDashboardNavigation(url, WEB_ORIGIN, CLERK_ORIGINS, mainFrame))
+			event.preventDefault();
+	};
+	window.webContents.on("will-frame-navigate", (event) =>
+		navigate(event, event.url, event.isMainFrame),
+	);
+	window.webContents.on("will-redirect", (event, url, _inPlace, mainFrame) =>
+		navigate(event, url, mainFrame),
+	);
+	// SPA history changes don't emit will-frame-navigate.
+	window.webContents.on("did-navigate-in-page", (_event, url, mainFrame) => {
+		const redirect = mainFrame && dashboardAuthRedirect(url, WEB_ORIGIN);
+		if (redirect) runAsync("restore dashboard sign-in", window.loadURL(redirect));
+	});
+	window.webContents.on("will-attach-webview", (event) => event.preventDefault());
+	window.webContents.on("render-process-gone", () => {
+		if (!window.isDestroyed()) window.destroy();
+	});
+	window.once("ready-to-show", () => {
+		if (!signingOut && !window.isDestroyed()) window.show();
+	});
+	window.on("closed", () => {
+		if (dashboardWindow === window) dashboardWindow = null;
+	});
 	try {
-		await loadWindowUrl(window, url.toString());
-		// A hash-only navigation retains React's completed sign-in attempt.
-		if (retryingAuthPage) window.webContents.reload();
-		await ready;
-		await dashboardSession.cookies.flushStore();
-		dashboardSession.flushStorageData();
-	} catch (error) {
-		void ready.catch(() => undefined);
-		throw error;
-	}
-	dashboardAccountId = accountId;
-}
-
-async function showConnectRequired(): Promise<void> {
-	await clearDashboardSession();
-	if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
-	if (connectWindow && !connectWindow.isDestroyed()) connectWindow.webContents.reload();
-	await showConnectWindow();
-}
-
-function waitForDashboardReady(window: BrowserWindow, timeoutMs: number): Promise<void> {
-	return new Promise((resolvePromise, reject) => {
-		const cancel = () => finish(new DashboardLoadCancelled());
-		cancelDashboardReady = cancel;
-		const timer = setTimeout(() => finish(new Error("Dashboard sign-in timed out")), timeoutMs);
-		const onNavigate = (_event: Electron.Event, url: string) => {
-			if (isDashboardContentUrl(url)) finish();
-		};
-		const onDestroyed = () => finish(new Error("Dashboard window was closed"));
-		window.webContents.on("did-navigate", onNavigate);
-		window.webContents.once("destroyed", onDestroyed);
-
-		function finish(error?: Error) {
-			if (cancelDashboardReady === cancel) cancelDashboardReady = null;
-			clearTimeout(timer);
-			window.webContents.off("did-navigate", onNavigate);
-			window.webContents.off("destroyed", onDestroyed);
-			if (error) reject(error);
-			else resolvePromise();
-		}
-	});
-}
-
-function cancelPendingDashboardAuthentication(event: IpcMainInvokeEvent): void {
-	// Called only after the dashboard sender and main frame have been validated.
-	if (new URL(event.senderFrame?.url ?? "").pathname === "/desktop-auth") {
-		cancelDashboardReady?.();
+		await window.loadURL(`${WEB_ORIGIN}/desktop-auth`);
+	} catch {
+		if (!window.isDestroyed()) window.destroy();
+		await showMessageBox({
+			type: "warning",
+			message: "Dashboard couldn't load",
+			detail: "Check your connection and open Dashboard again from iforge.",
+		});
+		throw new DesktopConnectError("Dashboard couldn't load.");
 	}
 }
 
 async function clearDashboardSession(): Promise<void> {
 	dashboardAccountId = null;
-	closeDashboardChildWindows();
-	if (dashboardSession) await dashboardSession.clearData();
+	if (dashboardWindow && !dashboardWindow.isDestroyed()) dashboardWindow.destroy();
+	await session.fromPartition(DASHBOARD_PARTITION).clearData();
 }
 
-async function waitForDashboardOpening(): Promise<void> {
-	const pending = dashboardWindowOpening;
-	if (!pending) return;
+function desktopCleanupActions(): DesktopCleanupActions {
+	return {
+		prepare: async () => {
+			quitting = true;
+			updateController?.stop();
+			disableUpdateOnQuit?.();
+			await cli.cancelAuthentication();
+			for (const pending of [trayStateRefresh, availableWindowOpening, dashboardOpening]) {
+				if (pending) await pending.catch(() => undefined);
+			}
+			for (const window of BrowserWindow.getAllWindows()) window.destroy();
+		},
+		revokeSessions: revokeDashboardSessions,
+		uninstallCli: (removeCli) => cli.uninstall(removeCli),
+		removeCliCommand: (removeCli) => cli.removeDesktopCommand(removeCli),
+		removeLoginItem: () => setDesktopLaunchAtLogin(app, false),
+		clearData: async () => {
+			for (const window of BrowserWindow.getAllWindows()) window.destroy();
+			try {
+				try {
+					await session.fromPartition(DASHBOARD_PARTITION).clearData();
+				} finally {
+					await session.defaultSession.clearData();
+				}
+			} finally {
+				stopDesktopLogging?.();
+				await clearDesktopDirectories([
+					app.getPath("userData"),
+					app.getPath("sessionData"),
+					getDesktopLogDirectory(app),
+				]);
+			}
+		},
+	};
+}
+
+async function revokeDashboardSessions(): Promise<void> {
+	const partition = session.fromPartition(DASHBOARD_PARTITION);
+	const failed: string[] = [];
+	for (const id of dashboardSessionIds(await partition.cookies.get({ url: WEB_ORIGIN }))) {
+		try {
+			await cli.revokeDashboardSession(id);
+		} catch {
+			failed.push(id);
+		}
+	}
+	if (failed.length) throw new Error("Remote Dashboard session revocation failed.");
+}
+
+async function uninstallClawdi(): Promise<void> {
+	const admission = mutations.block("iforge is uninstalling.");
+	uninstalling = true;
 	try {
-		await pending;
-	} catch {
-		// The caller is replacing the pending navigation; only completion matters.
+		await cli.cancelAuthentication();
+		await admission.drained;
+		await uninstallDesktop({
+			...desktopCleanupActions(),
+			platform: process.platform,
+			installedByDesktop: () => cli.installedByDesktop(),
+			showMessageBox,
+			removeApplication: async (removeCli) => {
+				if (!app.isPackaged) return;
+				if (process.platform === "darwin")
+					await shell.trashItem(macApplicationBundle(process.execPath));
+				if (process.platform === "win32")
+					await launchWindowsUninstaller(process.execPath, removeCli);
+			},
+			quit: () => app.quit(),
+		});
+	} finally {
+		uninstalling = false;
+		if (!quitting) admission.release();
 	}
 }
 
-async function loadWindowUrl(window: BrowserWindow, url: string): Promise<void> {
+async function signOutOfDesktop(): Promise<void> {
+	if (signingOut) return;
+	const admission = mutations.block("iforge is signing out.");
+	signingOut = true;
+	// Isolate the old account immediately, while accepted operations drain.
+	if (dashboardWindow && !dashboardWindow.isDestroyed()) dashboardWindow.destroy();
+	let remoteFailed = false;
+	let localFailed = false;
 	try {
-		await window.loadURL(url);
-	} catch (error) {
-		if (!isExpectedDashboardRedirect(error, url)) throw error;
+		try {
+			await cli.cancelAuthentication();
+		} catch {
+			localFailed = true;
+		}
+		await admission.drained;
+		try {
+			await revokeDashboardSessions();
+		} catch {
+			remoteFailed = true;
+		}
+		try {
+			await clearDashboardSession();
+		} catch {
+			localFailed = true;
+		}
+		try {
+			await cli.logout();
+		} catch {
+			localFailed = true;
+		}
+		setTrayState(null);
+		admission.release();
+		if (connectWindow && !connectWindow.isDestroyed()) connectWindow.webContents.reload();
+		await showConnectWindow();
+		if (remoteFailed || localFailed)
+			await showMessageBox({
+				type: "warning",
+				message: localFailed
+					? "Some local sign-out steps couldn't finish"
+					: "Signed out on this computer",
+				detail: remoteFailed
+					? "The remote Dashboard session could not be revoked. Sign out of that session from your browser."
+					: "Retry Sign Out from the iforge menu to finish local cleanup.",
+			});
+	} finally {
+		signingOut = false;
+		admission.release();
 	}
 }
 
-function isExpectedDashboardRedirect(error: unknown, requestedUrl: string): boolean {
-	if (urlOrigin(requestedUrl) !== DASHBOARD_ORIGIN || !isRecord(error)) return false;
-	return (
-		error.code === "ERR_ABORTED" &&
-		error.errno === ERR_ABORTED &&
-		typeof error.url === "string" &&
-		urlOrigin(error.url) === DASHBOARD_ORIGIN
-	);
-}
-
-function isDashboardContentUrl(raw: string): boolean {
-	try {
-		const url = new URL(raw);
-		return (
-			url.origin === DASHBOARD_ORIGIN &&
-			url.pathname !== "/desktop-auth" &&
-			url.pathname !== "/sign-in"
-		);
-	} catch {
-		return false;
-	}
+function windowBackground(): string {
+	return nativeTheme.shouldUseDarkColors ? WINDOW_BACKGROUND.dark : WINDOW_BACKGROUND.light;
 }
 
 function desktopIcon() {
@@ -1546,23 +1495,6 @@ function desktopIcon() {
 		? join(process.resourcesPath, "iforge-logo.png")
 		: join(app.getAppPath(), "..", "web", "public", "iforge-logo-transparent.png");
 	return nativeImage.createFromPath(path);
-}
-
-function isSafeExternalUrl(raw: string): boolean {
-	try {
-		const url = new URL(raw);
-		return url.protocol === "https:" && !url.username && !url.password;
-	} catch {
-		return false;
-	}
-}
-
-function urlOrigin(raw: string): string | null {
-	try {
-		return new URL(raw).origin;
-	} catch {
-		return null;
-	}
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

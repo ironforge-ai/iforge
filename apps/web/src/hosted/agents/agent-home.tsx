@@ -1,5 +1,9 @@
 "use client";
 
+import {
+	agentSectionAvailableDuringSetup,
+	hostedDeploymentSetupInProgress,
+} from "@iforge/shared/view";
 import { Navigate, useLocation, useRouter } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { ApiErrorPanel } from "@/components/api-error-panel";
@@ -23,6 +27,7 @@ import {
 } from "@/lib/agent-routes";
 import { useDeploymentEventStreamActive } from "@/lib/deployment-event-stream-context";
 import { hostedAgentVisibleSectionIds } from "@/lib/navigation-model";
+import { useHydrated } from "@/lib/use-hydrated";
 
 export async function runManualDeploymentRefetch(
 	refetch: () => Promise<unknown>,
@@ -57,6 +62,7 @@ export function AgentHome({
 	const router = useRouter();
 	const pathname = useLocation({ select: (location) => location.pathname });
 	const eventStreamActive = useDeploymentEventStreamActive();
+	const hydrated = useHydrated();
 	const {
 		deployment,
 		inventoryDeployments,
@@ -82,7 +88,12 @@ export function AgentHome({
 	const hostedSectionIds = deployment
 		? hostedAgentVisibleSectionIds(deploymentFilesUrl(deployment) !== null)
 		: HOSTED_AGENT_SECTION_IDS;
-	const hostedSection = hostedSectionIds.some((candidate) => candidate === section);
+	// Sections that need the runtime redirect to the setup screen until it is ready.
+	const hostedSection =
+		hostedSectionIds.some((candidate) => candidate === section) &&
+		(!deployment ||
+			!hostedDeploymentSetupInProgress(deployment) ||
+			agentSectionAvailableDuringSetup(section));
 	const connectedSection = CONNECTED_AGENT_SECTION_IDS.some((candidate) => candidate === section);
 
 	// Canonicalize exact section roots and nested Plugins routes, while a stale
@@ -132,6 +143,10 @@ export function AgentHome({
 		}
 	};
 
+	// Match the SSR skeleton while this lazy boundary hydrates; sibling sensors
+	// may already have filled the deployments cache.
+	if (!hydrated) return <ConnectedAgentDetailSkeleton hosted section={section} />;
+
 	// A dismissed hosted member must not reappear as a connected agent during cleanup.
 	if (dismissedHostedAgent) return ownsCurrentSection ? <Navigate to="/" replace /> : null;
 
@@ -151,7 +166,7 @@ export function AgentHome({
 						onRetry={() => {
 							void refetch();
 						}}
-						title="iforge Cloud inventory unavailable"
+						title="Cloud Agents aren't available here"
 					/>
 				</div>
 			);

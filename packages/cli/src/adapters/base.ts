@@ -131,6 +131,9 @@ export type SessionEvent =
 	| SessionReasoningEvent;
 
 export interface RawSession {
+	/** Ingest metadata only; never part of projected event bytes. */
+	profileKey?: string;
+	contentProtocol?: "snapshot-v1" | "events-v1";
 	localSessionId: string;
 	projectPath: string | null;
 	startedAt: Date;
@@ -146,9 +149,15 @@ export interface RawSession {
 	messages: SessionMessage[];
 	/** Present only when the source supports strict, stable events-v1. */
 	events?: SessionEvent[];
+	/** Repeatable bounded reader for histories too large to retain in memory. */
+	readEvents?: () => AsyncIterable<SessionEvent>;
+	readMessages?: () => AsyncIterable<SessionMessage>;
+	lastMessageTimestamp?: string;
 	rawFilePath: string;
 	/** Opaque adapter revision used to avoid materializing unchanged backing content. */
 	sourceRevision?: string;
+	/** Optional adapter metadata that participates in the local sync hash. */
+	localHashMetadata?: string;
 	/**
 	 * Adapter-classified timestamp of the latest real user input in this
 	 * session. `null` means the complete materialized session contains no real
@@ -206,6 +215,12 @@ export type SessionScanRequest =
 	| { kind: "complete"; projectFilter?: string }
 	| { kind: "paths"; paths: readonly string[]; projectFilter?: string };
 
+export interface SessionScanIssue {
+	path: string;
+	reason: string;
+	kind?: "permanent_skip";
+}
+
 /**
  * Return shape of `AgentAdapter.collectSessions`.
  *
@@ -220,6 +235,7 @@ export interface SessionScanResult {
 	sessions: RawSession[];
 	dedupedCount: number;
 	coverage: "complete" | "partial";
+	scanIssues?: readonly SessionScanIssue[];
 }
 
 export interface SessionScanBatch {
@@ -227,22 +243,36 @@ export interface SessionScanBatch {
 	/** Every local session observed in this batch, including revision-matched sessions. */
 	observedLocalSessionIds: readonly string[];
 	dedupedCount: number;
+	scanIssues?: readonly SessionScanIssue[];
 }
 
 export interface SessionUserActivity {
 	lastUserInputAt: string | null;
+	recentUserInputCount: number | null;
 	complete: boolean;
 }
 
 export interface SessionBatchScan {
 	coverage: SessionScanResult["coverage"];
-	/** Runtime-wide aggregate from the canonical local inventory. */
+	/** Runtime-wide aggregate from the canonical inventory; final after batches are consumed. */
 	userActivity?: SessionUserActivity;
 	batches: AsyncIterable<SessionScanBatch>;
 }
 
 export interface SyncReadContext {
 	signal: AbortSignal;
+	/** Time shared by per-profile user activity scans. */
+	userActivityObservedAt?: number;
+	/** Refresh canonical activity during reconciliation, including revision-matched sessions. */
+	materializeUserActivity?: boolean;
+	/** Shared read budget for OpenClaw's window-only refresh after its initial baseline. */
+	userActivityRefresh?: { claimTranscript(): AbortSignal | null };
+	/** Keep content lazy even for small sessions during whole-inventory synchronization. */
+	streaming?: boolean;
+	/** Shared inventory lifetime for one multi-profile scan. */
+	profileScanToken?: object;
+	/** Daemon polling lifetime, seeded by its fresh reconcile operation. */
+	skillPollCycle?: object;
 }
 
 export interface SessionModule {
@@ -262,6 +292,46 @@ export interface SessionModule {
 	watchPaths(): string[];
 }
 
+/** Adapt a batch scanner to collection without changing eager/streaming context. */
+export function collectFromScan(
+	scan: NonNullable<SessionModule["scan"]>,
+): SessionModule["collect"] {
+	return async (request, context) => {
+		context?.signal.throwIfAborted();
+		const result = await scan(request, new Map(), context);
+		const sessions: RawSession[] = [];
+		let dedupedCount = 0;
+		const scanIssues: SessionScanIssue[] = [];
+		for await (const batch of result.batches) {
+			context?.signal.throwIfAborted();
+			sessions.push(...batch.sessions);
+			dedupedCount += batch.dedupedCount;
+			scanIssues.push(...(batch.scanIssues ?? []));
+		}
+		context?.signal.throwIfAborted();
+		return { sessions, dedupedCount, coverage: result.coverage, scanIssues };
+	};
+}
+
+/** Adapt a single inventory result to a batch scan without changing its coverage or observations. */
+export function scanFromCollect(
+	collect: (
+		request: SessionScanRequest,
+		knownSourceRevisions: ReadonlyMap<string, string>,
+		context?: SyncReadContext,
+	) => Promise<SessionScanResult & Pick<SessionScanBatch, "observedLocalSessionIds">>,
+): NonNullable<SessionModule["scan"]> {
+	return async (request, knownSourceRevisions, context) => {
+		const result = await collect(request, knownSourceRevisions, context);
+		return {
+			coverage: result.coverage,
+			batches: (async function* () {
+				yield result;
+			})(),
+		};
+	};
+}
+
 export async function scanSessionModule(
 	module: SessionModule,
 	request: SessionScanRequest,
@@ -269,8 +339,13 @@ export async function scanSessionModule(
 	context?: SyncReadContext,
 ): Promise<SessionBatchScan> {
 	context?.signal.throwIfAborted();
-	if (module.scan) return module.scan(request, knownSourceRevisions, context);
-	const result = await module.collect(request, context);
+	const readContext = {
+		...context,
+		signal: context?.signal ?? new AbortController().signal,
+		streaming: true,
+	};
+	if (module.scan) return module.scan(request, knownSourceRevisions, readContext);
+	const result = await module.collect(request, readContext);
 	context?.signal.throwIfAborted();
 	return {
 		coverage: result.coverage,
@@ -279,6 +354,7 @@ export async function scanSessionModule(
 				sessions: result.sessions,
 				observedLocalSessionIds: result.sessions.map((session) => session.localSessionId),
 				dedupedCount: result.dedupedCount,
+				scanIssues: result.scanIssues,
 			};
 		})(),
 	};
@@ -297,6 +373,10 @@ export interface RawSkill {
 }
 
 export interface SkillModule {
+	/** Resolve a fresh target once for a sequential operation; the returned module is already bound. */
+	forOperation?(context?: SyncReadContext): Promise<SkillModule>;
+	/** Confirm a bound target is still current immediately before authorizing absence. */
+	confirmCurrent?(): Promise<void>;
 	collect(context?: SyncReadContext): Promise<RawSkill[]>;
 	listKeys(context?: SyncReadContext): Promise<string[]>;
 	path(key: string): string;

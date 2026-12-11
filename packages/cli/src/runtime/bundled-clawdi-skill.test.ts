@@ -10,6 +10,11 @@ const hostedSkill = readFileSync(
 );
 
 describe("bundled Clawdi skill context routing", () => {
+	it("uses iforge as the only product name in shipped skill headers", () => {
+		expect(genericSkill).toContain("# iforge\n");
+		expect(genericSkill).not.toContain("iforge Cloud");
+	});
+
 	it("keeps the generic and hosted context policy aligned", () => {
 		expect(section(hostedSkill, "Context Routing")).toBe(section(genericSkill, "Context Routing"));
 	});

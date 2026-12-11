@@ -1,5 +1,5 @@
+import { deployChannelAuthSearch } from "@iforge/shared/view";
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { deployChannelAuthSearch } from "@/lib/deploy-channel";
 import { routeHeadTitle } from "@/lib/document-title";
 import SignInPage from "@/pages/auth/sign-in";
 

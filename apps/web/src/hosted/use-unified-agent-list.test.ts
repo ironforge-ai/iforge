@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import type { components } from "@iforge/shared/api";
-import type { AgentTile } from "@/components/dashboard/agents-card";
+import type { AgentTile } from "@iforge/shared/view";
 import {
 	claimedEnvIdsFromDeployments,
 	hostedDeploymentMembers,

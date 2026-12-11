@@ -1,5 +1,7 @@
+import { upsertAuthoritativeDeployment } from "@iforge/shared/view";
 import type { QueryClient } from "@tanstack/react-query";
 import type { HostedDeployment } from "@/hosted/billing/contracts";
+import { billingQueryRetry } from "@/hosted/billing/errors";
 import { billingKeys } from "@/hosted/billing/query-keys";
 import { agentSectionHref, isAgentRouteId } from "@/lib/agent-routes";
 
@@ -12,21 +14,6 @@ type AcceptedDeploymentRequestResolver = (
 	deployRequestId: string,
 ) => Promise<{ deploymentId: string }>;
 
-function upsertAuthoritativeDeployment(
-	deployments: readonly HostedDeployment[] | undefined,
-	authoritative: HostedDeployment,
-): HostedDeployment[] {
-	if (!deployments) return [authoritative];
-	const deploymentId = authoritative.resource.id;
-	const existingIndex = deployments.findIndex(
-		(deployment) => deployment.resource.id === deploymentId,
-	);
-	if (existingIndex === -1) return [...deployments, authoritative];
-	return deployments.map((deployment, index) =>
-		index === existingIndex ? authoritative : deployment,
-	);
-}
-
 async function hydrateAcceptedDeployment({
 	deploymentId,
 	getDeployment,
@@ -36,12 +23,18 @@ async function hydrateAcceptedDeployment({
 	getDeployment: (deploymentId: string) => Promise<HostedDeployment>;
 	queryClient: QueryClient;
 }): Promise<HostedDeployment> {
-	const authoritative = await getDeployment(deploymentId);
+	const authoritative = await queryClient.fetchQuery({
+		queryKey: billingKeys.deployment(deploymentId),
+		queryFn: () => getDeployment(deploymentId),
+		retry: billingQueryRetry,
+		staleTime: 0,
+		gcTime: 0,
+	});
 	if (authoritative.resource.id !== deploymentId) {
-		throw new Error("The deployment service returned a different deployment.");
+		throw new Error("iforge returned a different agent.");
 	}
 	if (!isAgentRouteId(authoritative.agent_id)) {
-		throw new Error("The deployment service returned an invalid Agent identity.");
+		throw new Error("iforge returned an invalid agent identity.");
 	}
 
 	// A list read that started before acceptance can be older than the committed

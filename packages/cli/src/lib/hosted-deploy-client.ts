@@ -16,10 +16,11 @@ import {
 	type HostedIncludedBasicAvailability,
 	type HostedSavedAiProvider,
 	type HostedWalletBinding,
-	type paths,
+	providerRemovalHeaders,
 	unwrapDeploymentList,
 } from "@iforge/shared/api";
 import createClient, { type Client, type Middleware } from "openapi-fetch";
+import { ApiClient, ApiError, unwrap } from "./api-client";
 import {
 	canonicalApiOrigin,
 	normalizeCloudApiBaseUrl,
@@ -32,6 +33,7 @@ import {
 	HostedDeployAuthorizationError,
 	type HostedDeployAuthProvider,
 } from "./hosted-deploy-auth";
+import { parseRetryAfter } from "./retry-after";
 import { getCliVersion } from "./version";
 
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -41,14 +43,12 @@ const USER_AGENT = `clawdi-cli/${getCliVersion()}`;
 
 type HostedResult<T> = { data?: T; error?: unknown; response: Response };
 
-export class HostedDeployApiError extends Error {
-	readonly status: number;
+export class HostedDeployApiError extends ApiError {
 	readonly detail: string;
 
-	constructor(status: number, detail: string) {
-		super(detail || `Hosted deploy API request failed (${status}).`);
+	constructor(status: number, detail: string, code?: string) {
+		super({ status, body: detail, hint: "", code });
 		this.name = "HostedDeployApiError";
-		this.status = status;
 		this.detail = detail;
 	}
 }
@@ -65,8 +65,8 @@ async function fetchWithTimeout(request: Request): Promise<Response> {
 		throw new HostedDeployApiError(
 			0,
 			timedOut
-				? "Hosted API request timed out. A mutation may have been accepted; inspect its status before retrying."
-				: "Could not reach the Hosted deploy API. Check your connection and deployApiUrl.",
+				? "Deploy API request timed out. A change may have been accepted; check its status before retrying."
+				: "Could not reach the deploy API. Check your connection and deployApiUrl.",
 		);
 	} finally {
 		clearTimeout(timeout);
@@ -81,19 +81,17 @@ function unwrapHosted<T>(result: HostedResult<T>): T {
 		);
 	}
 	if (result.data === undefined) {
-		throw new HostedDeployApiError(502, "Hosted deploy API returned an empty response.");
+		throw new HostedDeployApiError(502, "The deploy API returned an empty response.");
 	}
 	return result.data;
 }
 
 function checkoutRetryDelay(response: Response): number | null {
 	if (response.status !== 409 && response.status !== 503) return null;
-	const retryAfter = response.headers.get("Retry-After");
-	if (retryAfter === null) return null;
-	const seconds = Number(retryAfter);
-	if (!Number.isFinite(seconds) || seconds < 0) return null;
-	const delayMs = seconds * 1_000;
-	return delayMs <= MAX_CHECKOUT_RETRY_AFTER_MS ? delayMs : null;
+	return parseRetryAfter(response.headers.get("Retry-After"), {
+		maxMs: MAX_CHECKOUT_RETRY_AFTER_MS,
+		format: "legacy-number",
+	});
 }
 
 export type HostedDeployClientOptions = {
@@ -109,10 +107,12 @@ export type HostedDeployClientOptions = {
 /** Typed, auth-isolated adapter over the generated Hosted deploy API client. */
 export class HostedDeployClient {
 	readonly baseUrl: string;
-	private readonly cloudClient: Client<paths>;
+	private readonly cloudClient: ApiClient;
 	private readonly client: Client<DeployPaths>;
 	private readonly paidCheckoutSupported: boolean;
 	private readonly sleep: (delayMs: number) => Promise<void>;
+	private readonly auth: HostedDeployAuthProvider;
+	private readonly now: () => number;
 
 	constructor(options: HostedDeployClientOptions = {}) {
 		const config = getConfig();
@@ -129,13 +129,11 @@ export class HostedDeployClient {
 				cloudApiUrl: cloudBaseUrl,
 				hostedApiUrl: this.baseUrl,
 			});
+		this.auth = auth;
+		this.now = now;
 		const requestFetch = options.fetch ?? fetchWithTimeout;
 		this.client = createClient<DeployPaths>({
 			baseUrl: this.baseUrl,
-			fetch: requestFetch,
-		});
-		this.cloudClient = createClient<paths>({
-			baseUrl: cloudBaseUrl,
 			fetch: requestFetch,
 		});
 		const authMiddleware = (expectedOrigin: string): Middleware => ({
@@ -143,7 +141,7 @@ export class HostedDeployClient {
 				if (new URL(request.url).origin !== expectedOrigin) {
 					throw new HostedDeployAuthorizationError(
 						"hosted_request_origin_mismatch",
-						"Hosted request origin changed before authorization. No credential was sent.",
+						"Deploy API request origin changed before authorization. No credential was sent.",
 					);
 				}
 				const credential = await auth.getAccessToken();
@@ -155,7 +153,63 @@ export class HostedDeployClient {
 			},
 		});
 		this.client.use(authMiddleware(canonicalApiOrigin(this.baseUrl)));
-		this.cloudClient.use(authMiddleware(canonicalApiOrigin(cloudBaseUrl)));
+		this.cloudClient = new ApiClient({
+			requireAuth: false,
+			baseUrl: cloudBaseUrl,
+			fetch: requestFetch,
+			accessTokenProvider: async () =>
+				assertHostedDeployAccessToken(await auth.getAccessToken(), now()),
+			includeMachineId: false,
+			includeSkillSyncProtocol: false,
+		});
+	}
+
+	async checkAuthorization(): Promise<void> {
+		assertHostedDeployAccessToken(await this.auth.getAccessToken(), this.now());
+	}
+
+	async getWalletTransactions(limit?: number) {
+		return unwrapHosted(
+			await this.client.GET("/v2/wallet/transactions", {
+				params: { query: { limit } },
+			}),
+		);
+	}
+
+	async getWalletUsage(days?: number) {
+		return unwrapHosted(
+			await this.client.GET("/v2/usage", {
+				params: { query: { days } },
+			}),
+		);
+	}
+
+	async getAiProviderRemovalImpact(providerId: string) {
+		const impact = unwrapHosted(
+			await this.client.GET("/v2/ai-providers/{provider_id}/removal-impact", {
+				params: { path: { provider_id: providerId } },
+			}),
+		);
+		if (impact.provider_id !== providerId || !Array.isArray(impact.agents)) {
+			throw new HostedDeployApiError(502, "iforge returned an invalid provider removal impact.");
+		}
+		providerRemovalHeaders(impact.impact_revision, impact.provider_incarnation_token, "validate");
+		return impact;
+	}
+
+	async removeAiProvider(impact: DeployComponents["schemas"]["V2AiProviderRemovalImpactResponse"]) {
+		return unwrapHosted(
+			await this.client.DELETE("/v2/ai-providers/{provider_id}", {
+				params: {
+					path: { provider_id: impact.provider_id },
+					header: providerRemovalHeaders(
+						impact.impact_revision,
+						impact.provider_incarnation_token,
+						randomUUID(),
+					),
+				},
+			}),
+		);
 	}
 
 	/**
@@ -167,21 +221,58 @@ export class HostedDeployClient {
 		return this.paidCheckoutSupported;
 	}
 
+	async getDeployments() {
+		return unwrapDeploymentList(unwrapHosted(await this.client.GET("/v2/deployments", {})));
+	}
+
 	async getAgentDeployment(agentId: string) {
-		const deployments = unwrapDeploymentList(
-			unwrapHosted(await this.client.GET("/v2/deployments", {})),
-		);
+		const deployments = await this.getDeployments();
 		const matches = deployments.filter(
-			(item) => item.agent_id === agentId && item.resource.spec.desired_lifecycle !== "deleted",
+			(item) =>
+				item.agent_id === agentId.toLowerCase() &&
+				item.resource.spec.desired_lifecycle !== "deleted",
 		);
 		if (matches.length !== 1) {
 			throw new Error(
-				"This Agent does not have one active Hosted deployment supporting remote Skills.",
+				"This agent isn't an active Cloud Agent. Check its UUID with `iforge agent list`.",
 			);
 		}
 		const deployment = matches[0];
-		if (!deployment) throw new Error("Hosted deployment is unavailable.");
+		if (!deployment) throw new Error("This Cloud Agent is unavailable.");
 		return deployment;
+	}
+
+	async changeDeploymentLifecycle(
+		deploymentId: string,
+		action: "start" | "stop" | "restart",
+		resourceVersion: string,
+		requestId: string,
+	): Promise<HostedDeployOperation> {
+		return unwrapHosted(
+			await this.client.POST(`/v2/deployments/{deployment_id}/${action}`, {
+				params: {
+					path: { deployment_id: deploymentId },
+					header: { "If-Match": `"${resourceVersion}"`, "Idempotency-Key": requestId },
+				},
+			}),
+		);
+	}
+
+	async deleteDeployment(
+		deploymentId: string,
+		body: DeployComponents["schemas"]["V2DeleteDeploymentRequest"],
+		resourceVersion: string,
+		requestId: string,
+	) {
+		return unwrapHosted(
+			await this.client.DELETE("/v2/deployments/{deployment_id}", {
+				params: {
+					path: { deployment_id: deploymentId },
+					header: { "If-Match": `"${resourceVersion}"`, "Idempotency-Key": requestId },
+				},
+				body,
+			}),
+		);
 	}
 
 	async getWorkspaceSkills(deploymentId: string) {
@@ -246,7 +337,7 @@ export class HostedDeployClient {
 	}
 
 	async getSavedAiProviders(): Promise<HostedSavedAiProvider[]> {
-		const response: components["schemas"]["AiProviderListResponse"] = unwrapHosted(
+		const response: components["schemas"]["AiProviderListResponse"] = unwrap(
 			await this.cloudClient.GET("/v1/ai-providers"),
 		);
 		return response.providers;
@@ -300,13 +391,13 @@ export class HostedDeployClient {
 				}
 			}
 		}
-		throw new HostedDeployApiError(0, "Hosted deploy API request failed.");
+		throw new HostedDeployApiError(0, "Deploy API request failed.");
 	}
 
 	async getOperation(operationName: string): Promise<HostedDeployOperation> {
 		const prefix = "operations/";
 		const operationId = operationName.startsWith(prefix) ? operationName.slice(prefix.length) : "";
-		if (!operationId) throw new Error("Hosted deploy API returned an invalid operation name.");
+		if (!operationId) throw new Error("The deploy API returned an invalid operation name.");
 		return unwrapHosted(
 			await this.client.GET("/v2/operations/{operation_id}", {
 				params: { path: { operation_id: operationId } },

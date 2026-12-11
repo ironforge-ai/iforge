@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import Nullable, and_, func, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -321,7 +321,7 @@ async def companion_spend_for(
             select(
                 UsageEvent.installation_id,
                 UsageEvent.dimension,
-                func.sum(UsageEvent.cost_usd_micros),
+                Nullable(func.sum(UsageEvent.cost_usd_micros)),
             )
             .where(
                 UsageEvent.user_id == user_id,
@@ -375,7 +375,7 @@ async def companion_spend_for(
 
     llm_total, llm_rows = (
         await db.execute(
-            select(func.sum(UsageEvent.cost_usd_micros), func.count(UsageEvent.id))
+            select(Nullable(func.sum(UsageEvent.cost_usd_micros)), func.count(UsageEvent.id))
             .join(Session, UsageEvent.session_id == Session.id)
             .where(
                 Session.user_id == user_id,

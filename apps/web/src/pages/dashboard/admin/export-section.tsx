@@ -1,5 +1,6 @@
 "use client";
 
+import { fillCopyTemplate, truncateForDisplay } from "@iforge/shared/view";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -25,7 +26,6 @@ import {
 	triggerTenantExport,
 } from "@/lib/admin-client";
 import { normalizeApiError } from "@/lib/api-errors";
-import { fillCopyTemplate, truncateForDisplay } from "@/lib/format";
 import {
 	CLERK_IDENTIFIER_COPIED_TOAST,
 	COPY_CLERK_IDENTIFIER_TITLE,

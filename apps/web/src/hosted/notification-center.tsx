@@ -1,23 +1,35 @@
 "use client";
 
-import type { DeployComponents, DeployPaths } from "@iforge/shared/api";
-import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { DeployPaths } from "@iforge/shared/api";
+import {
+	ACCOUNT_NOTIFICATIONS_PAGE_SIZE,
+	type AccountNotification,
+	type AccountNotificationPage,
+	accountNotificationsFromPages,
+	markNotificationPagesSeen,
+	notificationCenterCopy,
+	notificationToMarkSeen,
+	removeNotificationFromPages,
+	resolveNotificationUrl,
+	unreadNotificationIds,
+} from "@iforge/shared/view";
+import {
+	type InfiniteData,
+	useInfiniteQuery,
+	useMutation,
+	useQueryClient,
+} from "@tanstack/react-query";
+import { useRouter } from "@tanstack/react-router";
 import createClient from "openapi-fetch";
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { NotificationCenter } from "@/components/notification-center";
-import {
-	type AccountNotification,
-	resolveNotificationUrl,
-} from "@/components/notification-center.logic";
 import { DEPLOY_API_URL, hostedApiBaseUrl, isDeployApiConfigured } from "@/hosted/access/api";
 import { ApiError, normalizeApiError } from "@/lib/api-errors";
 import { useDashboardAuth } from "@/lib/auth-client";
 
-type ApiNotification = DeployComponents["schemas"]["AccountNotificationResponse"];
-type NotificationPage = DeployComponents["schemas"]["AccountNotificationListResponse"];
+type NotificationQueryData = InfiniteData<AccountNotificationPage, string | null>;
 
-const PAGE_SIZE = 50;
 const notificationApi = createClient<DeployPaths>({
 	baseUrl: hostedApiBaseUrl(DEPLOY_API_URL),
 });
@@ -27,24 +39,11 @@ const accountNotificationKeys = {
 };
 
 function responseError(response: Response): ApiError {
-	return new ApiError(response.status, response.statusText || "Hosted notification request failed");
-}
-
-function toAccountNotification(item: ApiNotification): AccountNotification {
-	return {
-		id: item.id,
-		title: item.title,
-		description: item.description,
-		category: item.category,
-		createdAt: new Date(item.created_at),
-		read: item.read_at != null,
-		actionLabel: item.action_label ?? undefined,
-		actionUrl: item.action_url ?? undefined,
-		severity: item.severity,
-	};
+	return new ApiError(response.status, response.statusText || "Notification request failed");
 }
 
 export function HostedNotificationCenter() {
+	const router = useRouter();
 	const { getToken, isSignedIn, userId } = useDashboardAuth();
 	const queryClient = useQueryClient();
 	const queryKey = accountNotificationKeys.all(userId ?? "signed-out");
@@ -52,11 +51,11 @@ export function HostedNotificationCenter() {
 
 	const notifications = useInfiniteQuery({
 		queryKey,
-		queryFn: async ({ pageParam, signal }): Promise<NotificationPage> => {
+		queryFn: async ({ pageParam, signal }): Promise<AccountNotificationPage> => {
 			const result = await notificationApi.GET("/v1/me/notifications", {
 				params: {
 					query: {
-						limit: PAGE_SIZE,
+						limit: ACCOUNT_NOTIFICATIONS_PAGE_SIZE,
 						cursor: pageParam,
 					},
 				},
@@ -74,31 +73,42 @@ export function HostedNotificationCenter() {
 		refetchOnWindowFocus: true,
 	});
 
-	const accountNotifications = useMemo(() => {
-		const unique = new Map<string, AccountNotification>();
-		for (const item of notifications.data?.pages.flatMap((page) => page.items) ?? []) {
-			unique.set(item.id, toAccountNotification(item));
-		}
-		return [...unique.values()];
-	}, [notifications.data?.pages]);
+	const accountNotifications = useMemo(
+		() => accountNotificationsFromPages(notifications.data?.pages),
+		[notifications.data?.pages],
+	);
 
-	function refreshNotifications() {
-		void queryClient.invalidateQueries({ queryKey });
-	}
+	const [popoverOpen, setPopoverOpen] = useState(false);
+	const [freshIds, setFreshIds] = useState<ReadonlySet<string>>(() => new Set());
+	const [removingIds, setRemovingIds] = useState<ReadonlySet<string>>(() => new Set());
+	const lastMarkedNewestId = useRef<string | null>(null);
 
-	const updateNotification = useMutation({
-		mutationFn: async ({ id, read }: { id: string; read: boolean }) => {
-			const result = await notificationApi.PATCH("/v1/me/notifications/{notification_id}", {
-				params: { path: { notification_id: id } },
-				body: { read },
+	const markSeen = useMutation({
+		mutationFn: async ({ upToId }: { upToId: string }) => {
+			const result = await notificationApi.POST("/v1/me/notifications/read-all", {
+				body: { up_to_id: upToId },
 				headers: { Authorization: `Bearer ${await getToken()}` },
 			});
 			if (!result.response.ok || !result.data) throw responseError(result.response);
 			return result.data;
 		},
-		onSuccess: refreshNotifications,
-		onError: (error) => {
-			toast.error("Couldn't update notification", { description: normalizeApiError(error) });
+		onMutate: async () => {
+			await queryClient.cancelQueries({ queryKey });
+			const previous = queryClient.getQueryData<NotificationQueryData>(queryKey);
+			if (!previous) return { previous };
+
+			const optimistic = {
+				pages: markNotificationPagesSeen(previous.pages, new Date().toISOString()),
+				pageParams: previous.pageParams,
+			};
+			queryClient.setQueryData(queryKey, optimistic);
+			return { previous };
+		},
+		onError: (_error, _variables, context) => {
+			if (context?.previous) queryClient.setQueryData(queryKey, context.previous);
+		},
+		onSettled: () => {
+			void queryClient.invalidateQueries({ queryKey });
 		},
 	});
 
@@ -110,36 +120,70 @@ export function HostedNotificationCenter() {
 			});
 			if (!result.response.ok) throw responseError(result.response);
 		},
-		onSuccess: refreshNotifications,
-		onError: (error) => {
-			toast.error("Couldn't remove notification", { description: normalizeApiError(error) });
+		onMutate: async (id) => {
+			setRemovingIds((current) => new Set(current).add(id));
+			await queryClient.cancelQueries({ queryKey });
+			const previous = queryClient.getQueryData<NotificationQueryData>(queryKey);
+			if (!previous) return { previous };
+
+			const optimistic = {
+				pages: removeNotificationFromPages(previous.pages, id),
+				pageParams: previous.pageParams,
+			};
+			queryClient.setQueryData(queryKey, optimistic);
+			return {
+				previous,
+			};
+		},
+		onError: (error, _id, context) => {
+			if (context?.previous) queryClient.setQueryData(queryKey, context.previous);
+			toast.error(notificationCenterCopy.removeFailed, { description: normalizeApiError(error) });
+		},
+		onSettled: (_data, _error, id) => {
+			setRemovingIds((current) => {
+				const next = new Set(current);
+				next.delete(id);
+				return next;
+			});
+			void queryClient.invalidateQueries({ queryKey });
 		},
 	});
 
-	const markAllRead = useMutation({
-		mutationFn: async () => {
-			const result = await notificationApi.POST("/v1/me/notifications/read-all", {
-				headers: { Authorization: `Bearer ${await getToken()}` },
-			});
-			if (!result.response.ok || !result.data) throw responseError(result.response);
-			return result.data;
-		},
-		onSuccess: refreshNotifications,
-		onError: (error) => {
-			toast.error("Couldn't mark notifications as read", {
-				description: normalizeApiError(error),
-			});
-		},
-	});
-
-	const actionsDisabled =
-		updateNotification.isPending || deleteNotification.isPending || markAllRead.isPending;
-	const busyAccountId = updateNotification.isPending
-		? updateNotification.variables?.id
-		: deleteNotification.isPending
-			? deleteNotification.variables
-			: undefined;
 	const firstPage = notifications.data?.pages[0];
+
+	useEffect(() => {
+		if (!popoverOpen) return;
+		if (notifications.isLoading || notifications.isFetching || notifications.error) return;
+		const newestId = notificationToMarkSeen(firstPage, lastMarkedNewestId.current);
+		if (!newestId) return;
+		lastMarkedNewestId.current = newestId;
+		setFreshIds((current) => {
+			const next = new Set(current);
+			for (const id of unreadNotificationIds(notifications.data?.pages)) next.add(id);
+			return next;
+		});
+		markSeen.mutate({ upToId: newestId });
+	}, [
+		firstPage,
+		markSeen,
+		notifications.data?.pages,
+		notifications.error,
+		notifications.isFetching,
+		notifications.isLoading,
+		popoverOpen,
+	]);
+
+	function handleOpen() {
+		lastMarkedNewestId.current = null;
+		setFreshIds(new Set());
+		setPopoverOpen(true);
+	}
+
+	function handleClose() {
+		setPopoverOpen(false);
+		lastMarkedNewestId.current = null;
+		setFreshIds(new Set());
+	}
 	const accountError =
 		notifications.error && accountNotifications.length === 0
 			? notifications.error instanceof Error
@@ -151,17 +195,19 @@ export function HostedNotificationCenter() {
 		if (!notification.actionUrl) return;
 		const target = resolveNotificationUrl(notification.actionUrl, window.location.origin);
 		if (!target) {
-			toast.error("This notification link is invalid");
+			toast.error(notificationCenterCopy.invalidLink);
 			return;
 		}
-		if (!notification.read) {
-			try {
-				await updateNotification.mutateAsync({ id: notification.id, read: true });
-			} catch {
-				// The destination remains useful even if read-state persistence failed.
+		try {
+			if (target.kind === "same-origin") {
+				const { pathname, search, hash } = target.url;
+				await router.navigate({ href: `${pathname}${search}${hash}` });
+			} else {
+				window.location.assign(target.url.href);
 			}
+		} catch {
+			toast.error(notificationCenterCopy.openFailed);
 		}
-		window.location.assign(target.url.href);
 	}
 
 	return (
@@ -174,18 +220,14 @@ export function HostedNotificationCenter() {
 					loading: notifications.isLoading,
 					loadingMore: notifications.isFetchingNextPage,
 					error: accountError,
-					busyId: busyAccountId,
-					actionsDisabled,
-					markingAllRead: markAllRead.isPending,
+					removingIds,
 					onRetry: () => void notifications.refetch(),
 					onLoadMore: () => void notifications.fetchNextPage(),
-					onMarkAllRead: () => markAllRead.mutate(),
-					onMarkRead: (notification) =>
-						updateNotification.mutate({ id: notification.id, read: true }),
-					onMarkUnread: (notification) =>
-						updateNotification.mutate({ id: notification.id, read: false }),
 					onDelete: (notification) => deleteNotification.mutate(notification.id),
 					onOpenAction: (notification) => void openNotificationAction(notification),
+					onOpen: handleOpen,
+					onClose: handleClose,
+					freshIds,
 				}}
 			/>
 		</div>

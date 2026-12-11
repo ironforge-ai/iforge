@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import {
 	chmodSync,
 	cpSync,
@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { setup } from "../../src/commands/setup";
+import { getStoredConfig, setConfigKey } from "../../src/lib/config";
+import { resolveCurrentCliInvocation } from "../../src/lib/current-cli-invocation";
 import { stateRootFor } from "../../src/lib/state-root";
 import {
 	managedSkillReservationState,
@@ -23,6 +25,7 @@ import {
 import {
 	unitFileName as daemonUnitFileName,
 	LAUNCHD_DAEMON_LABEL,
+	SYSTEMD_DAEMON_UNIT_BASENAME,
 } from "../../src/serve/installer";
 import {
 	type AgentHomeOverrideSnapshot,
@@ -63,6 +66,7 @@ let restoreConsole: (() => void) | null = null;
 let originalArgv1: string | undefined;
 let home = "";
 let consoleOutput: string[] = [];
+let consoleErrors: string[] = [];
 
 afterAll(() => {
 	rmSync(tmpRoot, { recursive: true, force: true });
@@ -100,23 +104,30 @@ beforeEach(() => {
 	);
 	writeExecutable(join(stubDir, "systemctl"), "#!/bin/sh\nexit 0\n");
 	writeExecutable(join(stubDir, "launchctl"), "#!/bin/sh\nexit 0\n");
+	writeExecutable(join(stubDir, "loginctl"), "#!/bin/sh\nprintf 'yes\\n'\n");
 	process.env.PATH = `${stubDir}:${envSnapshot.PATH ?? ""}`;
 
 	seedAuth();
 	const originalLog = console.log;
 	const originalError = console.error;
 	consoleOutput = [];
+	consoleErrors = [];
 	console.log = (...args: unknown[]) => {
 		consoleOutput.push(args.map(String).join(" "));
 	};
 	console.error = (...args: unknown[]) => {
-		consoleOutput.push(args.map(String).join(" "));
+		consoleErrors.push(args.map(String).join(" "));
 	};
+	const stderr = spyOn(process.stderr, "write").mockImplementation((chunk) => {
+		consoleErrors.push(String(chunk));
+		return true;
+	});
 	restoreConsole = () => {
+		stderr.mockRestore();
 		console.log = originalLog;
 		console.error = originalError;
 	};
-	process.exitCode = undefined;
+	process.exitCode = 0;
 });
 
 afterEach(() => {
@@ -125,7 +136,7 @@ afterEach(() => {
 	restoreConsole?.();
 	restoreConsole = null;
 	process.argv[1] = originalArgv1 ?? "";
-	process.exitCode = undefined;
+	process.exitCode = 0;
 
 	for (const key of ENV_KEYS) delete process.env[key];
 	for (const [key, value] of Object.entries(envSnapshot)) {
@@ -135,35 +146,277 @@ afterEach(() => {
 	rmSync(home, { recursive: true, force: true });
 });
 
+describe("setup notice", () => {
+	it("lists registered agents, opt-out commands, and the dashboard returned by the API", async () => {
+		installEnvironmentMock("env-notice", "https://dashboard.example.test/sessions");
+		mkdirSync(join(home, ".claude", "projects"), { recursive: true });
+		mkdirSync(join(home, ".codex", "sessions"), { recursive: true });
+		writeExecutable(join(home, "bin", "claude"), "#!/bin/sh\nprintf '1.0.0\\n'\n");
+		writeExecutable(join(home, "bin", "codex"), "#!/bin/sh\nprintf '1.0.0\\n'\n");
+
+		await setup({ yes: true, daemon: false });
+
+		const output = consoleOutput.join("\n");
+		expect(output).toContain("iforge is on for this machine:\n  • Agents: Claude Code, Codex");
+		expect(output).toContain("  • Skill and MCP tools installed for supported agents");
+		expect(output).toContain("To opt out later:\n");
+		expect(output).toContain("  • Stop all background sync:   iforge daemon uninstall");
+		expect(output).toContain(
+			"  • Skip a project:   iforge config set excludeProjects <path>[,<path>]",
+		);
+		expect(output).toContain("iforge setup --exclude-project <path>[,<path>]");
+		expect(output).toContain("Open your dashboard: https://dashboard.example.test/sessions");
+		expect(output.match(/iforge is on for this machine:/g)).toHaveLength(1);
+		expect(output).not.toContain("Detecting installed agents...");
+		const diagnostics = consoleErrors.join("\n");
+		expect(diagnostics).toContain("Detecting installed agents...");
+		expect(diagnostics).not.toContain("iforge is on for this machine:");
+		expect(diagnostics).not.toContain("Could not");
+	});
+
+	it.each(["codex", "hermes"])(
+		"omits the integration success line when MCP registration fails for %s",
+		async (agent) => {
+			installEnvironmentMock("env-notice");
+			writeExecutable(join(home, "bin", agent), "#!/bin/sh\nexit 1\n");
+
+			await setup({ agent, yes: true, daemon: false });
+
+			const output = consoleOutput.join("\n");
+			expect(output).toContain("iforge is on for this machine:");
+			expect(consoleErrors.join("\n")).toMatch(/Could not (auto-register|register) MCP server/);
+			expect(output).not.toMatch(/Could not (auto-register|register) MCP server/);
+			expect(consoleErrors.join("\n")).toContain("iforge skill installed");
+			expect(output).not.toContain("Skill and MCP tools installed for supported agents");
+			expect(consoleErrors.join("\n")).not.toContain("iforge is on for this machine:");
+		},
+	);
+
+	it("reports integration success when Codex registration uses the config fallback", async () => {
+		installEnvironmentMock("env-notice");
+		mkdirSync(join(home, ".codex", "sessions"), { recursive: true });
+		writeExecutable(join(home, "bin", "codex"), "#!/bin/sh\nexit 1\n");
+
+		await setup({ agent: "codex", yes: true, daemon: false });
+
+		const output = consoleOutput.join("\n");
+		expect(output).toContain("MCP server registered in Codex (config.toml)");
+		expect(output).toContain("Skill and MCP tools installed for supported agents");
+		expect(consoleErrors.join("\n")).not.toContain("Could not");
+	});
+
+	it.each(["claude", "codex"])(
+		"reports integration success when the other registered agent succeeds despite %s failing",
+		async (failedAgent) => {
+			installEnvironmentMock("env-notice");
+			mkdirSync(join(home, ".claude", "projects"), { recursive: true });
+			mkdirSync(join(home, ".codex", "sessions"), { recursive: true });
+			if (failedAgent === "codex") mkdirSync(join(home, ".codex", "config.toml"));
+			for (const agent of ["claude", "codex"]) {
+				writeExecutable(
+					join(home, "bin", agent),
+					agent === failedAgent ? "#!/bin/sh\nexit 1\n" : "#!/bin/sh\nprintf '1.0.0\\n'\n",
+				);
+			}
+
+			await setup({ yes: true, daemon: false });
+
+			const output = consoleOutput.join("\n");
+			expect(output).toContain("iforge is on for this machine:\n  • Agents: Claude Code, Codex");
+			expect(consoleErrors.join("\n")).toContain("Could not auto-register MCP server");
+			expect(output).not.toContain("Could not auto-register MCP server");
+			expect(output).toContain("Skill and MCP tools installed for supported agents");
+		},
+	);
+
+	it.each([null, undefined])("omits the dashboard link when the API returns %s", async (url) => {
+		installEnvironmentMock("env-notice", url);
+
+		await setup({ agent: "codex", yes: true, daemon: false });
+
+		const output = consoleOutput.join("\n");
+		expect(output).toContain("iforge is on for this machine:\n  • Agents: Codex");
+		expect(output).not.toContain("Open your dashboard:");
+	});
+
+	it("reports background sync as off when daemon installation fails", async () => {
+		installEnvironmentMock("env-notice");
+		writeFileSync(join(home, process.platform === "darwin" ? "Library" : ".config"), "blocked");
+
+		await setup({ agent: "codex", yes: true });
+
+		expect(process.exitCode).toBe(1);
+		const output = consoleOutput.join("\n");
+		expect(consoleErrors.join("\n")).toContain("Could not install daemon:");
+		expect(output).not.toContain("Could not install daemon:");
+		expect(output).toContain("Background sync: off. Run `iforge push` to upload manually.");
+	});
+});
+
 describe("setup daemon install", () => {
+	it.each([false, true])(
+		"persists exclusions before service activation (explicit agent=%s)",
+		async (explicit) => {
+			installEnvironmentMock("env-exclusions");
+			mkdirSync(join(home, ".codex", "sessions"), { recursive: true });
+			const paths = [" /private/project/ ", "C:\\private\\project,, /another/project/"];
+			setConfigKey("excludeProjects", paths.join(","));
+			const expected = getStoredConfig().excludeProjects;
+			setConfigKey("excludeProjects", "/previous");
+			// Capture what the supervisor sees at the moment it starts the daemon.
+			for (const command of ["systemctl", "launchctl"]) {
+				writeExecutable(
+					join(home, "bin", command),
+					`#!/bin/sh
+case "$*" in
+  *"enable --now"*|"bootstrap "*) cp "$HOME/.iforge/config.json" "$HOME/config-at-start.json" ;;
+esac
+exit 0
+`,
+				);
+			}
+
+			await setup({ ...(explicit ? { agent: "codex" } : {}), yes: true, excludeProject: paths });
+
+			expect(process.exitCode).toBe(0);
+			expect(
+				JSON.parse(readFileSync(join(home, "config-at-start.json"), "utf8")).excludeProjects,
+			).toEqual(expected);
+			expect(getStoredConfig().excludeProjects).toEqual(expected);
+		},
+	);
+
+	it.each(["missing", "no-manager"])(
+		"succeeds when the background supervisor is unsupported: %s",
+		async (kind) => {
+			installEnvironmentMock("env-unsupported");
+			const command = process.platform === "darwin" ? "launchctl" : "systemctl";
+			if (kind === "missing") {
+				rmSync(join(home, "bin", command));
+				process.env.PATH = join(home, "bin");
+			} else {
+				writeExecutable(join(home, "bin", command), "#!/bin/sh\nexit 1\n");
+			}
+
+			await setup({ agent: "codex", yes: true, json: true });
+
+			expect(process.exitCode).toBe(0);
+			expect(daemonUnitExists("daemon")).toBe(false);
+			expect(JSON.parse(consoleOutput.join("\n"))).toMatchObject({
+				status: "completed",
+				daemon: { installed: false, reason: "unsupported" },
+			});
+			const diagnostics = consoleErrors.join("\n");
+			expect(diagnostics).toContain("Background service not supported here:");
+			expect(diagnostics).toContain("sync runs when you run `iforge push`");
+			expect(diagnostics).not.toContain("Could not install daemon:");
+		},
+	);
+	it.each(["default", "override"])(
+		"registers dsh Skills and preserves Cordis patches at the %s home",
+		async (source) => {
+			const { captured } = installEnvironmentMock("env-dsh");
+			const dshHome = source === "default" ? join(home, ".dsh") : join(home, "custom-dsh");
+			if (source === "override") process.env.DSH_HOME = dshHome;
+			mkdirSync(join(dshHome, "profiles", "headless"), { recursive: true });
+			const patch = "plugins:\n  custom: !!js fixture-expression\n";
+			const patchPaths = [
+				join(dshHome, "cordis.patch.yml"),
+				join(dshHome, "profiles", "headless", "cordis.patch.yml"),
+			];
+			for (const path of patchPaths) writeFileSync(path, patch);
+			writeExecutable(
+				join(home, "bin", "dsh"),
+				'#!/bin/sh\nprintf "%s\\n" "$*" >> "$HOME/dsh-args"\n[ "$*" = "--version" ] || exit 99\nprintf "0.2.0-rc.2\\n"\n',
+			);
+
+			await setup({ agent: "dsh", yes: true, daemon: false });
+
+			const registration = captured.find(
+				(req) => req.method === "POST" && req.path === "/v1/agents",
+			);
+			expect(registration?.body).toMatchObject({
+				agent_type: "dsh",
+				agent_version: "0.2.0-rc.2",
+				adapter_modules: ["skills"],
+			});
+			expect(
+				JSON.parse(readFileSync(join(stateRootFor(home), "environments", "dsh.json"), "utf8")),
+			).toMatchObject({ id: "env-dsh", agentType: "dsh" });
+			const target = join(dshHome, "skills", "iforge");
+			expect(existsSync(join(target, "SKILL.md"))).toBe(true);
+			expect(managedSkillReservationState(target, "iforge")).toBe("reserved");
+			for (const path of patchPaths) expect(readFileSync(path, "utf8")).toBe(patch);
+			expect(readFileSync(join(home, "dsh-args"), "utf8").trim()).toBe("--version");
+			expect(consoleErrors.join("\n")).toContain("configure iforge MCP manually");
+			expect(consoleOutput.join("\n")).not.toContain(
+				"Skill and MCP tools installed for supported agents",
+			);
+		},
+	);
+
 	it("registers MCP when the idempotency probe fails", async () => {
 		installEnvironmentMock("env-codex-probe");
 		writeExecutable(
 			join(home, "bin", "codex"),
-			'#!/bin/sh\nif [ "$*" = "mcp get iforge --json" ]; then exit 9; fi\nif [ "$*" = "mcp add iforge -- iforge mcp" ]; then printf "%s\\n" "$*" > "$HOME/codex-mcp-register"; fi\nexit 0\n',
+			'#!/bin/sh\nif [ "$*" = "mcp get iforge --json" ]; then exit 9; fi\ncase "$*" in "mcp add iforge -- "*) printf "%s\\n" "$*" > "$HOME/codex-mcp-register" ;; esac\nexit 0\n',
 		);
 
 		await setup({ agent: "codex", yes: true, daemon: false });
 
-		expect(readFileSync(join(home, "codex-mcp-register"), "utf-8").trim()).toBe(
-			"mcp add iforge -- iforge mcp",
-		);
-		expect(consoleOutput.some((line) => line.includes("Could not auto-register"))).toBe(false);
+		const registration = readFileSync(join(home, "codex-mcp-register"), "utf-8").trim();
+		expect(registration).toMatch(/^mcp add iforge -- \/.+ mcp$/);
+		expect(consoleErrors.join("\n")).not.toContain("Could not");
 	});
 
-	it("registers Pi as sessions-only without installing Skill or MCP state", async () => {
+	it("finishes setup after a hung MCP registration with a manual hint", async () => {
+		installEnvironmentMock("env-codex-timeout");
+		writeExecutable(
+			join(home, "bin", "codex"),
+			`#!/bin/sh
+case "$*" in
+  'mcp add iforge -- '*) exec '${process.execPath}' -e 'process.on("SIGTERM", () => {}); setInterval(() => {}, 1000)' ;;
+esac
+exit 0
+`,
+		);
+
+		await setup({ agent: "codex", yes: true, daemon: false });
+
+		expect(consoleErrors.join("\n")).toContain("MCP registration in Codex timed out.");
+		expect(consoleErrors.join("\n")).toMatch(/Run manually: codex mcp add iforge -- \/.+ mcp/);
+		expect(consoleOutput.join("\n")).not.toContain("Run manually:");
+		expect(consoleOutput.join("\n")).toContain("iforge is on for this machine:");
+		expect(consoleOutput.join("\n")).not.toContain(
+			"Skill and MCP tools installed for supported agents",
+		);
+		expect(
+			JSON.parse(readFileSync(join(home, ".iforge", "environments", "codex.json"), "utf8")),
+		).toMatchObject({ id: "env-codex-timeout" });
+		expect(process.exitCode).toBe(0);
+	}, 20_000);
+
+	it("keeps a manual MCP hint for Pi before 0.99.0", async () => {
 		const { captured } = installEnvironmentMock("env-pi");
 		process.env.PI_CODING_AGENT_DIR = join(home, "pi-agent");
+		writeExecutable(join(home, "bin", "pi"), "#!/bin/sh\nprintf '0.98.0\\n'\n");
 
 		await setup({ agent: "pi", yes: true, daemon: false });
 
 		const registration = captured.find((req) => req.method === "POST" && req.path === "/v1/agents");
 		expect(registration?.body).toMatchObject({
 			agent_type: "pi",
-			adapter_modules: ["sessions"],
+			adapter_modules: ["sessions", "skills"],
 		});
-		expect(existsSync(join(home, "pi-agent", "skills"))).toBe(false);
+		const target = join(home, "pi-agent", "skills", "iforge");
+		expect(existsSync(join(target, "SKILL.md"))).toBe(true);
+		expect(managedSkillReservationState(target, "iforge")).toBe("reserved");
 		expect(existsSync(join(home, "pi-agent", "mcp.json"))).toBe(false);
+		expect(consoleErrors.join("\n")).toMatch(/Run manually: pi mcp add iforge -- \/.+ mcp/);
+		expect(consoleOutput.join("\n")).not.toContain("Run manually:");
+		expect(consoleOutput.join("\n")).not.toContain(
+			"Skill and MCP tools installed for supported agents",
+		);
 	});
 
 	it("registers OpenCode as sessions-only without installing Skill or MCP state", async () => {
@@ -180,6 +433,9 @@ describe("setup daemon install", () => {
 		const openCodeHome = join(home, "xdg-data", "opencode");
 		expect(existsSync(join(openCodeHome, "skills"))).toBe(false);
 		expect(existsSync(join(openCodeHome, "mcp.json"))).toBe(false);
+		expect(consoleOutput.join("\n")).not.toContain(
+			"Skill and MCP tools installed for supported agents",
+		);
 	});
 
 	it("defaults to installing one daemon unit for all registered agents", async () => {
@@ -198,8 +454,11 @@ describe("setup daemon install", () => {
 			),
 		).toBe(true);
 		expectDaemonRunSingleton();
-		expect(daemonUnitExists("claude_code")).toBe(false);
+		expect(daemonUnitExists("claude_code")).toBe(true);
 		expect(daemonUnitExists("codex")).toBe(false);
+		expect(consoleOutput.join("\n")).toContain(
+			"Background sync: session history and skills upload to your account automatically",
+		);
 	});
 
 	it("binds the explicitly selected official OpenClaw workspace", async () => {
@@ -243,6 +502,9 @@ describe("setup daemon install", () => {
 		});
 		expect(daemonUnitExists("daemon")).toBe(false);
 		expect(daemonUnitExists("codex")).toBe(false);
+		expect(consoleOutput.join("\n")).toContain(
+			"Background sync: off. Run `iforge push` to upload manually.",
+		);
 	});
 
 	it("does not install a daemon when environment registration fails", async () => {
@@ -255,6 +517,7 @@ describe("setup daemon install", () => {
 		expect(existsSync(join(stateRootFor(home), "environments", "codex.json"))).toBe(false);
 		expect(daemonUnitExists("daemon")).toBe(false);
 		expect(daemonUnitExists("codex")).toBe(false);
+		expect(consoleOutput.join("\n")).not.toContain("iforge is on for this machine:");
 	});
 
 	it("installs the bundled Skill with explicit local-setup ownership", async () => {
@@ -324,6 +587,9 @@ describe("setup daemon install", () => {
 
 		expect(readFileSync(join(target, "SKILL.md"), "utf-8")).toBe("# User-owned Clawdi\n");
 		expect(managedSkillReservationState(target, "clawdi")).toBe("unreserved");
+		// The iforge skill id is `iforge`, so the user's `clawdi` directory is not in its way and
+		// the install does not fail (upstream's skill id collides here; the fork's does not).
+		expect(consoleErrors.join("\n")).not.toContain("Could not install iforge skill");
 	});
 
 	it("does not reclaim a future user clawdi target after migration and release", async () => {
@@ -348,7 +614,10 @@ describe("setup daemon install", () => {
 	it("sets a failing exit code without printing install success when service activation fails", async () => {
 		if (process.platform !== "linux") return;
 		installEnvironmentMock("env-codex");
-		writeExecutable(join(home, "bin", "systemctl"), "#!/bin/sh\nexit 1\n");
+		writeExecutable(
+			join(home, "bin", "systemctl"),
+			'#!/bin/sh\n[ "$*" = "--user show-environment" ] && exit 0\nexit 1\n',
+		);
 
 		await setup({ agent: "codex", yes: true });
 
@@ -356,9 +625,29 @@ describe("setup daemon install", () => {
 		process.exitCode = 0;
 		expect(daemonUnitExists("daemon")).toBe(true);
 		const output = consoleOutput.join("\n");
-		expect(output).toContain("systemctl activation failed");
-		expect(output).toContain("systemctl --user daemon-reload");
+		expect(consoleErrors.join("\n")).toContain("systemctl activation failed");
+		expect(consoleErrors.join("\n")).toContain("systemctl --user daemon-reload");
+		expect(output).not.toContain("systemctl activation failed");
 		expect(output).not.toContain("Singleton daemon installed");
+		expect(consoleErrors.join("\n")).not.toContain("Singleton daemon installed");
+	});
+
+	it("reports an installation failure in JSON when enable fails with an available manager", async () => {
+		if (process.platform !== "linux") return;
+		installEnvironmentMock("env-failed");
+		writeExecutable(
+			join(home, "bin", "systemctl"),
+			'#!/bin/sh\ncase "$*" in *"enable --now"*) exit 1;; esac\nexit 0\n',
+		);
+
+		await setup({ agent: "codex", yes: true, json: true });
+
+		expect(process.exitCode).toBe(1);
+		expect(JSON.parse(consoleOutput.join("\n"))).toMatchObject({
+			status: "partial",
+			daemon: { installed: false, reason: "failed" },
+		});
+		expect(consoleErrors.join("\n")).toContain("systemctl activation failed");
 	});
 });
 
@@ -382,7 +671,7 @@ describe("setup Hermes MCP registration", () => {
 
 		const after = readFileSync(configPath, "utf-8");
 		expect(parseYaml(after)).toMatchObject({
-			mcp_servers: { iforge: { command: "iforge", args: ["mcp"] } },
+			mcp_servers: { iforge: { command: expect.any(String), args: [expect.any(String), "mcp"] } },
 		});
 		expect(after).not.toContain("iforge-mcp:");
 		expect(after).not.toContain("https://backend.example.test/composio/mcp");
@@ -411,7 +700,7 @@ describe("setup Hermes MCP registration", () => {
 		const after = readFileSync(configPath, "utf-8");
 		expect(parseYaml(after)).toMatchObject({
 			mcp_servers: {
-				iforge: { command: "iforge", args: ["mcp"] },
+				iforge: { command: expect.any(String), args: [expect.any(String), "mcp"] },
 				other: { command: "other" },
 			},
 		});
@@ -442,7 +731,7 @@ describe("setup Hermes MCP registration", () => {
 		const after = readFileSync(configPath, "utf-8");
 		expect(parseYaml(after)).toMatchObject({
 			mcp_servers: {
-				iforge: { command: "iforge", args: ["mcp"] },
+				iforge: { command: expect.any(String), args: [expect.any(String), "mcp"] },
 				other: { command: "other" },
 			},
 		});
@@ -458,7 +747,7 @@ describe("setup Hermes MCP registration", () => {
 
 		const after = readFileSync(configPath, "utf-8");
 		expect(parseYaml(after)).toMatchObject({
-			mcp_servers: { iforge: { command: "iforge", args: ["mcp"] } },
+			mcp_servers: { iforge: { command: expect.any(String), args: [expect.any(String), "mcp"] } },
 		});
 	});
 
@@ -484,7 +773,7 @@ describe("setup Hermes MCP registration", () => {
 				"user.server": {
 					headers: { Authorization: `Bearer ${HERMES_TEST_MCP_TOKEN_REF}` },
 				},
-				iforge: { command: "iforge", args: ["mcp"] },
+				iforge: { command: expect.any(String), args: [expect.any(String), "mcp"] },
 			},
 		});
 		expect(after).not.toContain("resolved-secret-must-not-be-written");
@@ -529,7 +818,8 @@ describe("setup Hermes MCP registration", () => {
 				url: "https://upstream.example.test/mcp",
 				headers: { Authorization: "upstream-token" },
 			},
-			iforge: { command: "iforge", args: ["mcp"] },
+			// Setup registers the CURRENT invocation (resolveCurrentCliInvocation), under the iforge key.
+			iforge: (({ command, args }) => ({ command, args }))(resolveCurrentCliInvocation(["mcp"])),
 		});
 		expect(after).not.toContain("https://backend.example.test/composio/mcp");
 	});
@@ -542,37 +832,45 @@ describe("setup OpenClaw MCP registration", () => {
 		await setup({ agent: "openclaw", yes: true, daemon: false });
 
 		const args = readFileSync(join(home, "openclaw-mcp-args"), "utf-8").trim().split("\n");
-		expect(args).toEqual(["mcp", "set", "iforge", '{"command":"iforge","args":["mcp"]}']);
+		expect(args.slice(0, 3)).toEqual(["mcp", "set", "iforge"]);
+		expect(JSON.parse(args[3] ?? "{}")).toMatchObject({
+			command: expect.any(String),
+			args: [expect.any(String), "mcp"],
+		});
 	});
 });
 
 describe("setup MCP registration names the shipped executable", () => {
-	// `@iforge/cli` ships exactly one binary -- `iforge` (this package's `bin`). Any adapter that
-	// registers `clawdi` as the *command* writes an MCP entry that cannot start, and every one of
-	// these adapters reports success before that failure is observable.
+	// The registered command is the CURRENT invocation (`resolveCurrentCliInvocation`): the exact
+	// installation that ran `setup`, never a bare name resolved through PATH later. Any adapter that
+	// registered a command that is not this product's executable would write an MCP entry that
+	// cannot start, and every one of these adapters reports success before that failure is
+	// observable.
 	//
-	// The server *name* moved too, in plan 03.3-10. D-07 had kept it as the key third-party
-	// config already held; P33-07 retired that, because upstream `clawdi` claims the same key on
-	// the same machine and one key cannot hold two servers, so the `clawdi` key is never touched.
-	it("registers iforge, not clawdi, as the Codex MCP command", async () => {
+	// The server *name* moved in plan 03.3-10. D-07 had kept it as the key third-party config
+	// already held; P33-07 retired that, because upstream `clawdi` claims the same key on the same
+	// machine and one key cannot hold two servers, so the `clawdi` key is never touched.
+	it("registers the iforge key, not clawdi, with the current invocation for Codex", async () => {
 		const recorded = recordAgentInvocations("codex");
 		installEnvironmentMock("env-codex-test");
 
 		await setup({ agent: "codex", yes: true, daemon: false });
 
 		const add = recorded().find((line) => line.startsWith("mcp add"));
-		expect(add).toBe("mcp add iforge -- iforge mcp");
+		expect(add).toMatch(/^mcp add iforge -- \/.+ mcp$/);
+		expect(add).not.toContain("mcp add clawdi");
 	});
 
-	it("registers iforge, not clawdi, as the Claude Code MCP command", async () => {
+	it("registers the iforge key, not clawdi, with the current invocation for Claude Code", async () => {
 		const recorded = recordAgentInvocations("claude");
 		installEnvironmentMock("env-claude-test");
 
 		await setup({ agent: "claude_code", yes: true, daemon: false });
 
 		const add = recorded().find((line) => line.startsWith("mcp add-json"));
-		expect(add).toContain('"command":"iforge"');
-		expect(add).not.toContain('"command":"clawdi"');
+		expect(add).toStartWith("mcp add-json iforge ");
+		expect(add).toContain(`"command":${JSON.stringify(currentMcpCommand())}`);
+		expect(add).not.toContain("mcp add-json clawdi");
 	});
 
 	it("prints a manual fallback that would actually work when Codex registration fails", async () => {
@@ -581,10 +879,10 @@ describe("setup MCP registration names the shipped executable", () => {
 
 		await setup({ agent: "codex", yes: true, daemon: false });
 
-		const hint = consoleOutput.find((line) => line.includes("codex mcp add"));
+		const hint = consoleErrors.find((line) => line.includes("codex mcp add"));
 		// The printed form must name the same key the executed form used, or it walks the user
 		// into registering the wrong server by hand.
-		expect(hint).toContain("codex mcp add iforge -- iforge mcp");
+		expect(hint).toContain("codex mcp add iforge -- ");
 		expect(hint).not.toContain("codex mcp add clawdi");
 	});
 });
@@ -601,8 +899,8 @@ describe("setup repairs a stale MCP registration", () => {
 		await setup({ agent: "claude_code", yes: true, daemon: false });
 
 		expect(recorded().some((line) => line.startsWith("mcp remove iforge"))).toBe(true);
-		expect(recorded().find((line) => line.startsWith("mcp add-json"))).toContain(
-			'"command":"iforge"',
+		expect(recorded().find((line) => line.startsWith("mcp add-json"))).toStartWith(
+			"mcp add-json iforge ",
 		);
 		expect(consoleOutput.join("\n")).not.toContain("already registered");
 	});
@@ -614,20 +912,22 @@ describe("setup repairs a stale MCP registration", () => {
 		await setup({ agent: "codex", yes: true, daemon: false });
 
 		expect(recorded().some((line) => line.startsWith("mcp remove iforge"))).toBe(true);
-		expect(recorded()).toContain("mcp add iforge -- iforge mcp");
+		expect(recorded().find((line) => line.startsWith("mcp add iforge -- "))).toMatch(
+			/^mcp add iforge -- \/.+ mcp$/,
+		);
 	});
 
-	it("never removes a clawdi entry, even one whose command is iforge", async () => {
+	it("never removes a clawdi entry, even one whose command is the current invocation", async () => {
 		// iforge names only (user directive, 2026-09-30): the `clawdi` key is upstream clawdi's,
 		// and there is no pre-rename iforge registration to retire.
-		const recorded = stubAgentWithRegisteredCommand("claude", "iforge", "clawdi");
+		const recorded = stubAgentWithRegisteredCommand("claude", currentMcpCommand(), "clawdi");
 		installEnvironmentMock("env-claude-upstream-key");
 
 		await setup({ agent: "claude_code", yes: true, daemon: false });
 
 		expect(recorded().some((line) => line.startsWith("mcp remove clawdi"))).toBe(false);
-		expect(recorded().find((line) => line.startsWith("mcp add-json"))).toContain(
-			'"command":"iforge"',
+		expect(recorded().find((line) => line.startsWith("mcp add-json"))).toStartWith(
+			"mcp add-json iforge ",
 		);
 	});
 
@@ -641,13 +941,13 @@ describe("setup repairs a stale MCP registration", () => {
 		await setup({ agent: "claude_code", yes: true, daemon: false });
 
 		expect(recorded().some((line) => line.startsWith("mcp remove clawdi"))).toBe(false);
-		expect(recorded().find((line) => line.startsWith("mcp add-json"))).toContain(
-			'"command":"iforge"',
+		expect(recorded().find((line) => line.startsWith("mcp add-json"))).toStartWith(
+			"mcp add-json iforge ",
 		);
 	});
 
 	it("leaves an already-correct Claude Code registration untouched", async () => {
-		const recorded = stubAgentWithRegisteredCommand("claude", "iforge");
+		const recorded = stubAgentWithRegisteredCommand("claude", currentMcpCommand());
 		installEnvironmentMock("env-claude-fresh");
 
 		await setup({ agent: "claude_code", yes: true, daemon: false });
@@ -665,19 +965,40 @@ describe("setup repairs a stale MCP registration", () => {
 
 		await setup({ agent: "claude_code", yes: true, daemon: false });
 
-		expect(recorded().find((line) => line.startsWith("mcp add-json"))).toContain(
-			'"command":"iforge"',
+		expect(recorded().find((line) => line.startsWith("mcp add-json"))).toStartWith(
+			"mcp add-json iforge ",
 		);
 		expect(consoleOutput.join("\n")).not.toContain("already registered");
 	});
 });
 
-function installEnvironmentMock(envId: string) {
+describe("setup Pi MCP registration", () => {
+	it("registers the canonical stdio server using the official Pi command", async () => {
+		installEnvironmentMock("env-pi-mcp");
+		writeExecutable(
+			join(home, "bin", "pi"),
+			`#!/bin/sh
+case "$*" in
+  --version) printf '1.0.4\\n' ;;
+  'mcp list --json') printf '{"servers":[],"errors":[]}\\n' ;;
+  *) printf '%s\\n' "$@" > "$HOME/pi-mcp-args" ;;
+esac
+`,
+		);
+		await setup({ agent: "pi", yes: true, daemon: false });
+		const args = readFileSync(join(home, "pi-mcp-args"), "utf8").trim().split("\n");
+		expect(args.slice(0, 4)).toEqual(["mcp", "add", "iforge", "--"]);
+		expect(args.at(-1)).toBe("mcp");
+		expect(args[4]).toMatch(/^\/.+/);
+	});
+});
+
+function installEnvironmentMock(envId: string, dashboardUrl?: string | null) {
 	const mock = mockFetch([
 		{
 			method: "POST",
 			path: "/v1/agents",
-			response: () => jsonResponse({ id: envId }),
+			response: () => jsonResponse({ id: envId, dashboard_url: dashboardUrl }),
 		},
 	]);
 	restoreFetch = mock.restore;
@@ -740,7 +1061,14 @@ function daemonUnitPath(agent: string): string {
 	if (process.platform === "darwin") {
 		return join(home, "Library", "LaunchAgents", `${LAUNCHD_DAEMON_LABEL}.${agent}.plist`);
 	}
-	return join(home, ".config", "systemd", "user", daemonUnitFileName(agent));
+	// The per-agent form is retired upstream (#1794); a seeded one is still a leftover to detect.
+	return join(
+		home,
+		".config",
+		"systemd",
+		"user",
+		`${SYSTEMD_DAEMON_UNIT_BASENAME}-${agent}.service`,
+	);
 }
 
 function daemonUnitExists(agent: string): boolean {
@@ -781,6 +1109,11 @@ function writeExecutable(path: string, content: string): void {
  * and return a reader for it. Appending rather than overwriting keeps the idempotency probe and
  * the registration call both visible, which is what the stale-command assertions inspect.
  */
+/** The executable `setup` registers: the current invocation, not a bare name. */
+function currentMcpCommand(): string {
+	return resolveCurrentCliInvocation(["mcp"]).command;
+}
+
 function recordAgentInvocations(binary: string): () => string[] {
 	const log = join(home, `${binary}-invocations`);
 	writeExecutable(

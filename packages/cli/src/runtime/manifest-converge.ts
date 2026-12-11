@@ -1,8 +1,11 @@
 import { chmodSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { log } from "../serve/log";
 import {
+	type RuntimeMcpConflict,
 	type RuntimeProviderConflict,
 	readRuntimeAppliedState,
+	runtimeMcpConflicts,
 	runtimeServiceWithdrawals,
 } from "./applied-state";
 import {
@@ -16,6 +19,7 @@ import {
 	validateConnectionProviderEnvironments,
 } from "./connection-provider-config";
 import { buildEgressProfileBundle, hasEnabledEgressProfiles } from "./egress-profiles";
+import { egressSnapshotEnabled, publishClaimedEgressSnapshot } from "./egress-snapshot";
 import {
 	ensureFileBrowserCompanion,
 	gcFileBrowserCompanionCandidates,
@@ -26,6 +30,11 @@ import {
 	commitHermesConfigTransaction,
 	type HermesConfigTransaction,
 } from "./hermes-config";
+import {
+	acknowledgeHermesManagedEnvironment,
+	hermesManagedProfileEnvironment,
+	reconcileHermesManagedEnvironment,
+} from "./hermes-managed-env";
 import { writeHostedAgentPluginReceipt } from "./hosted-agent-plugin-package";
 import {
 	type HostedAgentPluginTransaction,
@@ -36,7 +45,10 @@ import {
 	repairHostedOpenClawWorkspace,
 	resolveHostedOpenClawWorkspace,
 } from "./hosted-openclaw-context";
-import { hostedProviderConfiguration } from "./hosted-provider-resolution";
+import {
+	hostedProviderConfiguration,
+	hostedProviderEnvironment,
+} from "./hosted-provider-resolution";
 import { assertHostedRuntimeContract, HOSTED_RUNTIME_USER } from "./hosted-runtime-contract";
 import type { HostedSkillEvidence } from "./hosted-skill-evidence";
 import { reconcileManagedBaileysCompatibility } from "./managed-baileys-compat";
@@ -46,6 +58,7 @@ import {
 	type ChannelPluginInstallResult,
 	installHostedChannelProjectionDependencies,
 	materializeHostedChannelCredentials,
+	repairHermesChannelEnablement,
 } from "./manifest-channels";
 import {
 	AGENT_PLUGIN_INSTALLATIONS_UNSUPPORTED_ERROR,
@@ -67,7 +80,7 @@ import {
 	type RuntimeInstallObservation,
 	runtimeCommandPath,
 } from "./manifest-install";
-import { applyHostedMcpProjections } from "./manifest-mcp";
+import { applyHostedMcpProjections, reconcileHostedHermesProfileMcp } from "./manifest-mcp";
 import {
 	discoverOpenClawManagedProviderAuthAgentDirs,
 	ensureHostedOpenClawProviderAuthCapability,
@@ -102,12 +115,25 @@ import {
 	writeEgressSecretFile,
 	writeLastGoodManifest,
 } from "./manifest-secrets";
-import type { RuntimeConvergenceResult } from "./manifest-shared";
-import { reconcileHostedSkillProjection } from "./manifest-skills-apply";
+import { canonicalJsonEqual, type RuntimeConvergenceResult } from "./manifest-shared";
+import {
+	type HostedSkillGuardRefusal,
+	reconcileHostedSkillProjection,
+} from "./manifest-skills-apply";
 import { loadCommittedRuntimeManifest, type RuntimeManifestLoad } from "./manifest-source";
 import { ensureRuntimeMitmproxy } from "./mitmproxy-fetch";
-import { removeLegacyManagedOpenClawProviderPlugin } from "./openclaw-legacy-provider-plugin";
+import { gcOpenClawFileSecrets, openClawCredentialGeneration } from "./openclaw-file-secrets";
+import {
+	beginOpenClawConfigTransaction,
+	commitOpenClawConfigTransaction,
+} from "./openclaw-provider-config";
+import { openClawHotApplyEnabled } from "./openclaw-warm-gateway";
 import type { RuntimePaths } from "./paths";
+import {
+	flushPersistedStepRevisions,
+	loadPersistedStepRevisions,
+} from "./persisted-step-revisions";
+import { profileRuntimeStep } from "./profile";
 import { hostedRuntimeProjectionHome } from "./projection-home";
 import {
 	commitProviderTransfers,
@@ -121,7 +147,6 @@ import {
 	type ContainerCompanionConvergeResult,
 	installOfficialRuntimeService,
 	planOfficialRuntimeServices,
-	prepareOfficialRuntimeServiceDependencies,
 	publishRetainedOpenClawEnvironment,
 	type RuntimeSystemdStaleFilePlan,
 	type RuntimeSystemdUserProgram,
@@ -131,14 +156,19 @@ import {
 	runtimeSystemdUserUnitName,
 	uninstallStaleOfficialRuntimeServices,
 	validateRuntimeSystemdPlan,
+	writeRuntimeSidecarSystemdUnit,
 	writeRuntimeSystemdState,
 } from "./runtime-systemd-reconciliation";
 import { executableExists, withRuntimeUserFileAccess } from "./runtime-user-command";
+import { runtimeSecretValue } from "./secret-values";
 import { ensureRuntimePlatformDirectory } from "./state";
 import { SystemdReobservationRequiredError } from "./systemd-transaction";
 
 type RuntimeManifest = RuntimeManifestLoad["manifest"];
 type RuntimeEntry = [string, RuntimeManifest["runtimes"][string]];
+
+let lastLoggedHermesNativeEnvConflicts = "";
+let lastLoggedManagedLocaleConflicts = "";
 
 interface RuntimeConvergenceContext {
 	load: RuntimeManifestLoad;
@@ -171,6 +201,7 @@ interface RuntimeConvergenceContext {
 }
 
 interface RuntimeConvergenceState {
+	previousOpenClawCredentialGeneration: string[] | null;
 	skillEvidence: HostedSkillEvidence[];
 	nativeCredentialChangedRuntimes: Set<string>;
 	nativeCredentialProviderIds: Record<string, string[]>;
@@ -183,6 +214,11 @@ interface RuntimeConvergenceState {
 	installErrors: string[];
 	resourceProjectionErrors: string[];
 	providerConflicts: RuntimeProviderConflict[];
+	mcpConflicts: RuntimeMcpConflict[];
+	skillGuardRefusals: HostedSkillGuardRefusal[];
+	hermesNativeEnvConflicts: string[];
+	managedLocaleConflicts: string[];
+	hermesChannelEnablementRepairs: string[];
 	serviceWithdrawals: { runtime: string; service: string }[];
 	/** OpenClaw channels whose managed projection is withdrawn for this generation. */
 	withdrawnOpenClawChannels: Set<string>;
@@ -306,6 +342,7 @@ function initializeRuntimeConvergence(
 	const preparedHostedSourcedSkills = opts.preparedHostedSourcedSkills ?? new Map();
 	const sourcedSkillsPrepared = opts.resourcePreparationFailures?.sourcedSkills === undefined;
 	const state: RuntimeConvergenceState = {
+		previousOpenClawCredentialGeneration: null,
 		skillEvidence: [],
 		nativeCredentialChangedRuntimes: new Set(),
 		nativeCredentialProviderIds: {},
@@ -318,6 +355,11 @@ function initializeRuntimeConvergence(
 		installErrors: [],
 		resourceProjectionErrors: [],
 		providerConflicts: [],
+		mcpConflicts: [],
+		skillGuardRefusals: [],
+		hermesNativeEnvConflicts: [],
+		managedLocaleConflicts: [],
+		hermesChannelEnablementRepairs: [],
 		serviceWithdrawals: [],
 		withdrawnOpenClawChannels: new Set(),
 		projectedProviderIds: {},
@@ -581,13 +623,6 @@ function prepareRuntimeApplyDependencies(
 		}
 		if (state.installErrors.length > 0) throw new Error(state.installErrors.join("; "));
 		const managedOpenClawObservation = state.observations.get("openclaw");
-		if (managedOpenClawObservation?.commandPath) {
-			removeLegacyManagedOpenClawProviderPlugin({
-				home: openClawContext.home,
-				stateRoot: openClawContext.stateRoot,
-				commandPath: managedOpenClawObservation.commandPath,
-			});
-		}
 		if (managedOpenClawObservation && openClawContext.managedApiKeyProjection) {
 			openClawContext.agentDirs.managed = discoverOpenClawManagedProviderAuthAgentDirs(
 				openClawContext,
@@ -948,29 +983,37 @@ function applyRuntimeResourceProjections(
 	}
 	if (state.installErrors.length > 0) throw new Error(state.installErrors.join("; "));
 	try {
-		state.resourceProjectionErrors.push(
-			...reconcileHostedSkillProjection({
-				manifest,
-				observations: state.observations,
-				home: projectionHome,
-				managedResourceRoot: paths.managedResourceRoot,
-				openClawWorkspaceRoot: plan.openClawWorkspaceRoot,
-				preparedSourcedSkills: preparedHostedSourcedSkills,
-				preparationFailed: !sourcedSkillsPrepared,
-				previousEvidence:
-					context.appliedState?.instanceId === manifest.instanceId
-						? context.appliedState.skillEvidence
-						: undefined,
-				onEvidence: (evidence) => {
-					state.skillEvidence = evidence;
-				},
-			}),
-		);
+		const skills = reconcileHostedSkillProjection({
+			manifest,
+			observations: state.observations,
+			home: projectionHome,
+			managedResourceRoot: paths.managedResourceRoot,
+			openClawWorkspaceRoot: plan.openClawWorkspaceRoot,
+			preparedSourcedSkills: preparedHostedSourcedSkills,
+			preparationFailed: !sourcedSkillsPrepared,
+			previousEvidence:
+				context.appliedState?.instanceId === manifest.instanceId
+					? context.appliedState.skillEvidence
+					: undefined,
+			onEvidence: (evidence) => {
+				state.skillEvidence = evidence;
+			},
+		});
+		state.resourceProjectionErrors.push(...skills.errors);
+		state.skillGuardRefusals.push(...skills.refusals);
 	} catch (error) {
 		state.resourceProjectionErrors.push(error instanceof Error ? error.message : String(error));
 	}
 	try {
-		applyHostedMcpProjections(manifest, paths, state.observations, workspaceRoot, hermesConfig);
+		state.mcpConflicts.push(
+			...applyHostedMcpProjections(
+				manifest,
+				paths,
+				state.observations,
+				workspaceRoot,
+				hermesConfig,
+			),
+		);
 	} catch (error) {
 		state.installErrors.push(
 			`runtime MCP projection failed: ${error instanceof Error ? error.message : String(error)}`,
@@ -1021,6 +1064,24 @@ function applyRuntimeEntryProjections(
 		previousProjectedProviderIds,
 		runtimeEntries,
 	} = context;
+	if (!manifest.runtimes.hermes?.enabled || state.observations.get("hermes")?.commandPath) {
+		const profileEnvironment = reconcileHermesManagedEnvironment({
+			home: projectionHome,
+			workspaceRoot,
+			desired: hermesManagedProfileEnvironment(manifest, secretValues),
+		});
+		if (profileEnvironment.changed) state.nativeCredentialChangedRuntimes.add("hermes");
+		state.hermesNativeEnvConflicts.push(...profileEnvironment.conflicts);
+		const conflictKeys = [...profileEnvironment.conflicts].sort().join(",");
+		if (lastLoggedHermesNativeEnvConflicts !== conflictKeys) {
+			lastLoggedHermesNativeEnvConflicts = conflictKeys;
+			if (profileEnvironment.conflicts.length > 0) {
+				log.warn("runtime.hermes.native_env_conflicts", {
+					keys: profileEnvironment.conflicts,
+				});
+			}
+		}
+	}
 	for (const [name, runtime] of runtimeEntries) {
 		const observation = state.observations.get(name);
 		if (!observation) throw new Error(`runtime ${name} install observation is missing`);
@@ -1044,9 +1105,22 @@ function applyRuntimeEntryProjections(
 				);
 			}
 		}
-		const resolved = withRuntimeUserFileAccess(() => {
+		withRuntimeUserFileAccess(() => {
+			if (name === "openclaw" && runtime.enabled && openClawHotApplyEnabled()) {
+				const providerEnv = hostedProviderEnvironment(manifest, name);
+				const environment = { ...providerEnv.placeholderEnv, ...providerEnv.configEnv };
+				for (const [key, ref] of Object.entries({
+					...providerEnv.secretEnv,
+					...runtime.run?.secretEnv,
+				})) {
+					const value = runtimeSecretValue(secretValues ?? {}, ref);
+					if (!value) throw new Error("OpenClaw credential is unavailable");
+					environment[key] = value;
+				}
+				beginOpenClawConfigTransaction(openClawContext, environment);
+			}
 			try {
-				const localeFile = applyHostedRuntimeConfigProjection(
+				const localeProjection = applyHostedRuntimeConfigProjection(
 					name,
 					manifest,
 					projectionHome,
@@ -1054,7 +1128,16 @@ function applyRuntimeEntryProjections(
 					workspaceRoot,
 					hermesConfig,
 				);
-				if (localeFile) state.managedLocaleFiles.push(localeFile);
+				if (localeProjection.file) state.managedLocaleFiles.push(localeProjection.file);
+				if (localeProjection.repaired) {
+					log.info("runtime.managed_locale_repaired", {
+						runtime: name,
+						conflict: localeProjection.repaired,
+					});
+				}
+				if (localeProjection.conflict) {
+					state.managedLocaleConflicts.push(`${name}:${localeProjection.conflict}`);
+				}
 			} catch (error) {
 				state.installErrors.push(
 					`runtime ${name} config projection failed: ${
@@ -1094,6 +1177,19 @@ function applyRuntimeEntryProjections(
 				);
 			}
 			try {
+				if (
+					name === "hermes" &&
+					runtime.enabled &&
+					hermesConfig &&
+					observation.commandPath &&
+					observation.status !== "install_failed"
+				) {
+					state.hermesChannelEnablementRepairs = repairHermesChannelEnablement(
+						hermesConfig,
+						manifest,
+						secretValues,
+					);
+				}
 				applyHostedChannelProjection(
 					name,
 					observation,
@@ -1113,19 +1209,27 @@ function applyRuntimeEntryProjections(
 					}`,
 				);
 			}
-			if (state.installErrors.length > 0) throw new Error(state.installErrors.join("; "));
-			return resolveRuntimeRunConfigs({
-				manifest,
-				paths,
-				name,
-				runtime,
-				observation,
-				workspaceRoot,
-				generatedAt,
-				secretValues,
-				egressProfileBundlePath: egressProjection.egressProfileBundlePath,
-			});
+			if (state.installErrors.length > 0) {
+				openClawContext.configMutationState.transaction = null;
+				throw new Error(state.installErrors.join("; "));
+			}
 		}, context.hostedRuntimeContract.identity);
+		if (name === "openclaw") commitOpenClawConfigTransaction(openClawContext, workspaceRoot);
+		const resolved = withRuntimeUserFileAccess(
+			() =>
+				resolveRuntimeRunConfigs({
+					manifest,
+					paths,
+					name,
+					runtime,
+					observation,
+					workspaceRoot,
+					generatedAt,
+					secretValues,
+					egressProfileBundlePath: egressProjection.egressProfileBundlePath,
+				}),
+			context.hostedRuntimeContract.identity,
+		);
 		const runConfigPath = writeRuntimeRunConfig(
 			resolved.runtime,
 			paths,
@@ -1147,6 +1251,15 @@ function applyRuntimeEntryProjections(
 			);
 		}
 	}
+	const conflictKeys = [...state.managedLocaleConflicts].sort().join(",");
+	if (lastLoggedManagedLocaleConflicts !== conflictKeys) {
+		lastLoggedManagedLocaleConflicts = conflictKeys;
+		if (state.managedLocaleConflicts.length > 0) {
+			log.warn("runtime.managed_locale_conflicts", { conflicts: state.managedLocaleConflicts });
+		} else {
+			log.info("runtime.managed_locale_conflicts_cleared");
+		}
+	}
 }
 
 interface RuntimeActivationPlan {
@@ -1155,7 +1268,6 @@ interface RuntimeActivationPlan {
 	publishSystemdUnits: (
 		deferredRuntimeUserUnitNames?: readonly string[],
 	) => ReturnType<typeof writeRuntimeSystemdState>;
-	withdrawHermesDashboard: (error: string) => ReturnType<typeof writeRuntimeSystemdState>;
 }
 
 function prepareRuntimeActivation(
@@ -1209,6 +1321,7 @@ function prepareRuntimeActivation(
 		.filter((item) => item.program.runtime === "openclaw")
 		.map((item) => item.unitName);
 	const systemdUnits = publishSystemdUnits(deferredUnitNames);
+	if (egressProjection.egressSystemdProgram) publishClaimedEgressSnapshot(paths);
 	state.staleSystemdFiles = systemdUnits.staleFiles;
 	const staleSystemdFileErrors = removeStaleRuntimeSystemdFiles(state.staleSystemdFiles);
 	if (staleSystemdFileErrors.length > 0) throw new Error(staleSystemdFileErrors.join("; "));
@@ -1238,29 +1351,6 @@ function prepareRuntimeActivation(
 		systemdUnits,
 		officialServicePlan,
 		publishSystemdUnits,
-		withdrawHermesDashboard: (error) => {
-			// The dashboard is optional. Unpublish only its unit so the gateway still starts.
-			state.runtimeSystemdUserPrograms = state.runtimeSystemdUserPrograms.filter(
-				(program) => program.runtime !== "hermes" || program.service !== "dashboard",
-			);
-			withdrawRuntimeService(state, "hermes", "dashboard", error);
-			const republished = publishSystemdUnits(deferredUnitNames);
-			const stale = republished.staleFiles;
-			state.staleSystemdFiles = {
-				platformFiles: [
-					...new Set([...state.staleSystemdFiles.platformFiles, ...stale.platformFiles]),
-				],
-				userFiles: [...new Set([...state.staleSystemdFiles.userFiles, ...stale.userFiles])],
-				systemUnits: [...new Set([...state.staleSystemdFiles.systemUnits, ...stale.systemUnits])],
-				userUnits: [...new Set([...state.staleSystemdFiles.userUnits, ...stale.userUnits])],
-				// The republish renders the same manifest, so its collect-set exemption is the first
-				// publish's; keep the one the observation already reports (COMP-02/D-06).
-				unsupportedCompanionKinds: state.staleSystemdFiles.unsupportedCompanionKinds,
-			};
-			const staleErrors = removeStaleRuntimeSystemdFiles(stale);
-			if (staleErrors.length > 0) throw new Error(staleErrors.join("; "));
-			return republished;
-		},
 	};
 }
 
@@ -1289,16 +1379,6 @@ function activateRuntimeServices(
 			throw new Error("transparent-egress system prerequisites did not reach readiness");
 		}
 	}
-	const dependencyError = prepareOfficialRuntimeServiceDependencies(
-		state.runtimeSystemdUserPrograms,
-		officialServicePlan,
-		paths,
-		systemdUnits.egressSidecarActive ? paths.egressSystemCaFile : undefined,
-	);
-	// Only the optional dashboard build is a prerequisite; its failure withdraws the dashboard.
-	if (dependencyError)
-		activationPlan.systemdUnits = activationPlan.withdrawHermesDashboard(dependencyError);
-
 	for (const item of officialServicePlan.pending) {
 		const error = installOfficialRuntimeService(item, paths, hostedRuntimeContract.identity);
 		if (error) throw new Error(error);
@@ -1319,7 +1399,11 @@ function activateRuntimeServices(
 				...new Set([
 					...officialServicePlan.pending.map((item) => item.unitName),
 					...state.runtimeSystemdUserPrograms
-						.filter((program) => state.nativeCredentialChangedRuntimes.has(program.runtime))
+						.filter(
+							(program) =>
+								state.nativeCredentialChangedRuntimes.has(program.runtime) ||
+								(program.runtime === "hermes" && state.hermesChannelEnablementRepairs.length > 0),
+						)
 						.map(runtimeSystemdUserUnitName),
 				]),
 			],
@@ -1329,6 +1413,11 @@ function activateRuntimeServices(
 		}
 		state.activated = activation.activated ?? {};
 		probeFileBrowserReadiness(manifest, { probe: opts.fileBrowserReadinessProbe });
+		if (state.nativeCredentialChangedRuntimes.has("hermes"))
+			acknowledgeHermesManagedEnvironment({
+				home: context.projectionHome,
+				workspaceRoot: context.workspaceRoot,
+			});
 	}
 	let manifestLastGood: string | null = null;
 	if (
@@ -1361,6 +1450,10 @@ function buildRuntimeConvergenceResult(
 		projectedProviderIds: state.projectedProviderIds,
 		unsupportedCompanionKinds: state.staleSystemdFiles.unsupportedCompanionKinds,
 		providerConflicts: state.providerConflicts,
+		mcpConflicts: runtimeMcpConflicts(state.mcpConflicts),
+		skillGuardRefusals: state.skillGuardRefusals,
+		hermesNativeEnvConflicts: state.hermesNativeEnvConflicts,
+		managedLocaleConflicts: state.managedLocaleConflicts,
 		serviceWithdrawals: runtimeServiceWithdrawals(state.serviceWithdrawals),
 		nativeCredentialProviderIds: state.nativeCredentialProviderIds,
 		agentPluginFailedNames: [...state.agentPluginFailedNames].sort(),
@@ -1410,6 +1503,22 @@ function commitRuntimeConvergence(
 		},
 		transfers: commitProviderTransfers(context.providerOwnership.transfers),
 	});
+	if (
+		manifest.runtimes.openclaw?.enabled === true &&
+		state.previousOpenClawCredentialGeneration !== null
+	) {
+		const previousGeneration = state.previousOpenClawCredentialGeneration;
+		try {
+			withRuntimeUserFileAccess(
+				() => gcOpenClawFileSecrets(context.projectionHome, previousGeneration),
+				context.hostedRuntimeContract.identity,
+			);
+		} catch {
+			console.warn(
+				"post-commit OpenClaw credential cleanup deferred: config or file identity unavailable",
+			);
+		}
+	}
 	try {
 		gcFileBrowserCompanionCandidates(manifest, paths);
 	} catch (cleanupError) {
@@ -1465,7 +1574,10 @@ export function convergeRuntimeManifest(
 	paths: RuntimePaths,
 	opts: RuntimeConvergenceOptions = {},
 ): RuntimeConvergenceResult {
-	const { context, state } = initializeRuntimeConvergence(load, paths, opts);
+	const { context, state } = profileRuntimeStep("converge.initialize", () =>
+		initializeRuntimeConvergence(load, paths, opts),
+	);
+	loadPersistedStepRevisions(paths, openClawHotApplyEnabled() || egressSnapshotEnabled(paths));
 	try {
 		if (load.manifest.providerHandoffs?.length)
 			throw new Error(
@@ -1495,6 +1607,14 @@ export function convergeRuntimeManifest(
 		return runtimeApplyFailure(context, state, error);
 	}
 	if (context.manifest.runtimes.openclaw?.enabled === true) {
+		try {
+			state.previousOpenClawCredentialGeneration = withRuntimeUserFileAccess(
+				() => openClawCredentialGeneration(context.projectionHome),
+				context.hostedRuntimeContract.identity,
+			);
+		} catch {
+			console.warn("OpenClaw credential cleanup deferred: pre-apply config unavailable");
+		}
 		withRuntimeUserFileAccess(() => {
 			for (const path of [
 				join(context.projectionHome, ".openclaw"),
@@ -1506,23 +1626,49 @@ export function convergeRuntimeManifest(
 		}, context.hostedRuntimeContract.identity);
 	}
 	removeHostedCliPathExposure(paths);
-	const installResult = prepareRuntimeInstallStage(context, state);
+	const installResult = profileRuntimeStep("converge.install", () =>
+		prepareRuntimeInstallStage(context, state),
+	);
 	if (installResult) return installResult.result;
-	context.hermesConfig = beginRuntimeHermesConfig(context, state);
-	const planResult = prepareRuntimeConvergencePlan(context, state);
+	context.hermesConfig = profileRuntimeStep("converge.hermes-config", () =>
+		beginRuntimeHermesConfig(context, state),
+	);
+	const planResult = profileRuntimeStep("converge.plan", () =>
+		prepareRuntimeConvergencePlan(context, state),
+	);
 	if ("result" in planResult) return planResult.result;
 	const plan = planResult.plan;
 	try {
-		const codexCli = prepareRuntimeApplyDependencies(context, state);
-		const egressProjection = prepareRuntimeEgressProjection(context, state);
-		const providerProjectionRevisions = applyRuntimeResourceProjections(
-			context,
-			state,
-			plan,
-			codexCli,
+		const codexCli = profileRuntimeStep("converge.dependencies", () =>
+			prepareRuntimeApplyDependencies(context, state),
+		);
+		const egressProjection = profileRuntimeStep("converge.egress", () =>
+			prepareRuntimeEgressProjection(context, state),
+		);
+		if (
+			opts.systemdApply?.beginEgressPrerequisite &&
+			!readRuntimeAppliedState(paths) &&
+			egressProjection.egressSystemdProgram &&
+			egressProjection.egressIdentity &&
+			state.runtimeSystemdUserPrograms.length > 0
+		) {
+			writeRuntimeSidecarSystemdUnit({
+				program: egressProjection.egressSystemdProgram,
+				identity: egressProjection.egressIdentity,
+				manifest: context.manifest,
+				paths,
+				workspaceRoot: context.workspaceRoot,
+				commonEnvironment: egressProjection.commonSystemdEnvironment,
+			});
+			opts.systemdApply.beginEgressPrerequisite();
+		}
+		const providerProjectionRevisions = profileRuntimeStep("converge.resources", () =>
+			applyRuntimeResourceProjections(context, state, plan, codexCli),
 		);
 
-		applyRuntimeEntryProjections(context, state, plan, egressProjection);
+		profileRuntimeStep("converge.entries", () =>
+			applyRuntimeEntryProjections(context, state, plan, egressProjection),
+		);
 		if (context.hermesConfig) {
 			const hermesConfig = context.hermesConfig;
 			const commitResult = withRuntimeUserFileAccess(
@@ -1535,14 +1681,30 @@ export function convergeRuntimeManifest(
 					deferredReason: "hermes_config_conflict",
 				};
 			}
+			if (commitResult === "committed") {
+				for (const platform of state.hermesChannelEnablementRepairs) {
+					log.info("runtime.hermes.channel_enablement_repaired", { platform });
+				}
+			}
 		}
-		const activationPlan = prepareRuntimeActivation(
-			context,
-			state,
-			egressProjection,
-			providerProjectionRevisions,
+		const profileMcp = profileRuntimeStep("converge.hermes-profile-mcp", () =>
+			reconcileHostedHermesProfileMcp(
+				context.manifest,
+				context.projectionHome,
+				state.observations.get("hermes")?.commandPath ??
+					runtimeCommandPath("hermes", context.projectionHome),
+				context.hermesConfig,
+				context.hostedRuntimeContract.identity,
+			),
 		);
-		const activationOutputs = activateRuntimeServices(context, state, activationPlan);
+		state.resourceProjectionErrors.push(...profileMcp.errors);
+		state.mcpConflicts.push(...profileMcp.conflicts);
+		const activationPlan = profileRuntimeStep("converge.activation-plan", () =>
+			prepareRuntimeActivation(context, state, egressProjection, providerProjectionRevisions),
+		);
+		const activationOutputs = profileRuntimeStep("converge.activate", () =>
+			activateRuntimeServices(context, state, activationPlan),
+		);
 		const convergence = buildRuntimeConvergenceResult(
 			context,
 			state,
@@ -1550,7 +1712,16 @@ export function convergeRuntimeManifest(
 			activationPlan,
 			activationOutputs,
 		);
-		commitRuntimeConvergence(context, state, egressProjection, convergence);
+		profileRuntimeStep("converge.commit", () =>
+			commitRuntimeConvergence(context, state, egressProjection, convergence),
+		);
+		if (
+			convergence.mcpConflicts?.length &&
+			!canonicalJsonEqual(context.appliedState?.mcpConflicts ?? [], convergence.mcpConflicts)
+		) {
+			log.warn("runtime.mcp.native_conflicts", { conflicts: convergence.mcpConflicts });
+		}
+		flushPersistedStepRevisions(paths);
 		return convergence;
 	} catch (error) {
 		return runtimeApplyFailure(context, state, error);

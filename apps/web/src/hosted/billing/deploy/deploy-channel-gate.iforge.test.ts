@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { resolveDeployChannel } from "@/lib/deploy-channel";
+import { resolveDeployChannel } from "@iforge/shared/view";
 
 /**
  * Fork-owned pins for D-10 (06.1-UI-SPEC §T3): the Sui partner deploy channel
@@ -10,7 +10,7 @@ import { resolveDeployChannel } from "@/lib/deploy-channel";
  * sign-up `redirect_url` nesting either one to a "Preinstalled plugins" section
  * with a "Sui bundle" card, and sends `plugin_bundle: "sui"` with the deploy
  * request. The fork gates the channel to `null` at its single consumer, the
- * wizard's channel binding line, and leaves `lib/deploy-channel.ts` and its
+ * wizard's channel binding line, and leaves the shared `view/deploy-channel.ts` (upstream moved it there from `lib/`) and its
  * test byte-identical to upstream. This file proves both halves: the gate
  * holds, and the resolver it bypasses still recognises every Sui URL, so a
  * resolver edit is not what blocks the path.
@@ -87,7 +87,7 @@ describe("D-10: the partner deploy channel is gated at its single consumer", () 
 	test("the wizard reads the resolver only on the gated line", () => {
 		const reads = wizardSource.split("\n").filter((line) => line.includes("resolveDeployChannel"));
 		expect(reads).toEqual([
-			'import { resolveDeployChannel } from "@/lib/deploy-channel";',
+			"\tresolveDeployChannel,", // the wizard's multi-line `@iforge/shared/view` import
 			channelBindingLine(),
 		]);
 	});
@@ -104,16 +104,24 @@ describe("D-10: the upstream resolver is untouched", () => {
 
 describe("D-10: nothing Sui renders or ships without a channel", () => {
 	test("every plugin_bundle emission is conditioned on the channel", () => {
-		const emissions = wizardSource.split("\n").filter((line) => line.includes("plugin_bundle"));
+		// Upstream moved the `plugin_bundle` field into the shared deploy-request builder; the wizard
+		// only hands it `pluginBundle`, so the emission is gated through that single binding.
+		const emissions = wizardSource.split("\n").filter((line) => /\bpluginBundle\b/.test(line));
 		expect(emissions.length).toBeGreaterThan(0);
+		expect(wizardSource).toMatch(
+			/const pluginBundle = channel && preinstallBundle \? channel : null;/,
+		);
 		for (const line of emissions) {
-			expect(line).toMatch(/\bchannel &&/);
+			expect(line).toMatch(/const pluginBundle =|^\s*pluginBundle,$|useTrialOffer\(pluginBundle\)/);
 		}
 	});
 
 	test("the Preinstalled plugins section and the Sui bundle card render only under the channel", () => {
 		const block = channelGatedBlock();
-		for (const copy of ['"Preinstalled plugins"', '"Sui bundle"']) {
+		for (const copy of [
+			"DEPLOY_CHANNEL_COPY.preinstalledPlugins",
+			"DEPLOY_CHANNEL_COPY.suiBundleTitle",
+		]) {
 			expect(block).toContain(copy);
 			// Nowhere else: no heading without cards, no card without a heading.
 			expect(wizardSource.split(copy)).toHaveLength(2);

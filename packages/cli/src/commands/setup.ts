@@ -15,7 +15,8 @@ import {
 	builtinSkillTargetDir,
 } from "../adapters/registry";
 import { ApiClient, unwrap } from "../lib/api-client";
-import { getAuth, getConfig } from "../lib/config";
+import { commandResult } from "../lib/command-output";
+import { getConfig, setConfigKey } from "../lib/config";
 import { resolveCurrentCliResourceRoot } from "../lib/current-cli-invocation";
 import {
 	assertUniqueVaultWorkspace,
@@ -25,6 +26,8 @@ import {
 } from "../lib/environment-registration";
 import { errMessage } from "../lib/errors";
 import { getOrCreateMachineId } from "../lib/machine-identity";
+import { progressLine } from "../lib/progress";
+import { requireAuth } from "../lib/require-auth";
 import { listRegisteredAgentTypes } from "../lib/select-adapter";
 import { isInteractive } from "../lib/tty";
 import { managedSkillDirectoryDigest } from "../runtime/hosted-bundled-skill";
@@ -34,10 +37,9 @@ import {
 	replaceManagedSkillDirectoryAtomic,
 } from "../runtime/managed-skill-reservation";
 import {
+	BackgroundServiceUnsupportedError,
 	install as installDaemonService,
-	listInstalledAgents,
 	restart as restartDaemonService,
-	uninstall as uninstallDaemonService,
 } from "../serve/installer";
 
 export interface LocalAgentSetupOpts {
@@ -47,22 +49,43 @@ export interface LocalAgentSetupOpts {
 }
 
 interface SetupOpts extends LocalAgentSetupOpts {
+	json?: boolean;
 	agent?: string;
 	vaultWorkspace?: string;
 	vaultNativeAgent?: string;
+	excludeProject?: string[];
+}
+
+interface DaemonSetupResult {
+	installed: boolean;
+	reason?: "unsupported" | "failed";
 }
 
 export async function setup(opts: SetupOpts) {
+	const agents: {
+		id: string;
+		agent_type: AgentType;
+		skill_installed: boolean | null;
+		mcp_installed: boolean | null;
+	}[] = [];
+	let daemon: DaemonSetupResult = { installed: false };
+	let dashboardUrl: string | undefined;
+	const emitResult = (status = "completed") =>
+		commandResult(opts.json, "clawdi.setup.v1", {
+			status,
+			agents,
+			daemon,
+			dashboard_url: dashboardUrl ?? null,
+		});
 	if ((opts.vaultWorkspace || opts.vaultNativeAgent) && !opts.agent) {
 		throw new Error(
 			"Vault workspace options require --agent; a target is never shared across detected agents.",
 		);
 	}
-	const auth = getAuth();
-	if (!auth) {
-		console.log(chalk.red("Not logged in. Run `iforge auth login` first."));
-		process.exitCode = 1;
-		return;
+	const auth = requireAuth();
+	if (opts.excludeProject?.length) {
+		// Use the config command's normalization, before any daemon can start.
+		setConfigKey("excludeProjects", opts.excludeProject.join(","));
 	}
 
 	let machineId: string;
@@ -71,7 +94,7 @@ export async function setup(opts: SetupOpts) {
 		machineId = getOrCreateMachineId();
 		machineName = hostname();
 	} catch (error) {
-		console.log(chalk.red(`Could not prepare local Agent identity: ${errMessage(error)}`));
+		console.error(chalk.red(`Could not prepare local agent identity: ${errMessage(error)}`));
 		process.exitCode = 1;
 		return;
 	}
@@ -83,35 +106,46 @@ export async function setup(opts: SetupOpts) {
 
 	if (opts.agent) {
 		if (!AGENT_TYPES.includes(opts.agent as AgentType)) {
-			console.log(chalk.red(`Unknown agent type: ${opts.agent}`));
-			console.log(chalk.gray(`Valid types: ${AGENT_TYPES.join(", ")}`));
+			console.error(chalk.red(`Unknown agent type: ${opts.agent}`));
+			console.error(chalk.gray(`Valid types: ${AGENT_TYPES.join(", ")}`));
 			process.exitCode = 1;
 			return;
 		}
 		const type = opts.agent as AgentType;
 		const adapter = adapterRegistry[type].create();
-		if (
-			!(await registerEnv(
-				api,
-				adapter,
-				await adapter.getVersion(),
-				machineId,
-				machineName,
-				auth.userId,
-				opts,
-				noteVaultBindingChange,
-			))
-		) {
+		const result = await registerEnv(
+			api,
+			adapter,
+			await adapter.getVersion(),
+			machineId,
+			machineName,
+			auth.userId,
+			opts,
+			noteVaultBindingChange,
+		);
+		if (!result.ok) {
 			process.exitCode = 1;
 			return;
 		}
-		await reconcileAgentIntegrations(adapter);
-		await maybeInstallDaemons(opts, vaultBindingChanged);
+		const integrations = await reconcileAgentIntegrationResults(adapter, opts);
+		agents.push({ id: result.id, agent_type: type, ...integrations });
+		const integrationsInstalled =
+			integrations.mcp_installed === true && integrations.skill_installed === true;
+		daemon = await prepareDaemons(opts, vaultBindingChanged);
+		dashboardUrl = result.dashboardUrl;
+		if (!opts.json)
+			printSetupNotice(
+				[adapterRegistry[type].displayName],
+				daemon.installed,
+				integrationsInstalled,
+				result.dashboardUrl,
+			);
+		emitResult(process.exitCode ? "partial" : "completed");
 		return;
 	}
 
 	// Auto-detect
-	console.log(chalk.cyan("Detecting installed agents..."));
+	progressLine(chalk.cyan("Detecting installed agents..."));
 	const detected: { adapter: AgentAdapter; version: string | null }[] = [];
 
 	for (const entry of allAdapterEntries()) {
@@ -123,8 +157,9 @@ export async function setup(opts: SetupOpts) {
 	}
 
 	if (detected.length === 0) {
-		console.log(chalk.yellow("  No supported agents detected."));
-		console.log(chalk.gray("  Use --agent to specify manually."));
+		console.error(chalk.yellow("  No supported agents detected."));
+		console.error(chalk.gray("  Use --agent to specify manually."));
+		emitResult("no_agents_detected");
 		return;
 	}
 
@@ -134,8 +169,9 @@ export async function setup(opts: SetupOpts) {
 	if (opts.yes || !isInteractive()) {
 		toRegister = detected;
 	} else {
-		console.log();
+		progressLine();
 		const result = await p.multiselect<string>({
+			output: process.stderr,
 			message: "Register which agents?",
 			options: detected.map((d) => ({
 				value: d.adapter.agentType as string,
@@ -152,7 +188,8 @@ export async function setup(opts: SetupOpts) {
 			required: false,
 		});
 		if (p.isCancel(result)) {
-			p.cancel("Cancelled.");
+			p.cancel("Cancelled.", { output: process.stderr });
+			emitResult("cancelled");
 			return;
 		}
 		const picked = new Set(result as string[]);
@@ -160,34 +197,44 @@ export async function setup(opts: SetupOpts) {
 	}
 
 	if (toRegister.length === 0) {
-		console.log(chalk.gray("No agents selected."));
+		progressLine(chalk.gray("No agents selected."));
+		emitResult("no_agents_selected");
 		return;
 	}
 
-	console.log();
-	let registeredCount = 0;
+	progressLine();
+	const registeredNames: string[] = [];
+	let integrationsInstalled = false;
 	let failedCount = 0;
 	for (const { adapter, version } of toRegister) {
-		if (
-			!(await registerEnv(
-				api,
-				adapter,
-				version,
-				machineId,
-				machineName,
-				auth.userId,
-				opts,
-				noteVaultBindingChange,
-			))
-		) {
+		const result = await registerEnv(
+			api,
+			adapter,
+			version,
+			machineId,
+			machineName,
+			auth.userId,
+			opts,
+			noteVaultBindingChange,
+		);
+		if (!result.ok) {
 			failedCount += 1;
 			continue;
 		}
-		registeredCount += 1;
-		await reconcileAgentIntegrations(adapter);
+		registeredNames.push(adapterRegistry[adapter.agentType].displayName);
+		dashboardUrl ??= result.dashboardUrl;
+		const integrations = await reconcileAgentIntegrationResults(adapter, opts);
+		agents.push({ id: result.id, agent_type: adapter.agentType, ...integrations });
+		integrationsInstalled ||=
+			integrations.mcp_installed === true && integrations.skill_installed === true;
 	}
-	if (registeredCount > 0) await maybeInstallDaemons(opts, vaultBindingChanged);
+	if (registeredNames.length > 0) {
+		daemon = await prepareDaemons(opts, vaultBindingChanged);
+		if (!opts.json)
+			printSetupNotice(registeredNames, daemon.installed, integrationsInstalled, dashboardUrl);
+	}
 	if (failedCount > 0) process.exitCode = 1;
+	emitResult(process.exitCode ? "partial" : "completed");
 }
 
 async function registerEnv(
@@ -199,13 +246,13 @@ async function registerEnv(
 	userId?: string,
 	opts: SetupOpts = {},
 	onVaultBindingChange?: () => void,
-): Promise<boolean> {
+): Promise<{ ok: true; id: string; dashboardUrl?: string } | { ok: false }> {
 	const agentType = adapter.agentType;
 	try {
 		const vaultWorkspace = await selectVaultWorkspace(agentType, opts);
 		if (vaultWorkspace && !userId)
 			throw new Error(
-				"Vault workspace requires an account-bound CLI login. Run iforge auth login first; environment-only credentials have no local account fence.",
+				"A vault workspace needs a signed-in CLI account. Run `iforge auth login` first; environment-variable credentials aren't enough.",
 			);
 		const env = unwrap(
 			await api.POST("/v1/agents", {
@@ -230,110 +277,140 @@ async function registerEnv(
 		});
 
 		if (changed) onVaultBindingChange?.();
-		console.log(chalk.green(`✓ ${adapterRegistry[agentType].displayName} registered`));
+		progressLine(chalk.green(`✓ ${adapterRegistry[agentType].displayName} registered`));
 		const binding = readEnvironmentRegistration(agentType)?.vaultWorkspace;
-		console.log(
+		progressLine(
 			chalk.gray(
 				binding
 					? `Vault directory: ${join(binding.path, ".iforge", "vaults")}${process.platform === "linux" || process.platform === "darwin" ? "" : " (automatic file sync requires macOS or Linux/WSL)"}`
 					: `Vault file sync is disabled. Configure it with iforge setup --agent ${agentType} --vault-workspace <path>.`,
 			),
 		);
-		return true;
+		return { ok: true, id: env.id, dashboardUrl: env.dashboard_url ?? undefined };
 	} catch (e) {
-		console.log(
+		console.error(
 			chalk.red(`  Failed to register ${adapterRegistry[agentType].displayName}: ${errMessage(e)}`),
 		);
-		return false;
+		return { ok: false };
 	}
 }
 
-function installDaemonForAllRegisteredAgents(restartExisting: boolean) {
+function printSetupNotice(
+	agents: string[],
+	daemonInstalled: boolean,
+	integrationsInstalled: boolean,
+	dashboardUrl?: string,
+) {
+	const lines = ["iforge is on for this machine:", `  • Agents: ${agents.join(", ")}`];
+	if (integrationsInstalled) lines.push("  • Skill and MCP tools installed for supported agents");
+	lines.push(
+		daemonInstalled
+			? "  • Background sync: session history and skills upload to your account automatically"
+			: "  • Background sync: off. Run `iforge push` to upload manually.",
+		"To opt out later:",
+		"  • Stop all background sync:   iforge daemon uninstall",
+		"  • Skip a project:   iforge config set excludeProjects <path>[,<path>]",
+		"  • Exclude before the first upload:   iforge setup --exclude-project <path>[,<path>]",
+	);
+	if (dashboardUrl) lines.push(`Open your dashboard: ${dashboardUrl}`);
+	console.log();
+	console.log(lines.join("\n"));
+}
+
+function installDaemonForAllRegisteredAgents(restartExisting: boolean): DaemonSetupResult {
 	try {
 		const result = installDaemonService();
 		if (restartExisting && result.replaced) restartDaemonService();
 		const verb = result.replaced ? "updated" : "installed";
-		console.log(chalk.green(`✓ Singleton daemon ${verb}`));
-		console.log(chalk.gray(`  ${result.instructions}`));
-		const failed = cleanupLegacyDaemonUnits();
-		if (failed > 0) process.exitCode = 1;
+		progressLine(chalk.green(`✓ Singleton daemon ${verb}`));
+		progressLine(chalk.gray(`  ${result.instructions}`));
+		return { installed: true };
 	} catch (e) {
-		console.log(chalk.yellow(`⚠ Could not install daemon: ${errMessage(e)}`));
-		console.log(chalk.gray("  Run manually: iforge daemon install"));
-		process.exitCode = 1;
-	}
-}
-
-function cleanupLegacyDaemonUnits(): number {
-	let failed = 0;
-	for (const agentType of listInstalledAgents()) {
-		try {
-			const result = uninstallDaemonService({ agent: agentType });
-			if (result.removed) {
-				console.log(chalk.green(`✓ Removed legacy per-agent daemon unit for ${agentType}`));
-			}
-		} catch (e) {
-			console.log(
-				chalk.yellow(
-					`⚠ Could not remove legacy per-agent daemon unit for ${agentType}: ${errMessage(e)}`,
+		if (e instanceof BackgroundServiceUnsupportedError) {
+			console.error(
+				chalk.gray(
+					`Background service not supported here: ${e.message}; sync runs when you run \`iforge push\`.`,
 				),
 			);
-			failed += 1;
+			return { installed: false, reason: "unsupported" };
 		}
+		console.error(chalk.yellow(`⚠ Could not install daemon: ${errMessage(e)}`));
+		console.error(chalk.gray("  Run manually: iforge daemon install"));
+		process.exitCode = 1;
+		return { installed: false, reason: "failed" };
 	}
-	return failed;
 }
 
 async function shouldInstallDaemons(opts: SetupOpts): Promise<boolean> {
 	if (opts.daemon === false) {
-		console.log(chalk.gray("Daemon install skipped (--no-daemon)."));
+		progressLine(chalk.gray("Daemon install skipped (--no-daemon)."));
 		return false;
 	}
 	if (opts.yes || !isInteractive()) return true;
 
 	const result = await p.confirm({
+		output: process.stderr,
 		message: "Install and start background sync daemons for all registered agents?",
 		initialValue: true,
 	});
 	if (p.isCancel(result)) {
-		console.log(chalk.gray("Daemon install skipped."));
+		progressLine(chalk.gray("Daemon install skipped."));
 		return false;
 	}
 	return result === true;
 }
 
-export async function reconcileAgentIntegrations(adapter: AgentAdapter): Promise<void> {
-	await adapterRegistry[adapter.agentType].mcpLifecycle?.register();
-	if (adapter.skills) await installBuiltinSkill(adapter.agentType);
+async function reconcileAgentIntegrationResults(
+	adapter: AgentAdapter,
+	opts: { json?: boolean } = {},
+) {
+	const entry = adapterRegistry[adapter.agentType];
+	const mcpInstalled = (await entry.mcpLifecycle?.register(opts)) ?? null;
+	if (!entry.mcpLifecycle && entry.manualMcpHint) progressLine(chalk.gray(entry.manualMcpHint));
+	const skillInstalled = adapter.skills ? await installBuiltinSkill(adapter.agentType) : null;
+	return { mcp_installed: mcpInstalled, skill_installed: skillInstalled };
+}
+
+export async function reconcileAgentIntegrations(adapter: AgentAdapter): Promise<boolean> {
+	const result = await reconcileAgentIntegrationResults(adapter);
+	return result.mcp_installed === true && result.skill_installed === true;
 }
 
 export async function maybeInstallDaemons(
 	opts: LocalAgentSetupOpts,
 	restartExisting = false,
-): Promise<void> {
-	if (await shouldInstallDaemons(opts)) installDaemonsForRegisteredAgents(restartExisting);
+): Promise<boolean> {
+	return (await prepareDaemons(opts, restartExisting)).installed;
 }
 
-function installDaemonsForRegisteredAgents(restartExisting: boolean) {
+async function prepareDaemons(
+	opts: LocalAgentSetupOpts,
+	restartExisting: boolean,
+): Promise<DaemonSetupResult> {
+	if (await shouldInstallDaemons(opts)) return installDaemonsForRegisteredAgents(restartExisting);
+	return { installed: false };
+}
+
+function installDaemonsForRegisteredAgents(restartExisting: boolean): DaemonSetupResult {
 	const registered = listRegisteredAgentTypes();
 	if (registered.length === 0) {
-		console.log(chalk.gray("No registered agents available for daemon install."));
-		return;
+		progressLine(chalk.gray("No registered agents available for daemon install."));
+		return { installed: false };
 	}
-	console.log();
-	console.log(chalk.cyan("Installing background sync daemon..."));
-	installDaemonForAllRegisteredAgents(restartExisting);
+	progressLine();
+	progressLine(chalk.cyan("Installing background sync daemon..."));
+	return installDaemonForAllRegisteredAgents(restartExisting);
 }
 
-async function installBuiltinSkill(agentType: AgentType) {
+async function installBuiltinSkill(agentType: AgentType): Promise<boolean> {
 	const targetDir = builtinSkillTargetDir(agentType);
-	if (!targetDir) return;
+	if (!targetDir) return false;
 	const label = adapterRegistry[agentType].displayName;
 
 	const sourceDir = join(resolveCurrentCliResourceRoot(), "skills", "iforge");
 	if (!existsSync(sourceDir)) {
-		console.log(chalk.yellow("⚠ Built-in skill not found, skipping."));
-		return;
+		console.error(chalk.yellow("⚠ Built-in skill not found, skipping."));
+		return false;
 	}
 
 	const alreadyInstalled = existsSync(join(targetDir, "SKILL.md"));
@@ -346,7 +423,7 @@ async function installBuiltinSkill(agentType: AgentType) {
 			reservationState !== "reserved" &&
 			managedSkillDirectoryDigest(targetDir) !== sourceDigest
 		) {
-			throw new Error(`refusing to replace unmanaged Skill at ${targetDir}`);
+			throw new Error(`Refusing to replace unmanaged skill at ${targetDir}`);
 		}
 		installReservedManagedSkill(
 			{
@@ -363,11 +440,13 @@ async function installBuiltinSkill(agentType: AgentType) {
 				discard: () => rmSync(targetDir, { recursive: true, force: true }),
 			},
 		);
-		console.log(
+		progressLine(
 			chalk.green(`✓ iforge skill ${alreadyInstalled ? "updated" : "installed"} in ${label}`),
 		);
+		return true;
 	} catch (error) {
-		console.log(chalk.yellow(`⚠ Could not install iforge skill (${errMessage(error)}).`));
+		console.error(chalk.yellow(`⚠ Could not install iforge skill (${errMessage(error)}).`));
+		return false;
 	}
 }
 
@@ -383,9 +462,9 @@ async function selectVaultWorkspace(
 		const entries = listOpenClawAgentWorkspaces().filter((item) => item.id === nativeAgentId);
 		const entry = entries.length === 1 ? entries[0] : undefined;
 		if (!entry)
-			throw new Error("Selected native Agent is absent from the official OpenClaw roster.");
+			throw new Error("Selected native agent is absent from the official OpenClaw roster.");
 		if (path && realpathSync(resolve(path)) !== realpathSync(entry.workspace))
-			throw new Error("Vault workspace differs from the selected native Agent workspace.");
+			throw new Error("Vault workspace differs from the selected native agent workspace.");
 		path = entry.workspace;
 	}
 	if (
@@ -418,7 +497,8 @@ async function selectVaultWorkspace(
 		}
 		if (candidates.length) {
 			const selected = await p.select({
-				message: "Deliver this Agent's Vault files to a native workspace?",
+				output: process.stderr,
+				message: "Deliver this agent's vault files to a native workspace?",
 				options: [
 					{ value: -1, label: "Not now" },
 					...candidates.map((candidate, index) => ({

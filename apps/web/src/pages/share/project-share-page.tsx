@@ -1,9 +1,19 @@
 "use client";
 
-import { Link, useRouter } from "@tanstack/react-router";
+import { projectSharePageClasses as shareStyles } from "@iforge/shared/ui";
+import {
+	type ProjectShareErrorCode,
+	projectDetailHref,
+	projectInvitationAccess,
+	projectInvitationCopy,
+	projectInvitationCounts,
+	projectShareErrorCopy,
+} from "@iforge/shared/view";
+import { useRouter, useRouterState } from "@tanstack/react-router";
 import { AlertCircle, CheckCircle2, KeyRound, LogIn, ShieldCheck, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { AuthActionLink } from "@/components/auth-action-link";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -12,7 +22,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { getPublicSharePreview, unwrap, useApi } from "@/lib/api";
 import type { components } from "@/lib/api-schemas";
 import { useCurrentUser, useDashboardAuth, useSessionIdentity } from "@/lib/auth-client";
-import { projectDetailHref } from "@/lib/project-resource-model";
 import { useSensitiveAction } from "@/lib/use-sensitive-action";
 
 /**
@@ -32,11 +41,9 @@ function buildLandingUrl(token: string): string {
 	return `${window.location.origin}/share/${token}`;
 }
 
-type ShareErrorCode = "not_found" | "revoked" | "already_member" | "already_owner" | "unknown";
-
 class ShareError extends Error {
 	constructor(
-		public code: ShareErrorCode,
+		public code: ProjectShareErrorCode,
 		public status?: number,
 	) {
 		super(code);
@@ -65,6 +72,7 @@ function hasStructuredDetailError(error: unknown, code: string): boolean {
 export default function SharePage({ token }: { token: string }) {
 	const api = useApi();
 	const router = useRouter();
+	const href = useRouterState({ select: (state) => state.location.href });
 	const { isSignedIn, getToken } = useDashboardAuth();
 	const { user } = useCurrentUser();
 	const sessionIdentity = useSessionIdentity();
@@ -132,27 +140,27 @@ export default function SharePage({ token }: { token: string }) {
 		(user?.publicMetadata?.project_owner_handle as string | undefined) ??
 		(user?.publicMetadata?.owner_handle as string | undefined);
 	const isOwner =
-		profileOwnerHandle === data.owner_handle ||
+		(Boolean(profileOwnerHandle) && profileOwnerHandle === data.owner_handle) ||
 		(upgrade.error instanceof ShareError && upgrade.error.code === "already_owner");
 
 	return (
 		<Shell>
 			<Card>
 				<CardHeader>
-					<div className="flex items-center gap-2 text-xs uppercase tracking-wide text-muted-foreground">
+					<div className={shareStyles.invitation}>
 						<Sparkles className="size-4" />
-						Project invitation
+						{projectInvitationCopy.title}
 					</div>
-					<CardTitle className="mt-2 text-2xl">{data.project_name}</CardTitle>
-					<p className="text-sm text-muted-foreground">
-						Shared by <span className="font-medium text-foreground">{data.owner_display}</span>{" "}
-						<span className="text-xs font-mono">@{data.owner_handle}</span>
+					<CardTitle className={shareStyles.title}>{data.project_name}</CardTitle>
+					<p className={shareStyles.description}>
+						{projectInvitationCopy.sharedBy}
+						<span className={shareStyles.owner}>{data.owner_display}</span>{" "}
+						<span className={shareStyles.handle}>@{data.owner_handle}</span>
 					</p>
 				</CardHeader>
-				<CardContent className="space-y-6">
-					<p className="text-sm text-muted-foreground">
-						{data.skill_count} {data.skill_count === 1 ? "Skill" : "Skills"} · {data.vault_count}{" "}
-						{data.vault_count === 1 ? "Vault" : "Vaults"}
+				<CardContent className={shareStyles.body}>
+					<p className={shareStyles.description}>
+						{projectInvitationCounts(data.skill_count, data.vault_count)}
 					</p>
 
 					<ViewerAccessSummary hasVaults={data.vault_count > 0} />
@@ -162,13 +170,13 @@ export default function SharePage({ token }: { token: string }) {
 					{upgradeSucceeded ? (
 						<Alert>
 							<CheckCircle2 />
-							<AlertTitle>Invitation accepted</AlertTitle>
-							<AlertDescription>Opening Project…</AlertDescription>
+							<AlertTitle>{projectInvitationCopy.accepted}</AlertTitle>
+							<AlertDescription>{projectInvitationCopy.opening}</AlertDescription>
 						</Alert>
 					) : isOwner ? (
 						<Alert>
 							<ShieldCheck />
-							<AlertTitle>This is your Project</AlertTitle>
+							<AlertTitle>This is your project</AlertTitle>
 							<AlertDescription>You already have access.</AlertDescription>
 						</Alert>
 					) : isSignedIn ? (
@@ -176,24 +184,22 @@ export default function SharePage({ token }: { token: string }) {
 							<Button
 								onClick={() => void upgrade.execute().catch(() => undefined)}
 								disabled={upgrade.isPending || !sessionIdentity}
-								className="w-full"
+								className={shareStyles.action}
 								size="lg"
 							>
 								<CheckCircle2 className="mr-2 size-4" />
-								{upgrade.isPending ? "Joining…" : "Accept invitation"}
+								{upgrade.isPending ? projectInvitationCopy.joining : projectInvitationCopy.accept}
 							</Button>
 							{upgrade.error instanceof ShareError && upgrade.error.code === "already_member" ? (
 								<Alert>
 									<CheckCircle2 />
-									<AlertDescription>
-										You already have access. Open this Project from your dashboard.
-									</AlertDescription>
+									<AlertDescription>{projectInvitationCopy.alreadyAccess}</AlertDescription>
 								</Alert>
 							) : upgrade.error ? (
 								<Alert variant="destructive">
 									<AlertCircle />
 									<AlertDescription>
-										{describeError((upgrade.error as ShareError).code)}
+										{projectShareErrorCopy((upgrade.error as ShareError).code).description}
 									</AlertDescription>
 								</Alert>
 							) : null}
@@ -201,9 +207,9 @@ export default function SharePage({ token }: { token: string }) {
 					) : (
 						<div className="space-y-4">
 							<Button
-								render={<Link to="/sign-in" search={{ redirect_url: `/share/${token}` }} />}
+								render={<AuthActionLink href={href} />}
 								nativeButton={false}
-								className="w-full"
+								className={shareStyles.action}
 								size="lg"
 							>
 								<LogIn className="mr-2 size-4" />
@@ -228,14 +234,7 @@ export default function SharePage({ token }: { token: string }) {
 }
 
 function ViewerAccessSummary({ hasVaults }: { hasVaults: boolean }) {
-	return (
-		<p className="text-sm text-muted-foreground">
-			You can view this Project and link it to your Agents. Only the owner can edit.
-			{hasVaults
-				? " Your Agents and the iforge CLI can use its keys; secret values stay hidden in the dashboard."
-				: ""}
-		</p>
-	);
+	return <p className={shareStyles.description}>{projectInvitationAccess(hasVaults)}</p>;
 }
 
 function CopyableCommand({ command }: { command: string }) {
@@ -277,8 +276,8 @@ function ErrorView({ error }: { error: unknown }) {
 			<Shell>
 				<Alert variant="destructive">
 					<AlertCircle />
-					<AlertTitle>Something went wrong</AlertTitle>
-					<AlertDescription>Couldn't load this invitation. Please try again.</AlertDescription>
+					<AlertTitle>{projectShareErrorCopy("unknown").title}</AlertTitle>
+					<AlertDescription>Try again.</AlertDescription>
 				</Alert>
 			</Shell>
 		);
@@ -287,41 +286,11 @@ function ErrorView({ error }: { error: unknown }) {
 		<Shell>
 			<Alert variant="destructive">
 				<AlertCircle />
-				<AlertTitle>{titleForError(error.code)}</AlertTitle>
-				<AlertDescription>{describeError(error.code)}</AlertDescription>
+				<AlertTitle>{projectShareErrorCopy(error.code).title}</AlertTitle>
+				<AlertDescription>{projectShareErrorCopy(error.code).description}</AlertDescription>
 			</Alert>
 		</Shell>
 	);
-}
-
-function titleForError(code: ShareErrorCode): string {
-	switch (code) {
-		case "not_found":
-			return "Invite link not found";
-		case "revoked":
-			return "Invite link unavailable";
-		case "already_member":
-			return "Already joined";
-		case "already_owner":
-			return "This is your Project";
-		default:
-			return "Couldn't load invitation";
-	}
-}
-
-function describeError(code: ShareErrorCode): string {
-	switch (code) {
-		case "not_found":
-			return "Ask the owner for a new invite link.";
-		case "revoked":
-			return "This invite link is no longer active. Ask the owner for a new one.";
-		case "already_member":
-			return "You already have access. Open this Project from your dashboard.";
-		case "already_owner":
-			return "You own this Project. There is nothing to accept.";
-		default:
-			return "Try again. If the problem continues, contact the owner.";
-	}
 }
 
 function Shell({ children }: { children: React.ReactNode }) {

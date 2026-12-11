@@ -123,6 +123,7 @@ function renderFileBrowserConfig(
 			cacheDir: join(paths.fileBrowserStateRoot, "cache"),
 			disableUpdateCheck: true,
 			disableWebDAV: true,
+			disablePreviews: true,
 			sources: [
 				{
 					path: companion.sourceRoot,
@@ -130,7 +131,8 @@ function renderFileBrowserConfig(
 					config: {
 						defaultEnabled: true,
 						private: true,
-						rules: [{ folderPath: "/", ignoreSymlinks: true }],
+						// Upstream root-level viewable disables indexing while retaining filesystem access.
+						rules: [{ folderPath: "/", ignoreSymlinks: true, viewable: true }],
 					},
 				},
 			],
@@ -227,7 +229,7 @@ function defaultDownload(url: string, destination: string, paths: RuntimePaths):
 }
 
 function installCandidate(
-	companion: NonNullable<FileBrowserCompanion>,
+	companion: NonNullable<FileBrowserCompanion> | null,
 	paths: RuntimePaths,
 	asset: FileBrowserAsset,
 	options: FileBrowserCompanionInstallOptions,
@@ -249,7 +251,7 @@ function installCandidate(
 		chmodSync(binary, 0o755);
 		chownSync(binary, managedRootIdentity().uid, managedRootIdentity().gid);
 		chmodSync(staging, 0o755);
-		if (options.versionProbe) {
+		if (companion && options.versionProbe) {
 			const version = options.versionProbe(binary);
 			if (!version.includes(companion.version) || !version.includes(companion.commit.slice(0, 7))) {
 				throw new Error("Files companion version probe did not match the pinned release");
@@ -362,6 +364,18 @@ export function ensureFileBrowserCompanion(
 	};
 }
 
+/**
+ * Place one pinned, SHA256-verified release binary where tenant convergence looks
+ * for its content-addressed candidate. Anonymous preinstallation only.
+ */
+export function prefetchFileBrowserAsset(paths: RuntimePaths, asset: FileBrowserAsset): void {
+	ensureOwnedDirectory(paths.fileBrowserInstallRoot, managedRootIdentity(), 0o755);
+	ensureOwnedDirectory(candidatesRoot(paths), managedRootIdentity(), 0o755);
+	installCandidate(null, paths, asset, {});
+	if (!candidateIsValid(paths, asset.sha256))
+		throw new Error("Files companion candidate did not pass verification");
+}
+
 export function fileBrowserCompanionProgram(
 	manifest: RuntimeManifest,
 	paths: RuntimePaths,
@@ -395,15 +409,17 @@ export function probeFileBrowserReadiness(
 				[
 					"-fsS",
 					"--retry",
-					"5",
+					"60",
 					"--retry-connrefused",
 					"--retry-delay",
 					"1",
+					"--retry-max-time",
+					"60",
 					"--max-time",
 					"2",
 					url,
 				],
-				{ encoding: "utf8", timeout: 12_000 },
+				{ encoding: "utf8", timeout: 70_000 },
 			).status === 0;
 	if (!ready) throw new Error(`Files companion readiness failed at ${url}`);
 }

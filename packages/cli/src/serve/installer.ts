@@ -1,5 +1,5 @@
 /**
- * Generate / load / unload `iforge daemon` as a per-user OS
+ * Install / start / stop `iforge daemon` as a per-user OS
  * service.
  *
  * Two backends, one shape:
@@ -16,25 +16,27 @@
  *
  * `iforge daemon install` writes one singleton unit
  * (`dev.iforge.serve` / `iforge-serve.service`) whose process runs
- * every registered agent's sync engine. Older per-agent units are
- * still detected so setup/install can remove them during migration.
+ * every registered agent's sync engine.
  *
  * Windows: current-user InteractiveToken Task Scheduler task.
  */
 
 import { execFileSync } from "node:child_process";
 import {
+	accessSync,
 	chmodSync,
+	constants,
 	existsSync,
 	mkdirSync,
 	readFileSync,
+	realpathSync,
 	statSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { homedir, platform } from "node:os";
-import { join } from "node:path";
-import { AGENT_TYPES, type AgentType } from "../adapters/agent-types";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { persistAuthTokenFile } from "../lib/auth-token-file";
 import { BRAND_ENV_ALIASES } from "../lib/brand-env";
 import {
 	type CurrentCliInvocation,
@@ -56,8 +58,6 @@ import {
 } from "./windows-task";
 
 interface InstallOpts {
-	/** Internal migration hook for removing pre-singleton per-agent units. */
-	agent?: string;
 	rpcHost?: string;
 	rpcPort?: number;
 	rpcAllowRemote?: boolean;
@@ -75,17 +75,130 @@ export const LAUNCHD_DAEMON_LABEL = "dev.iforge.serve";
 /** The systemd `--user` unit basename. The `.service` suffix and per-agent form derive from it. */
 export const SYSTEMD_DAEMON_UNIT_BASENAME = "iforge-serve";
 
+export class BackgroundServiceUnsupportedError extends Error {}
+
+function launchdDomain(): string {
+	const uid = process.getuid?.();
+	if (uid === undefined)
+		throw new BackgroundServiceUnsupportedError("no launchd user ID available");
+	return `gui/${uid}`;
+}
+
+/** Check the manager before writing service files or persisting credentials.
+ * show-environment also succeeds for a degraded systemd user manager, unlike
+ * is-system-running. Its output is discarded because it may contain secrets. */
+function requireBackgroundServiceManager(): void {
+	const p = platform();
+	if (p === "linux" && !tryRun(["systemctl", "--user", "show-environment"])) {
+		throw new BackgroundServiceUnsupportedError("no systemd user manager available");
+	}
+	if (p === "darwin" && !tryRun(["launchctl", "print", launchdDomain()])) {
+		throw new BackgroundServiceUnsupportedError("no launchd GUI user domain available");
+	}
+	if (p !== "linux" && p !== "darwin" && p !== "win32") {
+		throw new BackgroundServiceUnsupportedError(`unsupported platform for service install: ${p}`);
+	}
+}
+
 function home(): string {
 	return process.env.HOME || homedir();
+}
+
+function realPath(path: string): string | undefined {
+	try {
+		return realpathSync.native(path);
+	} catch {
+		return undefined;
+	}
+}
+
+function isAtOrBelow(path: string, dir: string): boolean {
+	return path === dir || path.startsWith(dir.endsWith("/") ? dir : `${dir}/`);
+}
+
+function servicePath(command: string, os: "darwin" | "linux"): string {
+	const homeDir = home();
+	const cwd = process.cwd();
+	const realCwd = realPath(cwd) ?? cwd;
+	const fromHome =
+		isAbsolute(homeDir) && (resolve(homeDir) === cwd || realPath(homeDir) === realCwd);
+	const isServiceDir = (dir: string) => {
+		if (!isAbsolute(dir)) return false;
+		const lexicalDir = resolve(dir);
+		const realDir = realPath(dir);
+		return (
+			realDir !== undefined &&
+			!isAtOrBelow(lexicalDir, "/proc") &&
+			!isAtOrBelow(realDir, "/proc") &&
+			(fromHome || (!isAtOrBelow(lexicalDir, cwd) && !isAtOrBelow(realDir, realCwd)))
+		);
+	};
+
+	// Resolve each command in shell PATH order. Keep its bin directory so symlinked shims still work.
+	const commands = new Set(["openclaw", "node"]);
+	const executableDirs = new Set<string>();
+	for (const dir of (process.env.PATH ?? "").split(":")) {
+		if (!isServiceDir(dir)) continue;
+		for (const name of commands) {
+			const executable = `${dir}/${name}`;
+			try {
+				accessSync(executable, constants.X_OK);
+				if (!statSync(executable).isFile()) continue;
+			} catch {
+				continue;
+			}
+			executableDirs.add(dir);
+			commands.delete(name);
+		}
+		if (commands.size === 0) break;
+	}
+	const cliDir = dirname(command);
+	if (isServiceDir(cliDir)) executableDirs.add(cliDir);
+
+	const systemDirs =
+		os === "darwin"
+			? [
+					"/opt/homebrew/bin",
+					"/opt/homebrew/sbin",
+					"/usr/local/bin",
+					"/usr/bin",
+					"/bin",
+					"/usr/sbin",
+					"/sbin",
+				]
+			: ["/usr/local/bin", "/usr/bin", "/bin"];
+	const userDirs =
+		os === "linux"
+			? [
+					".local/bin",
+					".npm-global/bin",
+					".openclaw/bin",
+					"bin",
+					".volta/bin",
+					".asdf/shims",
+					".bun/bin",
+					".nix-profile/bin",
+					".nvm/current/bin",
+					".local/share/fnm/aliases/default/bin",
+					".local/share/fnm/current/bin",
+					".fnm/aliases/default/bin",
+					".fnm/current/bin",
+					".local/share/pnpm/bin",
+					".local/share/pnpm",
+				]
+					.map((dir) => join(homeDir, dir))
+					.filter(isServiceDir)
+			: [];
+	return [...new Set([...executableDirs, ...systemDirs, ...userDirs])].join(":");
 }
 
 function unitName(): string {
 	return LAUNCHD_DAEMON_LABEL;
 }
 
-function daemonProgramArgs(opts: InstallOpts): string[] {
-	if (opts.agent) return ["daemon", "run", "--agent", opts.agent];
-	return ["daemon", "run"];
+function daemonProgramArgs(authTokenFile?: string): string[] {
+	const args = ["daemon", "run"];
+	return authTokenFile ? [...args, "--auth-token-file", authTokenFile] : args;
 }
 
 /** Env vars that need to be baked into the supervisor
@@ -95,18 +208,19 @@ function daemonProgramArgs(opts: InstallOpts): string[] {
  * mental model. Without this, an env-only auth setup
  * (`IFORGE_AUTH_TOKEN=… iforge daemon install`) silently breaks
  * after the first reboot because the supervisor strips the
- * shell env and the state root's `auth.json` was never written.
+ * shell env and the state root's `auth.json` was never written. The
+ * token itself is NOT written into the unit environment: install writes it
+ * to a private token file (`persistAuthTokenFile`) and the unit is given the
+ * file path instead.
  *
  * The names below are the PUBLIC spelling of every contract member,
  * because the unit's environment is inherited by an `iforge` process
  * whose own entrypoint refuses an internal register name that arrives
  * without its public counterpart. The VALUE is still read out of the
- * internal register (see `persistedEnvSourceName`), so a token supplied
- * via `--auth-token-file` — which writes the internal name directly and
- * has no public spelling — is still captured.
+ * internal register (see `persistedEnvSourceName`).
  *
  * Whitelist deliberately narrow:
- *   - IFORGE_AUTH_TOKEN / IFORGE_API_URL: auth + endpoint
+ *   - IFORGE_AUTH_TOKEN_ORIGIN / IFORGE_API_URL: auth + endpoint
  *   - IFORGE_STATE_DIR: state dir override
  *   - IFORGE_NO_AUTO_UPDATE: keep an embedding application in charge of updates
  *   - IFORGE_DAEMON_RPC_HOST / IFORGE_DAEMON_RPC_PORT /
@@ -127,7 +241,7 @@ function daemonProgramArgs(opts: InstallOpts): string[] {
  * multiple engines.
  */
 export const PERSISTED_ENV_KEYS = [
-	"IFORGE_AUTH_TOKEN",
+	"IFORGE_AUTH_TOKEN_ORIGIN",
 	"IFORGE_API_URL",
 	// Now a contract member: plan 03.1-16 added the `IFORGE_STATE_DIR`
 	// pair. The supervised daemon runs the same entrypoint boundary as
@@ -244,7 +358,10 @@ function currentDaemonInstallContext(opts: InstallOpts): DaemonInstallContext {
 				"an unowned native executable cannot install a daemon; install through Homebrew, the native distribution, or iforge Desktop",
 			);
 		}
-		invocation = resolveCurrentCliInvocation(daemonProgramArgs(opts));
+		const authTokenFile = process.env.CLAWDI_AUTH_TOKEN
+			? persistAuthTokenFile(stateRoot(), process.env.CLAWDI_AUTH_TOKEN)
+			: undefined;
+		invocation = resolveCurrentCliInvocation(daemonProgramArgs(authTokenFile));
 		if (homebrewRuntime) invocation.command = homebrewRuntime.activationPath;
 	} catch (error) {
 		throw new Error(
@@ -259,7 +376,7 @@ function currentDaemonInstallContext(opts: InstallOpts): DaemonInstallContext {
 	// systemd unit. After reboot, the supervisor launches that
 	// unit via the system `node` binary which can't execute raw
 	// TypeScript — daemon crashes silently in a respawn loop and
-	// the user has no idea what's wrong because `launchctl load`
+	// the user has no idea what's wrong because `launchctl bootstrap`
 	// itself succeeded. Fail loudly at install time instead.
 	if (invocation.entryPath && /\.tsx?$/.test(invocation.entryPath)) {
 		throw new Error(
@@ -269,10 +386,12 @@ function currentDaemonInstallContext(opts: InstallOpts): DaemonInstallContext {
 				"and re-run install from the installed binary.",
 		);
 	}
-	return {
-		invocation,
-		environment: capturedEnv(opts, desktopRuntime, homebrewRuntime !== null),
-	};
+	const environment = capturedEnv(opts, desktopRuntime, homebrewRuntime !== null);
+	const os = platform();
+	if (os === "darwin" || os === "linux") {
+		environment.push({ key: "PATH", value: servicePath(invocation.command, os) });
+	}
+	return { invocation, environment };
 }
 
 export function install(opts: InstallOpts = {}): {
@@ -280,6 +399,7 @@ export function install(opts: InstallOpts = {}): {
 	instructions: string;
 	replaced: boolean;
 } {
+	requireBackgroundServiceManager();
 	const p = platform();
 	if (p === "darwin") return installLaunchd(opts);
 	if (p === "linux") return installSystemd(opts);
@@ -293,18 +413,18 @@ export function install(opts: InstallOpts = {}): {
 	throw new Error(`unsupported platform for service install: ${p}`);
 }
 
-export function uninstall(opts: InstallOpts = {}): { removed: boolean } {
+export function uninstall(): { removed: boolean } {
 	const p = platform();
-	if (p === "darwin") return uninstallLaunchd(opts);
-	if (p === "linux") return uninstallSystemd(opts);
+	if (p === "darwin") return uninstallLaunchd();
+	if (p === "linux") return uninstallSystemd();
 	if (p === "win32") return uninstallWindowsTask(stateRoot());
 	throw new Error(`unsupported platform for service uninstall: ${p}`);
 }
 
-export function statusLines(opts: InstallOpts = {}): string[] {
+export function statusLines(): string[] {
 	const p = platform();
-	if (p === "darwin") return statusLaunchd(opts);
-	if (p === "linux") return statusSystemd(opts);
+	if (p === "darwin") return statusLaunchd();
+	if (p === "linux") return statusSystemd();
 	if (p === "win32") return windowsTaskStatus();
 	return [`unsupported platform: ${p}`];
 }
@@ -312,12 +432,12 @@ export function statusLines(opts: InstallOpts = {}): string[] {
 /** Restart an already-installed daemon unit. Throws if no unit is
  * installed (caller should install first) or if the supervisor
  * refuses to restart (corrupt unit, permissions, etc). */
-export function restart(opts: InstallOpts = {}): void {
+export function restart(): void {
 	const p = platform();
 	if (p === "darwin") {
-		restartLaunchd(opts);
+		restartLaunchd();
 	} else if (p === "linux") {
-		restartSystemd(opts);
+		restartSystemd();
 	} else if (p === "win32") {
 		restartWindowsTask();
 	} else {
@@ -326,12 +446,12 @@ export function restart(opts: InstallOpts = {}): void {
 }
 
 /** Stop an installed daemon without removing or disabling its supervisor unit. */
-export function stop(opts: InstallOpts = {}): void {
+export function stop(): void {
 	const p = platform();
 	if (p === "darwin") {
-		stopLaunchd(opts);
+		stopLaunchd();
 	} else if (p === "linux") {
-		stopSystemd(opts);
+		stopSystemd();
 	} else if (p === "win32") {
 		stopWindowsTask();
 	} else {
@@ -339,35 +459,36 @@ export function stop(opts: InstallOpts = {}): void {
 	}
 }
 
-function restartLaunchd(opts: InstallOpts): void {
-	const path = opts.agent ? plistPath(opts.agent) : singletonPlistPath();
+function restartLaunchd(): void {
+	const path = singletonPlistPath();
 	if (!existsSync(path)) {
 		throw new Error("no daemon unit installed (run `iforge daemon install` first)");
 	}
-	const label = opts.agent ? legacyUnitName(opts.agent) : unitName();
-	const target = `gui/${process.getuid?.() ?? 501}/${label}`;
-	// Two restart shapes depending on launchd's view of the unit:
-	//   - Loaded: hot restart via `kickstart -k` (kills the running
-	//     job and lets launchd respawn it; preserves the unit's
-	//     OnDemand/KeepAlive policies).
-	//   - Unloaded but plist exists (launchd auto-ejected after
-	//     enough crash-loop exits, or user manually `bootout`'d
-	//     without removing the file): cold reload via unload+load.
-	// Pre-fix `restart` always tried kickstart and gave up with a
-	// "kickstart failed" error when the unit was ejected — the user
-	// then had to manually `launchctl load -w <path>` themselves.
-	const isLoaded = tryRunCapture(["launchctl", "list", label]) !== null;
+	const label = unitName();
+	const target = `${launchdDomain()}/${label}`;
+	// Hot restart a loaded job; bootstrap a stopped/ejected job from its plist.
+	const isLoaded = tryRun(["launchctl", "print", target]);
 	if (isLoaded && tryRun(["launchctl", "kickstart", "-k", target])) return;
-	tryRun(["launchctl", "unload", path]);
-	if (!tryRun(["launchctl", "load", "-w", path])) {
+	stopLaunchd();
+	if (!bootstrapLaunchd(path, label)) {
 		throw new Error(
-			`launchctl could not (re)load ${label}. ` + `Try manually: launchctl load -w "${path}"`,
+			`launchctl could not (re)load ${label}. ` +
+				`Try manually: launchctl bootstrap ${launchdDomain()} "${path}"`,
 		);
 	}
 }
 
-function restartSystemd(opts: InstallOpts): void {
-	const unit = unitFileName(opts.agent);
+function bootstrapLaunchd(path: string, label: string): boolean {
+	const domain = launchdDomain();
+	// Match the former load -w behavior for previously disabled services.
+	return (
+		tryRun(["launchctl", "enable", `${domain}/${label}`]) &&
+		tryRun(["launchctl", "bootstrap", domain, path])
+	);
+}
+
+function restartSystemd(): void {
+	const unit = unitFileName();
 	const ok = tryRun(["systemctl", "--user", "restart", unit]);
 	if (!ok) {
 		throw new Error(
@@ -387,22 +508,8 @@ function launchAgentsDir(): string {
 	return dir;
 }
 
-function plistPath(agent: string): string {
-	return join(launchAgentsDir(), `${legacyUnitName(agent)}.plist`);
-}
-
 function singletonPlistPath(): string {
 	return join(launchAgentsDir(), `${unitName()}.plist`);
-}
-
-/**
- * The per-agent launchd label, from the pre-singleton era.
- *
- * "legacy" names the ERA, not the brand: the singleton replaced per-agent units, and this form is
- * still written by `install({ agent })` so setup can detect and retire it.
- */
-function legacyUnitName(agent: string): string {
-	return `${LAUNCHD_DAEMON_LABEL}.${agent}`;
 }
 
 /**
@@ -467,7 +574,7 @@ function launchdLogDir(): string {
  * the exact shape this plan exists to remove, so the emission gets a seam rather than an excuse.
  */
 export function renderLaunchdPlist(opts: InstallOpts = {}): string {
-	const label = opts.agent ? legacyUnitName(opts.agent) : unitName();
+	const label = unitName();
 	const context = currentDaemonInstallContext(opts);
 	const invocation = context.invocation;
 	const logDir = launchdLogDir();
@@ -506,9 +613,9 @@ ${programArgs}
   <key>ThrottleInterval</key>
   <integer>10</integer>
   <key>StandardErrorPath</key>
-  <string>${escapeXml(join(logDir, `${opts.agent ?? "daemon"}.stderr.log`))}</string>
+	<string>${escapeXml(join(logDir, "daemon.stderr.log"))}</string>
   <key>StandardOutPath</key>
-  <string>${escapeXml(join(logDir, `${opts.agent ?? "daemon"}.stdout.log`))}</string>
+	<string>${escapeXml(join(logDir, "daemon.stdout.log"))}</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>HOME</key>
@@ -529,24 +636,25 @@ function installLaunchd(opts: InstallOpts): {
 	instructions: string;
 	replaced: boolean;
 } {
-	const label = opts.agent ? legacyUnitName(opts.agent) : unitName();
+	const label = unitName();
 	const logDir = launchdLogDir();
 	const plist = renderLaunchdPlist(opts);
 
-	const path = opts.agent ? plistPath(opts.agent) : singletonPlistPath();
+	const path = singletonPlistPath();
 	// Sample BEFORE we writeFileSync — caller wants to know
 	// whether this install was a fresh write or replacing an
 	// existing unit.
 	const replaced = existsSync(path);
-	// 0600: the plist body inlines `CLAWDI_AUTH_TOKEN` and any
-	// other captured shell env vars under `<key>EnvironmentVariables</key>`.
-	// World-readable mode would let any other local user on a
-	// multi-user host read the API token. launchd reads the file
-	// as the owning user, so 0600 still loads correctly. The
+	// 0600 keeps captured configuration private. Bearer credentials
+	// are passed through the owner-only auth-token file in ProgramArguments,
+	// never through EnvironmentVariables. The
 	// `writeFileSync({ mode })` option only fires at create time
 	// — explicit chmodSync covers the overwrite case
 	// (re-running install on top of a 0644 leftover from older
 	// builds).
+	// World-readable mode would let any other local user read the
+	// captured configuration. launchd reads the file as the owning user,
+	// so 0600 still loads correctly. The
 	writeFileSync(path, plist, { mode: 0o600 });
 	try {
 		chmodSync(path, 0o600);
@@ -554,64 +662,47 @@ function installLaunchd(opts: InstallOpts): {
 		/* best effort — owner of the file is the only writer here */
 	}
 
-	// Best-effort load. If an old version is already loaded,
-	// unload first — `launchctl load -w` is idempotent on the
-	// label but the file path swap still requires a clean
-	// reload to pick up edits.
-	tryRun(["launchctl", "unload", path]);
-	const loaded = tryRun(["launchctl", "load", "-w", path]);
+	// Remove a loaded definition before bootstrapping the updated plist.
+	stopLaunchd();
+	const loaded = bootstrapLaunchd(path, label);
 	if (!loaded) {
 		throw new Error(
 			`Wrote daemon unit to ${path}, but launchctl activation failed. ` +
-				`The unit was preserved. Try: launchctl load -w "${path}"`,
+				`The unit was preserved. Try: launchctl bootstrap ${launchdDomain()} "${path}"`,
 		);
 	}
 
-	const instructions = `Loaded ${label}. Tail logs with: tail -f ${join(logDir, `${opts.agent ?? "daemon"}.stderr.log`)}`;
+	const instructions = `Loaded ${label}. Tail logs with: tail -f ${join(logDir, "daemon.stderr.log")}`;
 	return { unit: path, instructions, replaced };
 }
 
-function uninstallLaunchd(opts: InstallOpts): { removed: boolean } {
-	const path = opts.agent ? plistPath(opts.agent) : singletonPlistPath();
+function uninstallLaunchd(): { removed: boolean } {
+	const path = singletonPlistPath();
 	if (!existsSync(path)) return { removed: false };
-	// Stop the daemon BEFORE removing the plist. Pre-fix this used a
-	// bare `tryRun(["launchctl", "unload", path])` and ignored the
-	// return code, then `unlinkSync(path)` regardless — so a
-	// failed unload (corrupt plist, label mismatch, race) left the
-	// daemon process running while the unit file was gone, with the
-	// CLI confidently reporting "✓ Removed".
-	//
-	// macOS has two stop forms:
-	//   - `launchctl unload <path>`: legacy, works for plists under
-	//     ~/Library/LaunchAgents.
-	//   - `launchctl bootout gui/<uid>/<label>`: modern (10.10+),
-	//     works regardless of whether the plist file still exists.
-	// Try bootout first; fall back to the legacy unload form. Only proceed to
-	// unlink the plist after we've confirmed the daemon is stopped
-	// (or was never loaded in the first place).
-	stopLaunchd(opts);
+	// Preserve the plist if stopping a loaded service fails.
+	stopLaunchd();
 	unlinkSync(path);
 	return { removed: true };
 }
 
-function stopLaunchd(opts: InstallOpts): void {
-	const path = opts.agent ? plistPath(opts.agent) : singletonPlistPath();
+function stopLaunchd(): void {
+	const path = singletonPlistPath();
 	if (!existsSync(path)) {
 		throw new Error("no daemon unit installed (run `iforge daemon install` first)");
 	}
-	const label = opts.agent ? legacyUnitName(opts.agent) : unitName();
-	if (tryRunCapture(["launchctl", "list", label]) === null) return;
-	const target = `gui/${process.getuid?.() ?? 501}/${label}`;
-	if (tryRun(["launchctl", "bootout", target]) || tryRun(["launchctl", "unload", path])) return;
+	const label = unitName();
+	const target = `${launchdDomain()}/${label}`;
+	if (!tryRun(["launchctl", "print", target])) return;
+	if (tryRun(["launchctl", "bootout", target])) return;
 	throw new Error(
 		`Failed to stop running daemon ${label}. Try manually: launchctl bootout gui/$(id -u)/${label}`,
 	);
 }
 
-function statusLaunchd(opts: InstallOpts): string[] {
-	const label = opts.agent ? legacyUnitName(opts.agent) : unitName();
+function statusLaunchd(): string[] {
+	const label = unitName();
 	const lines: string[] = [];
-	const path = opts.agent ? plistPath(opts.agent) : singletonPlistPath();
+	const path = singletonPlistPath();
 	lines.push(`unit:    ${existsSync(path) ? path : "(not installed)"}`);
 	const out = tryRunCapture(["launchctl", "list", label]);
 	if (out !== null) {
@@ -639,14 +730,12 @@ function systemdUserDir(): string {
 	return dir;
 }
 
-export function unitFileName(agent?: string): string {
-	return agent
-		? `${SYSTEMD_DAEMON_UNIT_BASENAME}-${agent}.service`
-		: `${SYSTEMD_DAEMON_UNIT_BASENAME}.service`;
+export function unitFileName(): string {
+	return `${SYSTEMD_DAEMON_UNIT_BASENAME}.service`;
 }
 
-function unitPath(agent?: string): string {
-	return join(systemdUserDir(), unitFileName(agent));
+function unitPath(): string {
+	return join(systemdUserDir(), unitFileName());
 }
 
 function installSystemd(opts: InstallOpts): {
@@ -656,7 +745,7 @@ function installSystemd(opts: InstallOpts): {
 } {
 	const context = currentDaemonInstallContext(opts);
 	const invocation = context.invocation;
-	const path = unitPath(opts.agent);
+	const path = unitPath();
 	const replaced = existsSync(path);
 
 	// systemd `Environment="KEY=VALUE"` parses backslash + double-
@@ -707,6 +796,8 @@ function installSystemd(opts: InstallOpts): {
 	// `WantedBy=default.target` is the systemd --user equivalent
 	// of "start at user login"; requires `loginctl enable-linger
 	// <user>` to fire on boot rather than first login session.
+	// network-online.target belongs to the system manager, not the user
+	// manager. The daemon retries network requests; RestartSec backs off exits.
 	// The ownership header, first line, for the reason the whole of P33-01 exists: two products
 	// write into `~/.config/systemd/user`, so a unit's name proves nothing about who wrote it.
 	//
@@ -720,8 +811,6 @@ function installSystemd(opts: InstallOpts): {
 	const unit = `${GENERATED_RUNTIME_SYSTEMD_FILE_HEADER}
 [Unit]
 Description=iforge daemon
-After=network-online.target
-Wants=network-online.target
 
 [Service]
 Type=simple
@@ -737,11 +826,10 @@ ${envLines.join("\n")}
 WantedBy=default.target
 `;
 
-	// 0600: same reasoning as the macOS plist above — the unit's
-	// `Environment="CLAWDI_AUTH_TOKEN=…"` line carries the API
-	// token, so any other local user with read access to
-	// `~/.config/systemd/user/` would otherwise lift it. systemd
-	// --user reads as the owning user, so 0600 still loads.
+	// systemd.exec(5) says environment variables are not suitable for
+	// passing secrets because they are exposed to unprivileged clients via
+	// D-Bus; use the owner-only auth-token file instead. Keep the unit at
+	// 0600 for captured non-secret configuration.
 	writeFileSync(path, unit, { mode: 0o600 });
 	try {
 		chmodSync(path, 0o600);
@@ -750,35 +838,51 @@ WantedBy=default.target
 	}
 	const activated =
 		tryRun(["systemctl", "--user", "daemon-reload"]) &&
-		tryRun(["systemctl", "--user", "enable", "--now", unitFileName(opts.agent)]) &&
-		(!replaced || tryRun(["systemctl", "--user", "restart", unitFileName(opts.agent)]));
+		tryRun(["systemctl", "--user", "enable", "--now", unitFileName()]) &&
+		(!replaced || tryRun(["systemctl", "--user", "restart", unitFileName()]));
 	if (!activated) {
 		throw new Error(
 			`Wrote daemon unit to ${path}, but systemctl activation failed. ` +
 				"The unit was preserved. Try: " +
-				`systemctl --user daemon-reload && systemctl --user enable --now ${unitFileName(opts.agent)}`,
+				`systemctl --user daemon-reload && systemctl --user enable --now ${unitFileName()}`,
 		);
 	}
 
-	const instructions = `Enabled and started ${unitFileName(opts.agent)}. Tail logs with: journalctl --user -u ${unitFileName(opts.agent)} -f`;
+	const instructions =
+		`Enabled and started ${unitFileName()}. Tail logs with: journalctl --user -u ${unitFileName()} -f` +
+		lingerHint();
 	return { unit: path, instructions, replaced };
 }
 
-function uninstallSystemd(opts: InstallOpts): { removed: boolean } {
-	const path = unitPath(opts.agent);
+function lingerHint(): string {
+	const uid = process.getuid?.();
+	if (uid === undefined) return "";
+	const linger = tryRunCapture([
+		"loginctl",
+		"show-user",
+		String(uid),
+		"--property=Linger",
+		"--value",
+	]);
+	if (linger?.trim() !== "no") return "";
+	return "\n  Sync stops at logout without lingering. To keep syncing: loginctl enable-linger $USER (may require privileges).";
+}
+
+function uninstallSystemd(): { removed: boolean } {
+	const path = unitPath();
 	if (!existsSync(path)) return { removed: false };
-	stopSystemd(opts);
-	if (!tryRun(["systemctl", "--user", "disable", unitFileName(opts.agent)])) {
-		throw new Error(`systemctl --user disable ${unitFileName(opts.agent)} failed.`);
+	stopSystemd();
+	if (!tryRun(["systemctl", "--user", "disable", unitFileName()])) {
+		throw new Error(`systemctl --user disable ${unitFileName()} failed.`);
 	}
 	unlinkSync(path);
 	tryRun(["systemctl", "--user", "daemon-reload"]);
 	return { removed: true };
 }
 
-function stopSystemd(opts: InstallOpts): void {
-	const path = unitPath(opts.agent);
-	const unit = unitFileName(opts.agent);
+function stopSystemd(): void {
+	const path = unitPath();
+	const unit = unitFileName();
 	if (!existsSync(path)) {
 		throw new Error("no daemon unit installed (run `iforge daemon install` first)");
 	}
@@ -790,19 +894,13 @@ function stopSystemd(opts: InstallOpts): void {
 	}
 }
 
-function statusSystemd(opts: InstallOpts): string[] {
+function statusSystemd(): string[] {
 	const lines: string[] = [];
-	const path = unitPath(opts.agent);
+	const path = unitPath();
 	lines.push(`unit:    ${existsSync(path) ? path : "(not installed)"}`);
-	const out = tryRunCapture(["systemctl", "--user", "is-active", unitFileName(opts.agent)]);
+	const out = tryRunCapture(["systemctl", "--user", "is-active", unitFileName()]);
 	lines.push(`active:  ${out?.trim() ?? "unknown"}`);
-	const sub = tryRunCapture([
-		"systemctl",
-		"--user",
-		"status",
-		unitFileName(opts.agent),
-		"--no-pager",
-	]);
+	const sub = tryRunCapture(["systemctl", "--user", "status", unitFileName(), "--no-pager"]);
 	if (sub !== null) {
 		lines.push("systemctl:");
 		// status is verbose; show first ~10 lines (header +
@@ -859,29 +957,6 @@ function shellEscape(s: string): string {
 	return `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/%/g, "%%").replace(/\$/g, "$$$$")}"`;
 }
 
-/** Scan the OS supervisor for every iforge daemon unit installed
- * by older `iforge daemon install --agent <agent>` builds,
- * regardless of whether its agent is still registered in
- * the state root's `environments/`. Used only for migration cleanup and
- * logout warnings.
- *
- * Cheap implementation: enumerate `~/Library/LaunchAgents/` (macOS)
- * or `~/.config/systemd/user/` (Linux) and pattern-match against
- * this product's per-agent unit name shape. Skips agents not in `AGENT_TYPES` so
- * a malicious filename can't smuggle into the iteration.
- */
-export function listInstalledAgents(): AgentType[] {
-	const installed: AgentType[] = [];
-	for (const agent of AGENT_TYPES) {
-		const p = platform();
-		const path = p === "darwin" ? plistPath(agent) : p === "linux" ? unitPath(agent) : null;
-		if (path && existsSync(path)) installed.push(agent);
-	}
-	return installed;
-}
-
-export type InstalledDaemonTarget = AgentType | "daemon";
-
 export function isSingletonDaemonInstalled(): boolean {
 	const p = platform();
 	if (p === "win32") return windowsTaskInstalled();
@@ -903,13 +978,6 @@ export function isSingletonDaemonRunning(): boolean {
 		return state !== null && /"?PID"?\s*=\s*[1-9]\d*/.test(state);
 	}
 	return false;
-}
-
-export function listInstalledDaemonTargets(): InstalledDaemonTarget[] {
-	const targets: InstalledDaemonTarget[] = [];
-	if (isSingletonDaemonInstalled()) targets.push("daemon");
-	targets.push(...listInstalledAgents());
-	return targets;
 }
 
 /** Health-file age check, used by `iforge daemon status` even

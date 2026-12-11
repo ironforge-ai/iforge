@@ -579,6 +579,10 @@ class Settings(BaseSettings):
     # sees the lapse, so a user is locked at most one interval after it ends.
     billing_recheck_interval_seconds: Annotated[int, Field(gt=0, le=86_400)] = 3_600
     billing_lapse_grace_seconds: Annotated[int, Field(ge=0, le=30 * 86_400)] = 86_400
+    # Same project/config contract as Hosted; unset key disables product capture.
+    posthog_api_key: str = ""
+    posthog_host: str = "https://us.i.posthog.com"
+    posthog_disable_geoip: bool = True
 
     # Admin endpoints (POST/DELETE /v1/admin/auth/keys) auth.
     # Empty string disables them entirely (returns 503). Set in

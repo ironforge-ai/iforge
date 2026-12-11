@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { createHash } from "node:crypto";
 import {
+	chmodSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -11,10 +12,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { components } from "@iforge/shared/api";
 import type { AgentAdapter, RawSession, SkillModule } from "../adapters/base";
+import { CodexAdapter } from "../adapters/codex";
+import { OpenClawAdapter } from "../adapters/openclaw";
 import { adapterRegistry } from "../adapters/registry";
+import { SESSION_RECORD_MAX_BYTES } from "../adapters/session-source";
 import { AgentSkillSyncNotFoundError, ApiClient, ApiError } from "../lib/api-client";
 import { setAuth } from "../lib/config";
+import { sequenceSessionEvents } from "../lib/session-events";
 import { planSessionUpload, sessionFence } from "../lib/session-upload";
 import {
 	persistFencedSessionEntry,
@@ -29,8 +35,11 @@ import {
 	recordSkillProjectionClaim,
 } from "../lib/skills-lock";
 import { computeSkillArchiveHash } from "../lib/tar";
+import { getCliVersion } from "../lib/version";
 import { releaseManagedSkill, reserveManagedSkill } from "../runtime/managed-skill-reservation";
 import { RetryQueue } from "./queue";
+import * as sessionsWatcher from "./sessions-watcher";
+import type { ServerEvent } from "./sse-client";
 import {
 	classifyHeartbeatFailure,
 	connectedProjectSkillDeliveryEnabled,
@@ -86,6 +95,167 @@ function sessionQueueFence(
 }
 
 describe("stable session enqueue abort fence", () => {
+	it("skips excluded projects without recording sync hashes and enqueues them after removing the exclusion", async () => {
+		const root = mkdtempSync(join(tmpdir(), "session-exclusion-"));
+		const originalHome = process.env.HOME;
+		try {
+			process.env.HOME = root;
+			const session: RawSession = {
+				localSessionId: "excluded",
+				projectPath: "/work/acme/../acme",
+				startedAt: new Date(0),
+				endedAt: null,
+				messageCount: 1,
+				inputTokens: 0,
+				outputTokens: 0,
+				cacheReadTokens: 0,
+				model: null,
+				modelsUsed: [],
+				durationSeconds: null,
+				summary: null,
+				messages: [{ role: "user", content: "sync after opt-in" }],
+				rawFilePath: "/sessions/excluded",
+				sourceRevision: "source-r1",
+			};
+			const excluded = new Set(["/work/acme"]);
+			const queued: string[] = [];
+			const lastPushedHash = new Map<string, string>();
+			const inFlightHash = new Map<string, string>();
+			const options = {
+				abort: new AbortController().signal,
+				sessions: [
+					session,
+					{
+						...session,
+						localSessionId: "child",
+						projectPath: "/work/acme/child",
+						sourceRevision: undefined,
+					},
+					{
+						...session,
+						localSessionId: "no-project",
+						projectPath: null,
+						sourceRevision: undefined,
+					},
+				],
+				excluded,
+				queue: {
+					enqueueWhenAvailable: async (item: Parameters<RetryQueue["enqueueWhenAvailable"]>[0]) => {
+						if (item.kind !== "session_push") throw new Error("expected session push");
+						queued.push(item.local_session_id);
+						return 1;
+					},
+				},
+				lastPushedHash,
+				inFlightHash,
+				protocol: "snapshot-v1" as const,
+				fenceFor: (item: RawSession) => ({
+					apiOrigin: "https://cloud.example.test",
+					environmentId: "agent-1",
+					adapter: "codex" as const,
+					sourceSessionKey: item.localSessionId,
+				}),
+			};
+			const result = await enqueueChangedSessionsAfterStability(options);
+			expect(result.enqueued).toBe(2);
+			expect(result.confirmedSourceRevisions).toEqual([]);
+			expect(queued).toEqual(["child", "no-project"]);
+			expect(lastPushedHash.size).toBe(0);
+			expect(inFlightHash.has(session.localSessionId)).toBe(false);
+			excluded.clear();
+			expect((await enqueueChangedSessionsAfterStability(options)).enqueued).toBe(1);
+			expect(queued).toEqual(["child", "no-project", "excluded"]);
+		} finally {
+			if (originalHome === undefined) delete process.env.HOME;
+			else process.env.HOME = originalHome;
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("keeps a validation-blocked projection out of later scans while changed content is queued", async () => {
+		const root = mkdtempSync(join(tmpdir(), "session-schema-block-"));
+		const originalHome = process.env.HOME;
+		try {
+			process.env.HOME = root;
+			const session: RawSession = {
+				localSessionId: "session-1",
+				projectPath: null,
+				startedAt: new Date(0),
+				endedAt: null,
+				messageCount: 1,
+				inputTokens: 0,
+				outputTokens: 0,
+				cacheReadTokens: 0,
+				model: null,
+				modelsUsed: [],
+				durationSeconds: null,
+				summary: null,
+				messages: [],
+				rawFilePath: "/sessions/1.jsonl",
+				sourceRevision: "source-r1",
+				events: sequenceSessionEvents([
+					{
+						type: "message",
+						role: "user",
+						source: { adapter: "hermes", session_key: "session-1", record_id: "1" },
+						parts: [{ type: "text", text: "before fix" }],
+					},
+				]),
+			};
+			const plan = planSessionUpload(session, "events-v1");
+			const fence = {
+				apiOrigin: "https://cloud.example.test",
+				environmentId: "agent-1",
+				adapter: "hermes" as const,
+				sourceSessionKey: session.localSessionId,
+			};
+			persistFencedSessionEntry(fence, {
+				protocol: plan.protocol,
+				local_hash: plan.localHash,
+				source_revision: session.sourceRevision,
+				blocked: {
+					code: "event_schema_invalid",
+					content_hash: plan.localHash,
+					message: "schema rejected",
+					blocked_at: new Date().toISOString(),
+					cli_version: getCliVersion(),
+				},
+			});
+			const queued: unknown[] = [];
+			const blocked: string[] = [];
+			const options = {
+				abort: new AbortController().signal,
+				sessions: [session],
+				excluded: new Set<string>(),
+				queue: {
+					enqueueWhenAvailable: async (item: unknown) => {
+						queued.push(item);
+						return 1;
+					},
+				},
+				lastPushedHash: new Map<string, string>(),
+				inFlightHash: new Map<string, string>(),
+				protocol: plan.protocol,
+				fenceFor: () => fence,
+				onBlocked: (_session: RawSession, message: string) => {
+					blocked.push(message);
+				},
+			};
+			expect((await enqueueChangedSessionsAfterStability(options)).enqueued).toBe(0);
+			expect((await enqueueChangedSessionsAfterStability(options)).enqueued).toBe(0);
+			expect(blocked).toEqual(["schema rejected", "schema rejected"]);
+			expect(queued).toEqual([]);
+			const first = session.events?.[0];
+			if (first?.type !== "message") throw new Error("expected message fixture");
+			session.events = [{ ...first, parts: [{ type: "text", text: "after fix" }] }];
+			expect((await enqueueChangedSessionsAfterStability(options)).enqueued).toBe(1);
+			expect(queued).toHaveLength(1);
+		} finally {
+			if (originalHome === undefined) delete process.env.HOME;
+			else process.env.HOME = originalHome;
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
 	it("does not enqueue after collection finishes into an abort", async () => {
 		const abort = new AbortController();
 		const queued: unknown[] = [];
@@ -93,6 +263,7 @@ describe("stable session enqueue abort fence", () => {
 		abort.abort();
 		const result = await enqueueChangedSessionsAfterStability({
 			abort: abort.signal,
+			excluded: new Set(),
 			sessions: [
 				{
 					localSessionId: "session-1",
@@ -133,6 +304,62 @@ describe("stable session enqueue abort fence", () => {
 		expect(inFlight.size).toBe(0);
 	});
 
+	it("records a session planning failure and still confirms unaffected revisions", async () => {
+		const good: RawSession = {
+			localSessionId: "good",
+			projectPath: null,
+			startedAt: new Date(0),
+			endedAt: null,
+			messageCount: 1,
+			inputTokens: 0,
+			outputTokens: 0,
+			cacheReadTokens: 0,
+			model: null,
+			modelsUsed: [],
+			durationSeconds: null,
+			summary: null,
+			messages: [{ role: "user", content: "already synced" }],
+			rawFilePath: "/sessions/good",
+			sourceRevision: "revision-good",
+		};
+		const broken: RawSession = {
+			...good,
+			localSessionId: "broken",
+			rawFilePath: "/sessions/broken",
+			readMessages: async function* () {
+				yield { role: "user", content: "partial source" };
+				throw new Error("source changed");
+			},
+		};
+		const goodPlan = planSessionUpload(good, "snapshot-v1");
+		const issues: string[] = [];
+		const result = await enqueueChangedSessionsAfterStability({
+			abort: new AbortController().signal,
+			sessions: [broken, good],
+			excluded: new Set(),
+			queue: {
+				enqueueWhenAvailable: async () => {
+					throw new Error("unchanged session should not enqueue");
+				},
+			},
+			lastPushedHash: new Map([["good", goodPlan.localHash]]),
+			inFlightHash: new Map(),
+			protocol: "snapshot-v1",
+			fenceFor: (session) => ({
+				apiOrigin: "https://cloud.example.test",
+				environmentId: "agent-1",
+				adapter: "hermes",
+				sourceSessionKey: session.localSessionId,
+			}),
+			onScanIssue: ({ path, reason }) => issues.push(`${path}: ${reason}`),
+		});
+		expect(issues).toEqual(["/sessions/broken: source changed"]);
+		expect(result.confirmedSourceRevisions.map((update) => update.sourceRevision)).toEqual([
+			"revision-good",
+		]);
+		expect(result.enqueued).toBe(0);
+	});
+
 	it("backfills the source revision when the confirmed content hash still matches", async () => {
 		const root = mkdtempSync(join(tmpdir(), "session-revision-backfill-"));
 		const originalHome = process.env.HOME;
@@ -171,6 +398,7 @@ describe("stable session enqueue abort fence", () => {
 			const result = await enqueueChangedSessionsAfterStability({
 				abort: new AbortController().signal,
 				sessions: [session],
+				excluded: new Set(),
 				queue: {
 					enqueueWhenAvailable: async (item: unknown) => {
 						queued.push(item);
@@ -231,6 +459,8 @@ describe("Session deletion convergence", () => {
 			sessions.resolve = async () => session;
 			globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 				const request = input instanceof Request ? input : new Request(input, init);
+				if (new URL(request.url).pathname.endsWith("/profiles"))
+					return new Response("Not Found", { status: 404 });
 				const path = new URL(request.url).pathname;
 				requests.push(path);
 				if (path === "/v1/sessions/batch") {
@@ -370,6 +600,8 @@ describe("Session deletion convergence", () => {
 			let sentMessages: unknown;
 			globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 				const request = input instanceof Request ? input : new Request(input, init);
+				if (new URL(request.url).pathname.endsWith("/profiles"))
+					return new Response("Not Found", { status: 404 });
 				const path = new URL(request.url).pathname;
 				if (path === "/v1/sessions/batch") {
 					const body = (await request.json()) as { sessions: Array<Record<string, unknown>> };
@@ -524,6 +756,78 @@ describe("Agent filesystem projection reconcile", () => {
 		});
 	});
 
+	it.each(["skill_push", "skill_delete"] as const)(
+		"retires an invalid legacy %s while uploading the next valid Skill",
+		async (kind) => {
+			await withProjectionCase(async ({ root, queue, reconcile }) => {
+				for (const key of ["bad key", "valid"]) {
+					mkdirSync(join(root, key));
+					writeFileSync(join(root, key, "SKILL.md"), "# Fixture\n");
+				}
+				const common = {
+					agent_id: "agent-1",
+					project_id: "project-1",
+					skill_key: "bad key",
+					enqueued_at: new Date().toISOString(),
+					attempts: 0,
+				};
+				queue.enqueue(
+					kind === "skill_push" ? { ...common, kind, new_hash: "legacy" } : { ...common, kind },
+				);
+				const legacyClaims = new Map([["bad key", "legacy"]]);
+				await reconcile(legacyClaims, new Set(["bad key"]));
+				expect(queue.depth).toBe(2);
+				const originalFetch = globalThis.fetch;
+				const warn = spyOn((await import("./log")).log, "warn");
+				let requests = 0;
+				try {
+					globalThis.fetch = (async (request: Request) => {
+						requests++;
+						expect((await request.formData()).get("skill_key")).toBe("valid");
+						return Response.json({ skill_key: "valid", version: 1 });
+					}) as typeof fetch;
+					const adapter = adapterRegistry.hermes.create();
+					const abortController = new AbortController();
+					const lastPushed = new Map<string, string>();
+					for (const expectedOutcome of ["absent", "applied"] as const) {
+						const item = queue.peek();
+						if (!item) throw new Error("expected queued Skill");
+						expect(
+							await processQueueItem(
+								{
+									environmentId: "agent-1",
+									adapter,
+									abort: abortController.signal,
+									abortController,
+								},
+								new ApiClient({ requireAuth: false }),
+								queue,
+								item,
+								queueModules(adapter),
+								lastPushed,
+								new Map(),
+								new Map(),
+							),
+						).toBe(expectedOutcome);
+					}
+					expect(queue.depth).toBe(0);
+					expect(requests).toBe(1);
+					expect(lastPushed.has("bad key")).toBe(false);
+					expect(lastPushed.has("valid")).toBe(true);
+					expect(legacyClaims.get("bad key")).toBe("legacy");
+					expect(readFileSync(join(root, "bad key", "SKILL.md"), "utf8")).toBe("# Fixture\n");
+					expect(warn).toHaveBeenCalledWith("engine.invalid_skill_key_skipped", {
+						key_shape: "length=7, components=1, reason=invalid_characters",
+						origin: "queue",
+					});
+				} finally {
+					warn.mockRestore();
+					globalThis.fetch = originalFetch;
+				}
+			});
+		},
+	);
+
 	it("durably deletes a claimed nested key missing after directory removal", async () => {
 		await withProjectionCase(async ({ queue, reconcile }) => {
 			await reconcile(new Map([["category/demo", "claimed-hash"]]));
@@ -533,6 +837,89 @@ describe("Agent filesystem projection reconcile", () => {
 			expect(item && "agent_id" in item ? item.agent_id : undefined).toBe("agent-1");
 			expect(item && "project_id" in item ? item.project_id : undefined).toBe("project-1");
 		});
+	});
+
+	it("continues reconciling when a claimed key vanishes between inventory and hash", async () => {
+		await withProjectionCase(async ({ root, skills, queue, reconcile }) => {
+			for (const key of ["a/one", "b/two", "c/three"]) {
+				const dir = join(root, key);
+				mkdirSync(dir, { recursive: true });
+				writeFileSync(join(dir, "SKILL.md"), `# ${key}\n`);
+			}
+			const originalListKeys = skills.listKeys;
+			const listKeys = spyOn(skills, "listKeys").mockImplementation(async (context) => {
+				const listed = await originalListKeys.call(skills, context);
+				rmSync(join(root, "b/two"), { recursive: true, force: true });
+				return listed;
+			});
+			try {
+				await reconcile(new Map([["b/two", "claimed-hash"]]));
+			} finally {
+				listKeys.mockRestore();
+			}
+			expect(
+				queue
+					.all()
+					.map((item) => ("skill_key" in item ? `${item.kind}:${item.skill_key}` : item.kind))
+					.sort(),
+			).toEqual(["skill_delete:b/two", "skill_push:a/one", "skill_push:c/three"]);
+		});
+	});
+
+	it("does not enqueue a delete when an unclaimed key vanishes between inventory and hash", async () => {
+		await withProjectionCase(async ({ root, skills, queue, reconcile }) => {
+			for (const key of ["a/one", "b/two", "c/three"]) {
+				const dir = join(root, key);
+				mkdirSync(dir, { recursive: true });
+				writeFileSync(join(dir, "SKILL.md"), `# ${key}\n`);
+			}
+			const originalListKeys = skills.listKeys;
+			const listKeys = spyOn(skills, "listKeys").mockImplementation(async (context) => {
+				const listed = await originalListKeys.call(skills, context);
+				rmSync(join(root, "b/two"), { recursive: true, force: true });
+				return listed;
+			});
+			try {
+				await reconcile(new Map());
+			} finally {
+				listKeys.mockRestore();
+			}
+			expect(
+				queue
+					.all()
+					.map((item) => ("skill_key" in item ? `${item.kind}:${item.skill_key}` : item.kind)),
+			).toEqual(["skill_push:a/one", "skill_push:c/three"]);
+		});
+	});
+
+	it("still propagates escaping symlink errors for an existing skill directory", async () => {
+		await withProjectionCase(async ({ root, reconcile }) => {
+			const local = join(root, "a/one");
+			mkdirSync(local, { recursive: true });
+			writeFileSync(join(local, "SKILL.md"), "# one\n");
+			const outside = mkdtempSync(join(tmpdir(), "agent-skill-outside-"));
+			try {
+				writeFileSync(join(outside, "body.md"), "outside\n");
+				symlinkSync(join(outside, "body.md"), join(local, "outside.md"));
+				await expect(reconcile(new Map())).rejects.toThrow();
+			} finally {
+				rmSync(outside, { recursive: true, force: true });
+			}
+		});
+	});
+
+	it("clears stale per-key skill scan health after a successful full reconcile", () => {
+		const health = new SyncHealth();
+		health.set("push", "skill_scan:a", "stale a");
+		health.set("push", "skill_scan:b", "stale b");
+		health.set("push", "skills_scan", "skills scan");
+		health.set("push", "session:one", "session scan");
+
+		health.clearAbsent("push", "skill_scan:", new Set());
+
+		expect(health.project()).toBe("session scan");
+		health.clear("push", "session:one");
+		expect(health.project()).toBe("skills scan");
 	});
 
 	it("retains the delete queue item and claim on a dedicated 404, then releases both on 204", async () => {
@@ -871,6 +1258,8 @@ describe("Agent filesystem projection reconcile", () => {
 				const calls: string[] = [];
 				globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 					const request = input instanceof Request ? input : new Request(input, init);
+					if (new URL(request.url).pathname.endsWith("/profiles"))
+						return new Response("Not Found", { status: 404 });
 					const url = new URL(request.url);
 					if (request.method === "DELETE") {
 						const projectId = url.searchParams.get("project_id") ?? "missing";
@@ -968,6 +1357,8 @@ describe("Agent filesystem projection reconcile", () => {
 					let verifiedHash: string | null = null;
 					globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 						const request = input instanceof Request ? input : new Request(input, init);
+						if (new URL(request.url).pathname.endsWith("/profiles"))
+							return new Response("Not Found", { status: 404 });
 						const form = await request.formData();
 						const archive = form.get("file");
 						const suppliedHash = form.get("content_hash");
@@ -1033,6 +1424,8 @@ describe("Agent filesystem projection reconcile", () => {
 			try {
 				globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 					const request = input instanceof Request ? input : new Request(input, init);
+					if (new URL(request.url).pathname.endsWith("/profiles"))
+						return new Response("Not Found", { status: 404 });
 					const etag = `"${revision}:project-1"`;
 					if (includeRevision && request.headers.get("if-none-match") === etag) {
 						return new Response(null, { status: 304, headers: { etag } });
@@ -1098,23 +1491,22 @@ describe("Agent filesystem projection reconcile", () => {
 				});
 				expect(queue.peek()?.version).toBe(absenceDelete?.version);
 
-				// A full offline queue may evict the Skill operation. Once the
-				// unrelated session completes and the daemon restarts, the durable
-				// queue is empty while the remote revision remains unchanged.
-				const sessionVersion = queue.enqueue({
-					kind: "session_push",
-					...sessionQueueFence(api, adapterRegistry.hermes.create(), "session-1"),
-					local_session_id: "session-1",
-					content_hash: "session-hash",
+				// Skills have independent capacity: exercise an eviction from a
+				// competing Skill, then complete it before restarting the queue.
+				const competingVersion = queue.enqueue({
+					kind: "skill_delete",
+					agent_id: "agent-1",
+					project_id: "project-1",
+					skill_key: "other-skill",
 					enqueued_at: new Date().toISOString(),
 					attempts: 0,
 				});
-				expect(queue.peek()?.kind).toBe("session_push");
-				const sessionItem = queue.peek();
-				if (!sessionItem || sessionItem.version !== sessionVersion) {
-					throw new Error("expected retained session queue item");
+				expect(queue.peek()?.kind).toBe("skill_delete");
+				const competingItem = queue.peek();
+				if (!competingItem || competingItem.version !== competingVersion) {
+					throw new Error("expected retained competing Skill item");
 				}
-				queue.markDoneIfVersion(sessionItem);
+				queue.markDoneIfVersion(competingItem);
 				await queue.flushPersist();
 				const restarted = new RetryQueue({ agentType: "hermes", maxItems: 1 });
 				restarted.load();
@@ -1187,6 +1579,8 @@ describe("Agent filesystem projection reconcile", () => {
 			try {
 				globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 					const request = input instanceof Request ? input : new Request(input, init);
+					if (new URL(request.url).pathname.endsWith("/profiles"))
+						return new Response("Not Found", { status: 404 });
 					const page = Number.parseInt(new URL(request.url).searchParams.get("page") ?? "1", 10);
 					const itemCount = page === 1 ? 200 : 1;
 					const items = Array.from({ length: itemCount }, (_, index) => {
@@ -1264,6 +1658,8 @@ describe("Agent filesystem projection reconcile", () => {
 			try {
 				globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 					const request = input instanceof Request ? input : new Request(input, init);
+					if (new URL(request.url).pathname.endsWith("/profiles"))
+						return new Response("Not Found", { status: 404 });
 					const page = Number.parseInt(new URL(request.url).searchParams.get("page") ?? "1", 10);
 					const payload = pages[page - 1] ?? { items: [], total: pages[0]?.total ?? 0 };
 					return new Response(JSON.stringify(payload), {
@@ -1336,8 +1732,8 @@ describe("daemon SSE routing", () => {
 	});
 });
 
-describe("Pi sessions-only daemon", () => {
-	it("uploads its real fixture without starting any Skills control plane", async () => {
+describe("Pi sessions and Skills daemon", () => {
+	it("uploads its real fixture while starting Skills sync", async () => {
 		const root = mkdtempSync(join(tmpdir(), "clawdi-pi-engine-"));
 		const originalFetch = globalThis.fetch;
 		const originalHome = process.env.HOME;
@@ -1348,6 +1744,8 @@ describe("Pi sessions-only daemon", () => {
 		const originalAuthOrigin = process.env.CLAWDI_AUTH_TOKEN_ORIGIN;
 		const requests: Request[] = [];
 		const abortController = new AbortController();
+		let sessionUploaded = false;
+		let skillsListed = false;
 		try {
 			process.env.HOME = root;
 			process.env.PI_CODING_AGENT_DIR = join(root, "pi-agent");
@@ -1364,10 +1762,31 @@ describe("Pi sessions-only daemon", () => {
 
 			globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 				const request = input instanceof Request ? input : new Request(input, init);
+				if (new URL(request.url).pathname.endsWith("/profiles"))
+					return new Response("Not Found", { status: 404 });
 				requests.push(request.clone());
 				const path = new URL(request.url).pathname;
 				if (path === "/v1/agents/agent-pi") {
 					return Response.json({ id: "agent-pi", default_project_id: "project-1" });
+				}
+				if (path === "/v1/sync/events") {
+					return new Response(": ready\n\n", {
+						headers: { "content-type": "text/event-stream" },
+					});
+				}
+				if (path === "/v1/runtime/project-skill-capability") {
+					return new Response(null, { status: 204 });
+				}
+				if (path === "/v1/runtime/project-skills") {
+					return Response.json({ agent_id: "agent-pi", skills: [] });
+				}
+				if (path === "/v1/skills") {
+					skillsListed = true;
+					if (sessionUploaded) queueMicrotask(() => abortController.abort());
+					return Response.json(
+						{ items: [], total: 0, page: 1, page_size: 200 },
+						{ headers: { ETag: '"1:project-1"' } },
+					);
 				}
 				if (path === "/v1/sessions/upload-capabilities") {
 					return new Response('{"detail":"Not found"}', { status: 404 });
@@ -1392,7 +1811,8 @@ describe("Pi sessions-only daemon", () => {
 					const form = await request.formData();
 					const expectedHash = form.get("expected_content_hash");
 					expect(typeof expectedHash).toBe("string");
-					queueMicrotask(() => abortController.abort());
+					sessionUploaded = true;
+					if (skillsListed) queueMicrotask(() => abortController.abort());
 					return Response.json({ status: "uploaded", content_hash: expectedHash });
 				}
 				if (path === "/v1/agents/agent-pi/sync-heartbeat") {
@@ -1412,8 +1832,9 @@ describe("Pi sessions-only daemon", () => {
 			const paths = requests.map((request) => new URL(request.url).pathname);
 			expect(paths).toContain("/v1/sessions/pi.fixture-session/upload");
 			expect(paths).toContain("/v1/agents/agent-pi");
-			expect(paths).not.toContain("/v1/sync/events");
-			expect(paths.some((path) => path.includes("/skills"))).toBe(false);
+			expect(paths).toContain("/v1/sync/events");
+			expect(paths).toContain("/v1/runtime/project-skills");
+			expect(paths).toContain("/v1/skills");
 			const heartbeat = requests.find((request) =>
 				new URL(request.url).pathname.endsWith("/sync-heartbeat"),
 			);
@@ -1487,6 +1908,7 @@ describe("daemon startup Agent lookup", () => {
 			logs: string[];
 			root: string;
 		}) => Promise<void>,
+		options: { profilesSupported?: boolean } = {},
 	): Promise<void> {
 		const root = mkdtempSync(join(tmpdir(), "clawdi-daemon-startup-"));
 		const originalFetch = globalThis.fetch;
@@ -1508,6 +1930,8 @@ describe("daemon startup Agent lookup", () => {
 			process.exitCode = 0;
 			globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 				const request = input instanceof Request ? input : new Request(input, init);
+				if (!options.profilesSupported && new URL(request.url).pathname.endsWith("/profiles"))
+					return new Response("Not Found", { status: 404 });
 				requests.push(request);
 				return fetchImpl(request);
 			}) as typeof fetch;
@@ -1533,6 +1957,897 @@ describe("daemon startup Agent lookup", () => {
 			rmSync(root, { recursive: true, force: true });
 		}
 	}
+
+	it.each([
+		{ name: "an oversized source", scanFailure: false, expectedError: null },
+		{ name: "a failed scan", scanFailure: true, expectedError: "session scan: source unavailable" },
+	])("reports sync health after $name", async ({ scanFailure, expectedError }) => {
+		let scansFinished = false;
+		const lastSyncErrors: Array<string | null> = [];
+		const queuedSessionIds: string[] = [];
+		const verified = Promise.withResolvers<void>();
+		await withStartupCase(
+			async (request) => {
+				const path = new URL(request.url).pathname;
+				if (path === "/v1/agents/agent-codex") {
+					return Response.json({ id: "agent-codex", default_project_id: "project-1" });
+				}
+				if (path === "/v1/sessions/upload-capabilities") {
+					return new Response(null, { status: 404 });
+				}
+				if (path === "/v1/sessions/batch") {
+					const body = (await request.json()) as { sessions: Array<{ local_session_id: string }> };
+					queuedSessionIds.push(...body.sessions.map((session) => session.local_session_id));
+					return Response.json({ rejected: [], needs_content: [], suppressed: [] });
+				}
+				if (path === "/v1/agents/agent-codex/sync-heartbeat") {
+					const body = (await request.json()) as { last_sync_error: string | null };
+					if (scansFinished) {
+						lastSyncErrors.push(body.last_sync_error);
+						if (scanFailure || queuedSessionIds.length > 0) verified.resolve();
+					}
+					return Response.json({ status: "ok" });
+				}
+				return new Response(`Unexpected request: ${path}`, { status: 500 });
+			},
+			async ({ abortController, logs, root }) => {
+				const codexHome = process.env.CODEX_HOME;
+				process.env.CODEX_HOME = join(root, "codex");
+				const directory = join(process.env.CODEX_HOME, "sessions");
+				const codex = new CodexAdapter();
+				const scan = spyOn(codex.sessions, "scan");
+				const watcher = spyOn(sessionsWatcher, "watchSessions").mockImplementation(
+					async ({ onPathStable }) => {
+						await onPathStable({ kind: "rescan" });
+						scansFinished = true;
+					},
+				);
+				const deadline = setTimeout(() => abortController.abort(), 3_000);
+				try {
+					if (scanFailure) {
+						scan.mockRejectedValue(new Error("source unavailable"));
+					} else {
+						mkdirSync(directory, { recursive: true });
+						writeFileSync(
+							join(directory, "oversized.jsonl"),
+							`{"type":"session_meta","payload":{"id":"oversized"}}\n{"text":"${"x".repeat(SESSION_RECORD_MAX_BYTES)}"}`,
+						);
+						writeFileSync(
+							join(directory, "valid.jsonl"),
+							[
+								'{"type":"session_meta","payload":{"id":"valid","timestamp":"2026-04-20T10:00:00Z"}}',
+								'{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}}',
+							].join("\n"),
+						);
+					}
+					const running = runSyncEngine({
+						environmentId: "agent-codex",
+						adapter: {
+							agentType: codex.agentType,
+							detect: () => codex.detect(),
+							getVersion: () => codex.getVersion(),
+							sessions: codex.sessions,
+						},
+						abort: abortController.signal,
+						abortController,
+						heartbeatIntervalMs: 10,
+					});
+					try {
+						await Promise.race([running, verified.promise]);
+					} finally {
+						abortController.abort();
+						await running;
+					}
+					expect(scan).toHaveBeenCalledTimes(2);
+					expect([...new Set(lastSyncErrors)]).toEqual([expectedError]);
+					expect(queuedSessionIds).toEqual(scanFailure ? [] : ["valid"]);
+					const warnings = logs
+						.filter((line) => line.includes('"event":"engine.session_source_skipped"'))
+						.map((line) => JSON.parse(line));
+					expect(warnings).toEqual(
+						scanFailure
+							? []
+							: [
+									expect.objectContaining({
+										level: "warn",
+										file: "oversized.jsonl",
+										reason: `session source record exceeds ${SESSION_RECORD_MAX_BYTES} bytes`,
+									}),
+								],
+					);
+				} finally {
+					clearTimeout(deadline);
+					scan.mockRestore();
+					watcher.mockRestore();
+					if (codexHome === undefined) delete process.env.CODEX_HOME;
+					else process.env.CODEX_HOME = codexHome;
+				}
+			},
+		);
+	});
+
+	it.each([
+		{ surface: "SDK", scanFailure: false },
+		{ surface: "Gateway", scanFailure: false },
+		{ surface: "Gateway", scanFailure: true },
+	])(
+		"handles official OpenClaw transcripts from $surface (reader failure: $scanFailure)",
+		async ({ surface, scanFailure }) => {
+			const verified = Promise.withResolvers<void>();
+			const uploaded: string[] = [];
+			const lastSyncErrors = new Set<string | null>();
+			let scansFinished = false;
+			await withStartupCase(
+				async (request) => {
+					const path = new URL(request.url).pathname;
+					if (path === "/v1/agents/agent-openclaw") {
+						return Response.json({ id: "agent-openclaw", default_project_id: "project-1" });
+					}
+					if (path === "/v1/agents/agent-openclaw/profiles") {
+						return Response.json(request.method === "GET" ? [] : {});
+					}
+					if (path === "/v1/sessions/upload-capabilities")
+						return new Response(null, { status: 404 });
+					if (path === "/v1/sessions/batch") {
+						const body = (await request.json()) as {
+							sessions: Array<{ local_session_id: string }>;
+						};
+						return Response.json({
+							needs_content: body.sessions.map((session) => session.local_session_id),
+						});
+					}
+					if (path.startsWith("/v1/sessions/") && path.endsWith("/upload")) {
+						const contentHash = (await request.formData()).get("expected_content_hash");
+						if (typeof contentHash !== "string") return new Response(null, { status: 400 });
+						uploaded.push(path);
+						return Response.json({ status: "uploaded", content_hash: contentHash });
+					}
+					if (path === "/v1/agents/agent-openclaw/sync-heartbeat") {
+						const body = (await request.json()) as { last_sync_error: string | null };
+						if (scansFinished && (scanFailure || uploaded.length > 0)) {
+							lastSyncErrors.add(body.last_sync_error);
+							verified.resolve();
+						}
+						return new Response(null, { status: 204 });
+					}
+					return new Response(`Unexpected request: ${path}`, { status: 500 });
+				},
+				async ({ abortController, root, logs }) => {
+					const stateRoot = join(root, ".openclaw");
+					const bin = join(root, "bin");
+					mkdirSync(bin);
+					mkdirSync(join(stateRoot, "agents", "main", "sessions"), { recursive: true });
+					writeFileSync(
+						join(stateRoot, "inventory.json"),
+						JSON.stringify({
+							sessions: ["affected", "valid"].map((sessionId) => ({
+								sessionId,
+								agentId: "main",
+								key: `agent:main:${sessionId}`,
+								updatedAt: Date.parse("2026-04-20T10:00:00Z"),
+							})),
+						}),
+					);
+					for (const sessionId of ["affected", "valid"]) {
+						const message = {
+							role: "user",
+							timestamp: "2026-04-20T10:00:00Z",
+							content:
+								sessionId === "affected" && !scanFailure
+									? "x".repeat(SESSION_RECORD_MAX_BYTES)
+									: "hello",
+							...(sessionId === "affected" && scanFailure ? { model: "m".repeat(8193) } : {}),
+						};
+						writeFileSync(
+							join(stateRoot, `${sessionId}.json`),
+							JSON.stringify({ messages: [message] }),
+						);
+					}
+					writeFileSync(
+						join(bin, "openclaw"),
+						`#!/bin/sh
+if [ "$1" = "sessions" ]; then cat "$HOME/.openclaw/inventory.json"; exit; fi
+if [ "$1 $2" = "agents list" ]; then printf '[{"id":"main","workspace":"%s"}]' "$HOME"; exit; fi
+if [ "$1 $2 $3" = "gateway call chat.history" ] && [ "${surface}" = Gateway ]; then
+  case "$5" in
+    *agent:main:affected*) cat "$HOME/.openclaw/affected.json"; exit;;
+    *agent:main:valid*) cat "$HOME/.openclaw/valid.json"; exit;;
+  esac
+fi
+exit 1
+`,
+						{ mode: 0o755 },
+					);
+					if (surface === "SDK") {
+						const sdkRoot = join(root, ".local", "lib", "node_modules", "openclaw");
+						mkdirSync(sdkRoot, { recursive: true });
+						writeFileSync(
+							join(sdkRoot, "package.json"),
+							JSON.stringify({
+								name: "openclaw",
+								exports: { "./plugin-sdk/session-transcript-runtime": "./transcript.mjs" },
+							}),
+						);
+						writeFileSync(
+							join(sdkRoot, "transcript.mjs"),
+							`import { readFileSync } from "node:fs";
+export function readVisibleSessionTranscriptMessageEntries({ sessionId }) {
+  const file = new URL("../../../../.openclaw/" + sessionId + ".json", import.meta.url);
+  return JSON.parse(readFileSync(file, "utf8")).messages.map((message) => ({ message }));
+}
+`,
+						);
+					}
+
+					const env = new Map(
+						["HOME", "PATH", "OPENCLAW_STATE_DIR", "OPENCLAW_AGENT_ID", "CLAWDI_RUNTIME_USER"].map(
+							(key) => [key, process.env[key]],
+						),
+					);
+					process.env.HOME = root;
+					process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
+					process.env.OPENCLAW_STATE_DIR = stateRoot;
+					delete process.env.OPENCLAW_AGENT_ID;
+					delete process.env.CLAWDI_RUNTIME_USER;
+					const watcher = spyOn(sessionsWatcher, "watchSessions").mockImplementation(
+						async ({ onPathStable }) => {
+							await onPathStable({ kind: "rescan" });
+							scansFinished = true;
+						},
+					);
+					const deadline = setTimeout(() => abortController.abort(), 8_000);
+					try {
+						const openclaw = new OpenClawAdapter();
+						const running = runSyncEngine({
+							environmentId: "agent-openclaw",
+							adapter: {
+								agentType: openclaw.agentType,
+								detect: () => openclaw.detect(),
+								getVersion: () => openclaw.getVersion(),
+								sessions: openclaw.sessions,
+							},
+							abort: abortController.signal,
+							abortController,
+							heartbeatIntervalMs: 10,
+						});
+						try {
+							await Promise.race([running, verified.promise]);
+						} finally {
+							abortController.abort();
+							await running;
+						}
+						if (lastSyncErrors.size === 0) {
+							throw new Error(
+								`No heartbeat after the expected scan result: ${logs.slice(-10).join("")}`,
+							);
+						}
+						expect([...lastSyncErrors]).toEqual([
+							scanFailure ? "session scan: session model metadata exceeds supported bounds" : null,
+						]);
+						expect(uploaded).toEqual(scanFailure ? [] : ["/v1/sessions/valid/upload"]);
+						const warnings = logs
+							.filter((line) => line.includes('"event":"engine.session_source_skipped"'))
+							.map((line) => JSON.parse(line));
+						expect(warnings).toEqual(
+							scanFailure
+								? []
+								: [
+										expect.objectContaining({
+											level: "warn",
+											file: "openclaw-agent.sqlite#affected",
+											reason: `session source record exceeds ${SESSION_RECORD_MAX_BYTES} bytes`,
+										}),
+									],
+						);
+					} finally {
+						clearTimeout(deadline);
+						watcher.mockRestore();
+						for (const [key, value] of env) {
+							if (value === undefined) delete process.env[key];
+							else process.env[key] = value;
+						}
+					}
+				},
+				{ profilesSupported: true },
+			);
+		},
+	);
+
+	it.each([
+		{ name: "hosted", connected: false, failFirstTick: false },
+		{ name: "connected with materialized Skills", connected: true, failFirstTick: false },
+		{ name: "connected after a roster failure", connected: true, failFirstTick: true },
+	])("resolves one OpenClaw workspace per tick: $name", async ({ connected, failFirstTick }) => {
+		const desired: components["schemas"]["AgentProjectSkillDesiredItem"][] = [];
+		let projectInventories = 0;
+		let events: ReadableStreamDefaultController<Uint8Array> | undefined;
+		let holdInventory: Promise<void> | undefined;
+		await withStartupCase(
+			async (request) => {
+				const path = new URL(request.url).pathname;
+				if (path === "/v1/agents/agent-isolated")
+					return Response.json({ id: "agent-isolated", default_project_id: "project-1" });
+				if (path === "/v1/skills")
+					return Response.json(
+						{ items: [], total: 0, page: 1, page_size: 200 },
+						{ headers: { ETag: '"1:project-1"' } },
+					);
+				if (path === "/v1/sync/events")
+					return new Response(
+						new ReadableStream<Uint8Array>({
+							start(controller) {
+								events = controller;
+								controller.enqueue(new TextEncoder().encode(": ready\n\n"));
+							},
+							cancel() {
+								events = undefined;
+							},
+						}),
+						{
+							headers: { "content-type": "text/event-stream" },
+						},
+					);
+				if (path === "/v1/runtime/project-skill-capability")
+					return new Response(null, { status: 204 });
+				if (path === "/v1/runtime/project-skills") {
+					projectInventories++;
+					await holdInventory;
+					return Response.json({ agent_id: "agent-isolated", skills: desired });
+				}
+				if (path === "/v1/agents/agent-isolated/skills/sync/ghost")
+					return new Response(null, { status: 204 });
+				if (path.endsWith("/sync-heartbeat")) return new Response(null, { status: 204 });
+				return new Response(`unexpected ${path}`, { status: 500 });
+			},
+			async ({ abortController, root, logs }) => {
+				const originalEnv = { ...process.env };
+				const workspace = join(root, "workspace");
+				const bin = join(root, "bin");
+				const calls = join(root, "roster-calls");
+				const failure = join(root, "roster-failure");
+				const roster = join(root, "roster.json");
+				mkdirSync(join(workspace, "skills"), { recursive: true });
+				mkdirSync(bin);
+				writeFileSync(roster, JSON.stringify([{ id: "main", workspace }]));
+				const command = join(bin, "openclaw");
+				writeFileSync(
+					command,
+					`#!/bin/sh
+test "$*" = "agents list --json" || exit 1
+printf '.\\n' >> '${calls}'
+test ! -f '${failure}' || exit 1
+cat '${roster}'
+`,
+				);
+				chmodSync(command, 0o755);
+				process.env.HOME = root;
+				process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
+				process.env.CLAWDI_RUNTIME_MODE = connected ? "host" : "hosted";
+				delete process.env.CLAWDI_RUNTIME_USER;
+				delete process.env.OPENCLAW_AGENT_ID;
+				if (connected) {
+					for (const key of ["project-one", "project-two"]) {
+						const directory = join(workspace, "skills", key);
+						mkdirSync(directory);
+						writeFileSync(join(directory, "SKILL.md"), `# ${key}\n`);
+						const hash = await computeSkillFolderHash(directory, undefined, key);
+						recordProjectSkillMaterialization({
+							agentType: "openclaw",
+							localSkillKey: key,
+							sourceProjectId: "source-project",
+							sourceSkillKey: key,
+							contentHash: hash,
+							reconcileAgentId: "agent-isolated",
+						});
+						desired.push({
+							project_id: "source-project",
+							skill_id: key,
+							skill_key: key,
+							content_hash: hash,
+							archive_url: `https://cloud.example.test/v1/runtime/project-skill-archives/agent-isolated/source-project/${key}/${hash}/${key}.tar.gz`,
+						});
+					}
+				}
+				const skills = new OpenClawAdapter().skills;
+				const rosterCalls = () => readFileSync(calls, "utf8").trim().split("\n").length;
+				const originalTimeout = globalThis.setTimeout;
+				const originalClearTimeout = globalThis.clearTimeout;
+				const pending = new Map<ReturnType<typeof setTimeout>, { delay: number; fire(): void }>();
+				const random = spyOn(Math, "random").mockReturnValue(0);
+				const cleared = spyOn(SyncHealth.prototype, "clear");
+				const enqueued = spyOn(RetryQueue.prototype, "enqueue");
+				function controlledTimeout(
+					handler: TimerHandler,
+					timeout?: number,
+					...args: unknown[]
+				): number;
+				function controlledTimeout<TArgs extends unknown[]>(
+					handler: (...args: TArgs) => void,
+					timeout?: number,
+					...args: TArgs
+				): ReturnType<typeof setTimeout>;
+				function controlledTimeout(
+					handler: TimerHandler,
+					timeout?: number,
+					...args: unknown[]
+				): number | ReturnType<typeof setTimeout> {
+					if (typeof handler !== "function") throw new Error("unexpected string timer");
+					if (timeout !== 30_000 && timeout !== 240_000 && timeout !== 300_000)
+						return originalTimeout(() => handler(...args), timeout);
+					const handle = originalTimeout(() => {}, 10_000);
+					pending.set(handle, { delay: timeout, fire: () => handler(...args) });
+					return handle;
+				}
+				const timers = spyOn(globalThis, "setTimeout").mockImplementation(
+					Object.assign(controlledTimeout, { __promisify__: originalTimeout.__promisify__ }),
+				);
+				const cancellations = spyOn(globalThis, "clearTimeout").mockImplementation((handle) => {
+					for (const timer of pending.keys()) {
+						if (timer === handle) pending.delete(timer);
+					}
+					originalClearTimeout(
+						typeof handle === "object" && handle !== null ? Number(handle) : handle,
+					);
+				});
+				const countTimers = (delay: number) =>
+					[...pending.values()].filter((timer) => timer.delay === delay).length;
+				const fireTimers = (delay: number) => {
+					for (const [handle, timer] of [...pending]) {
+						if (timer.delay !== delay) continue;
+						pending.delete(handle);
+						originalClearTimeout(handle);
+						timer.fire();
+					}
+				};
+				const waitFor = async (ready: () => boolean) => {
+					for (let attempt = 0; attempt < 2000; attempt++) {
+						if (ready()) return;
+						await new Promise<void>((resolve) => originalTimeout(resolve, 2));
+					}
+					throw new Error(
+						`Daemon did not reach the expected reconcile checkpoint: ${JSON.stringify({
+							timers: [...pending.values()].map(({ delay }) => delay),
+							logs: logs.slice(-10),
+						})}`,
+					);
+				};
+				const poll = async () => {
+					// The idle queue wakeup shares the watcher's 30-second interval.
+					await waitFor(() => countTimers(30_000) === 2);
+					fireTimers(30_000);
+					await waitFor(() => countTimers(30_000) === 2);
+				};
+				const send = (event: ServerEvent) => {
+					if (!events) throw new Error("Missing SSE connection");
+					events.enqueue(
+						new TextEncoder().encode(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`),
+					);
+				};
+				const deadline = originalTimeout(() => abortController.abort(), 10_000);
+				let releaseInventory: () => void = () => {};
+				const running = runSyncEngine({
+					environmentId: "agent-isolated",
+					adapter: {
+						agentType: "openclaw",
+						detect: async () => true,
+						getVersion: async () => null,
+						skills,
+					},
+					abort: abortController.signal,
+					abortController,
+					forcePollWatcher: true,
+				});
+				void running.catch(() => {});
+				try {
+					await waitFor(
+						() =>
+							countTimers(240_000) === 2 &&
+							countTimers(30_000) === 2 &&
+							logs.some(
+								(line) => line.includes('"event":"watcher.mode"') && line.includes('"skill_count"'),
+							),
+					);
+					const initial = rosterCalls();
+					for (let index = 0; index < 3; index++) await poll();
+					expect(rosterCalls()).toBe(initial);
+					for (let tick = 0; tick < 2; tick++) {
+						if (tick === 0 && failFirstTick) writeFileSync(failure, "fail this tick");
+						else rmSync(failure, { force: true });
+						const before = rosterCalls();
+						const inventoriesBefore = projectInventories;
+						fireTimers(240_000);
+						await waitFor(() => countTimers(240_000) === 2);
+						expect(rosterCalls()).toBe(before + 1);
+						const failed = tick === 0 && failFirstTick;
+						expect(projectInventories).toBe(inventoriesBefore + (connected && !failed ? 1 : 0));
+						if (!failed) {
+							for (let index = 0; index < 3; index++) await poll();
+							expect(rosterCalls()).toBe(before + 1);
+						}
+					}
+					for (let event = 0; event < 2; event++) {
+						const before = rosterCalls();
+						const scans = cleared.mock.calls.filter(
+							([area, resource]) => area === "push" && resource === "skill_scan:ghost",
+						).length;
+						send({
+							type: "skill_deleted",
+							project_id: "project-1",
+							skill_key: "ghost",
+							skills_revision: 2,
+						});
+						await waitFor(
+							() =>
+								cleared.mock.calls.filter(
+									([area, resource]) => area === "push" && resource === "skill_scan:ghost",
+								).length > scans,
+						);
+						// This authoritative absence needs its own fresh target confirmation.
+						expect(rosterCalls()).toBe(before + 2);
+					}
+					if (connected) {
+						holdInventory = new Promise<void>((resolve) => {
+							releaseInventory = resolve;
+						});
+						const before = rosterCalls();
+						const inventoriesBefore = projectInventories;
+						send({ type: "runtime_manifest_changed", environment_id: "agent-isolated" });
+						await waitFor(() => projectInventories === inventoriesBefore + 1);
+						expect(rosterCalls()).toBe(before + 1);
+						fireTimers(240_000);
+						await waitFor(() => rosterCalls() === before + 2);
+						expect(projectInventories).toBe(inventoriesBefore + 1);
+						holdInventory = undefined;
+						releaseInventory();
+						await waitFor(() => countTimers(240_000) === 2);
+						expect(rosterCalls()).toBe(before + 2);
+						expect(projectInventories).toBe(inventoriesBefore + 2);
+
+						// A later tick must not remove old Project bytes or authorize Cloud
+						// absences when config moves during the Project inventory request.
+						desired.length = 0;
+						holdInventory = new Promise<void>((resolve) => {
+							releaseInventory = resolve;
+						});
+						const moveCallsBefore = rosterCalls();
+						const moveInventoriesBefore = projectInventories;
+						const deletions = () =>
+							enqueued.mock.calls.filter(([item]) => item.kind === "skill_delete").length;
+						const deletesBefore = deletions();
+						fireTimers(240_000);
+						await waitFor(() => projectInventories === moveInventoriesBefore + 1);
+						const nextWorkspace = join(root, "next-workspace");
+						mkdirSync(nextWorkspace);
+						writeFileSync(roster, JSON.stringify([{ id: "main", workspace: nextWorkspace }]));
+						holdInventory = undefined;
+						releaseInventory();
+						await waitFor(() => countTimers(240_000) === 2);
+						expect(rosterCalls()).toBe(moveCallsBefore + 2);
+						expect(deletions()).toBe(deletesBefore);
+						for (const key of ["project-one", "project-two"]) {
+							expect(readFileSync(join(workspace, "skills", key, "SKILL.md"), "utf8")).toBe(
+								`# ${key}\n`,
+							);
+						}
+						expect(
+							logs.some((line) => line.includes("workspace changed during Skill operation")),
+						).toBe(true);
+					}
+				} finally {
+					abortController.abort();
+					releaseInventory();
+					events?.close();
+					await running.finally(() => {
+						originalClearTimeout(deadline);
+						for (const handle of pending.keys()) originalClearTimeout(handle);
+						cancellations.mockRestore();
+						timers.mockRestore();
+						random.mockRestore();
+						cleared.mockRestore();
+						enqueued.mockRestore();
+						process.env = originalEnv;
+					});
+				}
+			},
+		);
+	});
+
+	it.each([false, true])(
+		"reports drop deltas after failed heartbeats with bounded health text (long error=%s)",
+		async (longError) => {
+			const reports: Array<{
+				dropped_count_delta: number;
+				last_sync_error: string | null;
+			}> = [];
+			let finish: () => void = () => {};
+			await withStartupCase(
+				async (request) => {
+					const body = (await request.json()) as {
+						dropped_count_delta: number;
+						last_sync_error: string | null;
+					};
+					expect(body).not.toHaveProperty("reset_queue_counters");
+					reports.push(body);
+					if (reports.length === 1) return new Response("temporarily unavailable", { status: 500 });
+					if (reports.length === 3) finish();
+					return new Response(null, { status: 204 });
+				},
+				async ({ abortController, logs }) => {
+					finish = () => abortController.abort();
+					const queue = new RetryQueue({ agentType: "pi" });
+					queue.recordPermanentDrop();
+					queue.recordPermanentDrop("retry_exhausted");
+					const opts = {
+						environmentId: "agent-isolated",
+						adapter: adapterRegistry.pi.create(),
+						abort: abortController.signal,
+						abortController,
+						heartbeatIntervalMs: 1,
+					};
+					await heartbeatLoop(
+						opts,
+						new ApiClient({ requireAuth: false }),
+						queue,
+						abortController.signal,
+						() => ({
+							last_revision_seen: null,
+							last_sync_error: longError ? "x".repeat(10_000) : null,
+						}),
+						() => {},
+					);
+					const dropLogs = logs
+						.map((line): { event: string } => JSON.parse(line))
+						.filter(({ event }) => event === "engine.queue_dropped");
+					expect(dropLogs).toEqual([
+						expect.objectContaining({
+							dropped_count_delta: 2,
+							reasons: { permanent: 1, retry_exhausted: 1 },
+						}),
+					]);
+				},
+			);
+			expect(reports.map(({ dropped_count_delta }) => dropped_count_delta)).toEqual([2, 2, 0]);
+			const dropMessage = "queue_dropped: permanent=1, retry_exhausted=1";
+			const errorWithDrops = longError ? `${"x".repeat(500)}; ${dropMessage}` : dropMessage;
+			expect(reports.map(({ last_sync_error }) => last_sync_error)).toEqual([
+				errorWithDrops,
+				errorWithDrops,
+				longError ? "x".repeat(1000) : null,
+			]);
+			for (const report of reports) {
+				expect(report.last_sync_error?.length ?? 0).toBeLessThanOrEqual(1000);
+			}
+		},
+	);
+
+	it("bounds individual health errors and the reported heartbeat text", async () => {
+		const health = new SyncHealth();
+		health.set("push", "one", "x".repeat(10_000));
+		expect(health.project()).toBe("x".repeat(500));
+		health.clear("push", "one");
+		health.setIfAbsent("push", "two", "y".repeat(10_000));
+		expect(health.project()).toBe("y".repeat(500));
+		let reported: string | undefined;
+		await withStartupCase(
+			async (request) => {
+				const payload = (await request.json()) as { last_sync_error: string };
+				reported = payload.last_sync_error;
+				return new Response(null, { status: 204 });
+			},
+			async ({ abortController }) => {
+				const opts = {
+					environmentId: "agent-isolated",
+					adapter: adapterRegistry.pi.create(),
+					abort: abortController.signal,
+					abortController,
+				};
+				await heartbeatLoop(
+					opts,
+					new ApiClient({ requireAuth: false }),
+					new RetryQueue({ agentType: "pi" }),
+					abortController.signal,
+					() => {
+						abortController.abort();
+						return { last_revision_seen: null, last_sync_error: "z".repeat(10_000) };
+					},
+					() => {},
+				);
+			},
+		);
+		expect(reported).toBe("z".repeat(1000));
+	});
+
+	it("reloads a hash replaced by another process on the next scan", async () => {
+		await withStartupCase(
+			async () => Response.json({ id: "agent-isolated" }),
+			async ({ abortController }) => {
+				const session: RawSession = {
+					localSessionId: "external-write",
+					projectPath: null,
+					startedAt: new Date(0),
+					endedAt: null,
+					messageCount: 1,
+					inputTokens: 0,
+					outputTokens: 0,
+					cacheReadTokens: 0,
+					model: null,
+					modelsUsed: [],
+					durationSeconds: null,
+					summary: null,
+					messages: [{ role: "user", content: "new content" }],
+					rawFilePath: "/sessions/external-write",
+				};
+				const plan = planSessionUpload(session, "snapshot-v1");
+				const fence = sessionFence(new ApiClient(), {
+					environmentId: "agent-isolated",
+					adapter: "pi",
+					sourceSessionKey: session.localSessionId,
+				});
+				persistFencedSessionEntry(fence, { protocol: plan.protocol, local_hash: plan.localHash });
+				let scans = 0;
+				let resolved = false;
+				const adapter: AgentAdapter = {
+					agentType: "pi",
+					detect: async () => true,
+					getVersion: async () => null,
+					sessions: {
+						contentProtocol: async () => "snapshot-v1",
+						watchPaths: () => [],
+						collect: async () => ({ sessions: [], coverage: "complete", dedupedCount: 0 }),
+						scan: async () => ({
+							coverage: "complete",
+							batches: (async function* () {
+								scans++;
+								yield {
+									sessions: [session],
+									observedLocalSessionIds: [session.localSessionId],
+									dedupedCount: 0,
+								};
+								if (scans === 1)
+									persistFencedSessionEntry(fence, {
+										protocol: plan.protocol,
+										local_hash: "old hash",
+									});
+							})(),
+						}),
+						resolve: async () => {
+							resolved = true;
+							abortController.abort();
+							return null;
+						},
+					},
+				};
+				const originalTimeout = globalThis.setTimeout;
+				function fastTimeout(handler: TimerHandler, timeout?: number, ...args: unknown[]): number;
+				function fastTimeout<TArgs extends unknown[]>(
+					handler: (...args: TArgs) => void,
+					timeout?: number,
+					...args: TArgs
+				): ReturnType<typeof setTimeout>;
+				function fastTimeout(
+					handler: TimerHandler,
+					timeout?: number,
+					...args: unknown[]
+				): number | ReturnType<typeof setTimeout> {
+					if (typeof handler !== "function") throw new Error("unexpected string timer");
+					return originalTimeout(() => handler(...args), timeout === 300_000 ? 1 : timeout);
+				}
+				const timerSpy = spyOn(globalThis, "setTimeout").mockImplementation(
+					Object.assign(fastTimeout, { __promisify__: originalTimeout.__promisify__ }),
+				);
+				const deadline = originalTimeout(() => abortController.abort(), 5000);
+				try {
+					await runSyncEngine({
+						environmentId: "agent-isolated",
+						adapter,
+						abort: abortController.signal,
+						abortController,
+						forcePollWatcher: true,
+					});
+					expect(scans).toBeGreaterThanOrEqual(2);
+					expect(resolved).toBe(true);
+				} finally {
+					clearTimeout(deadline);
+					timerSpy.mockRestore();
+					abortController.abort();
+				}
+			},
+		);
+	});
+
+	it.each(["expired", "previous CLI"] as const)(
+		"requeues a %s block with the same source revision",
+		async (reason) => {
+			await withStartupCase(
+				async () => Response.json({ id: "agent-isolated" }),
+				async ({ abortController }) => {
+					const session: RawSession = {
+						localSessionId: "expired",
+						projectPath: null,
+						startedAt: new Date(0),
+						endedAt: null,
+						messageCount: 1,
+						inputTokens: 0,
+						outputTokens: 0,
+						cacheReadTokens: 0,
+						model: null,
+						modelsUsed: [],
+						durationSeconds: null,
+						summary: null,
+						messages: [{ role: "user", content: "unchanged" }],
+						rawFilePath: "/sessions/expired",
+						sourceRevision: "same-revision",
+					};
+					const api = new ApiClient();
+					const plan = planSessionUpload(session, "snapshot-v1");
+					persistFencedSessionEntry(
+						sessionFence(api, {
+							environmentId: "agent-isolated",
+							adapter: "pi",
+							sourceSessionKey: session.localSessionId,
+						}),
+						{
+							protocol: plan.protocol,
+							local_hash: plan.localHash,
+							source_revision: session.sourceRevision,
+							blocked: {
+								code: "legacy_session_too_large",
+								content_hash: plan.localHash,
+								message: "old rejection",
+								cli_version: reason === "previous CLI" ? "before-upgrade" : getCliVersion(),
+								blocked_at: new Date(
+									Date.now() - (reason === "expired" ? 25 * 60 * 60 * 1000 : 0),
+								).toISOString(),
+							},
+						},
+					);
+					let resolved = false;
+					const adapter: AgentAdapter = {
+						agentType: "pi",
+						detect: async () => true,
+						getVersion: async () => null,
+						sessions: {
+							contentProtocol: async () => "snapshot-v1",
+							watchPaths: () => [],
+							collect: async () => ({ sessions: [session], coverage: "complete", dedupedCount: 0 }),
+							scan: async (_request, known) => {
+								expect(known.has(session.localSessionId)).toBe(false);
+								return {
+									coverage: "complete",
+									batches: (async function* () {
+										yield {
+											sessions: [session],
+											observedLocalSessionIds: [session.localSessionId],
+											dedupedCount: 0,
+										};
+									})(),
+								};
+							},
+							resolve: async () => {
+								resolved = true;
+								abortController.abort();
+								return null;
+							},
+						},
+					};
+					const deadline = setTimeout(() => abortController.abort(), 5000);
+					try {
+						await runSyncEngine({
+							environmentId: "agent-isolated",
+							adapter,
+							abort: abortController.signal,
+							abortController,
+							forcePollWatcher: true,
+						});
+						expect(resolved).toBe(true);
+					} finally {
+						clearTimeout(deadline);
+						abortController.abort();
+					}
+				},
+			);
+		},
+	);
 
 	it("retains a preparing session while Skills and heartbeats progress, then recovers without restart", async () => {
 		let heartbeats = 0;
@@ -1705,6 +3020,8 @@ describe("daemon startup Agent lookup", () => {
 				);
 				globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 					const request = input instanceof Request ? input : new Request(input, init);
+					if (new URL(request.url).pathname.endsWith("/profiles"))
+						return new Response("Not Found", { status: 404 });
 					requests.push(request);
 					abortController.abort();
 					return Response.json({ id: "agent-owned", default_project_id: "project-1" });
@@ -1748,6 +3065,8 @@ describe("daemon startup Agent lookup", () => {
 				);
 				globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 					const request = input instanceof Request ? input : new Request(input, init);
+					if (new URL(request.url).pathname.endsWith("/profiles"))
+						return new Response("Not Found", { status: 404 });
 					requests.push(request);
 					writeFileSync(
 						registrationPath,

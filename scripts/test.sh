@@ -4,16 +4,21 @@ set -euo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$script_dir/.." && pwd)"
 
+if [[ "${1:-}" = postgres-drill ]]; then
+	exec timeout --signal=TERM --kill-after=30s 15m bash "$repo_root/scripts/postgres-drill/tests/run.sh"
+fi
+
 compose_project_name="${IFORGE_TEST_COMPOSE_PROJECT_NAME:-iforge-test-$$}"
 remove_test_runner_image=false
 provider_baseline_dir=""
+memory_output=""
 if [[ -z "${TEST_RUNNER_IMAGE:-}" ]]; then
 	export TEST_RUNNER_IMAGE="iforge-test-runner:${compose_project_name}"
 	remove_test_runner_image=true
 fi
 
 usage() {
-	echo "Usage: scripts/test.sh [all|ci|js|cli|cli-native|desktop|shared|sidecar|web|backend|runtime-vaults|runtime-systemd|provider-recovery-fixture] [suite args...]"
+	echo "Usage: scripts/test.sh [all|ci|js|mobile|cli|cli-lint|cli-native|preinstallation-artifact|desktop|shared|sidecar|web|backend|backend-lint|runtime-vaults|runtime-systemd|provider-recovery-fixture|hermes-upstream-contract|hermes-sync-memory|session-sync-memory] [suite args...]"
 }
 
 compose() {
@@ -22,7 +27,7 @@ compose() {
 
 validate_suite() {
 	case "$1" in
-		all|backend|ci|js|cli|cli-native|desktop|shared|sidecar|web|runtime-vaults|runtime-systemd|provider-recovery-fixture)
+		all|backend|backend-lint|ci|js|mobile|cli|cli-lint|cli-native|preinstallation-artifact|desktop|shared|sidecar|web|runtime-vaults|runtime-systemd|provider-recovery-fixture|hermes-upstream-contract|hermes-sync-memory|session-sync-memory)
 			;;
 		*)
 			echo "Unknown test suite: $1" >&2
@@ -134,8 +139,15 @@ run_on_host() {
 	# belongs to, which is the whole point of a classifier that labels every hit.
 	if [[ -e "$repo_root/.git" ]]; then
 		python3 "$repo_root/scripts/rewrite_brand_strings.py" --check
+		# 06.5: upstream spells the five workspace packages `@clawdi/*` and every merge step
+		# brings files that still do, which `bun install` cannot resolve against the fork's
+		# `@iforge/*` workspace names (D-01, no alias). The codemod's own --check fails naming
+		# PATH:LINE for any leaked reference; fix it with `rewrite_package_scope.py --apply`,
+		# or name a keep class in that script -- never widen its pattern.
+		python3 "$repo_root/scripts/rewrite_package_scope.py" --check
 	else
 		echo "WARNING: $repo_root/.git absent; skipped the brand-string drift check" >&2
+		echo "WARNING: $repo_root/.git absent; skipped the package-scope check" >&2
 	fi
 	if [[ "$suite" == runtime-systemd ]]; then
 		if [[ $# -gt 0 ]]; then
@@ -145,6 +157,16 @@ run_on_host() {
 		bash "$script_dir/test-systemd-command.sh"
 		return
 	fi
+	if [[ "$suite" == hermes-upstream-contract ]]; then
+		bash "$script_dir/test-hermes-upstream-contract.sh" "$@"
+		return
+	fi
+	local prewarm_output=""
+	if [[ "$suite" == preinstallation-artifact ]]; then
+		prewarm_output="$(realpath "${1:?Provide an existing empty output directory inside this checkout}")"
+		case "$prewarm_output/" in "$repo_root/"*) ;; *) echo "Artifact output must be inside this checkout" >&2; return 2;; esac
+		if [[ -n "$(ls -A "$prewarm_output")" ]]; then echo "Artifact output must be empty" >&2; return 2; fi
+	fi
 	local provider_output=""
 	if [[ "$suite" == provider-recovery-fixture ]]; then
 		provider_output="$(realpath "${1:?Provide an existing output directory inside this checkout}")"
@@ -153,6 +175,14 @@ run_on_host() {
 		[[ "$baseline_revision" =~ ^[0-9a-f]{40}$ ]] || return 2
 		provider_baseline_dir="$(mktemp -d "$repo_root/.provider-recovery-baseline.XXXXXX")"
 	fi
+	if [[ "$suite" == hermes-sync-memory || "$suite" == session-sync-memory ]]; then
+		memory_output="$(realpath "${1:?Provide an existing empty output directory inside this checkout}")"
+		case "$memory_output/" in "$repo_root/"*) ;; *) echo "Fixture output must be inside this checkout" >&2; return 2;; esac
+		if [[ -n "$(ls -A "$memory_output")" ]]; then echo "Memory fixture output must be empty" >&2; return 2; fi
+		local memory_baseline="${2:-9fb3842f53024821c53899c60b604d7dd103ecf8}"
+		[[ "$memory_baseline" =~ ^[0-9a-f]{40}$ ]] || return 2
+		provider_baseline_dir="$(mktemp -d "$repo_root/.session-memory-baseline.XXXXXX")"
+	fi
 
 	cleanup() {
 		compose down --remove-orphans --volumes >/dev/null
@@ -160,24 +190,85 @@ run_on_host() {
 			docker image rm "$TEST_RUNNER_IMAGE" >/dev/null 2>&1 || true
 		fi
 		if [[ -n "$provider_baseline_dir" ]]; then rm -rf "$provider_baseline_dir"; fi
+		if [[ -n "$memory_output" ]]; then
+			rm -rf "$memory_output/current" "$memory_output/before" "$memory_output/home" "$memory_output/hermes" "$memory_output/opencode.db"
+			rm -f "$memory_output/scenario.mjs" "$memory_output/memory-probe.mjs"
+		fi
 	}
 	trap cleanup EXIT
-	if [[ -n "$provider_baseline_dir" ]]; then
+	if [[ "$suite" == provider-recovery-fixture ]]; then
 		git -C "$repo_root" show "$baseline_revision:packages/cli/src/runtime/connection-provider-config.ts" > "$provider_baseline_dir/connection-provider-config.ts"
 	fi
+	if [[ "$suite" == hermes-sync-memory || "$suite" == session-sync-memory ]]; then
+		git -C "$repo_root" archive "$memory_baseline" packages/cli/src packages/cli/bin packages/cli/package.json | tar -x -C "$provider_baseline_dir"
+		printf 'baseline_commit=%s\n' "$memory_baseline"
+	fi
 
+	# Match the supported Node runtime used by the daemon. Older Node 24.19
+	# leaks Blob.stream() backing stores (nodejs/node#63577), obscuring CLI gains.
+	local build_args=() bake_args=()
+	if [[ "$suite" == hermes-sync-memory || "$suite" == session-sync-memory ]]; then
+		build_args+=(--build-arg NODE_VERSION=24.21.0)
+		bake_args+=(--set test-runner.args.NODE_VERSION=24.21.0)
+	fi
 	if [[ "${IFORGE_TEST_RUNNER_SKIP_BUILD:-0}" != "1" ]]; then
-		compose build test-runner
+		if [[ "${DOCKER_BUILD_LOAD:-0}" == "1" ]]; then
+			# Bake accepts the Compose graph and explicitly exports to the daemon.
+			(
+				cd "$repo_root"
+				docker buildx bake --file docker-compose.test.yml --load "${bake_args[@]}" test-runner
+			)
+		else
+			compose build "${build_args[@]}" test-runner
+		fi
 	fi
 
 	local run_args=(run --rm)
-	if [[ -n "$provider_baseline_dir" ]]; then
+	if [[ "$suite" == preinstallation-artifact ]]; then run_args+=(--volume "$prewarm_output:/prewarm-artifacts"); fi
+	if [[ "$suite" == provider-recovery-fixture ]]; then
 		run_args+=(--volume "$provider_baseline_dir:/provider-baseline:ro" --volume "$provider_output:/provider-artifacts")
+	fi
+	if [[ "$suite" == hermes-sync-memory || "$suite" == session-sync-memory ]]; then
+		run_args+=(--volume "$provider_baseline_dir:/memory-baseline:ro" --volume "$memory_output:/memory-artifacts")
 	fi
 	if ! needs_postgres "$suite"; then
 		run_args+=(--no-deps)
 	fi
 	compose "${run_args[@]}" test-runner bash /repo/scripts/test.sh --in-container "$suite" "$@"
+	if [[ "$suite" == hermes-sync-memory || "$suite" == session-sync-memory ]]; then
+		local memory_args=(--rm --network none --cpus 2 --memory 4g --memory-swap 4g --pids-limit 128 --user 1000:1000 --volume "$memory_output:/memory-artifacts" --env IFORGE_TEST_MEMORY_FIXTURE_ROOT=/memory-artifacts)
+		local adapter build
+		for adapter in hermes openclaw; do
+			docker run "${memory_args[@]}" "$TEST_RUNNER_IMAGE" node /memory-artifacts/scenario.mjs --many-medium --idle --seed "--adapter=$adapter"
+			for build in before current; do
+				docker run "${memory_args[@]}" "$TEST_RUNNER_IMAGE" node /memory-artifacts/scenario.mjs --many-medium --idle "--adapter=$adapter" "--build=$build" > "$memory_output/$adapter-$build-idle.log" 2>&1
+				cat "$memory_output/$adapter-$build-idle.log"
+			done
+			docker run "${memory_args[@]}" "$TEST_RUNNER_IMAGE" node /memory-artifacts/scenario.mjs --many-medium --seed "--adapter=$adapter"
+			for build in before current; do
+				docker run "${memory_args[@]}" "$TEST_RUNNER_IMAGE" node /memory-artifacts/scenario.mjs --many-medium "--adapter=$adapter" "--build=$build" > "$memory_output/$adapter-$build.log" 2>&1
+				cat "$memory_output/$adapter-$build.log"
+			done
+			local policy
+			for policy in --max-old-space-size=256 --max-semi-space-size=16; do
+				local policy_name=old256
+				if [[ "$policy" == --max-semi-space-size=16 ]]; then policy_name=semi16; fi
+				docker run "${memory_args[@]}" --env "NODE_OPTIONS=$policy" "$TEST_RUNNER_IMAGE" node /memory-artifacts/scenario.mjs --many-medium "--adapter=$adapter" --build=current > "$memory_output/$adapter-current-$policy_name.log" 2>&1
+				cat "$memory_output/$adapter-current-$policy_name.log"
+			done
+		done
+	fi
+	if [[ "$suite" == session-sync-memory ]]; then
+		# Preserve the existing tighter ceiling for single large-history regressions.
+		local session_memory_args=(--rm --network none --cpus 2 --memory 512m --memory-swap 512m --pids-limit 128 --user 1000:1000 --volume "$memory_output:/memory-artifacts" --env IFORGE_TEST_MEMORY_FIXTURE_ROOT=/memory-artifacts)
+		local adapter
+		for adapter in hermes codex claude_code pi opencode openclaw; do
+			rm -rf "$memory_output/home" "$memory_output/hermes" "$memory_output/opencode.db"
+			docker run "${session_memory_args[@]}" "$TEST_RUNNER_IMAGE" node /memory-artifacts/scenario.mjs --seed "--adapter=$adapter"
+			docker run "${session_memory_args[@]}" "$TEST_RUNNER_IMAGE" node /memory-artifacts/scenario.mjs "--adapter=$adapter" > "$memory_output/$adapter-large.log" 2>&1
+			cat "$memory_output/$adapter-large.log"
+		done
+	fi
 }
 
 source_dir="${IFORGE_REPO_SOURCE:-/repo}"
@@ -192,6 +283,7 @@ copy_repo() {
 		--exclude '.git' \
 		--exclude '.paseo/' \
 		--exclude '.turbo/' \
+		--exclude 'test-results/' \
 		--exclude 'node_modules/' \
 		--exclude '**/node_modules/' \
 		--exclude 'backend/.venv/' \
@@ -210,7 +302,11 @@ copy_repo() {
 }
 
 install_js() {
-	bun install --frozen-lockfile --ignore-scripts
+	bun install --frozen-lockfile --ignore-scripts --network-concurrency=16
+	# The disposable container disk holds Bun's cache: the mobile dependency
+	# graph exceeds the former 2 GiB tmpfs. Release the cache after installation;
+	# node_modules remains available and no cache persists between runs.
+	find "${BUN_INSTALL_CACHE_DIR:?}" -mindepth 1 -delete
 }
 
 install_backend() {
@@ -252,6 +348,10 @@ desktop_typecheck() {
 
 desktop_tests() {
 	bun run --cwd apps/desktop test:internal
+}
+
+mobile_tests() {
+	bun run --cwd apps/mobile test:internal "$@"
 }
 
 shared_typecheck() {
@@ -296,6 +396,7 @@ run_js() {
 	install_js
 	workspace_typecheck
 	desktop_tests
+	mobile_tests
 	web_tests
 	shared_tests
 	sidecar_tests
@@ -312,6 +413,12 @@ run_desktop() {
 	install_js
 	desktop_typecheck
 	desktop_tests
+}
+
+run_mobile() {
+	install_js
+	bun run --cwd apps/mobile typecheck
+	mobile_tests "$@"
 }
 
 run_shared() {
@@ -336,7 +443,12 @@ run_web() {
 run_runtime_vaults() {
 	install_js
 	cli_typecheck
-	cli_tests src/runtime/vault-files.test.ts src/runtime/hosted-bundled-skill.test.ts src/serve/sse-client.test.ts src/serve/vault-sync.test.ts src/lib/environment-registration.test.ts tests/commands/setup.test.ts
+	local test_file
+	for test_file in src/runtime/vault-files.test.ts src/runtime/hosted-bundled-skill.test.ts \
+		src/serve/sse-client.test.ts src/serve/vault-sync.test.ts \
+		src/lib/environment-registration.test.ts tests/commands/setup.test.ts; do
+		cli_tests "$test_file" </dev/null
+	done
 	install_backend
 	backend_tests -s tests/test_runtime_vaults.py tests/test_vault_requests.py tests/test_vault.py "$@"
 }
@@ -344,6 +456,16 @@ run_runtime_vaults() {
 run_backend() {
 	install_backend
 	backend_tests "$@"
+}
+
+run_backend_lint() {
+	install_backend
+	(
+		cd backend
+		uv run ruff check .
+		uv run ruff format --check "${@:-.}"
+		uv run --extra mem0 python scripts/type_governance.py owned
+	)
 }
 
 run_ci() {
@@ -356,6 +478,7 @@ run_ci() {
 	workspace_typecheck
 	runner_contract_tests
 	desktop_tests
+	mobile_tests
 	web_tests src/hosted/oss-clean.test.ts
 	web_build
 	shared_tests
@@ -390,14 +513,44 @@ run_in_container() {
 			fi
 			run_js
 			;;
+		mobile)
+			run_mobile "$@"
+			;;
 		cli)
 			run_cli "$@"
+			;;
+		cli-lint)
+			install_js
+			BIOME_THREADS=2 bunx --no-install biome check "${@:-packages/cli/src}"
+			;;
+		preinstallation-artifact)
+			install_js
+			# The same minified build as the published package.
+			bun run --cwd packages/cli build
+			(cd packages/cli && bun pm pack --destination /prewarm-artifacts)
 			;;
 		cli-native)
 			install_js
 			cli_typecheck
 			bun run --cwd packages/cli build:native
 			IFORGE_NATIVE_BINARY="$work_dir/packages/cli/dist-native/linux-x64/iforge" cli_tests tests/e2e/native-installer.e2e.test.ts tests/e2e/native-daemon.e2e.test.ts
+			;;
+		hermes-sync-memory|session-sync-memory)
+			install_js
+			cli_typecheck
+			bun build packages/cli/tests/fixtures/hermes-sync-memory/scenario.ts --target=node --outfile=/memory-artifacts/scenario.mjs
+			cp packages/cli/tests/fixtures/hermes-sync-memory/memory-probe.mjs /memory-artifacts/
+			bun run --cwd packages/cli build
+			mkdir -p /memory-artifacts/current
+			cp -R packages/cli/dist packages/cli/bin packages/cli/package.json /memory-artifacts/current/
+			# Replace the complete CLI source snapshot in the disposable runner,
+			# including upload/engine changes, rather than only the Hermes adapter.
+			rm -rf packages/cli/src
+			cp -R /memory-baseline/packages/cli/src packages/cli/src
+			cp /memory-baseline/packages/cli/package.json packages/cli/package.json
+			bun run --cwd packages/cli build
+			mkdir -p /memory-artifacts/before
+			cp -R packages/cli/dist /memory-baseline/packages/cli/bin packages/cli/package.json /memory-artifacts/before/
 			;;
 		provider-recovery-fixture)
 			install_js
@@ -439,6 +592,9 @@ run_in_container() {
 			;;
 		runtime-vaults)
 			run_runtime_vaults "$@"
+			;;
+		backend-lint)
+			run_backend_lint "$@"
 			;;
 		backend)
 			run_backend "$@"

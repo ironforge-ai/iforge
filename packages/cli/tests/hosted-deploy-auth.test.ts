@@ -15,14 +15,7 @@ import {
 } from "../src/lib/hosted-deploy-client";
 
 function oauthToken(exp: number): string {
-	const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
-	return `${encode({ alg: "RS256", typ: "at+jwt" })}.${encode({
-		iss: "https://clerk.example.test",
-		client_id: "clawdi-cli",
-		aud: "clawdi-api",
-		sub: "user_same_sub",
-		exp,
-	})}.signature`;
+	return `opaque-token-${exp}`;
 }
 
 let priorClawdiHome: string | undefined;
@@ -67,13 +60,36 @@ describe("Hosted deploy auth boundary", () => {
 		);
 	});
 
-	test("requires the single canonical Clerk OAuth login", async () => {
+	test("requires browser sign-in with an actionable command", async () => {
 		const provider = createHostedDeployAuthProvider({
 			cloudApiUrl: "https://cloud.example.test",
 			hostedApiUrl: "https://deploy.example.test",
 		});
 		await expect(provider.getAccessToken()).rejects.toBeInstanceOf(HostedDeployAuthorizationError);
+		await expect(provider.getAccessToken()).rejects.toThrow(
+			"Deploying a Cloud Agent needs a browser sign-in. Run `iforge auth login` (not --manual).",
+		);
 	});
+
+	test.each([
+		{
+			credential: { token: "invalid", expiresAt: "invalid" },
+			message: "Your sign-in has an invalid expiry. Run `iforge auth login` again.",
+		},
+		{
+			credential: { token: oauthToken(2_000_000_000), expiresAt: "invalid" },
+			message: "Your sign-in has an invalid expiry. Run `iforge auth login` again.",
+		},
+		{
+			credential: { token: oauthToken(1_000_000_000), expiresAt: "2020-01-01T00:00:00Z" },
+			message: "Your sign-in expired. Run `iforge auth login` again.",
+		},
+	])(
+		"explains invalid credentials without naming the auth vendor: $message",
+		({ credential, message }) => {
+			expect(() => assertHostedDeployAccessToken(credential)).toThrow(message);
+		},
+	);
 
 	test("rejects legacy Cloud keys and expired OAuth credentials", () => {
 		const now = Date.parse("2026-07-28T00:00:00Z");
@@ -103,10 +119,8 @@ describe("Hosted deploy auth boundary", () => {
 			accessTokenExpiresAt: new Date(now - 60_000).toISOString(),
 			issuer: "https://clerk.example.test",
 			clientId: "clawdi-cli",
-			audience: "clawdi-api",
 			tokenEndpoint: "https://clerk.example.test/oauth/token",
 			scopes: ["openid", "profile", "email"],
-			subject: "user_same_sub",
 			userId: "cloud-local-user",
 			endpointBinding: {
 				version: 1,
@@ -125,6 +139,7 @@ describe("Hosted deploy auth boundary", () => {
 					access_token: token,
 					refresh_token: "refresh-rotated",
 					token_type: "Bearer",
+					expires_in: 3600,
 					scope: "openid profile email",
 				});
 			}
@@ -137,13 +152,15 @@ describe("Hosted deploy auth boundary", () => {
 			});
 		};
 		const cloud = new ApiClient();
-		await unwrap(cloud.GET("/v1/auth/me"));
+		unwrap(await cloud.GET("/v1/auth/me"));
 
 		const hosted = new HostedDeployClient({
 			baseUrl: "https://deploy.example.test",
 			fetch: async (request) => {
 				authorizations.push(request.headers.get("authorization") ?? "");
 				requestUrls.push(request.url);
+				expect(request.headers.has("X-Clawdi-Machine-ID")).toBe(false);
+				expect(request.headers.has("X-Clawdi-Skill-Sync-Protocol")).toBe(false);
 				return request.url.endsWith("/v1/ai-providers")
 					? Response.json({ providers: [] })
 					: Response.json([]);
@@ -209,4 +226,40 @@ describe("Hosted deploy auth boundary", () => {
 		]);
 		expect(await requests[0]?.text()).toBe(await requests[1]?.text());
 	});
+
+	test.each(["3", "2.001", "Sun, 06 Nov 1994 08:49:37 GMT"])(
+		"does not retry checkout for the unsupported Retry-After value %s",
+		async (retryAfter) => {
+			let requests = 0;
+			const delays: number[] = [];
+			const hosted = new HostedDeployClient({
+				baseUrl: "https://deploy.example.test",
+				auth: {
+					getAccessToken: async () => ({
+						token: "opaque-checkout-token",
+						expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+					}),
+				},
+				sleep: async (delay) => {
+					delays.push(delay);
+				},
+				fetch: async () => {
+					requests += 1;
+					return Response.json(
+						{ detail: "A billing operation is already in progress" },
+						{ status: 409, headers: { "Retry-After": retryAfter } },
+					);
+				},
+			});
+
+			await expect(
+				hosted.checkout(
+					{ plan_slug: "compute_basic", funding_source: "stripe" },
+					"checkout-stable",
+				),
+			).rejects.toMatchObject({ status: 409 });
+			expect(requests).toBe(1);
+			expect(delays).toEqual([]);
+		},
+	);
 });

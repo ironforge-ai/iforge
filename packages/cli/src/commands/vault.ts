@@ -3,15 +3,97 @@ import * as p from "@clack/prompts";
 import chalk from "chalk";
 import { ApiClient, unwrap } from "../lib/api-client";
 import { getClawdiAccessToken } from "../lib/clerk-oauth";
-import { isLoggedIn } from "../lib/config";
+import { requireUuid } from "../lib/cli-options";
+import { commandResult, emit, message, wantsJson } from "../lib/command-output";
 import { parseDotenvDetailed } from "../lib/dotenv";
 import { listProjects, resolveProjectId } from "../lib/project-resolver";
+import { confirmOrRequireYes } from "../lib/prompts";
+import { requireAuth } from "../lib/require-auth";
 import { sanitizeMetadata } from "../lib/sanitize";
 import { buildExactClawdiReference } from "../lib/secret-references";
 import { isInteractive } from "../lib/tty";
 
 const VAULT_SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,198}[a-z0-9])?$/;
 const VAULT_ITEM_SEGMENT_RE = /^[A-Za-z0-9_.-]+$/;
+
+const VAULT_REQUEST_WAIT_MS = 5 * 60 * 1000;
+const VAULT_REQUEST_POLL_MS = 2000;
+
+export async function vaultRequest(
+	key: string,
+	opts: { project?: string; wait?: boolean; json?: boolean } = {},
+	dependencies: { now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<void> {
+	requireAuth();
+	const { vaultSlug, section, field } = parseVaultKey(key);
+	const api = new ApiClient();
+	const projectId = requireUuid(
+		await resolveProjectId(api.baseUrl, await api.getAccessToken(), opts.project),
+		"Project ID",
+	);
+	const catalog = await fetchAllVaults(api, projectId);
+	const matches = catalog.items.filter((vault) => vault.slug === vaultSlug);
+	if (matches.length !== 1 || !matches[0]) {
+		throw new Error(
+			`Vault ${vaultSlug} must match exactly one vault attached to this project. Run iforge vault list --project ${projectId}.`,
+		);
+	}
+	const created = unwrap(
+		await api.POST("/v1/vault/requests", {
+			body: {
+				project_id: projectId,
+				vault_id: requireUuid(matches[0].id, "Vault ID"),
+				slug: vaultSlug,
+				section,
+				fields: [field],
+				expires_in_seconds: 3600,
+			},
+		}),
+	);
+	requireUuid(created.id, "Request ID");
+	// Select metadata explicitly: secret values never belong in command output.
+	let status = created.status;
+	const result = () => ({
+		schemaVersion: "clawdi.vaultRequest.v1",
+		id: created.id,
+		url: created.url,
+		status,
+		expires_at: created.expires_at,
+	});
+	if (!opts.json) console.log(`Request: ${created.id}\nOpen to supply the secret: ${created.url}`);
+	if (opts.wait) {
+		if (opts.json) console.error(`Request ${created.id}: ${created.url}`);
+		const now = dependencies.now ?? Date.now;
+		const sleep =
+			dependencies.sleep ??
+			((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+		const deadline = now() + VAULT_REQUEST_WAIT_MS;
+		while (status === "pending" && now() < deadline) {
+			await sleep(Math.min(VAULT_REQUEST_POLL_MS, deadline - now()));
+			if (now() >= deadline) break;
+			const polled = unwrap(
+				await api.GET("/v1/vault/requests/{request_id}", {
+					params: { path: { request_id: created.id } },
+					signal: AbortSignal.timeout(Math.max(1, deadline - now())),
+				}),
+			);
+			if (polled.id !== created.id)
+				throw new Error(
+					"iforge returned a different secret request. Stop waiting and create a new request.",
+				);
+			status = polled.status;
+		}
+	}
+	if (opts.json) emit(result());
+	else console.log(`Status: ${status}`);
+	if (opts.wait && status !== "supplied") {
+		throw new Error(
+			status === "pending"
+				? `Timed out waiting for request ${created.id}. The request remains pending.`
+				: `Secret request ${created.id} is ${status}. Create a new request.`,
+		);
+	}
+}
 const BROAD_VAULT_SLUGS = new Set([
 	"dev",
 	"development",
@@ -22,13 +104,6 @@ const BROAD_VAULT_SLUGS = new Set([
 	"test",
 	"testing",
 ]);
-
-function requireAuth() {
-	if (!isLoggedIn()) {
-		console.log(chalk.red("Not logged in. Run `iforge auth login` first."));
-		process.exit(1);
-	}
-}
 
 interface VaultListRow {
 	id: string;
@@ -102,6 +177,7 @@ async function fetchAllVaults(api: ApiClient, projectId?: string): Promise<Vault
 }
 
 interface VaultSetOptions {
+	json?: boolean;
 	project?: string;
 	value?: string;
 	stdin?: boolean;
@@ -118,13 +194,22 @@ export async function vaultSet(key: string, opts: VaultSetOptions = {}) {
 
 	const value = await readVaultSetValue(key, opts);
 	if (value === null) {
+		commandResult(opts.json, "clawdi.vaultSet.v1", {
+			vault: vaultSlug,
+			section,
+			keys: [field],
+			status: "cancelled",
+		});
 		return;
 	}
 
 	const api = new ApiClient();
 
 	const targetProject = await resolveVaultWriteProject(api, opts.project);
-	console.log(chalk.gray(`  Target: ${formatVaultTarget(vaultSlug, section, targetProject)}`));
+	message(
+		opts.json,
+		chalk.gray(`  Target: ${formatVaultTarget(vaultSlug, section, targetProject)}`),
+	);
 
 	const vaultId = await ensureVault(api, vaultSlug, vaultSlug, targetProject.projectId);
 	await warnIfSharedVaultWrite(api, vaultSlug);
@@ -139,12 +224,21 @@ export async function vaultSet(key: string, opts: VaultSetOptions = {}) {
 		}),
 	);
 
-	console.log(chalk.green(`✓ Stored ${normalizedKey}`));
-	console.log(
+	message(opts.json, chalk.green(`✓ Stored ${normalizedKey}`));
+	message(
+		opts.json,
 		chalk.gray(
 			`  Reference: ${buildExactClawdiReference(targetProject.projectId, vaultSlug, section, field)}`,
 		),
 	);
+	commandResult(opts.json, "clawdi.vaultSet.v1", {
+		project_id: targetProject.projectId,
+		vault_id: vaultId,
+		vault: vaultSlug,
+		section,
+		keys: [field],
+		status: "stored",
+	});
 }
 
 export async function vaultList(opts: { json?: boolean; project?: string } = {}) {
@@ -174,7 +268,7 @@ export async function vaultList(opts: { json?: boolean; project?: string } = {})
 			})
 			.then(unwrap);
 
-	if (opts.json || !process.stdout.isTTY) {
+	if (wantsJson(opts)) {
 		// Emit an array so tooling can inspect each vault with its
 		// attached Projects. Keys belong to the vault; project_ids are
 		// where that vault is available.
@@ -202,7 +296,7 @@ export async function vaultList(opts: { json?: boolean; project?: string } = {})
 					: [],
 			});
 		}
-		console.log(JSON.stringify(out, null, 2));
+		emit({ schemaVersion: "clawdi.vaultList.v2", vaults: out });
 		return;
 	}
 
@@ -243,7 +337,7 @@ export async function vaultList(opts: { json?: boolean; project?: string } = {})
 		console.log(chalk.white(`Project ${projectLabel(group.projectId)}`));
 		for (const { vault, items } of group.rows) {
 			const projectCount = vaultProjectIds(vault).length;
-			const attachedSummary = projectCount > 1 ? ` (${projectCount} attached Projects)` : "";
+			const attachedSummary = projectCount > 1 ? ` (${projectCount} attached projects)` : "";
 			console.log(chalk.gray(`  Vault ${sanitizeMetadata(vault.slug)}${attachedSummary}`));
 			for (const row of group.projectId
 				? buildVaultReferenceRows(group.projectId, vault.slug, items)
@@ -256,13 +350,15 @@ export async function vaultList(opts: { json?: boolean; project?: string } = {})
 }
 
 interface VaultProjectOptions {
+	json?: boolean;
 	project?: string;
+	yes?: boolean;
 }
 
 export async function vaultAttach(vaultSlugArg: string, opts: VaultProjectOptions = {}) {
 	requireAuth();
 	if (!opts.project) {
-		throw new Error("Pass --project to choose which Project should use this Vault.");
+		throw new Error("Pass --project to choose which project should use this vault.");
 	}
 
 	const vaultSlug = cleanVaultSlug(vaultSlugArg);
@@ -271,37 +367,53 @@ export async function vaultAttach(vaultSlugArg: string, opts: VaultProjectOption
 	const vault = await loadVault(api, vaultSlug);
 	if (!vault) {
 		throw new Error(
-			`No Vault named "${vaultSlug}" was found. Store a key first with \`iforge vault set ${vaultSlug}/KEY --prompt\`.`,
+			`No vault named "${vaultSlug}" was found. Store a key first with \`iforge vault set ${vaultSlug}/KEY --prompt\`.`,
 		);
 	}
 	const projectIdsBefore = vaultProjectIds(vault);
 	if (projectIdsBefore.includes(targetProject.projectId)) {
-		console.log(
+		message(
+			opts.json,
 			chalk.gray(
 				`Vault "${sanitizeMetadata(vaultSlug)}" is already available in ${formatProjectTarget(targetProject)}.`,
 			),
 		);
+		commandResult(opts.json, "clawdi.vaultAttach.v1", {
+			project_id: targetProject.projectId,
+			vault_id: vault.id,
+			vault: vaultSlug,
+			status: "already_attached",
+		});
 		return;
 	}
 
 	await ensureVault(api, vaultSlug, vaultSlug, targetProject.projectId);
 	const attachedCount = projectIdsBefore.length + 1;
-	console.log(
+	message(
+		opts.json,
 		chalk.green(
 			`✓ Attached vault "${sanitizeMetadata(vaultSlug)}" to ${formatProjectTarget(targetProject)}`,
 		),
 	);
-	console.log(
+	message(
+		opts.json,
 		chalk.gray(
-			`  Keys in this Vault are now available from ${attachedCount} Project${attachedCount === 1 ? "" : "s"} and remain one shared key set.`,
+			`  Keys in this vault are now available from ${attachedCount} project${attachedCount === 1 ? "" : "s"} and remain one shared key set.`,
 		),
 	);
+	commandResult(opts.json, "clawdi.vaultAttach.v1", {
+		project_id: targetProject.projectId,
+		vault_id: vault.id,
+		vault: vaultSlug,
+		status: "attached",
+		attached_project_count: attachedCount,
+	});
 }
 
 export async function vaultDetach(vaultSlugArg: string, opts: VaultProjectOptions = {}) {
 	requireAuth();
 	if (!opts.project) {
-		throw new Error("Pass --project to choose which Project should stop using this Vault.");
+		throw new Error("Pass --project to choose which project should stop using this vault.");
 	}
 
 	const vaultSlug = cleanVaultSlug(vaultSlugArg);
@@ -309,15 +421,35 @@ export async function vaultDetach(vaultSlugArg: string, opts: VaultProjectOption
 	const targetProject = await resolveVaultWriteProject(api, opts.project);
 	const vault = await loadVault(api, vaultSlug);
 	if (!vault) {
-		throw new Error(`No Vault named "${vaultSlug}" was found.`);
+		throw new Error(`No vault named "${vaultSlug}" was found.`);
 	}
 	const projectIdsBefore = vaultProjectIds(vault);
 	if (!projectIdsBefore.includes(targetProject.projectId)) {
-		console.log(
+		message(
+			opts.json,
 			chalk.gray(
 				`Vault "${sanitizeMetadata(vaultSlug)}" is not attached to ${formatProjectTarget(targetProject)}.`,
 			),
 		);
+		commandResult(opts.json, "clawdi.vaultDetach.v1", {
+			project_id: targetProject.projectId,
+			vault_id: vault.id,
+			vault: vaultSlug,
+			status: "not_attached",
+		});
+		return;
+	}
+	if (
+		!(await confirmOrRequireYes(
+			`Detach vault ${sanitizeMetadata(vaultSlug)} from ${formatProjectTarget(targetProject)}?`,
+			{ yes: opts.yes, action: "detach this vault" },
+		))
+	) {
+		commandResult(opts.json, "clawdi.vaultDetach.v1", {
+			project_id: targetProject.projectId,
+			vault: vaultSlug,
+			status: "cancelled",
+		});
 		return;
 	}
 
@@ -330,16 +462,25 @@ export async function vaultDetach(vaultSlugArg: string, opts: VaultProjectOption
 		}),
 	);
 	const remainingCount = Math.max(projectIdsBefore.length - 1, 0);
-	console.log(
+	message(
+		opts.json,
 		chalk.green(
 			`✓ Detached vault "${sanitizeMetadata(vaultSlug)}" from ${formatProjectTarget(targetProject)}`,
 		),
 	);
-	console.log(
+	message(
+		opts.json,
 		chalk.gray(
-			`  No keys were deleted. This Vault remains attached to ${remainingCount} Project${remainingCount === 1 ? "" : "s"}.`,
+			`  No keys were deleted. This vault remains attached to ${remainingCount} project${remainingCount === 1 ? "" : "s"}.`,
 		),
 	);
+	commandResult(opts.json, "clawdi.vaultDetach.v1", {
+		project_id: targetProject.projectId,
+		vault_id: vault.id,
+		vault: vaultSlug,
+		status: "detached",
+		attached_project_count: remainingCount,
+	});
 }
 
 interface VaultReferenceRow {
@@ -368,6 +509,7 @@ function buildVaultReferenceRows(
 }
 
 interface VaultImportOptions {
+	json?: boolean;
 	yes?: boolean;
 	project?: string;
 	section?: string;
@@ -388,17 +530,24 @@ export async function vaultImport(file: string, opts: VaultImportOptions = {}) {
 	}
 
 	if (parsed.skippedInvalidIdentifiers.length > 0) {
-		console.log(chalk.yellow(formatSkippedInvalidIdentifiers(parsed.skippedInvalidIdentifiers)));
+		console.error(chalk.yellow(formatSkippedInvalidIdentifiers(parsed.skippedInvalidIdentifiers)));
 	}
 
 	if (Object.keys(fields).length === 0) {
-		console.log(
+		message(
+			opts.json,
 			chalk.gray(
 				parsed.skippedInvalidIdentifiers.length > 0
 					? "No valid keys found in file."
 					: "No keys found in file.",
 			),
 		);
+		commandResult(opts.json, "clawdi.vaultImport.v1", {
+			vault: vaultSlug,
+			section,
+			keys: [],
+			status: "empty",
+		});
 		return;
 	}
 
@@ -406,20 +555,24 @@ export async function vaultImport(file: string, opts: VaultImportOptions = {}) {
 	const targetProject = await resolveVaultWriteProject(api, opts.project);
 	const target = formatVaultTarget(vaultSlug, section, targetProject);
 
-	// Skip the confirmation prompt under `--yes` so CI / scripted
-	// imports (demos, .env bootstrap) don't hang on stdin. The
-	// preview banner still renders so the operator can see what
-	// just landed.
 	p.note(
 		Object.keys(fields).join("\n"),
 		`${Object.keys(fields).length} keys from ${file} -> ${target}`,
+		{ output: process.stderr },
 	);
-	if (!opts.yes) {
-		const ok = await p.confirm({ message: `Import these keys to ${target}?` });
-		if (p.isCancel(ok) || !ok) {
-			p.cancel("Cancelled.");
-			return;
-		}
+	if (
+		!(await confirmOrRequireYes(`Import these keys to ${target}?`, {
+			yes: opts.yes,
+			action: `import these keys to ${target}`,
+		}))
+	) {
+		commandResult(opts.json, "clawdi.vaultImport.v1", {
+			vault: vaultSlug,
+			section,
+			keys: Object.keys(fields).sort(),
+			status: "cancelled",
+		});
+		return;
 	}
 
 	const vaultId = await ensureVault(
@@ -440,18 +593,28 @@ export async function vaultImport(file: string, opts: VaultImportOptions = {}) {
 		}),
 	);
 
-	console.log(chalk.green(`✓ Imported ${Object.keys(fields).length} keys to ${target}`));
-	console.log(chalk.gray("  References:"));
+	message(opts.json, chalk.green(`✓ Imported ${Object.keys(fields).length} keys to ${target}`));
+	message(opts.json, chalk.gray("  References:"));
 	for (const field of Object.keys(fields).sort()) {
-		console.log(
+		message(
+			opts.json,
 			chalk.gray(
 				`    ${sanitizeMetadata(field)}=${buildExactClawdiReference(targetProject.projectId, vaultSlug, section, field)}`,
 			),
 		);
 	}
+	commandResult(opts.json, "clawdi.vaultImport.v1", {
+		project_id: targetProject.projectId,
+		vault_id: vaultId,
+		vault: vaultSlug,
+		section,
+		keys: Object.keys(fields).sort(),
+		status: "imported",
+	});
 }
 
 interface VaultRmOptions {
+	json?: boolean;
 	project?: string;
 	yes?: boolean;
 	global?: boolean;
@@ -462,35 +625,34 @@ export async function vaultRm(key: string, opts: VaultRmOptions = {}) {
 
 	const { vaultSlug, section, field } = parseVaultKey(key);
 	const normalizedKey = formatVaultKey(vaultSlug, section, field);
-	if (!opts.yes && !isInteractive()) {
-		throw new Error(
-			"Cannot prompt for vault deletion in a non-interactive shell. Pass --yes to confirm explicitly.",
-		);
-	}
 
 	const api = new ApiClient();
 	const targetProject = await resolveVaultWriteProject(api, opts.project);
 	const target = formatVaultTarget(vaultSlug, section, targetProject);
 	const vault = await loadVault(api, vaultSlug);
-	if (!vault) throw new Error(`No Vault named "${vaultSlug}" was found.`);
+	if (!vault) throw new Error(`No vault named "${vaultSlug}" was found.`);
 	const attachedProjectIds = vaultProjectIds(vault);
 	if (attachedProjectIds.length > 1 && !opts.global) {
 		throw new Error(
-			`Refusing to delete ${normalizedKey} from shared vault "${vaultSlug}". This Vault is attached to ${attachedProjectIds.length} Projects, so deleting the key would remove it for every Project. Re-run with --global after you have confirmed that is intended.`,
+			`Refusing to delete ${normalizedKey} from shared vault "${vaultSlug}". This vault is attached to ${attachedProjectIds.length} projects, so deleting the key would remove it for every project. Re-run with --global after you have confirmed that is intended.`,
 		);
 	}
 
-	if (!opts.yes) {
-		const ok = await p.confirm({
-			message:
-				attachedProjectIds.length > 1
-					? `Delete ${normalizedKey} globally from ${attachedProjectIds.length} Projects using ${target}?`
-					: `Delete ${normalizedKey} from ${target}?`,
+	if (
+		!(await confirmOrRequireYes(
+			attachedProjectIds.length > 1
+				? `Delete ${normalizedKey} globally from ${attachedProjectIds.length} projects using ${target}?`
+				: `Delete ${normalizedKey} from ${target}?`,
+			{ yes: opts.yes, action: "delete this vault key" },
+		))
+	) {
+		commandResult(opts.json, "clawdi.vaultRm.v1", {
+			vault: vaultSlug,
+			section,
+			keys: [field],
+			status: "cancelled",
 		});
-		if (p.isCancel(ok) || !ok) {
-			p.cancel("Cancelled.");
-			return;
-		}
+		return;
 	}
 
 	unwrap(
@@ -509,9 +671,17 @@ export async function vaultRm(key: string, opts: VaultRmOptions = {}) {
 
 	const suffix =
 		attachedProjectIds.length > 1
-			? ` globally from shared ${target} (${attachedProjectIds.length} Projects attached)`
+			? ` globally from shared ${target} (${attachedProjectIds.length} projects attached)`
 			: ` from ${target}`;
-	console.log(chalk.green(`✓ Deleted ${normalizedKey}${suffix}`));
+	message(opts.json, chalk.green(`✓ Deleted ${normalizedKey}${suffix}`));
+	commandResult(opts.json, "clawdi.vaultRm.v1", {
+		project_id: targetProject.projectId,
+		vault_id: vault.id,
+		vault: vaultSlug,
+		section,
+		keys: [field],
+		status: "deleted",
+	});
 }
 
 async function readVaultSetValue(key: string, opts: VaultSetOptions): Promise<string | null> {
@@ -540,13 +710,16 @@ async function readVaultSetValue(key: string, opts: VaultSetOptions): Promise<st
 			"Cannot prompt for a vault value in a non-interactive shell. Use --stdin with piped input.",
 		);
 	}
-	const value = await p.password({ message: `Value for ${key}:` });
+	const value = await p.password({
+		output: process.stderr,
+		message: `Value for ${key}:`,
+	});
 	if (p.isCancel(value)) {
-		p.cancel("Cancelled.");
+		p.cancel("Cancelled.", { output: process.stderr });
 		return null;
 	}
 	if (!value && !opts.allowEmpty) {
-		p.cancel("Cancelled.");
+		p.cancel("Cancelled.", { output: process.stderr });
 		return null;
 	}
 	return value;
@@ -599,7 +772,7 @@ function hasVaultItems(items: Record<string, string[]>): boolean {
 
 function warnIfBroadVaultSlug(vaultSlug: string) {
 	if (!BROAD_VAULT_SLUGS.has(vaultSlug)) return;
-	console.log(
+	console.error(
 		chalk.yellow(
 			`Hint: consider using a service-specific vault slug instead of "${sanitizeMetadata(vaultSlug)}" for shared project secrets.`,
 		),
@@ -624,9 +797,9 @@ async function loadVault(api: ApiClient, vaultSlug: string): Promise<VaultListRo
 async function warnIfSharedVaultWrite(api: ApiClient, vaultSlug: string) {
 	const projectIds = await loadVaultProjectIds(api, vaultSlug).catch(() => []);
 	if (projectIds.length <= 1) return;
-	console.log(
+	console.error(
 		chalk.yellow(
-			`  Shared Vault: "${sanitizeMetadata(vaultSlug)}" is attached to ${projectIds.length} Projects. This write updates the same key set for every attached Project.`,
+			`  Shared vault: "${sanitizeMetadata(vaultSlug)}" is attached to ${projectIds.length} projects. This write updates the same key set for every attached project.`,
 		),
 	);
 }

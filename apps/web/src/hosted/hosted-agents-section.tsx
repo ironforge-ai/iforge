@@ -1,6 +1,8 @@
 "use client";
 
 import type { components } from "@iforge/shared/api";
+import { hostedAgentGroupsClasses } from "@iforge/shared/ui";
+import { hostedAgentCountLabel, hostedAgentGroupsCopy } from "@iforge/shared/view";
 import { useEffect } from "react";
 import { ApiErrorPanel } from "@/components/api-error-panel";
 import { AgentSourceBadge } from "@/components/dashboard/agent-label";
@@ -170,7 +172,7 @@ export function HostedSecondaryCTA({
 }
 
 /**
- * The /agents index list. Hosted deployments render as one iforge Cloud agent
+ * The /agents index list. Hosted deployments render as one iforge hosted agent
  * each; self-managed and legacy hosted agents get their own section.
  */
 export function HostedAgentsByCompute({
@@ -209,7 +211,7 @@ export function HostedAgentsByCompute({
 	const connectedTiles = unified.connectedTiles;
 	if (envsLoading) {
 		return (
-			<div data-hosted="true" className="space-y-6">
+			<div data-hosted="true" className={hostedAgentGroupsClasses.root}>
 				<AgentsCard agents={[]} isLoading />
 			</div>
 		);
@@ -225,52 +227,50 @@ export function HostedAgentsByCompute({
 		!unified.error;
 	if (isEmptyState) {
 		return (
-			<div data-hosted="true" className="space-y-6">
+			<div data-hosted="true" className={hostedAgentGroupsClasses.root}>
 				<HostedEmptyAccountHero canDeployOnClawdi={canDeployOnClawdi} />
 			</div>
 		);
 	}
 
-	if (
-		(envsLoading || unified.isLoading) &&
-		hostedTiles.length === 0 &&
-		connectedTiles.length === 0
-	) {
+	// Hold the skeleton until hosted tiles resolve too; otherwise the
+	// connected section renders first and iforge Cloud pushes in above it.
+	if (unified.isLoading) {
 		return (
-			<div data-hosted="true" className="space-y-6">
+			<div data-hosted="true" className={hostedAgentGroupsClasses.root}>
 				<AgentsCard agents={[]} isLoading />
 			</div>
 		);
 	}
 
 	return (
-		<div data-hosted="true" className="space-y-6">
+		<div data-hosted="true" className={hostedAgentGroupsClasses.root}>
 			{hostedTiles.length > 0 ? (
-				<section className="space-y-2">
+				<section className={hostedAgentGroupsClasses.section}>
 					<SectionLabel
 						leading={<AgentSourceBadge source="hosted" compact />}
-						count={`${hostedTiles.length} agent${hostedTiles.length === 1 ? "" : "s"}`}
+						count={hostedAgentCountLabel(hostedTiles.length)}
 					>
-						iforge Cloud
+						{hostedAgentGroupsCopy.cloud}
 					</SectionLabel>
 					<AgentTileGrid tiles={hostedTiles} />
 				</section>
 			) : null}
 
 			{connectedTiles.length > 0 ? (
-				<section className="space-y-2">
-					<SectionLabel>Other agents</SectionLabel>
+				<section className={hostedAgentGroupsClasses.section}>
+					<SectionLabel>{hostedAgentGroupsCopy.other}</SectionLabel>
 					<AgentTileGrid tiles={connectedTiles} />
 				</section>
 			) : null}
 
 			{selfManagedError ? (
-				<section className="space-y-2">
-					<SectionLabel>Other agents</SectionLabel>
+				<section className={hostedAgentGroupsClasses.section}>
+					<SectionLabel>{hostedAgentGroupsCopy.other}</SectionLabel>
 					<ApiErrorPanel
 						error={selfManagedError}
 						onRetry={onRetrySelfManaged}
-						title="Couldn't load agents"
+						title={hostedAgentGroupsCopy.otherError}
 					/>
 				</section>
 			) : null}

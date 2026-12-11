@@ -60,12 +60,16 @@ describe("vaultList", () => {
 			restore();
 		}
 
-		const rows = JSON.parse(out) as Array<{
-			project_id: string | null;
-			project_ids: string[];
-			items: Record<string, string[]>;
-			references: Array<{ key: string; section: string; field: string; reference: string }>;
-		}>;
+		const rows = (
+			JSON.parse(out) as {
+				vaults: Array<{
+					project_id: string | null;
+					project_ids: string[];
+					items: Record<string, string[]>;
+					references: Array<{ key: string; section: string; field: string; reference: string }>;
+				}>;
+			}
+		).vaults;
 		expect(rows[0].project_id).toBe(PROJECT_ID);
 		expect(rows[0].project_ids).toEqual([PROJECT_ID]);
 		expect(rows[0].items["(default)"]).toEqual(["OPENAI_API_KEY"]);
@@ -125,7 +129,7 @@ describe("vaultList", () => {
 			restore();
 		}
 
-		const rows = JSON.parse(out) as Array<{ slug: string }>;
+		const rows = (JSON.parse(out) as { vaults: Array<{ slug: string }> }).vaults;
 		expect(rows.map((row) => row.slug)).toEqual(["default"]);
 	});
 
@@ -246,7 +250,7 @@ describe("vaultList", () => {
 			restore();
 		}
 
-		expect(out).toContain("Vault shared (2 attached Projects)");
+		expect(out).toContain("Vault shared (2 attached projects)");
 	});
 
 	it("hides empty vaults in human output", async () => {
@@ -372,6 +376,11 @@ describe("vaultImport", () => {
 		writeFileSync(envFile, ["my-section/OPENAI_API_KEY=secret", "api.key=value", ""].join("\n"));
 		const { captured, restore } = mockFetch([]);
 		const origLog = console.log;
+		const origError = console.error;
+		let err = "";
+		console.error = (...args: unknown[]) => {
+			err += `${args.map(String).join(" ")}\n`;
+		};
 		let out = "";
 		console.log = (...args: unknown[]) => {
 			out += `${args.map(String).join(" ")}\n`;
@@ -381,11 +390,13 @@ describe("vaultImport", () => {
 			await vaultImport(envFile, { yes: true });
 		} finally {
 			console.log = origLog;
+			console.error = origError;
 			restore();
 		}
 
+		expect(out).not.toContain("Skipped");
 		expect(captured).toHaveLength(0);
-		expect(out).toContain(
+		expect(err).toContain(
 			"Skipped 2 keys with invalid identifiers: my-section/OPENAI_API_KEY, api.key",
 		);
 		expect(out).toContain("No valid keys found in file.");
@@ -399,6 +410,11 @@ describe("vaultImport", () => {
 		);
 		const { captured, restore } = mockFetch([]);
 		const origLog = console.log;
+		const origError = console.error;
+		let err = "";
+		console.error = (...args: unknown[]) => {
+			err += `${args.map(String).join(" ")}\n`;
+		};
 		let out = "";
 		console.log = (...args: unknown[]) => {
 			out += `${args.map(String).join(" ")}\n`;
@@ -408,11 +424,13 @@ describe("vaultImport", () => {
 			await vaultImport(envFile, { yes: true });
 		} finally {
 			console.log = origLog;
+			console.error = origError;
 			restore();
 		}
 
+		expect(out).not.toContain("Skipped");
 		expect(captured).toHaveLength(0);
-		expect(out).toContain(
+		expect(err).toContain(
 			"Skipped 12 keys with invalid identifiers: bad-key-0, bad-key-1, bad-key-2, bad-key-3, bad-key-4, bad-key-5, bad-key-6, bad-key-7, bad-key-8, bad-key-9, +2 more",
 		);
 	});
@@ -446,6 +464,11 @@ describe("vaultImport", () => {
 			},
 		]);
 		const origLog = console.log;
+		const origError = console.error;
+		let err = "";
+		console.error = (...args: unknown[]) => {
+			err += `${args.map(String).join(" ")}\n`;
+		};
 		let out = "";
 		console.log = (...args: unknown[]) => {
 			out += `${args.map(String).join(" ")}\n`;
@@ -455,6 +478,7 @@ describe("vaultImport", () => {
 			await vaultImport(envFile, { yes: true, vault: "prod", section: "stripe" });
 		} finally {
 			console.log = origLog;
+			console.error = origError;
 			restore();
 		}
 
@@ -466,7 +490,8 @@ describe("vaultImport", () => {
 			section: "stripe",
 			fields: { STRIPE_SECRET_KEY: "stripe-secret-placeholder" },
 		});
-		expect(out).toContain("Skipped 1 key with invalid identifiers: bad-key");
+		expect(out).not.toContain("Skipped");
+		expect(err).toContain("Skipped 1 key with invalid identifiers: bad-key");
 		expect(out).toContain(
 			`Imported 1 keys to vault "prod" section "stripe" in default-write project "personal" (${PROJECT_ID})`,
 		);
@@ -575,8 +600,8 @@ describe("vault attach/detach", () => {
 		const post = captured.find((request) => request.method === "POST");
 		expect(post?.path).toContain(`/v1/vault?project_id=${OTHER_PROJECT_ID}`);
 		expect(out).toContain("Attached vault");
-		expect(out).toContain("1 Project");
-		expect(out).not.toContain("1 Projects");
+		expect(out).toContain("1 project");
+		expect(out).not.toContain("1 projects");
 	});
 
 	it("detaches a vault from one project without deleting keys", async () => {
@@ -611,7 +636,7 @@ describe("vault attach/detach", () => {
 		};
 
 		try {
-			await vaultDetach("providers", { project: OTHER_PROJECT_ID });
+			await vaultDetach("providers", { project: OTHER_PROJECT_ID, yes: true });
 		} finally {
 			console.log = origLog;
 			restore();
@@ -637,7 +662,7 @@ describe("vault attach/detach", () => {
 
 		try {
 			await expect(vaultAttach("missing", { project: PROJECT_ID })).rejects.toThrow(
-				'No Vault named "missing" was found',
+				'No vault named "missing" was found',
 			);
 		} finally {
 			restore();
@@ -982,11 +1007,22 @@ describe("vaultSet", () => {
 		const del = captured.find((request) => request.method === "DELETE");
 		expect(del?.path).toContain("global_delete=true");
 		expect(out).toContain("globally from shared vault");
-		expect(out).toContain("2 Projects attached");
+		expect(out).toContain("2 projects attached");
 	});
 
 	it("rejects interactive deletion prompts outside a TTY", async () => {
-		const { captured, restore } = mockFetch([]);
+		const { captured, restore } = mockFetch([
+			...mockDefaultProjectResolution(),
+			{
+				method: "GET",
+				path: "/v1/vault",
+				response: () =>
+					jsonResponse({
+						items: [{ id: "vault-1", slug: "default", project_ids: [PROJECT_ID] }],
+						total: 1,
+					}),
+			},
+		]);
 		const stdinTtyDesc = Object.getOwnPropertyDescriptor(process.stdin, "isTTY");
 		const stdoutTtyDesc = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
 		Object.defineProperty(process.stdin, "isTTY", { value: false, configurable: true });
@@ -994,7 +1030,7 @@ describe("vaultSet", () => {
 
 		try {
 			await expect(vaultRm("SECRET_KEY")).rejects.toThrow(
-				"Cannot prompt for vault deletion in a non-interactive shell. Pass --yes",
+				"Confirmation required to delete this vault key. Re-run with --yes",
 			);
 		} finally {
 			if (stdinTtyDesc) Object.defineProperty(process.stdin, "isTTY", stdinTtyDesc);
@@ -1004,7 +1040,7 @@ describe("vaultSet", () => {
 			restore();
 		}
 
-		expect(captured).toHaveLength(0);
+		expect(captured.every((request) => request.method === "GET")).toBe(true);
 	});
 
 	it("rejects ambiguous vault keys before writing", async () => {
@@ -1062,6 +1098,11 @@ describe("vaultSet", () => {
 			},
 		]);
 		const origLog = console.log;
+		const origError = console.error;
+		let err = "";
+		console.error = (...args: unknown[]) => {
+			err += `${args.map(String).join(" ")}\n`;
+		};
 		let out = "";
 		console.log = (...args: unknown[]) => {
 			out += `${args.map(String).join(" ")}\n`;
@@ -1071,10 +1112,12 @@ describe("vaultSet", () => {
 			await vaultSet("prod/stripe/SECRET_KEY", { value: "test-secret-value" });
 		} finally {
 			console.log = origLog;
+			console.error = origError;
 			restore();
 		}
 
-		expect(out).toContain(
+		expect(out).not.toContain("Hint:");
+		expect(err).toContain(
 			'Hint: consider using a service-specific vault slug instead of "prod" for shared project secrets.',
 		);
 		expect(out).toContain("Stored prod/stripe/SECRET_KEY");

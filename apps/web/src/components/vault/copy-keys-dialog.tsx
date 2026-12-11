@@ -1,5 +1,13 @@
 "use client";
 
+import {
+	errorMessage,
+	identityFor,
+	LIBRARY_COPY,
+	transferVaultKeysFailed,
+	transferVaultKeysResult,
+	vaultKeyFormCopy,
+} from "@iforge/shared/view";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Plus } from "lucide-react";
 import { type ReactElement, useEffect, useMemo, useState } from "react";
@@ -27,9 +35,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { slugFromVaultName } from "@/components/vault/vault-slug";
 import { unwrap, useApi, useOpenApi } from "@/lib/api";
 import type { components } from "@/lib/api-schemas";
-import { identityFor } from "@/lib/identity";
 import { shouldBlockQueryError } from "@/lib/query-state";
-import { errorMessage } from "@/lib/utils";
 
 type VaultSummary = components["schemas"]["VaultResponse"];
 
@@ -201,22 +207,18 @@ export function CopyKeysDialog({
 		onSuccess: ({ targetSlug, copied, failed, sourceRemoveFailed }) => {
 			qc.invalidateQueries({ queryKey: ["get", "/v1/vault"] });
 			qc.invalidateQueries({ queryKey: ["vault-items"] });
-			const sourceCleanupFailed = sourceRemoveFailed.length > 0;
-			toast.success(
-				`${copied} ${copied === 1 ? "key" : "keys"} ${
-					mode === "move" && !sourceCleanupFailed ? "moved" : "copied"
-				}`,
-				{
-					description:
-						`Now in vault://${targetSlug}.` +
-						(sourceCleanupFailed ? ` Source not removed: ${sourceRemoveFailed.join(", ")}.` : "") +
-						(failed.length > 0 ? ` Failed: ${failed.join(", ")}.` : ""),
-				},
-			);
+			const result = transferVaultKeysResult({
+				mode,
+				copied,
+				failed,
+				sourceRemoveFailed,
+				targetSlug,
+			});
+			toast.success(result.title, { description: result.description });
 			setOpen(false);
 			onDone?.();
 		},
-		onError: (e) => toast.error(`Couldn't ${mode} keys`, { description: errorMessage(e) }),
+		onError: (e) => toast.error(transferVaultKeysFailed(mode), { description: errorMessage(e) }),
 	});
 
 	useEffect(() => {
@@ -240,9 +242,7 @@ export function CopyKeysDialog({
 					    (add this vault to that Project) is the right tool, so
 					    offer it right here. */}
 					<DialogDescription>
-						{mode === "move"
-							? "Values stay server-side; the originals are removed from this vault."
-							: "Each key becomes an independent copy — changing a value later updates only one vault, not both."}
+						{mode === "move" ? vaultKeyFormCopy.moveDescription : vaultKeyFormCopy.copyDescription}
 					</DialogDescription>
 				</DialogHeader>
 				<div className="space-y-4">
@@ -298,18 +298,18 @@ export function CopyKeysDialog({
 							onRetry={() => {
 								if (vaultsQuery.error) void vaultsQuery.refetch();
 							}}
-							title="Couldn't load destinations"
+							title={LIBRARY_COPY.loadDestinationsFailed}
 						/>
 					) : null}
 					{mode === "move" && attachedCount > 1 ? (
 						<p className="text-xs font-medium text-warning-muted-foreground">
 							{vault.name} is used by {attachedCount} Projects — moving these keys removes them from
-							all of those Projects.
+							all of those projects.
 						</p>
 					) : null}
 					{mode === "copy" ? (
 						<p className="text-xs text-muted-foreground">
-							Just want these keys available in another Project? Use{" "}
+							Just want these keys available in another project? Use{" "}
 							<span className="font-medium text-foreground">Link vault</span> on this vault instead
 							— one source of truth, changes apply everywhere.
 						</p>

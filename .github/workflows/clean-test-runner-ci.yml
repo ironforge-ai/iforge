@@ -46,6 +46,7 @@ on:
       - "backend/tests/test_smoke.py"
       - "backend/scripts/check_postgres_runtime.py"
       - ".github/workflows/clean-test-runner-ci.yml"
+      - ".github/actions/setup-docker-hub-mirror/**"
   push:
     branches: [main]
     paths:
@@ -82,6 +83,7 @@ on:
       - "backend/tests/test_smoke.py"
       - "backend/scripts/check_postgres_runtime.py"
       - ".github/workflows/clean-test-runner-ci.yml"
+      - ".github/actions/setup-docker-hub-mirror/**"
 
 permissions:
   contents: read
@@ -122,8 +124,6 @@ jobs:
           docker compose version
       - name: Validate Compose config
         run: docker compose -f docker-compose.test.yml config >/dev/null
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
       - name: Build cached test runner image
         uses: docker/build-push-action@v7
         with:

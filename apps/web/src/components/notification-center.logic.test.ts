@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DESTINATIONS } from "@iforge/shared";
 import {
-	type AccountNotification,
-	filterAccountNotifications,
 	getAcceptedProjectInvitationToastCopy,
 	getMergedNotificationCenterTriggerLabel,
 	getMergedNotificationCount,
@@ -20,18 +18,6 @@ import {
 	resolveNotificationUrl,
 	settledNotificationItems,
 } from "./notification-center.logic";
-
-const walletNotification = {
-	id: "wallet-low-balance",
-	title: "Your wallet balance is down to $1.25",
-	description: "Top up before paid requests begin to fail.",
-	category: "Wallet",
-	createdAt: new Date("2026-05-15T08:00:00Z"),
-	read: false,
-	actionLabel: "Top up",
-	actionUrl: "https://cloud.clawdi.ai/?settings=billing-wallet#billing",
-	severity: "warning",
-} satisfies AccountNotification;
 
 const invitation = {
 	id: "inv_1",
@@ -59,19 +45,8 @@ describe("notification center logic", () => {
 		expect(getNotificationCenterTriggerLabel(2)).toBe("Notifications, 2 new items");
 	});
 
-	test("filters history into all and unread views", () => {
-		const readNotification = { ...walletNotification, id: "read", read: true };
-		expect(filterAccountNotifications([walletNotification, readNotification], "all")).toHaveLength(
-			2,
-		);
-		expect(filterAccountNotifications([walletNotification, readNotification], "unread")).toEqual([
-			walletNotification,
-		]);
-
-		const allEmpty = getNotificationCenterEmptyCopy("all");
-		expect(allEmpty.title).toBe("No notifications yet");
-		const unreadEmpty = getNotificationCenterEmptyCopy("unread");
-		expect(unreadEmpty.title).toBe("You're all caught up");
+	test("uses the notification history empty copy", () => {
+		expect(getNotificationCenterEmptyCopy().title).toBe("No notifications yet");
 	});
 
 	test("accepts same-origin and HTTPS notification actions only", () => {
@@ -82,9 +57,37 @@ describe("notification center logic", () => {
 			resolveNotificationUrl(`${DESTINATIONS.wwwOrigin}/dashboard`, DESTINATIONS.dashboardOrigin)
 				?.kind,
 		).toBe("external");
+		const apex = resolveNotificationUrl(
+			`${DESTINATIONS.webOrigin}/dashboard?settings=billing`,
+			DESTINATIONS.dashboardOrigin,
+		);
+		expect(apex?.kind).toBe("external");
+		expect(apex?.url.href).toBe(`${DESTINATIONS.webOrigin}/dashboard?settings=billing`);
+		for (const url of [
+			`https://${DESTINATIONS.apexDomain}.evil.test/dashboard`,
+			`https://${DESTINATIONS.apexDomain}@evil.test/dashboard`,
+			`https://evil.${DESTINATIONS.apexDomain}/dashboard`,
+			`http://${DESTINATIONS.apexDomain}/dashboard`,
+			`https://${DESTINATIONS.apexDomain}:444/dashboard`,
+		]) {
+			expect(resolveNotificationUrl(url, DESTINATIONS.dashboardOrigin)).toBeNull();
+		}
 		expect(resolveNotificationUrl("https://example.com", DESTINATIONS.dashboardOrigin)).toBeNull();
 		expect(resolveNotificationUrl("http://example.com", DESTINATIONS.dashboardOrigin)).toBeNull();
 		expect(resolveNotificationUrl("javascript:alert(1)", DESTINATIONS.dashboardOrigin)).toBeNull();
+	});
+
+	test("preserves the path, search, and hash of same-origin notification actions", () => {
+		const origin = DESTINATIONS.dashboardOrigin;
+		const path = "/agents/11111111-1111-4111-8111-111111111111";
+		const href = `${path}?settings=billing-wallet#billing`;
+		for (const value of [href, `${origin}${href}`]) {
+			const target = resolveNotificationUrl(value, origin);
+			expect(target?.kind).toBe("same-origin");
+			expect(target?.url.pathname).toBe(path);
+			expect(target?.url.search).toBe("?settings=billing-wallet");
+			expect(target?.url.hash).toBe("#billing");
+		}
 	});
 
 	test("includes the accepted Project name with a fallback", () => {

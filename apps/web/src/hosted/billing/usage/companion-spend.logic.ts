@@ -28,8 +28,7 @@ export type CompanionSpend = Schemas["CompanionSpendResponse"];
 export type CompanionSpendLine = Schemas["CompanionSpendLineResponse"];
 export type CompanionSpendCeiling = Schemas["CompanionSpendCeilingResponse"];
 
-/** openapi-react-query cache keys for S6's two reads. */
-export const COMPANION_SPEND_QUERY_KEY = ["get", "/v1/companions/spend"] as const;
+/** openapi-react-query cache key for S6's spend-ceiling read. */
 export const COMPANION_SPEND_CEILING_QUERY_KEY = ["get", "/v1/companions/spend-ceiling"] as const;
 
 export const COMPANION_SPEND_COPY = {

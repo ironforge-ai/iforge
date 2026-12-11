@@ -6,8 +6,6 @@ import {
 import { getAuth } from "./config";
 
 const ACCESS_TOKEN_EXPIRY_SKEW_MS = 5_000;
-const JWT_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
-const OAUTH_ACCESS_TOKEN_TYPES = new Set(["at+jwt", "application/at+jwt"]);
 
 export type HostedDeployAccessToken = {
 	token: string;
@@ -29,19 +27,6 @@ export class HostedDeployAuthorizationError extends Error {
 	}
 }
 
-function oauthHeaderType(token: string): string | null {
-	const headerSegment = token.split(".")[0];
-	if (!headerSegment) return null;
-	try {
-		const parsed: unknown = JSON.parse(Buffer.from(headerSegment, "base64url").toString("utf8"));
-		if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null;
-		const headerType = Reflect.get(parsed, "typ");
-		return typeof headerType === "string" ? headerType : null;
-	} catch {
-		return null;
-	}
-}
-
 export function assertHostedDeployAccessToken(
 	credential: HostedDeployAccessToken,
 	now = Date.now(),
@@ -50,31 +35,26 @@ export function assertHostedDeployAccessToken(
 	if (token.startsWith("clawdi_")) {
 		throw new HostedDeployAuthorizationError(
 			"cloud_key_rejected",
-			"A legacy iforge API key cannot authorize Hosted deployment. Run `iforge auth login` without --manual.",
+			"A legacy iforge API key can't deploy Cloud Agents. Run `iforge auth login` without --manual.",
 		);
 	}
-	if (
-		!token ||
-		token.length > 8_192 ||
-		!JWT_PATTERN.test(token) ||
-		!OAUTH_ACCESS_TOKEN_TYPES.has(oauthHeaderType(token) ?? "")
-	) {
+	if (!token || token.length > 8_192) {
 		throw new HostedDeployAuthorizationError(
 			"invalid_hosted_token",
-			"Hosted deployment requires a Clerk OAuth access token.",
+			"Deploying a Cloud Agent needs a browser sign-in. Run `iforge auth login` (not --manual).",
 		);
 	}
 	const expiresAt = Date.parse(credential.expiresAt);
 	if (!Number.isFinite(expiresAt)) {
 		throw new HostedDeployAuthorizationError(
 			"invalid_hosted_token_expiry",
-			"Clerk OAuth returned an invalid token expiry.",
+			"Your sign-in has an invalid expiry. Run `iforge auth login` again.",
 		);
 	}
 	if (expiresAt <= now + ACCESS_TOKEN_EXPIRY_SKEW_MS) {
 		throw new HostedDeployAuthorizationError(
 			"hosted_token_expired",
-			"Clerk OAuth access token expired. Run `iforge auth login` again.",
+			"Your sign-in expired. Run `iforge auth login` again.",
 		);
 	}
 	return token;
@@ -95,7 +75,7 @@ export function createHostedDeployAuthProvider(
 			if (!isClerkOAuthAuth(beforeRefresh)) {
 				throw new HostedDeployAuthorizationError(
 					"hosted_oauth_login_required",
-					"Hosted deployment requires the canonical Clerk OAuth login. Run `iforge auth login` without --manual.",
+					"Deploying a Cloud Agent needs a browser sign-in. Run `iforge auth login` (not --manual).",
 				);
 			}
 			try {
@@ -103,7 +83,7 @@ export function createHostedDeployAuthProvider(
 			} catch {
 				throw new HostedDeployAuthorizationError(
 					"hosted_endpoint_binding_mismatch",
-					"This Clerk OAuth login is not bound to the current Cloud and Hosted endpoints. Restore endpoint configuration or run `iforge auth logout` followed by `iforge auth login`.",
+					"This sign-in doesn't match the current IFORGE_API_URL and IFORGE_DEPLOY_API_URL. Restore them, or run `iforge auth logout` and then `iforge auth login`.",
 				);
 			}
 			const token = await getClawdiAccessToken(profile.cloudApiUrl);
@@ -111,7 +91,7 @@ export function createHostedDeployAuthProvider(
 			if (!isClerkOAuthAuth(refreshed)) {
 				throw new HostedDeployAuthorizationError(
 					"hosted_oauth_login_required",
-					"Clerk OAuth login is unavailable. Run `iforge auth login` again.",
+					"Your sign-in is unavailable. Run `iforge auth login` again.",
 				);
 			}
 			try {
@@ -119,7 +99,7 @@ export function createHostedDeployAuthProvider(
 			} catch {
 				throw new HostedDeployAuthorizationError(
 					"hosted_endpoint_binding_mismatch",
-					"The refreshed Clerk OAuth login is not bound to the current Cloud and Hosted endpoints. Run `iforge auth login` again.",
+					"The refreshed sign-in doesn't match the current IFORGE_API_URL and IFORGE_DEPLOY_API_URL. Run `iforge auth login` again.",
 				);
 			}
 			return { token, expiresAt: refreshed.accessTokenExpiresAt };

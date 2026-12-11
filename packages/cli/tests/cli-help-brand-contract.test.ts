@@ -99,6 +99,18 @@ const HELP_CARVE_OUTS: HelpCarveOut[] = [
 	// that line, and the entry came down in the SAME change -- the `.env.clawdi` precedent above,
 	// and the only order that leaves this file green at every commit. The `D-07 / X-5` id it cited
 	// stays in `config/rebrand-allowlist.txt`, which `clawdi_pair` and `clawdi_unpair` still cite.
+	// Upstream sync step 2 (06.5-10): the `--json` examples of `push` and `pull` print the schema id
+	// of the object they emit. It is a versioned wire schema id (C-4), never a product name.
+	{
+		literal: "clawdi.push.v1",
+		carveOutId: "C-4",
+		why: "A versioned wire-protocol schema id printed in the `push --json` help example.",
+	},
+	{
+		literal: "clawdi.pull.v1",
+		carveOutId: "C-4",
+		why: "A versioned wire-protocol schema id printed in the `pull --json` help example.",
+	},
 	{
 		literal: "clawdi.ai",
 		carveOutId: "D-07 / X-6",
@@ -167,16 +179,22 @@ function runHelp(segments: string[]): string {
 	return `${result.stdout ?? ""}${result.stderr ?? ""}`;
 }
 
-/** Parse the `Commands:` section of a help page into subcommand names. */
+/**
+ * Parse the command sections of a help page into subcommand names. Upstream's step 2 (06.5-10)
+ * groups the root page under bare headings ("Get started", "Sync", ...) with only `help` left
+ * under `Commands:`, while a subcommand page still lists everything under `Commands:`, so both
+ * heading shapes open a section.
+ */
 function parseSubcommands(helpText: string): string[] {
-	const lines = helpText.split("\n");
-	const start = lines.findIndex((line) => /^Commands:/.test(line));
-	if (start === -1) return [];
 	const names: string[] = [];
-	for (let i = start + 1; i < lines.length; i++) {
-		const line = lines[i] ?? "";
-		if (line.trim() !== "" && /^\S/.test(line)) break;
+	let inCommands = false;
+	for (const line of helpText.split("\n")) {
 		if (line.trim() === "") continue;
+		if (/^\S/.test(line)) {
+			inCommands = /^Commands:/.test(line) || /^[A-Z][A-Za-z ]*$/.test(line);
+			continue;
+		}
+		if (!inCommands) continue;
 		const match = line.match(/^ {2}([a-z][a-z0-9-]*)/);
 		if (!match) continue;
 		if (match[1] === "help") continue;

@@ -1,7 +1,7 @@
 import { buildShareAgentHandoffPrompt } from "@iforge/shared/sharing";
 import chalk from "chalk";
-
-import { ApiError, readJson } from "../lib/api-client";
+import { ApiClient, apiErrorField, unwrap } from "../lib/api-client";
+import { commandResult } from "../lib/command-output";
 import { projectAuthOrExit } from "../lib/project-command-utils";
 import { listProjects, resolveProjectId } from "../lib/project-resolver";
 
@@ -22,20 +22,9 @@ import { listProjects, resolveProjectId } from "../lib/project-resolver";
  *   - 404 → project not yours / doesn't exist.
  */
 
-interface ShareLinkCreated {
-	id: string;
-	raw_token: string;
-	url: string;
-	prefix: string;
-	owner_handle: string;
-	label: string | null;
-	created_at: string;
-	expires_at: string | null;
-}
-
 export async function projectShareCommand(
 	projectArg: string | undefined,
-	opts: { label?: string },
+	opts: { label?: string; json?: boolean },
 ): Promise<void> {
 	const ctx = await projectAuthOrExit();
 	if (!ctx) return;
@@ -52,19 +41,15 @@ export async function projectShareCommand(
 	// by the caller's network stack if they already hit /api/projects
 	// via resolveProjectId moments ago.
 	const projectSlug = (await listProjects(apiUrl, apiKey)).find((s) => s.id === projectId)?.slug;
-	const r = await fetch(`${apiUrl}/v1/projects/${projectId}/share-links`, {
-		method: "POST",
-		headers: {
-			Authorization: `Bearer ${apiKey}`,
-			"Content-Type": "application/json",
+	const result = await new ApiClient({ baseUrl: apiUrl, authToken: apiKey }).POST(
+		"/v1/projects/{project_id}/share-links",
+		{
+			params: { path: { project_id: projectId } },
+			body: { label: opts.label ?? null },
 		},
-		body: JSON.stringify({ label: opts.label ?? null }),
-	});
-	if (r.status === 409) {
-		const body = (await r.json().catch(() => ({}))) as {
-			detail?: { error?: string; message?: string };
-		};
-		if (body?.detail?.error === "display_name_required") {
+	);
+	if (result.response.status === 409) {
+		if (apiErrorField(result.error, "error") === "display_name_required") {
 			console.error(
 				chalk.red(
 					"Set a display name on your profile before sharing. " +
@@ -74,14 +59,23 @@ export async function projectShareCommand(
 			process.exitCode = 1;
 			return;
 		}
-		console.error(chalk.red(`Couldn't create link: ${body.detail?.message ?? r.status}`));
-		process.exitCode = 1;
+	}
+	const body = unwrap(result);
+
+	if (opts.json) {
+		console.error("✓ Viewer project link ready");
+		commandResult(true, "clawdi.projectShare.v1", {
+			project_id: projectId,
+			id: body.id,
+			url: body.url,
+			prefix: body.prefix,
+			owner_handle: body.owner_handle,
+			label: body.label,
+			created_at: body.created_at,
+			expires_at: body.expires_at,
+		});
 		return;
 	}
-	if (!r.ok) {
-		throw new ApiError({ status: r.status, body: await r.text(), hint: "" });
-	}
-	const body = await readJson<ShareLinkCreated>(r, "create share link");
 
 	console.log();
 	console.log(
@@ -97,18 +91,18 @@ export async function projectShareCommand(
 		),
 	);
 	console.log(chalk.gray("Access: viewer role, no write access."));
-	console.log(chalk.gray("Viewers can resolve shared Vault values through CLI runtime reads."));
-	console.log(chalk.gray("Linking it to an Agent is separate and explicit after accept."));
+	console.log(chalk.gray("Viewers can resolve shared vault values through CLI runtime reads."));
+	console.log(chalk.gray("Linking it to an agent is separate and explicit after accept."));
 	console.log(chalk.gray(`Owner handle: @${body.owner_handle}`));
 	if (body.label) console.log(chalk.gray(`Label: ${body.label}`));
 	console.log();
 	console.log(`Recipient accepts: ${chalk.cyan(`iforge inbox accept ${body.url}`)}`);
 	if (projectSlug) {
 		console.log(
-			`Recipient links to Agent later: ${chalk.cyan(`iforge agent projects link <agent-id> --project @${body.owner_handle}/${projectSlug}`)}`,
+			`Recipient links to agent later: ${chalk.cyan(`iforge agent projects link <agent-id> --project @${body.owner_handle}/${projectSlug}`)}`,
 		);
 	}
 	console.log();
-	console.log(chalk.bold("Link to Agent prompt:"));
+	console.log(chalk.bold("Link to agent prompt:"));
 	console.log(buildShareAgentHandoffPrompt(body));
 }

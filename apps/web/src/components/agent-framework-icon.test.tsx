@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { FRAMEWORK_BRAND_ICON_IDS } from "@iforge/shared/view";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AgentFrameworkIcon } from "@/components/agent-framework-icon";
-import { FRAMEWORK_BRAND_ICON_IDS } from "@/components/entity-brand-icon-ids";
-import { frameworkBrandIcon } from "@/components/entity-brand-icons";
+import { frameworkBrandIcon, providerBrandIcon } from "@/components/entity-brand-icons";
 
-// The framework id set spans two sources: six vendor marks from LobeHub and one
+// The framework id set spans two sources: seven vendor marks from LobeHub and one
 // first-party mark authored in this repo. Provenance is therefore asserted per
 // partition — a single global `data-icon-source` assertion would let the
 // first-party mark pass by inheriting the vendor's value, which would be a lie.
@@ -16,7 +16,10 @@ const FRAMEWORKS = {
 	pi: { iconSource: "lobehub", label: "Pi" },
 	opencode: { iconSource: "lobehub", label: "OpenCode" },
 	ironhermes: { iconSource: "clawdi", label: "IronHermes" },
+	dsh: { iconSource: "lobehub", label: "DeepSeek Harness" },
 } as const;
+
+const ICON_TITLES: Record<string, string> = { opencode: "opencode", dsh: "DeepSeek" };
 
 function renderFramework(id: string): string {
 	return renderToStaticMarkup(
@@ -39,7 +42,7 @@ describe("AgentFrameworkIcon", () => {
 			expect(markup).toContain("<svg");
 			expect(markup).toContain('role="img"');
 			expect(markup).toContain(`aria-label="${label}"`);
-			expect(markup).toContain(`<title>${id === "opencode" ? "opencode" : label}</title>`);
+			expect(markup).toContain(`<title>${ICON_TITLES[id] ?? label}</title>`);
 			expect(markup).toContain(`data-icon-source="${iconSource}"`);
 			expect(markup).not.toContain("<img");
 		}
@@ -60,6 +63,7 @@ describe("AgentFrameworkIcon", () => {
 			"codex",
 			"pi",
 			"opencode",
+			"dsh",
 		]);
 		expect(bySource.clawdi).toEqual(["ironhermes"]);
 	});
@@ -89,6 +93,10 @@ describe("AgentFrameworkIcon", () => {
 		expect(markup).not.toContain("<defs");
 		expect(markup).not.toContain("linearGradient");
 		expect(markup).not.toContain("<image");
+	});
+
+	test("reuses the DeepSeek provider brand for dsh", () => {
+		expect(frameworkBrandIcon("dsh")?.icon).toBe(providerBrandIcon("deepseek")?.icon);
 	});
 
 	test("preserves the claude_code wire alias", () => {

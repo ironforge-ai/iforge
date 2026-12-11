@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { AgentType } from "../../src/adapters/agent-types";
+import type { RawSession, SessionBatchScan } from "../../src/adapters/base";
 import { CodexAdapter } from "../../src/adapters/codex";
 import { adapterRegistry } from "../../src/adapters/registry";
 import { push } from "../../src/commands/push";
 import { ApiClient } from "../../src/lib/api-client";
-import { EMPTY_EVENT_HEAD } from "../../src/lib/session-events";
+import { setConfigKey } from "../../src/lib/config";
+import {
+	advanceEventHead,
+	EMPTY_EVENT_HEAD,
+	sequenceSessionEvents,
+} from "../../src/lib/session-events";
 import { planSessionUpload, sessionFence } from "../../src/lib/session-upload";
 import {
 	persistFencedSessionEntry,
@@ -15,6 +21,7 @@ import {
 } from "../../src/lib/sessions-lock";
 import { recordProjectSkillMaterialization } from "../../src/lib/skills-lock";
 import { stateRootFor } from "../../src/lib/state-root";
+import { getCliVersion } from "../../src/lib/version";
 import { cleanupTmp, copyFixtureToTmp } from "../adapters/helpers";
 import {
 	type AgentHomeOverrideSnapshot,
@@ -41,8 +48,22 @@ function batchSessions(c: CapturedRequest | undefined): BatchSession[] {
 	return body?.sessions ?? [];
 }
 
+function fixtureSessionScan(sessions: RawSession[]): SessionBatchScan {
+	return {
+		coverage: "complete",
+		batches: (async function* () {
+			yield {
+				sessions,
+				observedLocalSessionIds: sessions.map((session) => session.localSessionId),
+				dedupedCount: 0,
+			};
+		})(),
+	};
+}
+
 let tmpHome: string;
 let origHome: string | undefined;
+let origPath: string | undefined;
 let origHomeOverrides: AgentHomeOverrideSnapshot = {};
 
 function setup(agent: AgentType): {
@@ -50,16 +71,45 @@ function setup(agent: AgentType): {
 	restore: () => void;
 } {
 	origHome = process.env.HOME;
+	origPath = process.env.PATH;
 	origHomeOverrides = snapshotAndClearAgentHomeOverrides();
 	tmpHome = copyFixtureToTmp(agent);
 	process.env.HOME = tmpHome;
 	seedAuthAndEnv(tmpHome, agent);
+	if (agent === "hermes") {
+		const appRoot = join(tmpHome, ".hermes", "hermes-agent");
+		const python = join(appRoot, "venv", "bin", "python");
+		mkdirSync(dirname(python), { recursive: true });
+		writeFileSync(
+			python,
+			`#!/bin/sh\nprintf '[{"name":"default","home":"%s/.hermes","previous_names":[]}]\\n' "$HOME"\n`,
+			{ mode: 0o755 },
+		);
+	}
+	if (agent === "openclaw") {
+		const bin = join(tmpHome, "bin");
+		mkdirSync(bin, { recursive: true });
+		writeFileSync(
+			join(bin, "openclaw"),
+			`#!/bin/sh
+if [ "$*" = "agents list --json" ]; then
+  printf '[{"id":"main","workspace":"%s/.openclaw/agents/main"}]\\n' "$HOME"
+  exit 0
+fi
+exit 1
+`,
+			{ mode: 0o755 },
+		);
+		process.env.PATH = `${bin}:${origPath ?? ""}`;
+	}
 	return { sent: [], restore: () => {} };
 }
 
 afterEach(() => {
 	if (origHome) process.env.HOME = origHome;
 	else delete process.env.HOME;
+	if (origPath === undefined) delete process.env.PATH;
+	else process.env.PATH = origPath;
 	restoreAgentHomeOverrides(origHomeOverrides);
 	origHomeOverrides = {};
 	// `push` sets `process.exitCode = 1` on abort paths (not logged in,
@@ -69,7 +119,142 @@ afterEach(() => {
 	if (tmpHome) cleanupTmp(tmpHome);
 });
 
+function okProfileInventory() {
+	return {
+		path: "/v1/agents/env-test/profiles",
+		response: () => jsonResponse([]),
+	};
+}
+
 describe("push — scan snapshot", () => {
+	it("honors persisted project exclusions without a flag and leaves the session lock unchanged", async () => {
+		setup("codex");
+		const fixture = (await new CodexAdapter().sessions.collect({ kind: "complete" })).sessions[0];
+		if (!fixture?.projectPath) throw new Error("expected Codex project fixture");
+		setConfigKey("excludeProjects", `${fixture.projectPath}/.`);
+		const lock = readSessionsLock();
+		const { captured, restore } = mockFetch([okEnvironmentProbe()]);
+		try {
+			await push({ agent: "codex", modules: "sessions", all: true });
+			expect(captured.some((request) => request.path === "/v1/sessions/batch")).toBe(false);
+			expect(readSessionsLock()).toEqual(lock);
+		} finally {
+			restore();
+		}
+	});
+
+	it("unions persisted exclusions with flags using exact paths and keeps sessions without a project", async () => {
+		setup("codex");
+		const fixture = (await new CodexAdapter().sessions.collect({ kind: "complete" })).sessions[0];
+		if (!fixture) throw new Error("expected Codex session");
+		const sessions = [
+			{ ...fixture, localSessionId: "persisted", projectPath: "/work/acme/../acme" },
+			{ ...fixture, localSessionId: "flag", projectPath: "/scratch" },
+			{ ...fixture, localSessionId: "child", projectPath: "/work/acme/child" },
+			{ ...fixture, localSessionId: "other", projectPath: "/other" },
+			{ ...fixture, localSessionId: "no-project", projectPath: null },
+		];
+		setConfigKey("excludeProjects", "/work/acme");
+		const originalCreate = adapterRegistry.codex.create;
+		adapterRegistry.codex.create = () => {
+			const adapter = new CodexAdapter();
+			adapter.sessions.scan = async () => fixtureSessionScan(sessions);
+			return adapter;
+		};
+		const { captured, restore } = mockFetch([
+			okEnvironmentProbe(),
+			{
+				method: "POST",
+				path: "/v1/sessions/batch",
+				response: () => jsonResponse({ created: 3, updated: 0, unchanged: 0, needs_content: [] }),
+			},
+		]);
+		try {
+			await push({
+				agent: "codex",
+				modules: "sessions",
+				all: true,
+				excludeProject: ["/scratch/.", "/work/acme"],
+			});
+			expect(
+				batchSessions(captured.find((request) => request.path === "/v1/sessions/batch")).map(
+					(session) => session.local_session_id,
+				),
+			).toEqual(["child", "other", "no-project"]);
+		} finally {
+			adapterRegistry.codex.create = originalCreate;
+			restore();
+		}
+	});
+
+	it("re-resolves a shortening plan and leaves the lock unchanged when stale", async () => {
+		setup("codex");
+		const fixture = (await new CodexAdapter().sessions.collect({ kind: "complete" })).sessions[0];
+		if (!fixture) throw new Error("expected Codex session");
+		const remoteEvents = sequenceSessionEvents(
+			["one", "two", "three"].map((recordId) => ({
+				type: "message" as const,
+				role: "user" as const,
+				parts: [{ type: "text" as const, text: recordId }],
+				source: {
+					adapter: "codex" as const,
+					session_key: fixture.localSessionId,
+					record_id: recordId,
+				},
+			})),
+		);
+		const session = { ...fixture, events: remoteEvents.slice(0, 2) };
+		const lock = readSessionsLock();
+		let resolves = 0;
+		const originalCreate = adapterRegistry.codex.create;
+		adapterRegistry.codex.create = () => {
+			const adapter = new CodexAdapter();
+			adapter.sessions.scan = async () => fixtureSessionScan([session]);
+			adapter.sessions.resolve = async () => {
+				resolves++;
+				return { ...fixture, events: remoteEvents };
+			};
+			return adapter;
+		};
+		const { captured, restore } = mockFetch([
+			okEnvironmentProbe(),
+			{
+				path: "/v1/sessions/upload-capabilities",
+				response: () =>
+					jsonResponse({
+						protocols: ["events-v1"],
+						event_chunk_target_bytes: 1024 * 1024,
+						event_chunk_max_bytes: 8 * 1024 * 1024,
+					}),
+			},
+			{
+				method: "POST",
+				path: "/v1/sessions/batch",
+				response: () => jsonResponse({ created: 0, updated: 0, unchanged: 1, needs_content: [] }),
+			},
+			{
+				path: `/v1/sessions/${session.localSessionId}/events/head`,
+				response: () =>
+					jsonResponse({
+						protocol: "events-v1",
+						generation: "remote",
+						revision: 7,
+						count: 3,
+						head_hash: advanceEventHead(EMPTY_EVENT_HEAD, remoteEvents),
+					}),
+			},
+		]);
+		try {
+			await push({ agent: "codex", modules: "sessions", all: true });
+			expect(resolves).toBe(1);
+			expect(captured.some((request) => request.path.includes("/generations"))).toBe(false);
+			expect(readSessionsLock()).toEqual(lock);
+		} finally {
+			adapterRegistry.codex.create = originalCreate;
+			restore();
+		}
+	});
+
 	it("reads pending and blocked state after collection on every push", async () => {
 		setup("codex");
 		const session = (await new CodexAdapter().sessions.collect({ kind: "complete" })).sessions[0];
@@ -107,6 +292,7 @@ describe("push — scan snapshot", () => {
 					size_bytes: 100,
 					message: "scan block",
 					blocked_at: new Date().toISOString(),
+					cli_version: getCliVersion(),
 				},
 			},
 		};
@@ -115,9 +301,9 @@ describe("push — scan snapshot", () => {
 		const originalCreate = adapterRegistry.codex.create;
 		adapterRegistry.codex.create = () => {
 			const adapter = new CodexAdapter();
-			const collect = adapter.sessions.collect;
-			adapter.sessions.collect = async (request) => {
-				const result = await collect(request);
+			const scan = adapter.sessions.scan;
+			adapter.sessions.scan = async (request, revisions, context) => {
+				const result = await scan(request, revisions, context);
 				persistFencedSessionEntry(fence, entries[mode]);
 				return result;
 			};
@@ -188,6 +374,7 @@ describe("push — Hermes fixture", () => {
 		setup("hermes");
 		const { captured, restore } = mockFetch([
 			okEnvironmentProbe(),
+			okProfileInventory(),
 			{
 				method: "POST",
 				path: "/v1/sessions/batch",
@@ -477,6 +664,7 @@ describe("push — OpenClaw fixture", () => {
 		setup("openclaw");
 		const { captured, restore } = mockFetch([
 			okEnvironmentProbe(),
+			okProfileInventory(),
 			{
 				method: "POST",
 				path: "/v1/sessions/batch",
@@ -523,6 +711,7 @@ describe("push — env_id probe (Codex plan A)", () => {
 		setup("hermes");
 		const { restore } = mockFetch([
 			okEnvironmentProbe(), // probe succeeds…
+			okProfileInventory(),
 			{
 				// …but a parallel teardown could delete the env between probe and
 				// batch. The CLI must catch the structured 400 the same way.
@@ -551,19 +740,20 @@ describe("push — env_id probe (Codex plan A)", () => {
 });
 
 describe("push — preflight checks", () => {
-	it("aborts with exitCode=1 when not logged in (no fetch)", async () => {
+	it("rejects when not logged in without fetching", async () => {
 		setup("hermes");
 		const { rmSync } = await import("node:fs");
 		rmSync(join(stateRootFor(tmpHome), "auth.json"));
 
 		const { captured, restore } = mockFetch([]);
 		try {
-			await push({ agent: "hermes", modules: "sessions", all: true });
+			await expect(push({ agent: "hermes", modules: "sessions", all: true })).rejects.toThrow(
+				"Not signed in. Run `iforge auth login` first.",
+			);
 		} finally {
 			restore();
 		}
 		expect(captured).toHaveLength(0);
-		expect(process.exitCode).toBe(1);
 	});
 
 	it("aborts with exitCode=1 when no environment registered (no fetch)", async () => {
@@ -707,8 +897,8 @@ describe("push — --all flag fan-out", () => {
 	it("multi-agent push skips unsupported modules without aborting supported agents", async () => {
 		setup("claude_code");
 		writeFileSync(
-			join(tmpHome, ".iforge", "environments", "pi.json"),
-			JSON.stringify({ id: "env-pi", agentType: "pi" }),
+			join(tmpHome, ".iforge", "environments", "opencode.json"),
+			JSON.stringify({ id: "env-opencode", agentType: "opencode" }),
 		);
 		const { captured, restore } = mockFetch([
 			okEnvironmentProbe(),
@@ -727,7 +917,7 @@ describe("push — --all flag fan-out", () => {
 		expect(captured.some((call) => call.path === "/v1/agents/env-test/skills/sync/upload")).toBe(
 			true,
 		);
-		expect(captured.some((call) => call.path === "/v1/agents/env-pi")).toBe(false);
+		expect(captured.some((call) => call.path === "/v1/agents/env-opencode")).toBe(false);
 		expect(process.exitCode).toBe(0);
 	});
 });

@@ -1,9 +1,11 @@
 "use client";
 
+import { billingPageClass } from "@iforge/shared/ui";
+import type { AgentTile } from "@iforge/shared/view";
+import { billingCopy } from "@iforge/shared/view";
 import { useLocation } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import type { AgentTile } from "@/components/dashboard/agents-card";
 import { SettingsPanelHeader } from "@/components/settings/settings-panel-header";
 import {
 	checkoutReturnMarker,
@@ -26,8 +28,8 @@ import { PlanComparison } from "@/hosted/billing/subscription/plan-comparison";
 import { SubscriptionsSection } from "@/hosted/billing/subscription/subscriptions-section";
 import { useBillingLocked, useBillingUnlockPoll } from "@/lib/billing-lock"; // iforge (06.3 L9)
 
-const DESCRIPTION = "Subscriptions, plans, and account billing for hosted agents.";
-const SUBSCRIPTION_PAGE_CLASS = "flex flex-col gap-8 px-5 sm:px-6 lg:px-8";
+const DESCRIPTION = billingCopy.computeDescription;
+const SUBSCRIPTION_PAGE_CLASS = billingPageClass;
 
 /** iforge (06.3 L6): the plan and term a "Choose {plan}" click opened checkout for. */
 type PlanChoice = { planSlug: ComputePlanSlug; billingTermMonths: number };
@@ -114,7 +116,7 @@ export function SubscriptionPage({ agentTiles }: { agentTiles: readonly AgentTil
 			) : null}
 			{locked ? <LockedCheckoutReturn onSessionReturn={poll.start} /> : null}
 
-			<SettingsPanelHeader title="Compute" description={DESCRIPTION} />
+			<SettingsPanelHeader title={billingCopy.compute} description={DESCRIPTION} />
 
 			<SubscriptionsSection agentTiles={agentTiles} />
 

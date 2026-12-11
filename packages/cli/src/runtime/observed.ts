@@ -6,23 +6,42 @@ import type { components } from "@iforge/shared/api";
 import JSON5 from "json5";
 import { parse as parseYaml } from "yaml";
 import { safeTruncate, sanitizeMetadata } from "../lib/sanitize";
+import { USER_ACTIVITY_COUNT_MAX_SKEW_MS } from "../lib/session-activity";
 import { getCliVersion } from "../lib/version";
 import { toErrorMessage } from "../serve/log";
 import {
 	type RuntimeAppliedState,
 	readRuntimeAppliedState,
+	runtimeAppliedApplyIdentity,
 	runtimeContentSha256,
 } from "./applied-state";
-import { resolveRuntimeApplyGeneration } from "./apply-identity";
+import {
+	resolveRuntimeApplyGeneration,
+	runtimeApplyIdentitiesEqual,
+	runtimeApplyIdentitySchema,
+} from "./apply-identity";
 import { type RuntimeCliBootstrapStatus, readRuntimeCliBootstrapStatus } from "./cli-update";
 import { UNSUPPORTED_COMPANIONS_MAX } from "./companion-registry";
-import { type ComponentServiceState, observeComponents } from "./component-observation";
+import {
+	type ComponentServiceState,
+	componentConfigurationRevision,
+	observeComponents,
+} from "./component-observation";
+import { egressSnapshotEnabled } from "./egress-snapshot";
+import {
+	configuredHermesPlatforms,
+	hermesChannelStates,
+	hermesGatewayIsReady,
+	hermesRestartDrain,
+} from "./hermes-channel-health";
 import { readHostedAgentPluginsObservation } from "./hosted-agent-plugin-observation";
 import { installedOpenClawCommandPath } from "./hosted-openclaw-context";
 import { readHostedSkillsObservation } from "./hosted-skill-observation";
 import { providerHealthReasons } from "./manifest-providers";
 import { hostedRuntimeBundleV2Schema, loadCommittedRuntimeManifest } from "./manifest-source";
+import { openClawHotApplyEnabled } from "./openclaw-warm-gateway";
 import { getRuntimePaths, type RuntimePaths } from "./paths";
+import { profileRuntimeStep, profileRuntimeStepAsync } from "./profile";
 import { execRuntimeUserCommand, spawnRuntimeUserCommand } from "./runtime-user-command";
 import { runtimeSecretValue } from "./secret-values";
 import { type RuntimeBootStatus, readRuntimeBootStatus } from "./state";
@@ -32,7 +51,11 @@ import {
 	RUNTIME_SYSTEMD_OWNED_NAME_PREFIX,
 	runtimeUserName,
 } from "./systemd-user";
-import { readRuntimeUserActivityState, runtimeUserActivityStatePath } from "./user-activity-state";
+import {
+	RUNTIME_USER_ACTIVITY_CLASSIFIER_VERSION,
+	readRuntimeUserActivityState,
+	runtimeUserActivityStatePath,
+} from "./user-activity-state";
 
 // The Hermes dashboard is a product-owned user unit, so its name derives from the owned prefix
 // (iforge names only) rather than restating upstream's `clawdi-` spelling.
@@ -49,6 +72,8 @@ export type HostedRuntimeObserved = components["schemas"]["HostedRuntimeObserved
 		| "components"
 		| "providerConflicts"
 		| "serviceWithdrawals"
+		| "integrations"
+		| "runtimeRestart"
 	>;
 type HostedRuntimeObservedBoot = components["schemas"]["HostedRuntimeObservedBootV1"];
 type HostedRuntimeObservedCli = components["schemas"]["HostedRuntimeObservedCliV1"];
@@ -106,6 +131,8 @@ export async function readHostedRuntimeObserved(
 		includeComponents?: boolean;
 		includeProviderConflicts?: boolean;
 		includeServiceWithdrawals?: boolean;
+		includeIntegrations?: boolean;
+		includeRuntimeRestart?: boolean;
 	} = {},
 ): Promise<HostedRuntimeObserved | null> {
 	if (paths.mode !== "hosted") return null;
@@ -115,10 +142,9 @@ export async function readHostedRuntimeObserved(
 	const watchStatus = readJsonRecord(paths.runtimeWatchStatus);
 	const activeCliVersion = getCliVersion();
 	const cliBootstrap = readRuntimeCliBootstrapStatus(paths);
-	const systemd = await readSystemdObserved(
-		paths,
-		appliedState,
-		boot.status?.enabledRuntimes ?? [],
+	const servingSamples = observationServingSamples(paths, appliedState);
+	const systemd = await profileRuntimeStepAsync("observation.systemd", () =>
+		readSystemdObserved(paths, appliedState, boot.status?.enabledRuntimes ?? [], servingSamples),
 	);
 	const providers = readProviderObserved(paths);
 	const appliedAuthority = appliedState
@@ -135,7 +161,7 @@ export async function readHostedRuntimeObserved(
 		schemaVersion: "clawdi.hostedRuntimeObserved.v2",
 		reportedAt: options.reportedAt ?? new Date().toISOString(),
 		runtimeMode: paths.mode,
-		status: observedStatus(boot.status, watchStatus, systemd, providers, appliedAuthority !== null),
+		status: observedStatus(boot.status, watchStatus, systemd, providers, appliedState),
 		activeCliVersion,
 		applied: appliedAuthority,
 		boot: boot.status ? summarizeBootStatus(boot.status) : null,
@@ -188,11 +214,22 @@ export async function readHostedRuntimeObserved(
 		if (userActivity) observed.userActivity = userActivity;
 	}
 	if (appliedState && options.includeComponents) {
-		const proof = await observeComponents(
-			paths,
-			appliedState,
-			(scope, unit) => readComponentServiceState(paths, scope, unit),
-			(component) => runtimeComponentIsReady(component, paths),
+		const proof = await profileRuntimeStepAsync("observation.components", () =>
+			observeComponents(
+				paths,
+				appliedState,
+				(scope, unit) => readComponentServiceState(paths, scope, unit),
+				(component) =>
+					component === "files"
+						? runtimeComponentIsReady(component, paths)
+						: servingSamples
+								.read(
+									component === "hermes-ui"
+										? HERMES_DASHBOARD_SERVICE_UNIT
+										: "openclaw-gateway.service",
+								)
+								.then((sample) => sample.componentReady),
+			),
 		);
 		if (proof) {
 			observed.components = proof;
@@ -200,17 +237,60 @@ export async function readHostedRuntimeObserved(
 				observed.status = "unknown";
 		}
 	}
+	// Optional evidence collection may separate the two consumers. Validate all
+	// sampled services again even when no component receipt could be admitted.
+	if (systemd) {
+		for (const unit of systemd.units) {
+			if (unit.scope !== "user" || !servingSamples.has(unit.name)) continue;
+			const sample = await servingSamples.read(unit.name);
+			if (options.includeIntegrations && sample.integrations)
+				observed.integrations = sample.integrations;
+			if (options.includeRuntimeRestart && sample.runtimeRestart)
+				observed.runtimeRestart = sample.runtimeRestart;
+			if (!sample.serviceReady && unit.status === "ok") {
+				unit.status = "unknown";
+				unit.error = sample.error ?? "Runtime service readiness is not established";
+			}
+			if (!sample.componentReady) {
+				const component = unit.name === HERMES_DASHBOARD_SERVICE_UNIT ? "hermes-ui" : "openclaw-ui";
+				const entry = observed.components?.entries.find(
+					(candidate) => candidate.component === component,
+				);
+				if (entry) entry.status = "unknown";
+			}
+		}
+		if (observed.systemd) observed.systemd.status = systemdUnitsStatus(systemd.units);
+		if (observed.status === "ok" && systemdReadinessStatus(systemd.units) !== "ok")
+			observed.status = "unknown";
+		if (
+			observed.status === "ok" &&
+			observed.components?.entries.some((entry) => entry.status !== "ok")
+		)
+			observed.status = "unknown";
+	}
 
 	// Reject the whole snapshot when its parent authority or health changed while
 	// any asynchronous probe ran. Dropping only component proof leaves a stale
 	// aggregate success available to legacy admission readers.
+	if (runtimeContentSha256(readRuntimeAppliedState(paths)) !== runtimeContentSha256(appliedState))
+		return profileRuntimeStep("observation.discard.applied-parent", () => null);
+	if (runtimeContentSha256(readRuntimeBootStatus(paths)) !== runtimeContentSha256(boot))
+		return profileRuntimeStep("observation.discard.boot-parent", () => null);
 	if (
-		runtimeContentSha256(readRuntimeAppliedState(paths)) !== runtimeContentSha256(appliedState) ||
-		runtimeContentSha256(readRuntimeBootStatus(paths)) !== runtimeContentSha256(boot) ||
-		watchStatusRevision(readJsonRecord(paths.runtimeWatchStatus)) !==
-			watchStatusRevision(watchStatus)
+		watchStatusRevision(readJsonRecord(paths.runtimeWatchStatus), appliedState, paths) !==
+		watchStatusRevision(watchStatus, appliedState, paths)
 	)
-		return null;
+		return profileRuntimeStep("observation.discard.watch-parent", () => null);
+	for (const [unit, label] of [
+		[HERMES_DASHBOARD_SERVICE_UNIT, "observation.pending.hermes-dashboard"],
+		["hermes-gateway.service", "observation.pending.hermes-gateway"],
+		["openclaw-gateway.service", "observation.pending.openclaw-gateway"],
+		[`${RUNTIME_SYSTEMD_OWNED_NAME_PREFIX}files.service`, "observation.pending.files"],
+		[`${RUNTIME_SYSTEMD_OWNED_NAME_PREFIX}daemon.service`, "observation.pending.daemon"],
+	] as const) {
+		if (observed.systemd?.units.some((entry) => entry.name === unit && entry.status !== "ok"))
+			profileRuntimeStep(label, () => null);
+	}
 
 	if (boot.error) observed.error = boot.error;
 	const convergeError = runtimeConvergeError(watchStatus);
@@ -218,9 +298,52 @@ export async function readHostedRuntimeObserved(
 	return observed;
 }
 
-function watchStatusRevision(value: JsonRecord | null): string {
+function watchStatusRevision(
+	value: JsonRecord | null,
+	applied: RuntimeAppliedState | null,
+	paths: RuntimePaths,
+): string {
 	if (value === null) return runtimeContentSha256(null);
 	const { timestamp: _timestamp, ...semantic } = value;
+	if (!egressSnapshotEnabled(paths) && !openClawHotApplyEnabled())
+		return runtimeContentSha256(semantic);
+	const event = recordValue(semantic.event);
+	// Success metadata differs between apply and an unchanged poll. Only remove
+	// that metadata after exact authority and explicit successful health checks.
+	if (
+		applied &&
+		event &&
+		["applied", "not_modified"].includes(String(event.status)) &&
+		event.instanceId === applied.instanceId &&
+		event.generation === applied.generation &&
+		event.etag === applied.etag &&
+		event.sourceRevision === applied.sourceRevision &&
+		event.sourcePath === applied.contentIdentity.sourcePath &&
+		event.selfReexec === false
+	) {
+		const {
+			status: _status,
+			enabledRuntimes: _runtimes,
+			cliUpdate,
+			systemdUnitsChanged: _units,
+			systemdApply,
+			convergence,
+			...remaining
+		} = event;
+		const outputs = recordValue(convergence);
+		const plugins = recordValue(outputs?.agentPlugins);
+		if (
+			(!cliUpdate || recordValue(cliUpdate)?.selfReexec === false) &&
+			(!systemdApply || recordValue(systemdApply)?.applied === true) &&
+			!Object.hasOwn(event, "error") &&
+			!Object.hasOwn(event, "errors") &&
+			!Object.hasOwn(event, "healthImpact") &&
+			!Object.hasOwn(event, "healthAuthority") &&
+			(!plugins || !["error", "failed"].includes(String(plugins.status))) &&
+			(!outputs || !Object.hasOwn(outputs, "errors"))
+		)
+			return runtimeContentSha256({ ...semantic, event: { ...remaining, status: "healthy" } });
+	}
 	return runtimeContentSha256(semantic);
 }
 
@@ -244,6 +367,19 @@ function observedUserActivity(
 	const lastUserInputAt = maxIso(states.map((state) => state?.lastUserInputAt ?? null));
 	const observedAt = maxIso(states.map((state) => state?.observedAt ?? reportedAt)) ?? reportedAt;
 	const completeAt = minIso(states.map((state) => state?.completeAt ?? null));
+	const countCutoff = Date.parse(observedAt) - USER_ACTIVITY_COUNT_MAX_SKEW_MS;
+	let recentUserInputCount: number | null = 0;
+	for (const state of states) {
+		if (
+			!state ||
+			Date.parse(state.observedAt) < countCutoff ||
+			state.recentUserInputCount === null
+		) {
+			recentUserInputCount = null;
+			break;
+		}
+		recentUserInputCount += state.recentUserInputCount;
+	}
 	const classification = known
 		? lastUserInputAt
 			? "known_last_user_input"
@@ -254,9 +390,10 @@ function observedUserActivity(
 		: (unknown?.error ?? (missing ? "activity_cache_missing" : "activity_scan_incomplete"));
 	return {
 		schemaVersion: 1,
-		classifierVersion: 1,
+		classifierVersion: RUNTIME_USER_ACTIVITY_CLASSIFIER_VERSION,
 		classification,
 		lastUserInputAt,
+		recentUserInputCount,
 		observedAt,
 		completeAt,
 		enabledRuntimes,
@@ -298,11 +435,11 @@ function readJsonRecord(path: string): JsonRecord | null {
 }
 
 function observedStatus(
-	bootStatus: { status: string; errors?: string[] } | undefined,
+	bootStatus: RuntimeBootStatus | undefined,
 	watchStatus: JsonRecord | null,
 	systemd: HostedRuntimeObservedSystemd | null,
 	providers: HostedRuntimeObservedProviders | null,
-	hasAppliedAuthority: boolean,
+	applied: RuntimeAppliedState | null,
 ): ObservedStatus {
 	const watchEvent = recordValue(watchStatus?.event);
 	if (bootStatus?.status === "error") return "error";
@@ -312,15 +449,47 @@ function observedStatus(
 	}
 	if (
 		watchEvent?.status === "error" &&
-		(!hasAppliedAuthority || watchEvent.healthImpact !== "resource_projection")
+		(!applied ||
+			(watchEvent.healthImpact !== "resource_projection" &&
+				!manifestTransportIsDiagnostic(watchEvent, applied, bootStatus)))
 	) {
 		return "error";
 	}
-	if (!hasAppliedAuthority) return "unknown";
+	if (!applied) return "unknown";
 	if (systemd && systemdReadinessStatus(systemd.units) === "unknown") return "unknown";
 	if (watchEvent?.status === "applied" || watchEvent?.status === "not_modified") return "ok";
 	if (bootStatus?.status === "ok") return "ok";
 	return "unknown";
+}
+
+function manifestTransportIsDiagnostic(
+	event: JsonRecord,
+	applied: RuntimeAppliedState,
+	boot: RuntimeBootStatus | undefined,
+): boolean {
+	if (
+		event.healthImpact !== "manifest_transport" ||
+		event.stage !== "network" ||
+		event.mode !== "repair" ||
+		boot?.status !== "ok" ||
+		boot.instanceId !== applied.instanceId
+	)
+		return false;
+	const authority = recordValue(event.healthAuthority);
+	if (!authority) return false;
+	const identity = runtimeApplyIdentitySchema.safeParse({
+		generation: authority.generation,
+		manifestETag: authority.manifestETag,
+		applyReceiptId: authority.applyReceiptId,
+		bootNonce: authority.bootNonce,
+	});
+	return (
+		identity.success &&
+		runtimeApplyIdentitiesEqual(identity.data, runtimeAppliedApplyIdentity(applied)) &&
+		authority.instanceId === applied.instanceId &&
+		authority.sourceRevision === applied.sourceRevision &&
+		authority.etag === applied.etag
+	);
 }
 
 function summarizeBootStatus(status: RuntimeBootStatus): HostedRuntimeObservedBoot {
@@ -403,13 +572,100 @@ function providerSecretAvailable(secrets: JsonRecord, ref: string): boolean {
 	return runtimeSecretValue(secrets, ref) !== null;
 }
 
+interface ServingSample {
+	serviceReady: boolean;
+	componentReady: boolean;
+	error?: string;
+	integrations?: components["schemas"]["HostedRuntimeObservedIntegrationsV1"];
+	runtimeRestart?: components["schemas"]["HostedRuntimeObservedRuntimeRestartV1"];
+}
+
+function observationServingSamples(paths: RuntimePaths, applied: RuntimeAppliedState | null) {
+	const samples = new Map<string, Promise<ServingSample & { binding: string | null }>>();
+	const bindingFor = (unit: string): string | null => {
+		try {
+			const manager = readComponentServiceState(paths, "user", unit);
+			if (!manager) return null;
+			const hermes = unit === HERMES_DASHBOARD_SERVICE_UNIT;
+			const nativeConfig = readFileSync(
+				join(paths.userHome, hermes ? ".hermes/config.yaml" : ".openclaw/openclaw.json"),
+				"utf8",
+			);
+			const desiredConfig = componentConfigurationRevision(
+				hermes ? "hermes-ui" : "openclaw-ui",
+				paths,
+				applied?.activated[unit],
+			);
+			return runtimeContentSha256([manager, nativeConfig, desiredConfig]);
+		} catch {
+			return null;
+		}
+	};
+	const read = async (unit: string): Promise<ServingSample> => {
+		if (unit !== "openclaw-gateway.service" && unit !== HERMES_DASHBOARD_SERVICE_UNIT)
+			return { serviceReady: true, componentReady: true };
+		let pending = samples.get(unit);
+		if (!pending) {
+			pending = (async () => {
+				const binding = bindingFor(unit);
+				if (!binding) return { binding, serviceReady: false, componentReady: false };
+				let componentReady: boolean | undefined;
+				let error: string | undefined;
+				let integrations: ServingSample["integrations"];
+				let runtimeRestart: ServingSample["runtimeRestart"];
+				const serviceReady = await runtimeServiceIsReady(unit, paths, {
+					onComponentReady: (ready) => {
+						componentReady = ready;
+					},
+					onFailure: (reason) => {
+						error = reason;
+					},
+					onIntegrations: (value) => {
+						integrations = value;
+					},
+					onRuntimeRestart: (value) => {
+						runtimeRestart = value;
+					},
+				});
+				return {
+					binding,
+					serviceReady,
+					componentReady: componentReady ?? serviceReady,
+					error,
+					integrations,
+					runtimeRestart,
+				};
+			})();
+			samples.set(unit, pending);
+		}
+		const sample = await pending;
+		// Revalidate on every consumer, including after any intervening scans.
+		// A changed invocation/configuration invalidates even a successful sample;
+		// failures are also shared, never retried within this observation.
+		if (!sample.binding || bindingFor(unit) !== sample.binding) {
+			profileRuntimeStep("observation.discard.service-binding", () => null);
+			sample.binding = null;
+			sample.serviceReady = false;
+			sample.componentReady = false;
+			sample.integrations = undefined;
+			sample.runtimeRestart = undefined;
+			sample.error = "Runtime readiness sample: invocation or configuration changed or unavailable";
+		}
+		return sample;
+	};
+	return { read, has: (unit: string) => samples.has(unit) };
+}
+
 async function readSystemdObserved(
 	paths: RuntimePaths,
 	appliedState: RuntimeAppliedState | null,
 	enabledRuntimes: readonly string[],
+	servingSamples: ReturnType<typeof observationServingSamples>,
 ): Promise<HostedRuntimeObservedSystemd | null> {
-	const systemUnits = managedSystemdUnitNames(paths.systemdSystemRoot).map((unit) =>
-		systemdUnitStatus("system", unit, paths),
+	const systemUnits = systemdUnitStatuses(
+		"system",
+		managedSystemdUnitNames(paths.systemdSystemRoot),
+		paths,
 	);
 	// The applied receipt survives missing unit files; directory discovery alone fails open.
 	const requiredUserUnits = Object.keys(appliedState?.activated ?? {}).filter((unit) =>
@@ -424,16 +680,18 @@ async function readSystemdObserved(
 			requiredUserUnits.push("hermes-gateway.service", HERMES_DASHBOARD_SERVICE_UNIT);
 	}
 
-	const userUnits = [
-		...new Set([...managedSystemdUnitNames(paths.systemdUserRoot), ...requiredUserUnits]),
-	]
-		.sort()
-		.map((unit) => systemdUnitStatus("user", unit, paths));
+	const userUnits = systemdUnitStatuses(
+		"user",
+		[...new Set([...managedSystemdUnitNames(paths.systemdUserRoot), ...requiredUserUnits])].sort(),
+		paths,
+	);
 	await Promise.all(
 		userUnits.map(async (unit) => {
-			if (unit.status === "ok" && !(await runtimeServiceIsReady(unit.name, paths))) {
+			if (unit.status !== "ok") return;
+			const sample = await servingSamples.read(unit.name);
+			if (!sample.serviceReady) {
 				unit.status = "unknown";
-				unit.error = "Runtime service readiness is not established";
+				unit.error = sample.error ?? "Runtime service readiness is not established";
 			}
 		}),
 	);
@@ -509,6 +767,45 @@ export function readComponentInvocation(
 		: null;
 }
 
+// Manager output is joined by its explicit unit ID, never output order. A
+// failed or incomplete batch falls back to independent reads, preserving peer
+// health and missing-unit/error semantics.
+function systemdUnitStatuses(
+	scope: "system" | "user",
+	units: string[],
+	paths: RuntimePaths,
+): HostedRuntimeObservedSystemdUnit[] {
+	if ((!egressSnapshotEnabled(paths) && !openClawHotApplyEnabled()) || units.length < 2)
+		return units.map((unit) => systemdUnitStatus(scope, unit, paths));
+	const args = [
+		"show",
+		"--all",
+		...units,
+		"--property=Id",
+		"--property=ActiveState",
+		"--property=SubState",
+		"--property=Result",
+		"--property=ExecMainCode",
+		"--property=ExecMainStatus",
+	];
+	const result = scope === "system" ? runSystemctl(args) : runRuntimeUserSystemctl(paths, args);
+	const blocks = result.output
+		.split(/\r?\n\s*\r?\n/)
+		.filter(Boolean)
+		.map(parseSystemctlShow);
+	const byId = new Map(blocks.map((fields) => [fields.Id, fields]));
+	if (
+		result.exitCode !== 0 ||
+		blocks.length !== units.length ||
+		byId.size !== units.length ||
+		units.some((unit) => !byId.get(unit)?.ActiveState)
+	)
+		return units.map((unit) => systemdUnitStatus(scope, unit, paths));
+	return units.map((unit) =>
+		systemdStatusFromProperties(scope, unit, byId.get(unit) ?? {}, result),
+	);
+}
+
 function systemdUnitStatus(
 	scope: "system" | "user",
 	unit: string,
@@ -534,7 +831,15 @@ function systemdUnitStatus(
 					"--property=ExecMainCode",
 					"--property=ExecMainStatus",
 				]);
-	const parsed = parseSystemctlShow(result.output);
+	return systemdStatusFromProperties(scope, unit, parseSystemctlShow(result.output), result);
+}
+
+function systemdStatusFromProperties(
+	scope: "system" | "user",
+	unit: string,
+	parsed: Record<string, string>,
+	result: { exitCode: number | null; output: string },
+): HostedRuntimeObservedSystemdUnit {
 	const status = systemdUnitObservedStatus(parsed.ActiveState, result.exitCode);
 	return {
 		scope,
@@ -559,14 +864,13 @@ export async function runtimeComponentIsReady(
 		if (component === "files")
 			return (await runtimeReadinessProbe("http://127.0.0.1:9120/health")).status === 200;
 		if (component === "hermes-ui") {
-			const status: unknown = JSON.parse(
-				(await runtimeReadinessProbe("http://127.0.0.1:9119/api/status")).body,
-			);
-			const expectedProvider = hermesUiExpectedAuthProvider(paths);
-			if (!expectedProvider || !hermesUiAuthenticationIsReady(status, expectedProvider))
-				return false;
-			const page = await runtimeReadinessProbe("http://127.0.0.1:9119/login");
-			return /<!doctype html|<html[\s>]/i.test(page.body);
+			let ready = false;
+			await runtimeServiceIsReady(HERMES_DASHBOARD_SERVICE_UNIT, paths, {
+				onComponentReady: (value) => {
+					ready = value;
+				},
+			});
+			return ready;
 		}
 		return runtimeServiceIsReady("openclaw-gateway.service", paths);
 	} catch {
@@ -596,7 +900,20 @@ function hermesUiAuthenticationIsReady(status: unknown, expectedProvider: "self-
 }
 
 /** Native service activation precedes application startup; heartbeat health needs both. */
-export async function runtimeServiceIsReady(unit: string, paths: RuntimePaths): Promise<boolean> {
+export async function runtimeServiceIsReady(
+	unit: string,
+	paths: RuntimePaths,
+	options: {
+		onComponentReady?: (ready: boolean) => void;
+		onFailure?: (reason: string) => void;
+		onIntegrations?: (
+			integrations: components["schemas"]["HostedRuntimeObservedIntegrationsV1"],
+		) => void;
+		onRuntimeRestart?: (
+			runtimeRestart: components["schemas"]["HostedRuntimeObservedRuntimeRestartV1"],
+		) => void;
+	} = {},
+): Promise<boolean> {
 	if (unit !== "openclaw-gateway.service" && unit !== HERMES_DASHBOARD_SERVICE_UNIT) return true;
 	try {
 		if (unit === "openclaw-gateway.service") {
@@ -668,19 +985,63 @@ export async function runtimeServiceIsReady(unit: string, paths: RuntimePaths): 
 			return (await runtimeReadinessProbe(uiUrl.href, true)).status === 200;
 		}
 		// The managed Hermes dashboard command binds the native port 9119.
-		const status = recordValue(
-			JSON.parse((await runtimeReadinessProbe("http://127.0.0.1:9119/api/status")).body),
-		);
+		const status = recordValue(await probeHermesStatus());
 		const expectedProvider = hermesUiExpectedAuthProvider(paths);
-		return (
-			expectedProvider !== null &&
-			status?.gateway_running === true &&
-			status.gateway_state === "running" &&
-			hermesUiAuthenticationIsReady(status, expectedProvider)
+		if (!expectedProvider || !hermesUiAuthenticationIsReady(status, expectedProvider)) {
+			profileRuntimeStep("observation.pending.hermes-auth", () => null);
+			options.onFailure?.(
+				"Hermes dashboard readiness: self-hosted authentication is not established",
+			);
+			return false;
+		}
+		const page = await runtimeReadinessProbe("http://127.0.0.1:9119/login");
+		const ready = /<!doctype html|<html[\s>]/i.test(page.body);
+		options.onComponentReady?.(ready);
+		if (!ready) options.onFailure?.("Hermes dashboard readiness: login HTML is not available");
+		const config = parseYaml(readFileSync(join(paths.userHome, ".hermes", "config.yaml"), "utf8"));
+		const requiredPlatforms = configuredHermesPlatforms(config);
+		const nativeState = readJsonRecord(join(paths.userHome, ".hermes", "gateway_state.json"));
+		const restartDrain = ready ? hermesRestartDrain(status, nativeState, config) : null;
+		const gatewayServing =
+			(status?.gateway_running === true && status.gateway_state === "running") ||
+			restartDrain !== null;
+		if (requiredPlatforms.length) {
+			options.onIntegrations?.({
+				schemaVersion: 1,
+				entries: hermesChannelStates(
+					requiredPlatforms,
+					gatewayServing ? nativeState : null,
+					restartDrain !== null,
+				),
+			});
+		}
+		if (!gatewayServing) {
+			profileRuntimeStep("observation.pending.hermes-native-gateway", () => null);
+			options.onFailure?.("Hermes service readiness: native gateway is not running");
+			return false;
+		}
+		if (requiredPlatforms.length && !restartDrain && !hermesGatewayIsReady(nativeState)) {
+			options.onFailure?.(
+				"Hermes service readiness: native gateway state is not current or running",
+			);
+			return false;
+		}
+		if (restartDrain) options.onRuntimeRestart?.({ schemaVersion: 1, entries: [restartDrain] });
+		return ready;
+	} catch (error) {
+		options.onFailure?.(
+			error instanceof RuntimeProbeError
+				? error.message
+				: "Runtime readiness probe: invalid response or configuration",
 		);
-	} catch {
 		return false;
 	}
+}
+
+class RuntimeProbeError extends Error {}
+
+async function probeHermesStatus(): Promise<unknown> {
+	return JSON.parse((await runtimeReadinessProbe("http://127.0.0.1:9119/api/status")).body);
 }
 
 async function runtimeReadinessProbe(
@@ -688,25 +1049,41 @@ async function runtimeReadinessProbe(
 	headersOnly = false,
 	acceptedStatuses: readonly number[] = [200],
 ): Promise<{ status: number; body: string }> {
-	const { stdout } = await execFileAsync(
-		"curl",
-		[
-			"--disable",
-			"--noproxy",
-			"*",
-			"--silent",
-			"--max-time",
-			String(RUNTIME_READINESS_TIMEOUT_MS / 1_000),
-			...(headersOnly ? ["--head", "--output", "/dev/null"] : []),
-			"--write-out",
-			"\n%{http_code}",
-			url,
-		],
-		{ encoding: "utf8", maxBuffer: 64 * 1024, timeout: RUNTIME_READINESS_TIMEOUT_MS + 500 },
-	);
+	let stdout: string;
+	try {
+		({ stdout } = await execFileAsync(
+			"curl",
+			[
+				"--disable",
+				"--noproxy",
+				"*",
+				"--silent",
+				"--max-time",
+				String(RUNTIME_READINESS_TIMEOUT_MS / 1_000),
+				...(headersOnly ? ["--head", "--output", "/dev/null"] : []),
+				"--write-out",
+				"\n%{http_code}",
+				url,
+			],
+			{ encoding: "utf8", maxBuffer: 64 * 1024, timeout: RUNTIME_READINESS_TIMEOUT_MS + 500 },
+		));
+	} catch (error) {
+		// Never include curl stderr, response bodies, URLs, or arbitrary exception text.
+		const code = error && typeof error === "object" && "code" in error ? error.code : null;
+		const reason =
+			code === 28
+				? `timeout (${RUNTIME_READINESS_TIMEOUT_MS}ms)`
+				: code === 7
+					? "connection refused"
+					: "transport failure";
+		throw new RuntimeProbeError(`Runtime readiness probe: ${reason}`);
+	}
 	const separator = stdout.lastIndexOf("\n");
 	const status = Number(stdout.slice(separator + 1));
-	if (!acceptedStatuses.includes(status)) throw new Error("Runtime probe HTTP failure");
+	if (!acceptedStatuses.includes(status))
+		throw new RuntimeProbeError(
+			`Runtime readiness probe: HTTP ${Number.isInteger(status) && status >= 100 && status <= 599 ? status : "invalid"}`,
+		);
 	return { status, body: stdout.slice(0, separator) };
 }
 

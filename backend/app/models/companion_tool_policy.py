@@ -1,7 +1,8 @@
 """Durable rows for the companion approval policy (TOOL-03) and the destroy switch (D-06).
 
-Modelled directly on ``app/models/session_permission.py``, and the three conventions it records are
-carried across verbatim rather than re-derived:
+Modelled on the grant-style access tables this codebase used before sessions moved to immutable
+snapshot shares, and the three conventions those tables recorded are carried across verbatim rather
+than re-derived:
 
 * **Explicit identifier columns, not one polymorphic ``principal_id``.** A foreign key on
   ``user_id`` enforces "this user actually exists", and equality on a real column is what lets the
@@ -13,11 +14,11 @@ carried across verbatim rather than re-derived:
   (``postgresql_where=text("revoked_at IS NULL")``), so a revoked row stays for audit without
   blocking the row that replaces it.
 
-**The one thing INVERTED from that template, and the reason it matters.** ``SessionPermission``'s
-docstring says an owner needs no row because access is implicit -- rows there exist to WIDEN access,
-so an absent row means "no grant". Here the polarity is reversed: an absent row means ``ask`` for
-every non-``read`` class (``app/core/companion_policy.CLASS_DEFAULT_MODES``). A failure to insert
-therefore defaults SAFE rather than open. Reading this table with the ``SessionPermission`` mental
+**The one thing INVERTED from that template, and the reason it matters.** A grant-style table's
+convention is that an owner needs no row because access is implicit -- rows there exist to WIDEN
+access, so an absent row means "no grant". Here the polarity is reversed: an absent row means
+``ask`` for every non-``read`` class (``app/core/companion_policy.CLASS_DEFAULT_MODES``). A failure
+to insert therefore defaults SAFE rather than open. Reading this table with the grant-table mental
 model -- "no row, no restriction" -- is the single most likely way to reintroduce a fail-open policy
 engine, which is why it is stated here and not left to be inferred.
 
@@ -108,9 +109,9 @@ class CompanionDestroyEnablement(Base, TimestampMixin):
     """The tenant's per-companion destroy switch. Row present = enabled; absent = disabled.
 
     Enablement is recorded as the EXISTENCE of a row rather than as a boolean column, for the same
-    reason ``SessionPermission``'s ``kind='link'`` row is: the row's existence IS the policy, and a
-    boolean column admits a third state (row present, ``enabled=false``) that means the same thing
-    as absence and would have to be handled everywhere forever.
+    reason a grant row is: the row's existence IS the policy, and a boolean column admits a third
+    state (row present, ``enabled=false``) that means the same thing as absence and would have to
+    be handled everywhere forever.
 
     Revoking is deleting the row. There is no ``revoked_at`` here deliberately: the destroy group is
     either on or off for a companion, and enforcement happens at CALL time, so a revocation takes

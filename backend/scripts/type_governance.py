@@ -84,10 +84,10 @@ STANDARD_ONLY = frozenset(
 )
 RUNTIME_OBSERVATION_COMPATIBILITY_ONLY = frozenset(
     {
-        # Repository-owned byte hashes protect the pre-v2 runtime-observation
-        # and heartbeat compatibility symbols in this otherwise canonical v1
-        # API module. BasedPyright strictness is file-scoped, so the exception
-        # audit below pins every remaining diagnostic to those exact symbols.
+        # Pre-v2 runtime-observation and heartbeat compatibility symbols remain
+        # in this otherwise canonical v1 API module. BasedPyright strictness is
+        # file-scoped, so the exception audit below pins every remaining diagnostic
+        # to those exact symbols.
         "app/routes/sessions.py",
     }
 )
@@ -140,7 +140,7 @@ EXPECTED_CONFIG = {
     "include": OWNED_INCLUDE,
     "strict": list(STRICT_PRODUCTION_FILES),
 }
-EXPECTED_VERSION = "1.39.10"
+EXPECTED_VERSION = "1.40.2"
 INVENTORY_AREAS = ("app", "tests", "scripts", "alembic")
 PRODUCTION_PATHSPEC = ":(top,glob)backend/app/**/*.py"
 # GitHub sends 40 zeros as a push's `before` when the branch is new.

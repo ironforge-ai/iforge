@@ -1,14 +1,19 @@
 "use client";
-
+import {
+	type AgentSkillInventoryItem,
+	agentSkillGuardPresentation,
+	agentSkillInstallCopy,
+	agentSkillInventory,
+	agentSkillUninstallCopy,
+	parseWorkspaceSkillGitHubInput,
+	workspaceSkillInstallCopy,
+	workspaceSkillMutationsAvailable,
+} from "@iforge/shared/view";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiErrorPanel } from "@/components/api-error-panel";
-import {
-	parseWorkspaceSkillGitHubInput,
-	workspaceSkillMutationsAvailable,
-} from "@/components/dashboard/workspace-skills.logic";
 import { ConnectedWorkspaceSkillsPanel } from "@/components/dashboard/workspace-skills-panel";
 import { useWorkspaceSkills } from "@/components/dashboard/workspace-skills-query";
 import { EmptyState } from "@/components/empty-state";
@@ -30,13 +35,10 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import {
-	type AgentSkillInventoryItem,
-	agentSkillInventory,
-} from "@/hosted/agents/agent-skills-inventory";
 import { useAgentManagedSkills } from "@/hosted/agents/agent-skills-query";
 import { useAgentDeployment } from "@/hosted/agents/deployment-hooks";
 import { LibrarySkillPicker } from "@/hosted/agents/library-skill-picker";
+import { SkillUpdateFailureAlert } from "@/hosted/agents/skill-update-failure-alert";
 import {
 	normalizeWorkspaceSkillError,
 	workspaceSkillErrorNormalizer,
@@ -203,7 +205,7 @@ function HostedWorkspaceSkillsPanelContent({
 				() => {},
 			);
 		} catch {
-			setInstallError("Couldn't add this Skill. Check the GitHub repository and try again.");
+			setInstallError("Couldn't add this skill. Check the GitHub repository and try again.");
 		}
 	};
 	const renderPageState = (content: ReactNode, actions?: ReactNode) =>
@@ -231,7 +233,7 @@ function HostedWorkspaceSkillsPanelContent({
 					onRetry={() => {
 						void connectedAgent.refetch();
 					}}
-					title="Couldn't load the Agent identity"
+					title="Couldn't load the agent identity"
 				/>,
 			);
 		}
@@ -265,7 +267,7 @@ function HostedWorkspaceSkillsPanelContent({
 				onRetry={() => {
 					void deploymentResolution.refetch();
 				}}
-				title="Couldn't load this Agent"
+				title="Couldn't load this agent"
 			/>,
 		);
 	}
@@ -300,21 +302,18 @@ function HostedWorkspaceSkillsPanelContent({
 					<AlertTitle>GitHub installation is unavailable</AlertTitle>
 					<AlertDescription>
 						{status.data.capability?.reason === "upgrade_not_observed"
-							? "Installation will be available when your Agent is ready."
-							: "This Agent needs a compatible update before you can install Skills."}
+							? "Installation will be available when your agent is ready."
+							: "This agent needs a compatible update before you can install skills."}
 					</AlertDescription>
 				</Alert>
 			) : null}
-			{status.data?.items?.some((skill) => skill.status === "failed") ||
-			managedSkills.data?.skills.some((skill) => skill.convergence === "failed") ? (
-				<Alert variant="destructive">
-					<AlertTitle>Couldn't update Skills</AlertTitle>
-					<AlertDescription>We'll retry automatically.</AlertDescription>
-				</Alert>
-			) : null}
+			<SkillUpdateFailureAlert
+				managed={managedSkills.data?.skills ?? []}
+				hosted={status.data?.items ?? []}
+			/>
 			{managedSkills.data?.removal_failures?.length ? (
 				<Alert variant="destructive">
-					<AlertTitle>Couldn't remove Skills</AlertTitle>
+					<AlertTitle>Couldn't remove skills</AlertTitle>
 					<AlertDescription>
 						We'll retry automatically.{" "}
 						{managedSkills.data.removal_failures?.map((skill) => skill.skill_key).join(", ")}
@@ -325,7 +324,7 @@ function HostedWorkspaceSkillsPanelContent({
 				<ApiErrorPanel
 					error={managedSkills.error}
 					onRetry={() => void managedSkills.refetch()}
-					title="Couldn't load installed Skills"
+					title="Couldn't load installed skills"
 				/>
 			) : null}
 			{workspaceSkills.error ? (
@@ -334,7 +333,7 @@ function HostedWorkspaceSkillsPanelContent({
 					onRetry={() => {
 						void workspaceSkills.refetch();
 					}}
-					title="Couldn't load Skill details"
+					title="Couldn't load skill details"
 				/>
 			) : null}
 			{status.error ? (
@@ -355,7 +354,7 @@ function HostedWorkspaceSkillsPanelContent({
 				!managedSkills.error ? (
 				<EmptyState
 					variant="inset"
-					description="No Skills are available in this Agent's Workspace."
+					description="No skills are available in this agent's workspace."
 				/>
 			) : (
 				<div className={HERO_GRID_CLASS}>
@@ -388,10 +387,8 @@ function HostedWorkspaceSkillsPanelContent({
 			>
 				<DialogContent className="sm:max-w-md">
 					<DialogHeader>
-						<DialogTitle>Install skill</DialogTitle>
-						<DialogDescription>
-							Choose a Skill from your Library or a public GitHub repository.
-						</DialogDescription>
+						<DialogTitle>{workspaceSkillInstallCopy.title}</DialogTitle>
+						<DialogDescription>{workspaceSkillInstallCopy.description}</DialogDescription>
 					</DialogHeader>
 					<Tabs
 						value={installSource}
@@ -412,6 +409,7 @@ function HostedWorkspaceSkillsPanelContent({
 						</TabsList>
 						<TabsContent value="library">
 							<LibrarySkillPicker
+								managed={managedSkills.data?.skills ?? []}
 								value={librarySkill}
 								onChange={setLibrarySkill}
 								disabled={mutateSkill.isPending}
@@ -420,7 +418,7 @@ function HostedWorkspaceSkillsPanelContent({
 						<TabsContent value="github">
 							<div className="space-y-2">
 								<Label htmlFor={`hosted-workspace-skill-repo-${agentId}`}>
-									GitHub Skill repository
+									GitHub skill repository
 								</Label>
 								<Input
 									id={`hosted-workspace-skill-repo-${agentId}`}
@@ -499,6 +497,7 @@ function WorkspaceSkillCard({
 	onRemove: (mutation: WorkspaceSkillMutation) => Promise<unknown>;
 }) {
 	const managed = item.managed;
+	const guardPresentation = agentSkillGuardPresentation(managed);
 	const libraryReference = managed?.source === "library" && !managed.read_only && managed.skill_id;
 	const removable = Boolean(
 		(libraryReference && canManageLibrary) || (item.desired && canMutate && !managed?.read_only),
@@ -513,11 +512,11 @@ function WorkspaceSkillCard({
 		managed?.source === "library"
 			? "Library"
 			: managed?.source === "project"
-				? "Linked Project"
+				? "Linked project"
 				: managed?.source === "bundled"
 					? "Built in"
 					: item.projectionOnly
-						? "Synced from Agent"
+						? "Synced from agent"
 						: null;
 	return (
 		<SkillCard
@@ -528,17 +527,15 @@ function WorkspaceSkillCard({
 			readOnlyLabel={item.projectionOnly ? "Read-only" : null}
 			provenanceLabel={provenance}
 			showVersion={Boolean(item.cloudProjection?.version)}
+			installationMessage={
+				guardPresentation ? agentSkillInstallCopy[guardPresentation.message] : undefined
+			}
 			actions={
 				removable ? (
 					<ConfirmAction
-						title={`Uninstall ${item.entity.name} from Agent?`}
-						description={
-							<p>
-								This removes the Skill from this Agent. Your Library and other Agents keep their
-								copies.
-							</p>
-						}
-						confirmLabel="Uninstall skill"
+						title={agentSkillUninstallCopy.title(item.entity.name)}
+						description={<p>{agentSkillUninstallCopy.description}</p>}
+						confirmLabel={agentSkillUninstallCopy.confirm}
 						destructive
 						onConfirm={() =>
 							onRemove(
@@ -553,7 +550,7 @@ function WorkspaceSkillCard({
 							size="icon-sm"
 							disabled={pending}
 							className="text-muted-foreground hover:text-destructive"
-							aria-label={`Uninstall ${item.entity.name} from Agent`}
+							aria-label={`Uninstall ${item.entity.name} from agent`}
 						>
 							<Trash2 className="size-3.5" />
 						</Button>

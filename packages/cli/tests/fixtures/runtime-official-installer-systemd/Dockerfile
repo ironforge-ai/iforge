@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1.16
+
 ARG BUN_VERSION=1.4.0
 ARG NODE_VERSION=24.19.0
 ARG UV_VERSION=0.12.5
@@ -78,13 +80,10 @@ RUN mkdir -p /opt/stock/base-home /opt/stock/openclaw-home \
 
 ARG HERMES_COMMIT=cc4cab2f592e60a197e796506de9168f74baf3ea
 ARG HERMES_VERSION=0.19.1
-ADD --checksum=sha256:e75ad450f3e0932737bbfff3a0a997d4ed532dd8b5ece024072274791a648679 \
-	https://github.com/NousResearch/hermes-agent/archive/cc4cab2f592e60a197e796506de9168f74baf3ea.tar.gz \
-	/tmp/hermes-agent.tar.gz
-RUN mkdir -p /home/iforge/.hermes/hermes-agent \
-	&& tar --extract --gzip --file /tmp/hermes-agent.tar.gz \
-		--directory /home/iforge/.hermes/hermes-agent --strip-components=1 \
-	&& chown -R iforge:iforge /home/iforge/.hermes \
+ADD --checksum=${HERMES_COMMIT} \
+	https://github.com/NousResearch/hermes-agent.git#${HERMES_COMMIT} \
+	/home/iforge/.hermes/hermes-agent
+RUN chown -R iforge:iforge /home/iforge/.hermes \
 	&& runuser -u iforge -- env \
 		HOME=/home/iforge \
 		UV_PROJECT_ENVIRONMENT=/home/iforge/.hermes/hermes-agent/venv \
@@ -92,6 +91,11 @@ RUN mkdir -p /home/iforge/.hermes/hermes-agent \
 			--project /home/iforge/.hermes/hermes-agent \
 			--python /usr/bin/python3 \
 			--frozen --extra messaging --no-dev \
+	&& runuser -u iforge -- env \
+		HOME=/home/iforge \
+		HERMES_HOME=/home/iforge/.hermes \
+		/home/iforge/.hermes/hermes-agent/venv/bin/python \
+			-c 'from pathlib import Path; from hermes_cli.main import _build_web_ui; raise SystemExit(0 if _build_web_ui(Path("/home/iforge/.hermes/hermes-agent/web"), fatal=True) else 1)' \
 	&& printf '%s\n' \
 		'#!/usr/bin/env bash' \
 		'set -euo pipefail' \
@@ -106,8 +110,7 @@ RUN mkdir -p /home/iforge/.hermes/hermes-agent \
 	&& cp -a /home/iforge/.hermes /opt/stock/hermes-home/.hermes \
 	&& cp -a /home/iforge/.local/bin/hermes /opt/stock/hermes-home/.local/bin/hermes \
 	&& chown -R iforge:iforge /opt/stock/hermes-home \
-	&& rm -rf /home/iforge/.hermes /home/iforge/.local/bin/hermes \
-		/tmp/hermes-agent.tar.gz
+	&& rm -rf /home/iforge/.hermes /home/iforge/.local/bin/hermes
 
 COPY install-stock-runtime.sh /opt/fixture/install-stock-runtime.sh
 RUN chmod 0755 /opt/fixture/install-stock-runtime.sh

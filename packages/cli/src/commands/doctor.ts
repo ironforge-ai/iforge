@@ -4,11 +4,13 @@ import chalk from "chalk";
 import type { AgentAdapter } from "../adapters/base";
 import { adapterRegistry, allAdapterEntries } from "../adapters/registry";
 import { ApiClient, ApiError, unwrap } from "../lib/api-client";
+import { emit, wantsJson } from "../lib/command-output";
 import { getAuth, getClawdiDir, getConfig, isLoggedIn } from "../lib/config";
 
 interface Check {
 	name: string;
 	ok: boolean;
+	skipped?: boolean;
 	detail?: string;
 	hint?: string;
 }
@@ -26,21 +28,21 @@ async function checkAuth(): Promise<Check> {
 		return {
 			name: "Auth",
 			ok: false,
-			detail: "not logged in",
+			detail: "not signed in",
 			hint: "Run `iforge auth login`",
 		};
 	}
 	return {
 		name: "Auth",
 		ok: true,
-		detail: auth.email || auth.userId || "logged in",
+		detail: auth.email || auth.userId || "signed in",
 	};
 }
 
 async function checkApiReachable(): Promise<Check> {
 	const config = getConfig();
 	if (!isLoggedIn()) {
-		return { name: "API reachability", ok: false, detail: "skipped (not logged in)" };
+		return { name: "API reachability", ok: false, detail: "skipped (not signed in)" };
 	}
 	try {
 		const api = new ApiClient();
@@ -65,7 +67,7 @@ async function checkAgents(): Promise<Check[]> {
 		const label = adapterRegistry[a.agentType].displayName;
 		const detected = await a.detect();
 		if (!detected) {
-			results.push({ name: `Agent: ${label}`, ok: false, detail: "not installed" });
+			results.push({ name: `Agent: ${label}`, ok: true, skipped: true, detail: "not installed" });
 			continue;
 		}
 		const version = await a.getVersion();
@@ -106,7 +108,7 @@ function checkRegisteredEnvs(): Check {
 
 async function checkVault(): Promise<Check> {
 	if (!isLoggedIn()) {
-		return { name: "Vault metadata", ok: false, detail: "skipped (not logged in)" };
+		return { name: "Vault metadata", ok: false, detail: "skipped (not signed in)" };
 	}
 	try {
 		const api = new ApiClient();
@@ -132,7 +134,7 @@ async function checkVault(): Promise<Check> {
 
 async function checkMcp(): Promise<Check> {
 	if (!isLoggedIn()) {
-		return { name: "Clawdi MCP", ok: false, detail: "skipped (not logged in)" };
+		return { name: "Clawdi MCP", ok: false, detail: "skipped (not signed in)" };
 	}
 	try {
 		const api = new ApiClient();
@@ -172,8 +174,13 @@ export async function doctor(opts: { json?: boolean } = {}) {
 
 	const failed = checks.filter((c) => !c.ok).length;
 
-	if (opts.json || !process.stdout.isTTY) {
-		console.log(JSON.stringify(checks, null, 2));
+	if (wantsJson(opts)) {
+		emit({
+			schemaVersion: "clawdi.doctor.v2",
+			status: failed === 0 ? "ok" : "error",
+			checks,
+			failed,
+		});
 		if (failed > 0) process.exitCode = 1;
 		return;
 	}
@@ -181,8 +188,8 @@ export async function doctor(opts: { json?: boolean } = {}) {
 	console.log(chalk.bold("iforge doctor"));
 	console.log();
 	for (const c of checks) {
-		const icon = c.ok ? chalk.green("✓") : chalk.red("✗");
-		const name = c.ok ? chalk.white(c.name) : chalk.red(c.name);
+		const icon = c.skipped ? chalk.gray("–") : c.ok ? chalk.green("✓") : chalk.red("✗");
+		const name = c.skipped ? chalk.gray(c.name) : c.ok ? chalk.white(c.name) : chalk.red(c.name);
 		const detail = c.detail ? chalk.gray(` — ${c.detail}`) : "";
 		console.log(`  ${icon} ${name}${detail}`);
 		if (!c.ok && c.hint) {

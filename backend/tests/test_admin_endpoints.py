@@ -34,6 +34,7 @@ from app.services.managed_ai_provider import (
     V2_LEGACY_PUBLIC_MANAGED_AI_PROVIDER_ID,
     V2_MANAGED_AI_PROVIDER_ID,
 )
+from app.services.metrics import registry
 from app.services.whatsapp_native_transport import (
     WhatsAppSidecarCapabilities,
     WhatsAppSidecarHealth,
@@ -294,11 +295,17 @@ async def test_admin_v1_managed_provider_supports_metadata_only_repair(
 @pytest.mark.asyncio
 async def test_admin_mint_requires_admin_key(admin_client, seed_user):
     """Without the X-Admin-Key header, endpoint returns 401."""
+    labels = {"kind": "admin_key", "surface": "admin"}
+    before = registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
     r = await admin_client.post(
         "/v1/admin/auth/keys",
         json={"target_clerk_id": seed_user.clerk_id, "label": "test"},
     )
     assert r.status_code == 401, r.text
+
+    assert (
+        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
+    ) == before
 
 
 @pytest.mark.asyncio
@@ -399,18 +406,25 @@ async def test_admin_endpoints_disabled_when_unset(db_session, seed_user):
 
 @pytest.mark.asyncio
 async def test_admin_mint_default_grants_full_account_access(admin_client, db_session, seed_user):
-    """Mint via admin endpoint with no `scopes` field defaults to
-    full account access — same as user-self-mint via Clerk JWT."""
+    """Omitting scopes and expiry preserves admin full-access issuance."""
     from sqlalchemy import select
 
     from app.models.api_key import ApiKey
 
+    labels = {"kind": "admin_key", "surface": "admin"}
+    before = registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
     r = await admin_client.post(
         "/v1/admin/auth/keys",
         headers=_AUTH,
         json={"target_clerk_id": seed_user.clerk_id, "label": "default-scopes"},
     )
     assert r.status_code == 200
+    assert (
+        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels)
+        == before + 1
+    )
+    assert r.json()["scopes"] is None
+    assert r.json()["expires_at"] is None
 
     minted = (
         await db_session.execute(
@@ -418,11 +432,8 @@ async def test_admin_mint_default_grants_full_account_access(admin_client, db_se
         )
     ).scalar_one()
 
-    # `scopes=None` is the full-API-permission sentinel; matches
-    # user-self-mint behaviour. Hosted pods need full parity with
-    # self-managed installs (vault reads, memory reads) so the admin
-    # path does not impose a permission ceiling.
     assert minted.scopes is None
+    assert minted.expires_at is None
 
 
 @pytest.mark.asyncio
@@ -571,6 +582,66 @@ async def test_admin_mint_accepts_arbitrary_scopes(admin_client, db_session, see
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("expires_in_days", [None, 1, 30, 365])
+async def test_admin_key_expiry_and_auth_independent_of_platform_fallback(
+    admin_client,
+    db_session,
+    seed_user,
+    monkeypatch,
+    expires_in_days,
+):
+    from sqlalchemy import select
+
+    from app.models.api_key import ApiKey
+    from app.models.audit import ControlPlaneAuditEvent
+
+    monkeypatch.setattr(settings, "platform_legacy_admin_auth_enabled", False)
+    body = {"target_clerk_id": seed_user.clerk_id, "label": "optional-admin-expiry"}
+    if expires_in_days is not None:
+        body["expires_in_days"] = expires_in_days
+    before = datetime.now(UTC)
+    minted = await admin_client.post("/v1/admin/auth/keys", headers=_AUTH, json=body)
+    assert minted.status_code == 200, minted.text
+    key_id = uuid.UUID(minted.json()["id"])
+    key = await db_session.get(ApiKey, key_id)
+    assert key is not None
+    assert key.scopes is None
+    assert key.managed is False
+    if expires_in_days is None:
+        assert key.expires_at is None
+        assert minted.json()["expires_at"] is None
+    else:
+        assert before + timedelta(days=expires_in_days) <= key.expires_at
+        assert key.expires_at <= datetime.now(UTC) + timedelta(days=expires_in_days)
+        assert datetime.fromisoformat(minted.json()["expires_at"]) == key.expires_at
+    event = await db_session.scalar(
+        select(ControlPlaneAuditEvent).where(
+            ControlPlaneAuditEvent.action == "api_key.mint",
+            ControlPlaneAuditEvent.resource_id == str(key_id),
+        )
+    )
+    assert event is not None
+    assert event.details["has_expiry"] is (expires_in_days is not None)
+    revoked = await admin_client.delete(f"/v1/admin/auth/keys/{key_id}", headers=_AUTH)
+    assert revoked.status_code == 200, revoked.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("expires_in_days", [0, -1, 366, True, "30"])
+async def test_admin_key_expiry_rejects_invalid_ttl(admin_client, seed_user, expires_in_days):
+    response = await admin_client.post(
+        "/v1/admin/auth/keys",
+        headers=_AUTH,
+        json={
+            "target_clerk_id": seed_user.clerk_id,
+            "label": "invalid-admin-expiry",
+            "expires_in_days": expires_in_days,
+        },
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_admin_mint_api_key_writes_control_plane_audit(admin_client, db_session, seed_user):
     from sqlalchemy import select
 
@@ -604,6 +675,7 @@ async def test_admin_mint_api_key_writes_control_plane_audit(admin_client, db_se
     assert event.details["key_prefix"] == body["key_prefix"]
     assert event.details["managed"] is True
     assert event.details["has_environment_binding"] is False
+    assert event.details["has_expiry"] is False
     assert body["raw_key"] not in str(event.details)
 
 
@@ -1412,7 +1484,6 @@ async def test_admin_deployment_managed_ai_provider_lifecycle_is_owner_scoped_an
         [
             ("ai_provider.managed.upsert", "success", seed_user.id),
             ("ai_provider.managed.credential.rotate", "success", seed_user.id),
-            ("ai_provider.managed.read", "success", seed_user.id),
             ("ai_provider.managed.read", "cross_owner_denied", other.id),
             ("ai_provider.managed.delete", "cross_owner_denied", other.id),
             ("ai_provider.managed.runtime_metadata.replace", "cross_owner_denied", other.id),
@@ -1959,6 +2030,7 @@ async def test_admin_deployment_provider_invalidates_only_bound_runtime_on_manif
     from sqlalchemy import select
 
     from app.models.ai_provider import AiProvider, AiProviderAuthPayload
+    from app.models.audit import ControlPlaneAuditEvent
     from app.models.hosted_runtime import HostedRuntimeState
     from app.models.user import User
     from app.services import sync_events
@@ -1966,6 +2038,19 @@ async def test_admin_deployment_provider_invalidates_only_bound_runtime_on_manif
 
     deployment_id = "8403"
     provider_id = f"{V2_DEPLOYMENT_MANAGED_AI_PROVIDER_PREFIX}{deployment_id}"
+
+    async def provider_audit_details(action: str) -> list[dict]:
+        return list(
+            (
+                await db_session.execute(
+                    select(ControlPlaneAuditEvent.details).where(
+                        ControlPlaneAuditEvent.action == action,
+                        ControlPlaneAuditEvent.resource_id == provider_id,
+                    )
+                )
+            ).scalars()
+        )
+
     owner = {"kind": "clerk", "ref": seed_user.clerk_id}
     other = User(clerk_id="managed_provider_manifest_event_other_owner")
     db_session.add(other)
@@ -2115,6 +2200,7 @@ async def test_admin_deployment_provider_invalidates_only_bound_runtime_on_manif
         assert readback.json()["runtime_env_name"] == MANAGED_AI_PROVIDER_RUNTIME_ENV
         assert readback.json()["base_url"] == request_body["base_url"]
         assert readback.json()["models"] == request_body["models"]
+        assert await provider_audit_details("ai_provider.managed.read") == []
         await db_session.refresh(provider)
         assert provider.api_mode == "openai_chat"
         assert provider.runtime_env_name == legacy_runtime_env
@@ -2141,6 +2227,12 @@ async def test_admin_deployment_provider_invalidates_only_bound_runtime_on_manif
         assert provider.base_url == legacy_metadata["base_url"]
         assert provider.models == legacy_metadata["models"]
         assert preserved_storage() == preserved
+        upgrade_audits = await provider_audit_details(
+            "ai_provider.managed.runtime_metadata.replace"
+        )
+        assert len(upgrade_audits) == 1
+        assert upgrade_audits[0]["outcome"] == "success"
+        assert upgrade_audits[0]["metadata_before"] != upgrade_audits[0]["metadata_after"]
 
         unchanged_at = datetime.now(UTC) - timedelta(days=1)
         provider.updated_at = unchanged_at
@@ -2153,6 +2245,10 @@ async def test_admin_deployment_provider_invalidates_only_bound_runtime_on_manif
         await db_session.refresh(provider)
         assert provider.updated_at == unchanged_at
         assert all(queue.empty() for queue in queues)
+        assert (
+            await provider_audit_details("ai_provider.managed.runtime_metadata.replace")
+            == upgrade_audits
+        )
 
         metadata = {
             "owner": owner,
@@ -2177,6 +2273,11 @@ async def test_admin_deployment_provider_invalidates_only_bound_runtime_on_manif
         assert changed.json()["base_url"] == metadata["base_url"]
         assert changed.json()["models"] == metadata["models"]
         assert_only_bound_event()
+        change_audits = await provider_audit_details("ai_provider.managed.runtime_metadata.replace")
+        assert len(change_audits) == 2
+        [change_audit] = [audit for audit in change_audits if audit != upgrade_audits[0]]
+        assert change_audit["metadata_before"] == upgrade_audits[0]["metadata_after"]
+        assert change_audit["metadata_before"] != change_audit["metadata_after"]
         await db_session.refresh(provider)
         await db_session.refresh(payload)
         assert preserved_storage() == preserved
@@ -4249,3 +4350,52 @@ async def test_admin_key_survives_cors_preflight(admin_client):
         for value in preflight.headers.get("access-control-allow-headers", "").split(",")
     }
     assert "x-admin-key" in allowed
+
+
+@pytest.mark.parametrize("days", [1, 30, 365])
+async def test_admin_key_optional_expiry_is_persisted_and_audited(
+    admin_client, db_session, seed_user, days
+):
+    from sqlalchemy import select
+
+    from app.models.api_key import ApiKey
+    from app.models.audit import ControlPlaneAuditEvent
+
+    before = datetime.now(UTC)
+    response = await admin_client.post(
+        "/v1/admin/auth/keys",
+        headers=_AUTH,
+        json={
+            "target_clerk_id": seed_user.clerk_id,
+            "label": "expiring-admin",
+            "expires_in_days": days,
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["scopes"] is None
+    expiry = datetime.fromisoformat(body["expires_at"])
+    assert before + timedelta(days=days) <= expiry <= datetime.now(UTC) + timedelta(days=days)
+    minted = await db_session.scalar(select(ApiKey).where(ApiKey.id == body["id"]))
+    assert minted.expires_at == expiry
+    event = await db_session.scalar(
+        select(ControlPlaneAuditEvent).where(
+            ControlPlaneAuditEvent.resource_id == body["id"],
+            ControlPlaneAuditEvent.action == "api_key.mint",
+        )
+    )
+    assert event.details["has_expiry"] is True
+
+
+@pytest.mark.parametrize("days", [0, 366])
+async def test_admin_key_rejects_expiry_outside_one_to_365_days(admin_client, seed_user, days):
+    response = await admin_client.post(
+        "/v1/admin/auth/keys",
+        headers=_AUTH,
+        json={
+            "target_clerk_id": seed_user.clerk_id,
+            "label": "invalid-expiry",
+            "expires_in_days": days,
+        },
+    )
+    assert response.status_code == 422, response.text

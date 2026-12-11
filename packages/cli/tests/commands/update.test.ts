@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	chmodSync,
+	existsSync,
 	mkdirSync,
 	readFileSync,
 	renameSync,
@@ -14,11 +15,14 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+	AUTO_UPDATE_MIN_AGE_MS,
 	daemonAutoUpdateOnce,
 	detectCurrentUpdateOwnership,
 	detectPackageManagerUpdateOwnershipFromPaths,
 	installCommand,
 	maybeAutoUpdate,
+	nativeBootstrap,
+	nativeInstallCommand,
 	runBackgroundUpdateWorker,
 	runInstallerProcess,
 	update,
@@ -35,13 +39,7 @@ import {
 	type RestartCoordination,
 	startAutoRestart,
 } from "../../src/serve/auto-restart";
-// Unit names and the launchd label are DERIVED from the installer that WRITES them (P33-11),
-// so a future identity move edits one place rather than every fixture that names a unit.
-import {
-	unitFileName as daemonUnitFileName,
-	LAUNCHD_DAEMON_LABEL,
-} from "../../src/serve/installer";
-import { jsonResponse, mockFetch } from "./helpers";
+import { jsonResponse, mockFetch, seedAuthAndEnv } from "./helpers";
 
 let tmpHome: string;
 let origHome: string | undefined;
@@ -59,14 +57,34 @@ const npmOwnership = {
 	executable: "/owned/npm/bin/iforge",
 };
 
-async function withStdoutTty<T>(fn: () => Promise<T>): Promise<T> {
+async function withStdoutTty<T>(fn: () => Promise<T>, tty = true): Promise<T> {
 	const ttyDesc = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
-	Object.defineProperty(process.stdout, "isTTY", { value: true, configurable: true });
+	Object.defineProperty(process.stdout, "isTTY", { value: tty, configurable: true });
 	try {
 		return await fn();
 	} finally {
 		if (ttyDesc) Object.defineProperty(process.stdout, "isTTY", ttyDesc);
 		else Object.defineProperty(process.stdout, "isTTY", { value: undefined, configurable: true });
+	}
+}
+
+async function captureOutput(fn: () => Promise<void>) {
+	const originalLog = console.log;
+	const originalError = console.error;
+	let stdout = "";
+	let stderr = "";
+	console.log = (...args: unknown[]) => {
+		stdout += `${args.map(String).join(" ")}\n`;
+	};
+	console.error = (...args: unknown[]) => {
+		stderr += `${args.map(String).join(" ")}\n`;
+	};
+	try {
+		await fn();
+		return { stdout, stderr };
+	} finally {
+		console.log = originalLog;
+		console.error = originalError;
 	}
 }
 
@@ -350,8 +368,8 @@ describe("update --json", () => {
 		const { restore } = mockFetch([
 			{
 				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": { latest: "99.0.0", beta: "99.0.0" } }),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: "99.0.0" }),
 			},
 		]);
 		try {
@@ -384,8 +402,8 @@ describe("update --json", () => {
 		const { restore } = mockFetch([
 			{
 				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": { latest: current, beta: current } }),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: current }),
 			},
 		]);
 		try {
@@ -399,26 +417,95 @@ describe("update --json", () => {
 		expect(result.upgradeAvailable).toBe(false);
 	});
 
-	it("reports latest=null when registry is unreachable", async () => {
-		const orig = console.log;
-		let captured = "";
-		console.log = (...args: unknown[]) => {
-			captured = args.map(String).join(" ");
-		};
+	it.each(["http", "network"] as const)(
+		"reports a registry %s failure as an error with exit 1",
+		async (failure) => {
+			const { restore } = mockFetch([
+				{
+					path: "/-/package/@iforge%2fcli/dist-tags",
+					response: () => {
+						if (failure === "network") throw new TypeError("fetch failed");
+						return new Response("unavailable", { status: 503 });
+					},
+				},
+			]);
+			try {
+				const { stdout, stderr } = await captureOutput(() =>
+					withStdoutTty(() => update({ json: true }), false),
+				);
+				const result = JSON.parse(stdout);
+				expect(result).toMatchObject({
+					latest: null,
+					error: {
+						code: "registry_unreachable",
+						message: "Could not reach https://registry.npmjs.org/-/package/@iforge%2fcli/dist-tags",
+					},
+				});
+				expect(result).not.toHaveProperty("upgradeAvailable");
+				expect(stderr).toContain(result.error.message);
+				expect(process.exitCode).toBe(1);
+			} finally {
+				restore();
+			}
+		},
+	);
 
-		// No handler installed → mockFetch 404s the registry call
+	it("fails a TTY check when the registry is unreachable", async () => {
 		const { restore } = mockFetch([]);
 		try {
-			await update({ json: true });
+			const { stdout, stderr } = await captureOutput(() =>
+				withStdoutTty(() => update({ check: true })),
+			);
+			expect(stdout).toBe("");
+			expect(stderr).toContain(
+				"Could not reach https://registry.npmjs.org/-/package/@iforge%2fcli/dist-tags",
+			);
+			expect(process.exitCode).toBe(1);
 		} finally {
-			console.log = orig;
 			restore();
 		}
-
-		const result = JSON.parse(captured) as { latest: string | null; upgradeAvailable: boolean };
-		expect(result.latest).toBeNull();
-		expect(result.upgradeAvailable).toBe(false);
 	});
+
+	it.each([{}, { yes: true, check: true }])(
+		"keeps non-TTY runs check-only without install authorization: %j",
+		async (opts) => {
+			const { restore } = mockFetch([
+				{
+					path: "/-/package/@iforge%2fcli/dist-tags",
+					response: () => jsonResponse(releaseTags("99.0.0")),
+				},
+			]);
+			let installed = false;
+			try {
+				const { stdout, stderr } = await captureOutput(() =>
+					withStdoutTty(
+						() =>
+							update(
+								{ ...opts, json: true },
+								{
+									detectOwnership: () => npmOwnership,
+									installRunner: () => {
+										installed = true;
+										return 0;
+									},
+								},
+							),
+						false,
+					),
+				);
+				expect(JSON.parse(stdout)).toMatchObject({
+					latest: "99.0.0",
+					upgradeAvailable: true,
+					installed: false,
+				});
+				expect(stderr).toContain("iforge v99.0.0 is available. Re-run with --yes to install.");
+				expect(installed).toBe(false);
+				expect(process.exitCode).toBe(0);
+			} finally {
+				restore();
+			}
+		},
+	);
 
 	it("rejects a registry dist-tag value that is not an exact semver", async () => {
 		const orig = console.log;
@@ -429,8 +516,8 @@ describe("update --json", () => {
 		const { restore } = mockFetch([
 			{
 				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": { latest: "latest" } }),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: "latest" }),
 			},
 		]);
 		try {
@@ -444,6 +531,101 @@ describe("update --json", () => {
 });
 
 describe("update install", () => {
+	it.each(["npm", "bun"] as const)(
+		"installs via the owning %s with --yes in non-TTY",
+		async (installer) => {
+			const calls: { command: string; args: string[] }[] = [];
+			const ownership = { ...npmOwnership, installer };
+			const { restore } = mockFetch([
+				{
+					path: "/-/package/@iforge%2fcli/dist-tags",
+					response: () => jsonResponse(releaseTags("99.0.0")),
+				},
+			]);
+			try {
+				const { stdout, stderr } = await captureOutput(() =>
+					withStdoutTty(
+						() =>
+							update(
+								{ yes: true, json: true },
+								{
+									detectOwnership: () => ownership,
+									installRunner: (command, args) => {
+										calls.push({ command, args });
+										return 0;
+									},
+									versionReader: () => (calls.length === 1 ? "99.0.0" : null),
+								},
+							),
+						false,
+					),
+				);
+				expect(calls).toEqual([
+					{
+						command: ownership.installerExecutable,
+						args: [installer === "npm" ? "i" : "add", "-g", "@iforge/cli@99.0.0"],
+					},
+				]);
+				expect(JSON.parse(stdout)).toMatchObject({
+					latest: "99.0.0",
+					upgradeAvailable: true,
+					installed: true,
+				});
+				expect(stderr).toContain("iforge v99.0.0 installed.");
+				expect(process.exitCode).toBe(0);
+			} finally {
+				restore();
+			}
+		},
+	);
+
+	it("keeps installer progress out of JSON stdout with --yes --json", () => {
+		if (process.platform === "win32") return;
+		const installerPath = join(tmpHome, "fake-npm");
+		const executable = join(tmpHome, "fake-iforge");
+		writeFileSync(
+			installerPath,
+			'#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\nprintf "Installing fake release\\n"\n',
+			{ mode: 0o700 },
+		);
+		writeFileSync(executable, '#!/bin/sh\nprintf "99.0.0\\n"\n', { mode: 0o700 });
+		const script = join(tmpHome, "update-json.ts");
+		const modulePath = new URL("../../src/commands/update.ts", import.meta.url).pathname;
+		writeFileSync(
+			script,
+			[
+				`import { update } from ${JSON.stringify(modulePath)};`,
+				'globalThis.fetch = async () => new Response(JSON.stringify({ latest: "99.0.0" }));',
+				`await update({ yes: true, json: true }, { isDesktopManaged: () => false, isHomebrewManaged: () => false, detectOwnership: () => (${JSON.stringify({ ...npmOwnership, installerExecutable: installerPath, executable })}) });`,
+			].join("\n"),
+		);
+		const result = spawnSync(process.execPath, [script], { encoding: "utf8" });
+		expect(result.status).toBe(0);
+		expect(JSON.parse(result.stdout)).toMatchObject({ latest: "99.0.0", installed: true });
+		expect(result.stderr).toContain("Installing fake release");
+		expect(readFileSync(`${installerPath}.args`, "utf8").trim().split("\n")).toEqual([
+			"i",
+			"-g",
+			"@iforge/cli@99.0.0",
+		]);
+	});
+
+	it("reports an unreachable native manifest with exit 1 in non-TTY", async () => {
+		const captured = await runNativeForegroundFailure(
+			testFetcher(async () => {
+				throw new TypeError("fetch failed");
+			}),
+			undefined,
+			true,
+			true,
+		);
+		expect(JSON.parse(captured.stdout)).toMatchObject({ latest: "99.0.0", installed: false });
+		expect(captured.stderr).toContain(
+			"Could not reach the native release manifest. Check your network and retry.",
+		);
+		expect(process.exitCode).toBe(1);
+	});
+
 	it.each([
 		{
 			name: "manifest 404",
@@ -454,22 +636,22 @@ describe("update install", () => {
 			name: "checksum mismatch",
 			expected: "Native release checksum verification failed.",
 			fetcher: testFetcher(async (input) =>
-				String(input).endsWith("iforge-cli-manifest.txt")
+				String(input).endsWith("iforge-cli-manifest-v2.txt")
 					? new Response(nativeManifest("99.0.0", "0".repeat(64)))
 					: new Response("not the approved archive"),
 			),
 		},
 		{
 			name: "cancellation",
-			expected: "Native update was cancelled.",
+			expected: "Native update was canceled.",
 			fetcher: testFetcher(async () => {
 				throw new DOMException("cancelled", "AbortError");
 			}),
 		},
 	])("reports a sanitized native $name", async ({ expected, fetcher }) => {
-		const captured = await runNativeForegroundFailure(fetcher);
-		expect(captured).toContain(`${expected} Try manually:`);
-		expect(captured).toContain("IFORGE_VERSION=99.0.0 sh");
+		const { stderr } = await runNativeForegroundFailure(fetcher);
+		expect(stderr).toContain(`${expected} Try manually:`);
+		expect(stderr).toContain("IFORGE_VERSION=99.0.0 sh");
 	});
 
 	it("reports a native download deadline without exposing an internal path", async () => {
@@ -481,98 +663,182 @@ describe("update install", () => {
 					});
 				}),
 		);
-		const captured = await runNativeForegroundFailure(fetcher, 5);
-		expect(captured).toContain("Native release download timed out. Try manually:");
-		expect(captured).not.toContain(tmpHome);
+		const { stderr } = await runNativeForegroundFailure(fetcher, 5);
+		expect(stderr).toContain("Native release download timed out. Try manually:");
+		expect(stderr).not.toContain(tmpHome);
 	});
 
-	it("downloads an exact native archive and executes its staged activation child", async () => {
-		const prefix = join(tmpHome, "native-prefix");
-		const payload = join(tmpHome, "native-payload");
-		const archivePath = join(tmpHome, "native.tar.gz");
-		const probeLog = join(tmpHome, "native-probe.log");
-		mkdirSync(join(payload, "egress-addon"), { recursive: true });
-		mkdirSync(join(payload, "skills", "iforge"), { recursive: true });
-		mkdirSync(join(payload, "skills", "hosted-versions", "1", "iforge"), {
-			recursive: true,
-		});
-		writeFileSync(
-			join(payload, "iforge"),
-			'#!/bin/sh\nprintf "%s\\n" "$0" "$@" > "$CLAWDI_NATIVE_PROBE_LOG"\nexit 0\n',
-			{ mode: 0o755 },
-		);
-		writeFileSync(join(payload, "egress-addon", "iforge_egress_addon.py"), "addon\n");
-		writeFileSync(join(payload, "skills", "iforge", "SKILL.md"), "# skill\n");
-		writeFileSync(
-			join(payload, "skills", "hosted-versions", "1", "iforge", "SKILL.md"),
-			"# hosted\n",
-		);
-		const tarResult = spawnSync("tar", [
-			"-czf",
-			archivePath,
-			"-C",
-			payload,
-			"iforge",
-			"egress-addon",
-			"skills",
-		]);
-		expect(tarResult.status).toBe(0);
-		const archive = readFileSync(archivePath);
-		const checksum = createHash("sha256").update(archive).digest("hex");
-		const manifest = nativeManifest("99.0.0", checksum);
-		const nativeFetcher = testFetcher(async (input) =>
-			String(input).endsWith("iforge-cli-manifest.txt")
-				? new Response(manifest)
-				: new Response(archive),
-		);
-		const ownership = {
-			kind: "native" as const,
-			prefix,
-			versionsRoot: join(prefix, "share", "iforge", "versions"),
-			versionDir: join(prefix, "share", "iforge", "versions", "1.2.3-linux-x64"),
-			version: "1.2.3",
-			target: "linux-x64" as const,
-			executable: join(prefix, "share", "iforge", "versions", "1.2.3-linux-x64", "iforge"),
-			launcher: join(prefix, "bin", "iforge"),
-		};
-		const { restore } = mockFetch([
-			{
-				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": releaseTags("99.0.0") }),
-			},
-		]);
-		process.env.CLAWDI_NATIVE_PROBE_LOG = probeLog;
-		try {
-			await withStdoutTty(() =>
-				update(
-					{},
-					{
-						detectOwnership: () => ownership,
-						nativeReleaseBaseUrl: "https://example.invalid/iforge-cli-v99.0.0",
-						nativeFetcher,
-					},
-				),
+	it.each([false, true])(
+		"downloads an exact native archive and executes its staged activation child (yes=%s)",
+		async (yes) => {
+			const prefix = join(tmpHome, "native-prefix");
+			const payload = join(tmpHome, "native-payload");
+			const archivePath = join(tmpHome, "native.tar.gz");
+			const probeLog = join(tmpHome, "native-probe.log");
+			mkdirSync(join(payload, "egress-addon"), { recursive: true });
+			mkdirSync(join(payload, "skills", "iforge"), { recursive: true });
+			mkdirSync(join(payload, "skills", "hosted-versions", "1", "iforge"), {
+				recursive: true,
+			});
+			writeFileSync(
+				join(payload, "iforge"),
+				'#!/bin/sh\nprintf "%s\\n" "$0" "$@" > "$CLAWDI_NATIVE_PROBE_LOG"\nexit 0\n',
+				{ mode: 0o755 },
 			);
-		} finally {
-			delete process.env.CLAWDI_NATIVE_PROBE_LOG;
-			restore();
-		}
-		const [commandPath, ...args] = readFileSync(probeLog, "utf8").trim().split("\n");
-		expect(commandPath).toMatch(/\/share\/iforge\/\.stage-[^/]+\/iforge$/);
-		const stageIndex = args.indexOf("--native-stage");
-		expect(stageIndex).toBeGreaterThan(-1);
-		expect(args[stageIndex + 1]).toBe(dirname(commandPath ?? ""));
-		expect(args).toContain("--native-activate");
-		expect(
-			args.slice(args.indexOf("--native-prefix"), args.indexOf("--native-prefix") + 2),
-		).toEqual(["--native-prefix", prefix]);
-		expect(
-			args.slice(args.indexOf("--native-version"), args.indexOf("--native-version") + 2),
-		).toEqual(["--native-version", "99.0.0"]);
-		expect(
-			args.slice(args.indexOf("--native-target"), args.indexOf("--native-target") + 2),
-		).toEqual(["--native-target", "linux-x64"]);
+			writeFileSync(join(payload, "egress-addon", "iforge_egress_addon.py"), "addon\n");
+			writeFileSync(join(payload, "skills", "iforge", "SKILL.md"), "# skill\n");
+			writeFileSync(
+				join(payload, "skills", "hosted-versions", "1", "iforge", "SKILL.md"),
+				"# hosted\n",
+			);
+			const tarResult = spawnSync("tar", [
+				"-czf",
+				archivePath,
+				"-C",
+				payload,
+				"iforge",
+				"egress-addon",
+				"skills",
+			]);
+			expect(tarResult.status).toBe(0);
+			const archive = readFileSync(archivePath);
+			const checksum = createHash("sha256").update(archive).digest("hex");
+			const manifest = nativeManifest("99.0.0", checksum);
+			const nativeFetcher = testFetcher(async (input) =>
+				String(input).endsWith("iforge-cli-manifest-v2.txt")
+					? new Response(manifest)
+					: new Response(archive),
+			);
+			const ownership = {
+				kind: "native" as const,
+				prefix,
+				versionsRoot: join(prefix, "share", "iforge", "versions"),
+				versionDir: join(prefix, "share", "iforge", "versions", "1.2.3-linux-x64"),
+				version: "1.2.3",
+				target: "linux-x64" as const,
+				executable: join(prefix, "share", "iforge", "versions", "1.2.3-linux-x64", "iforge"),
+				launcher: join(prefix, "bin", "iforge"),
+			};
+			const { restore } = mockFetch([
+				{
+					method: "GET",
+					path: "/-/package/@iforge%2fcli/dist-tags",
+					response: () => jsonResponse(releaseTags("99.0.0")),
+				},
+			]);
+			process.env.CLAWDI_NATIVE_PROBE_LOG = probeLog;
+			try {
+				const { stdout } = await captureOutput(() =>
+					withStdoutTty(
+						() =>
+							update(
+								{ yes, json: yes },
+								{
+									detectOwnership: () => ownership,
+									nativeReleaseBaseUrl: "https://example.invalid/iforge-cli-v99.0.0",
+									nativeFetcher,
+								},
+							),
+						!yes,
+					),
+				);
+				if (yes) expect(JSON.parse(stdout)).toMatchObject({ latest: "99.0.0", installed: true });
+				expect(process.exitCode).toBe(0);
+			} finally {
+				delete process.env.CLAWDI_NATIVE_PROBE_LOG;
+				restore();
+			}
+			const [commandPath, ...args] = readFileSync(probeLog, "utf8").trim().split("\n");
+			expect(commandPath).toMatch(/\/share\/iforge\/\.stage-[^/]+\/iforge$/);
+			const stageIndex = args.indexOf("--native-stage");
+			expect(stageIndex).toBeGreaterThan(-1);
+			expect(args[stageIndex + 1]).toBe(dirname(commandPath ?? ""));
+			expect(args).toContain("--native-activate");
+			expect(
+				args.slice(args.indexOf("--native-prefix"), args.indexOf("--native-prefix") + 2),
+			).toEqual(["--native-prefix", prefix]);
+			expect(
+				args.slice(args.indexOf("--native-version"), args.indexOf("--native-version") + 2),
+			).toEqual(["--native-version", "99.0.0"]);
+			expect(
+				args.slice(args.indexOf("--native-target"), args.indexOf("--native-target") + 2),
+			).toEqual(["--native-target", "linux-x64"]);
+		},
+	);
+
+	describe("native bootstrap", () => {
+		it("installs into an empty prefix and reports the stable launcher", async () => {
+			const prefix = join(tmpHome, "bootstrap-prefix");
+			const fixture = createNativeArchive("1.2.4");
+			const result = await nativeBootstrap(
+				{ json: true, minVersion: "1.2.4", nativePrefix: prefix },
+				{
+					nativeIdentity: { version: "1.2.3", target: "linux-x64" },
+					nativeReleaseBaseUrl: "https://example.invalid/clawdi-cli-v1.2.4",
+					nativeFetcher: testFetcher(async (input) =>
+						String(input).endsWith("iforge-cli-manifest-v2.txt")
+							? new Response(fixture.manifest)
+							: new Response(fixture.archive),
+					),
+				},
+			);
+			expect(result).toMatchObject({
+				schemaVersion: "clawdi.nativeBootstrap.v1",
+				status: "installed",
+				version: "1.2.4",
+				launcher: join(prefix, "bin", "iforge"),
+			});
+			expect(process.exitCode).toBe(0);
+		});
+
+		it("keeps an already newer native installation", async () => {
+			const prefix = join(tmpHome, "newer-prefix");
+			seedNativeLauncher(prefix, "9.0.0");
+			let downloaded = false;
+			const result = await nativeBootstrap(
+				{ json: true, minVersion: "1.2.4", nativePrefix: prefix },
+				{
+					nativeIdentity: { version: "1.2.3", target: "linux-x64" },
+					nativeFetcher: testFetcher(async () => {
+						downloaded = true;
+						throw new Error("newer native installs must not download");
+					}),
+				},
+			);
+			expect(result).toMatchObject({ status: "already-current", version: "9.0.0" });
+			expect(downloaded).toBe(false);
+		});
+
+		it("refuses a foreign launcher without touching it", async () => {
+			const prefix = join(tmpHome, "foreign-prefix");
+			const launcher = join(prefix, "bin", "iforge");
+			mkdirSync(dirname(launcher), { recursive: true });
+			writeFileSync(launcher, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+			const result = await nativeBootstrap(
+				{ json: true, minVersion: "1.2.4", nativePrefix: prefix },
+				{ nativeIdentity: { version: "1.2.3", target: "linux-x64" } },
+			);
+			expect(result).toMatchObject({ status: "foreign-owner", launcher });
+			expect(readFileSync(launcher, "utf8")).toContain("exit 0");
+			expect(process.exitCode).toBe(1);
+		});
+
+		it("reports offline failure and leaves the prefix absent", async () => {
+			const prefix = join(tmpHome, "offline-prefix");
+			const result = await nativeBootstrap(
+				{ json: true, minVersion: "1.2.4", nativePrefix: prefix },
+				{
+					nativeIdentity: { version: "1.2.3", target: "linux-x64" },
+					nativeFetcher: testFetcher(async () => {
+						throw new TypeError("fetch failed");
+					}),
+				},
+			);
+			expect(result).toMatchObject({ status: "failed", launcher: join(prefix, "bin", "iforge") });
+			expect(result.error).toContain("Could not reach the native release manifest");
+			expect(existsSync(prefix)).toBe(false);
+			expect(process.exitCode).toBe(1);
+		});
 	});
 
 	it("uses safe Windows command vectors for exact npm install and owned executable smoke", async () => {
@@ -587,8 +853,8 @@ describe("update install", () => {
 		const { restore } = mockFetch([
 			{
 				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": releaseTags("99.0.0") }),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse(releaseTags("99.0.0")),
 			},
 		]);
 		try {
@@ -632,8 +898,8 @@ describe("update install", () => {
 		const { restore } = mockFetch([
 			{
 				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": releaseTags("99.0.0") }),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse(releaseTags("99.0.0")),
 			},
 		]);
 		try {
@@ -656,16 +922,16 @@ describe("update install", () => {
 	});
 
 	it("reports an exact manual command without installing when ownership is unknown", async () => {
-		const orig = console.log;
+		const orig = console.error;
 		let captured = "";
-		console.log = (...args: unknown[]) => {
+		console.error = (...args: unknown[]) => {
 			captured += `${args.map(String).join(" ")}\n`;
 		};
 		const { restore } = mockFetch([
 			{
 				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": releaseTags("99.0.0") }),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse(releaseTags("99.0.0")),
 			},
 		]);
 		try {
@@ -681,7 +947,7 @@ describe("update install", () => {
 				),
 			);
 		} finally {
-			console.log = orig;
+			console.error = orig;
 			restore();
 		}
 		expect(captured).toContain("Automatic update is unsupported");
@@ -705,8 +971,8 @@ describe("update install", () => {
 		const { restore } = mockFetch([
 			{
 				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": releaseTags("99.0.0") }),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse(releaseTags("99.0.0")),
 			},
 		]);
 		try {
@@ -732,11 +998,321 @@ describe("update install", () => {
 	});
 });
 
+describe("release age policy", () => {
+	it("records first discovery once and installs only at the 24 hour boundary", async () => {
+		let now = Date.parse("2026-10-07T00:00:00Z");
+		const firstSeen = new Date(now).toISOString();
+		const calls: string[][] = [];
+		const { captured, restore } = mockFetch([
+			{
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: "1.2.4" }),
+			},
+		]);
+		const options = {
+			currentVersion: "1.2.3",
+			ownership: npmOwnership,
+			now: () => now,
+			installRunner: async (_installer: string, args: string[]) => {
+				calls.push(args);
+				return 0;
+			},
+			versionReader: () => "1.2.4",
+		};
+		try {
+			expect(await daemonAutoUpdateOnce(options)).toBe("no_update");
+			expect(captured[0]?.url).toBe("https://registry.npmjs.org/-/package/@iforge%2fcli/dist-tags");
+			now += AUTO_UPDATE_MIN_AGE_MS - 1;
+			expect(await daemonAutoUpdateOnce(options)).toBe("no_update");
+			expect(readUpdateCache().firstSeen).toEqual([{ version: "1.2.4", firstSeenAt: firstSeen }]);
+			now += 1;
+			expect(await daemonAutoUpdateOnce(options)).toBe("installed");
+			expect(calls).toEqual([["i", "-g", "@iforge/cli@1.2.4"]]);
+		} finally {
+			restore();
+		}
+	});
+
+	it.each(["daemon", "background"])(
+		"%s skips intermediate releases for the newest eligible version",
+		async (path) => {
+			const now = Date.now();
+			seedObservedVersions(
+				"1.2.7",
+				[
+					{ version: "1.2.5", age: AUTO_UPDATE_MIN_AGE_MS + 1 },
+					{ version: "1.2.4", age: AUTO_UPDATE_MIN_AGE_MS * 2 },
+					{ version: "1.2.7", age: 1 },
+					{ version: "1.2.6", age: AUTO_UPDATE_MIN_AGE_MS },
+				],
+				now,
+			);
+			const calls: string[][] = [];
+			const runtime = {
+				ownership: npmOwnership,
+				now: () => now,
+				installRunner: async (_installer: string, args: string[]) => {
+					calls.push(args);
+					return 0;
+				},
+				versionReader: () => "1.2.6",
+			};
+			const { restore } = mockFetch([
+				{
+					path: "/-/package/@iforge%2fcli/dist-tags",
+					response: () => jsonResponse({ latest: "1.2.7" }),
+				},
+			]);
+			try {
+				const result =
+					path === "daemon"
+						? await daemonAutoUpdateOnce({ currentVersion: "1.2.3", ...runtime })
+						: await runBackgroundUpdateWorker({ currentVersion: "1.2.3" }, runtime);
+				expect(result).toBe("installed");
+				expect(calls).toEqual([["i", "-g", "@iforge/cli@1.2.6"]]);
+			} finally {
+				restore();
+			}
+		},
+	);
+
+	it("background discovery waits a day and foreground startup stays silent before eligibility", async () => {
+		const now = Date.now();
+		const { restore } = mockFetch([
+			{
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: "999.0.0" }),
+			},
+		]);
+		try {
+			expect(
+				await runBackgroundUpdateWorker(
+					{ currentVersion: "1.2.3" },
+					{
+						ownership: npmOwnership,
+						now: () => now,
+						installRunner: async () => {
+							throw new Error("fresh releases must not install");
+						},
+					},
+				),
+			).toBe("no_update");
+			const { stdout } = await captureOutput(() =>
+				withStdoutTty(() =>
+					maybeAutoUpdate({
+						now: () => now,
+						detectOwnership: () => npmOwnership,
+						spawnBackgroundWorker: () => {
+							throw new Error("fresh cache needs no worker");
+						},
+					}),
+				),
+			);
+			expect(stdout).not.toContain("in background");
+		} finally {
+			restore();
+		}
+	});
+
+	it.each(["1.2.4", "1.2.5"])(
+		"never downgrades or reinstalls current %s",
+		async (currentVersion) => {
+			seedObservedVersions("1.2.4", [{ version: "1.2.4", age: AUTO_UPDATE_MIN_AGE_MS }]);
+			const { restore } = mockFetch([
+				{
+					path: "/-/package/@iforge%2fcli/dist-tags",
+					response: () => jsonResponse({ latest: "1.2.4" }),
+				},
+			]);
+			const runtime = {
+				ownership: npmOwnership,
+				installRunner: async () => {
+					throw new Error("must not downgrade or reinstall");
+				},
+			};
+			try {
+				expect(await daemonAutoUpdateOnce({ currentVersion, ...runtime })).toBe("no_update");
+				expect(await runBackgroundUpdateWorker({ currentVersion }, runtime)).toBe("no_update");
+			} finally {
+				restore();
+			}
+		},
+	);
+
+	it("ignores stale process versions when the installed CLI is already newer", async () => {
+		seedObservedVersions("0.1.0", [{ version: "0.1.0", age: AUTO_UPDATE_MIN_AGE_MS }]);
+		const { restore } = mockFetch([
+			{
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: "0.1.0" }),
+			},
+		]);
+		const runtime = {
+			ownership: npmOwnership,
+			installRunner: async () => {
+				throw new Error("must preserve the newer installed CLI");
+			},
+		};
+		try {
+			expect(await runBackgroundUpdateWorker({ currentVersion: "0.0.1" }, runtime)).toBe(
+				"no_update",
+			);
+			expect(await daemonAutoUpdateOnce({ currentVersion: "0.0.1", ...runtime })).toBe("no_update");
+		} finally {
+			restore();
+		}
+	});
+
+	it("manual --yes installs latest immediately and records its first observation", async () => {
+		const now = Date.now();
+		const calls: string[][] = [];
+		const { restore } = mockFetch([
+			{
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: "99.0.0" }),
+			},
+		]);
+		try {
+			await captureOutput(() =>
+				withStdoutTty(
+					() =>
+						update(
+							{ yes: true },
+							{
+								now: () => now,
+								detectOwnership: () => npmOwnership,
+								installRunner: (_command, args) => {
+									calls.push(args);
+									return 0;
+								},
+								versionReader: () => "99.0.0",
+							},
+						),
+					false,
+				),
+			);
+			expect(calls).toEqual([["i", "-g", "@iforge/cli@99.0.0"]]);
+			expect(readUpdateCache().firstSeen).toEqual([
+				{ version: "99.0.0", firstSeenAt: new Date(now).toISOString() },
+			]);
+		} finally {
+			restore();
+		}
+	});
+
+	it("bounds history while retaining the newest aged candidate during frequent releases", async () => {
+		const now = Date.now();
+		seedObservedVersions("1.0.0", [{ version: "1.0.0", age: AUTO_UPDATE_MIN_AGE_MS }], now);
+		let latest = "1.0.0";
+		const { restore } = mockFetch([
+			{
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest }),
+			},
+		]);
+		try {
+			await captureOutput(async () => {
+				for (let i = 1; i <= 20; i++) {
+					latest = `1.0.${i}`;
+					await update({ check: true, json: true }, { now: () => now });
+				}
+			});
+			expect(readUpdateCache().firstSeen).toHaveLength(8);
+			expect(readUpdateCache().firstSeen.map(({ version }) => version)).toContain("1.0.0");
+			expect(readUpdateCache().firstSeen[0]?.version).toBe("1.0.20");
+		} finally {
+			restore();
+		}
+	});
+
+	it("eventually installs during a sustained burst that exceeds the history bound", async () => {
+		let now = Date.parse("2026-10-07T00:00:00Z");
+		const start = now;
+		let latest = "1.0.1";
+		const calls: string[][] = [];
+		const { restore } = mockFetch([
+			{
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest }),
+			},
+		]);
+		const options = {
+			currentVersion: "1.0.0",
+			ownership: npmOwnership,
+			now: () => now,
+			installRunner: async (_installer: string, args: string[]) => {
+				calls.push(args);
+				return 0;
+			},
+			versionReader: () => "1.0.1",
+		};
+		try {
+			for (let hour = 0; hour < 24; hour++) {
+				now = start + hour * (60 * 60 * 1000 + 1);
+				latest = `1.0.${hour + 1}`;
+				expect(await daemonAutoUpdateOnce(options)).toBe("no_update");
+				expect(readUpdateCache().firstSeen.length).toBeLessThanOrEqual(8);
+			}
+			now = start + AUTO_UPDATE_MIN_AGE_MS;
+			expect(await daemonAutoUpdateOnce(options)).toBe("installed");
+			expect(calls).toEqual([["i", "-g", "@iforge/cli@1.0.1"]]);
+		} finally {
+			restore();
+		}
+	});
+
+	it("starts a new observation for legacy caches and ignores malformed timestamps", async () => {
+		writeFileSync(
+			join(stateRootFor(tmpHome), "update.json"),
+			JSON.stringify({
+				checkedAt: new Date().toISOString(),
+				latest: "1.2.4",
+				firstSeen: [{ version: "1.2.4", firstSeenAt: "invalid" }, null],
+			}),
+		);
+		expect(await daemonAutoUpdateOnce({ currentVersion: "1.2.3", ownership: npmOwnership })).toBe(
+			"no_update",
+		);
+		expect(readUpdateCache().firstSeen).toHaveLength(1);
+	});
+});
+
+describe("bounded dist-tags response", () => {
+	it.each(["oversized body", "oversized length", "invalid JSON", "full packument"])(
+		"rejects %s",
+		async (kind) => {
+			const { restore } = mockFetch([
+				{
+					path: "/-/package/@iforge%2fcli/dist-tags",
+					response: () =>
+						kind === "oversized body"
+							? new Response(" ".repeat(65537))
+							: kind === "oversized length"
+								? new Response('{"latest":"99.0.0"}', { headers: { "content-length": "65537" } })
+								: kind === "invalid JSON"
+									? new Response("{")
+									: jsonResponse({ "dist-tags": { latest: "99.0.0" } }),
+				},
+			]);
+			try {
+				const { stdout } = await captureOutput(() => update({ check: true, json: true }));
+				expect(JSON.parse(stdout).latest).toBeNull();
+				expect(process.exitCode).toBe(1);
+			} finally {
+				restore();
+			}
+		},
+	);
+});
+
 describe("daemonAutoUpdateOnce", () => {
+	beforeEach(() =>
+		seedObservedVersions("1.2.4", [{ version: "1.2.4", age: AUTO_UPDATE_MIN_AGE_MS }]),
+	);
 	it("runs a startup request through exact install and owned executable validation", async () => {
 		const calls: Array<{ installer: string; args: string[] }> = [];
 		const result = await runBackgroundUpdateWorker(
-			{ currentVersion: "1.2.3", channel: "latest", latest: "1.2.4" },
+			{ currentVersion: "1.2.3" },
 			{
 				ownership: npmOwnership,
 				installRunner: async (installer, args) => {
@@ -773,8 +1349,8 @@ describe("daemonAutoUpdateOnce", () => {
 		const { restore } = mockFetch([
 			{
 				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": { latest: "1.2.4" } }),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: "1.2.4" }),
 			},
 		]);
 		try {
@@ -798,13 +1374,14 @@ describe("daemonAutoUpdateOnce", () => {
 		}
 	});
 
-	it("auto-installs major updates from daemon context", async () => {
+	it("auto-installs aged major updates from daemon context", async () => {
+		seedObservedVersions("2.0.0", [{ version: "2.0.0", age: AUTO_UPDATE_MIN_AGE_MS }]);
 		const calls: { installer: string; args: string[] }[] = [];
 		const { restore } = mockFetch([
 			{
 				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": { latest: "2.0.0" } }),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: "2.0.0" }),
 			},
 		]);
 		try {
@@ -824,37 +1401,28 @@ describe("daemonAutoUpdateOnce", () => {
 		}
 	});
 
-	it.each([
-		["rc", "1.2.3-rc.2", "1.2.3-rc.10"],
-		["alpha", "1.2.4-alpha.1", "1.2.4-alpha.2"],
-	])("routes %s prereleases through the beta dist-tag", async (tag, current, next) => {
-		const calls: { installer: string; args: string[] }[] = [];
+	it("uses latest for prerelease clients without downgrading to a stale beta tag", async () => {
+		seedObservedVersions("1.2.3", [{ version: "1.2.3", age: AUTO_UPDATE_MIN_AGE_MS }]);
+		const calls: string[][] = [];
 		const { restore } = mockFetch([
 			{
-				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () =>
-					jsonResponse({
-						"dist-tags": {
-							latest: "1.2.2",
-							beta: next,
-							[tag]: `99.0.0-${tag}.1`,
-						},
-					}),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: "1.2.3", beta: "1.2.2-beta.1" }),
 			},
 		]);
 		try {
-			const result = await daemonAutoUpdateOnce({
-				currentVersion: current,
-				ownership: npmOwnership,
-				installRunner: async (installer, args) => {
-					calls.push({ installer, args });
-					return 0;
-				},
-				versionReader: () => next,
-			});
-			expect(result).toBe("installed");
-			expect(calls).toEqual([{ installer: "npm", args: ["i", "-g", `@iforge/cli@${next}`] }]);
+			expect(
+				await daemonAutoUpdateOnce({
+					currentVersion: "1.2.3-rc.2",
+					ownership: npmOwnership,
+					installRunner: async (_installer, args) => {
+						calls.push(args);
+						return 0;
+					},
+					versionReader: () => "1.2.3",
+				}),
+			).toBe("installed");
+			expect(calls).toEqual([["i", "-g", "@iforge/cli@1.2.3"]]);
 		} finally {
 			restore();
 		}
@@ -893,8 +1461,8 @@ describe("daemonAutoUpdateOnce", () => {
 		const { restore } = mockFetch([
 			{
 				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": { latest: "1.2.4" } }),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: "1.2.4" }),
 			},
 		]);
 		try {
@@ -908,7 +1476,7 @@ describe("daemonAutoUpdateOnce", () => {
 			expect(result).toBe("locked");
 			expect(
 				await runBackgroundUpdateWorker(
-					{ currentVersion: "1.2.3", channel: "latest", latest: "1.2.4" },
+					{ currentVersion: "1.2.3" },
 					{
 						ownership: npmOwnership,
 						installRunner: async () => {
@@ -926,8 +1494,8 @@ describe("daemonAutoUpdateOnce", () => {
 		const { restore } = mockFetch([
 			{
 				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": { latest: "1.2.4" } }),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: "1.2.4" }),
 			},
 		]);
 		try {
@@ -949,8 +1517,8 @@ describe("daemonAutoUpdateOnce", () => {
 		const { restore } = mockFetch([
 			{
 				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": { latest: "1.2.4" } }),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: "1.2.4" }),
 			},
 		]);
 		try {
@@ -994,8 +1562,8 @@ describe("daemonAutoUpdateOnce", () => {
 		const { restore } = mockFetch([
 			{
 				method: "GET",
-				path: "/@iforge%2fcli",
-				response: () => jsonResponse({ "dist-tags": { latest: "1.2.4" } }),
+				path: "/-/package/@iforge%2fcli/dist-tags",
+				response: () => jsonResponse({ latest: "1.2.4" }),
 			},
 		]);
 		try {
@@ -1092,7 +1660,16 @@ describe("maybeAutoUpdate", () => {
 		writeFileSync(join(stateRootFor(tmpHome), "last-version"), "0.0.1");
 		writeFileSync(
 			join(stateRootFor(tmpHome), "update.json"),
-			JSON.stringify({ checkedAt: new Date().toISOString(), latest: "999.0.0" }),
+			JSON.stringify({
+				checkedAt: new Date().toISOString(),
+				latest: "999.0.0",
+				firstSeen: [
+					{
+						version: "999.0.0",
+						firstSeenAt: new Date(Date.now() - AUTO_UPDATE_MIN_AGE_MS).toISOString(),
+					},
+				],
+			}),
 		);
 		process.argv.splice(2, process.argv.length - 2, "status", "--json");
 		const orig = console.log;
@@ -1124,7 +1701,16 @@ describe("maybeAutoUpdate", () => {
 	it("silently skips background update for an unowned invocation", async () => {
 		writeFileSync(
 			join(stateRootFor(tmpHome), "update.json"),
-			JSON.stringify({ checkedAt: new Date().toISOString(), latest: "999.0.0" }),
+			JSON.stringify({
+				checkedAt: new Date().toISOString(),
+				latest: "999.0.0",
+				firstSeen: [
+					{
+						version: "999.0.0",
+						firstSeenAt: new Date(Date.now() - AUTO_UPDATE_MIN_AGE_MS).toISOString(),
+					},
+				],
+			}),
 		);
 		const orig = console.log;
 		let captured = "";
@@ -1173,7 +1759,7 @@ describe("maybeAutoUpdate", () => {
 	});
 
 	it("delegates first-run discovery without waiting for a registry request", async () => {
-		const workers: Array<{ latest?: string; channel: string }> = [];
+		const workers: Array<{ current: string }> = [];
 		const { captured: fetches, restore } = mockFetch([]);
 		try {
 			await withStdoutTty(() =>
@@ -1187,8 +1773,7 @@ describe("maybeAutoUpdate", () => {
 		}
 		expect(fetches).toHaveLength(0);
 		expect(workers).toHaveLength(1);
-		expect(workers[0]?.latest).toBeUndefined();
-		expect(workers[0]?.channel).toBe(getCliVersion().includes("-") ? "beta" : "latest");
+		expect(workers[0]?.current).toBe(getCliVersion());
 	});
 
 	it("prints `Updated iforge to vX` when last-version differs from current", async () => {
@@ -1215,25 +1800,26 @@ describe("maybeAutoUpdate", () => {
 		expect(captured).toContain("(was v0.0.1)");
 	});
 
-	it("nudges daemon restart after CLI update when an installed daemon reports an older version", async () => {
+	it("nudges daemon restart after CLI update when a registered Agent reports an older version", async () => {
 		writeFileSync(join(stateRootFor(tmpHome), "last-version"), "0.0.1");
-		writeInstalledDaemon("codex");
-		writeDaemonHealth("codex", "0.0.1");
+		seedAuthAndEnv(tmpHome, "codex");
+		const stateDir = join(stateRootFor(tmpHome), "serve", "codex");
+		mkdirSync(stateDir, { recursive: true });
+		writeFileSync(
+			join(stateDir, "health"),
+			`${JSON.stringify({ timestamp: new Date().toISOString(), version: "0.0.1" })}\n`,
+		);
 
-		const orig = console.log;
-		let captured = "";
-		console.log = (...args: unknown[]) => {
-			captured += `${args.map(String).join(" ")}\n`;
-		};
 		const { restore } = mockFetch([]);
 		try {
-			await withStdoutTty(() => maybeAutoUpdate({ detectOwnership: () => npmOwnership }));
+			const { stdout } = await captureOutput(() =>
+				withStdoutTty(() => maybeAutoUpdate({ detectOwnership: () => npmOwnership })),
+			);
+			expect(stdout).toContain("Updated iforge to");
+			expect(stdout).toContain("Restart the daemon to pick it up: iforge daemon restart");
 		} finally {
-			console.log = orig;
 			restore();
 		}
-		expect(captured).toContain("Updated iforge to");
-		expect(captured).toContain("Restart the daemon to pick it up: iforge daemon restart");
 	});
 
 	it("keeps post-update notice out of non-TTY stdout", async () => {
@@ -1283,22 +1869,23 @@ describe("maybeAutoUpdate", () => {
 
 	it("auto-installs major updates from human CLI startup", async () => {
 		writeFileSync(join(stateRootFor(tmpHome), "last-version"), "0.0.1");
-		const { getCliVersion } = await import("../../src/lib/version");
-		const current = getCliVersion();
-		const channel = current.includes("-")
-			? (current.split("-", 2)[1]?.split(".", 1)[0] ?? "latest")
-			: "latest";
-		const cacheFile = channel === "latest" ? "update.json" : `update-${channel}.json`;
 		// Plant cache with a version way higher than package.json so this
 		// remains a major-bump test regardless of the fixture version.
 		writeFileSync(
-			join(stateRootFor(tmpHome), cacheFile),
-			JSON.stringify({ checkedAt: new Date().toISOString(), latest: "999.0.0" }),
+			join(stateRootFor(tmpHome), "update.json"),
+			JSON.stringify({
+				checkedAt: new Date().toISOString(),
+				latest: "999.0.0",
+				firstSeen: [
+					{
+						version: "999.0.0",
+						firstSeenAt: new Date(Date.now() - AUTO_UPDATE_MIN_AGE_MS).toISOString(),
+					},
+				],
+			}),
 		);
 		const workers: {
 			current: string;
-			latest?: string;
-			channel: string;
 			logFd: number;
 		}[] = [];
 		const orig = console.log;
@@ -1324,7 +1911,7 @@ describe("maybeAutoUpdate", () => {
 		expect(captured).toContain("→ v999.0.0 in background");
 		expect(captured).not.toContain("Major release");
 		expect(workers).toHaveLength(1);
-		expect(workers[0]?.latest).toBe("999.0.0");
+		expect(workers[0]?.current).toBe(getCliVersion());
 		expect(workers[0]?.logFd ?? -1).toBeGreaterThanOrEqual(0);
 	});
 
@@ -1336,7 +1923,16 @@ describe("maybeAutoUpdate", () => {
 		// Cache says a newer version is available.
 		writeFileSync(
 			join(stateRootFor(tmpHome), "update.json"),
-			JSON.stringify({ checkedAt: new Date().toISOString(), latest: "999.0.0" }),
+			JSON.stringify({
+				checkedAt: new Date().toISOString(),
+				latest: "999.0.0",
+				firstSeen: [
+					{
+						version: "999.0.0",
+						firstSeenAt: new Date(Date.now() - AUTO_UPDATE_MIN_AGE_MS).toISOString(),
+					},
+				],
+			}),
 		);
 		const orig = console.log;
 		let captured = "";
@@ -1394,24 +1990,12 @@ describe("maybeAutoUpdate", () => {
 	});
 });
 
-function writeInstalledDaemon(agent: string): void {
-	const path =
-		process.platform === "darwin"
-			? join(tmpHome, "Library", "LaunchAgents", `${LAUNCHD_DAEMON_LABEL}.${agent}.plist`)
-			: join(tmpHome, ".config", "systemd", "user", daemonUnitFileName(agent));
-	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, "test daemon unit\n");
-}
-
 async function runNativeForegroundFailure(
 	fetcher: typeof fetch,
 	timeoutMs?: number,
-): Promise<string> {
-	let captured = "";
-	const original = console.log;
-	console.log = (...args: unknown[]) => {
-		captured += `${args.map(String).join(" ")}\n`;
-	};
+	yes = false,
+	json = false,
+) {
 	const prefix = join(tmpHome, "prefix");
 	const ownership = {
 		kind: "native" as const,
@@ -1426,32 +2010,34 @@ async function runNativeForegroundFailure(
 	const { restore } = mockFetch([
 		{
 			method: "GET",
-			path: "/@iforge%2fcli",
-			response: () => jsonResponse({ "dist-tags": releaseTags("99.0.0") }),
+			path: "/-/package/@iforge%2fcli/dist-tags",
+			response: () => jsonResponse(releaseTags("99.0.0")),
 		},
 	]);
 	try {
-		await withStdoutTty(() =>
-			update(
-				{},
-				{
-					detectOwnership: () => ownership,
-					nativeReleaseBaseUrl: "https://example.invalid/iforge-cli-v99.0.0",
-					nativeFetcher: fetcher,
-					nativeDownloadTimeoutMs: timeoutMs,
-				},
+		return await captureOutput(() =>
+			withStdoutTty(
+				() =>
+					update(
+						{ yes, json },
+						{
+							detectOwnership: () => ownership,
+							nativeReleaseBaseUrl: "https://example.invalid/iforge-cli-v99.0.0",
+							nativeFetcher: fetcher,
+							nativeDownloadTimeoutMs: timeoutMs,
+						},
+					),
+				!yes,
 			),
 		);
 	} finally {
-		console.log = original;
 		restore();
 	}
-	return captured;
 }
 
 function nativeManifest(version: string, linuxX64Sha: string): string {
 	return [
-		"iforge.nativeRelease.v1",
+		"iforge.nativeRelease.v2",
 		`version\t${version}`,
 		...NATIVE_TARGETS.map((target: NativeTarget, index) => {
 			const sha = target === "linux-x64" ? linuxX64Sha : String(index).repeat(64);
@@ -1461,23 +2047,89 @@ function nativeManifest(version: string, linuxX64Sha: string): string {
 	].join("\n");
 }
 
+function createNativeArchive(version: string): { archive: Buffer; manifest: string } {
+	const payload = join(tmpHome, `bootstrap-payload-${version}`);
+	const archivePath = join(tmpHome, `bootstrap-${version}.tar.gz`);
+	mkdirSync(join(payload, "egress-addon"), { recursive: true });
+	mkdirSync(join(payload, "skills", "iforge"), { recursive: true });
+	mkdirSync(join(payload, "skills", "hosted-versions", "1", "iforge"), {
+		recursive: true,
+	});
+	writeFileSync(join(payload, "iforge"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	writeFileSync(join(payload, "egress-addon", "iforge_egress_addon.py"), "addon\n");
+	writeFileSync(join(payload, "skills", "iforge", "SKILL.md"), "# skill\n");
+	writeFileSync(
+		join(payload, "skills", "hosted-versions", "1", "iforge", "SKILL.md"),
+		"# hosted\n",
+	);
+	const tarResult = spawnSync("tar", [
+		"-czf",
+		archivePath,
+		"-C",
+		payload,
+		"iforge",
+		"egress-addon",
+		"skills",
+	]);
+	expect(tarResult.status).toBe(0);
+	const archive = readFileSync(archivePath);
+	return {
+		archive,
+		manifest: nativeManifest(version, createHash("sha256").update(archive).digest("hex")),
+	};
+}
+
+function seedNativeLauncher(prefix: string, version: string): void {
+	const versionDir = join(prefix, "share", "iforge", "versions", `${version}-linux-x64`);
+	const launcher = join(prefix, "bin", "iforge");
+	mkdirSync(join(versionDir, "egress-addon"), { recursive: true });
+	mkdirSync(join(versionDir, "skills", "iforge"), { recursive: true });
+	mkdirSync(join(versionDir, "skills", "hosted-versions", "1", "iforge"), {
+		recursive: true,
+	});
+	writeFileSync(
+		join(versionDir, "iforge"),
+		[
+			"#!/bin/sh",
+			'if [ "$1" = update ] && [ "$2" = --native-identity ]; then',
+			`  printf '%s\\t%s\\n' '${version}' 'linux-x64'`,
+			"else",
+			`  printf '%s\\n' '${version}'`,
+			"fi",
+		].join("\n"),
+		{ mode: 0o755 },
+	);
+	writeFileSync(join(versionDir, "egress-addon", "iforge_egress_addon.py"), "addon\n");
+	writeFileSync(join(versionDir, "skills", "iforge", "SKILL.md"), "# skill\n");
+	writeFileSync(
+		join(versionDir, "skills", "hosted-versions", "1", "iforge", "SKILL.md"),
+		"# hosted\n",
+	);
+	const manifest = nativeManifest(version, "0".repeat(64));
+	writeFileSync(join(versionDir, "iforge-cli-manifest-v2.txt"), manifest);
+	writeFileSync(
+		join(versionDir, "clawdi-native-install.txt"),
+		[
+			"clawdi.nativeInstall.v1",
+			`version\t${version}`,
+			"target\tlinux-x64",
+			"asset\tiforge-cli-linux-x64.tar.gz",
+			`sha256\t${"0".repeat(64)}`,
+			"",
+		].join("\n"),
+	);
+	mkdirSync(dirname(launcher), { recursive: true });
+	symlinkSync(`../share/iforge/versions/${version}-linux-x64/iforge`, launcher);
+}
+
 function testFetcher(
 	implementation: (...args: Parameters<typeof fetch>) => ReturnType<typeof fetch>,
 ): typeof fetch {
 	return Object.assign(implementation, { preconnect: fetch.preconnect });
 }
 
-function releaseTags(version: string): { latest: string; beta: string } {
-	return { latest: version, beta: version };
-}
-
-function writeDaemonHealth(agent: string, version: string): void {
-	const dir = join(stateRootFor(tmpHome), "serve", agent);
-	mkdirSync(dir, { recursive: true });
-	writeFileSync(
-		join(dir, "health"),
-		`${JSON.stringify({ timestamp: new Date().toISOString(), version })}\n`,
-	);
+function releaseTags(version: string): { latest: string } {
+	return { latest: version };
 }
 
 async function waitForPath(path: string): Promise<void> {
@@ -1505,4 +2157,26 @@ async function waitForProcessExit(pid: number): Promise<void> {
 	for (let attempt = 0; attempt < 100 && processIsAlive(pid); attempt++) {
 		await new Promise((resolve) => setTimeout(resolve, 5));
 	}
+}
+
+function seedObservedVersions(
+	latest: string,
+	entries: Array<{ version: string; age: number }>,
+	now = Date.now(),
+) {
+	writeFileSync(
+		join(stateRootFor(tmpHome), "update.json"),
+		JSON.stringify({
+			checkedAt: new Date(now - 2 * 60 * 60 * 1000).toISOString(),
+			latest,
+			firstSeen: entries.map(({ version, age }) => ({
+				version,
+				firstSeenAt: new Date(now - age).toISOString(),
+			})),
+		}),
+	);
+}
+
+function readUpdateCache(): { firstSeen: Array<{ version: string; firstSeenAt: string }> } {
+	return JSON.parse(readFileSync(join(stateRootFor(tmpHome), "update.json"), "utf8"));
 }

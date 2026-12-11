@@ -1,9 +1,22 @@
 "use client";
 
+import type { AgentTile } from "@iforge/shared/view";
+import {
+	BILLING_ERROR_TITLES,
+	billingCopy,
+	computeSubscriptionAssignment,
+	computeSubscriptionCancelTitle,
+	computeSubscriptionIdentity,
+	computeSubscriptionRecoveryNotice,
+	formatShortDate,
+	computeSubscriptionListCopy as listCopy,
+	reusableInventoryState,
+	sortLoadedSubscriptions,
+	storeSubscriptionCardView,
+} from "@iforge/shared/view";
 import { CreditCard, History } from "lucide-react";
 import { useState } from "react";
 import { ApiErrorPanel } from "@/components/api-error-panel";
-import type { AgentTile } from "@/components/dashboard/agents-card";
 import { EmptyState } from "@/components/empty-state";
 import { entityCardChassisClass } from "@/components/entity-card";
 import { SettingsSection } from "@/components/settings-section";
@@ -17,9 +30,9 @@ import { ComputeSubscriptionActionList } from "@/hosted/billing/subscription/com
 import { resolveComputeSubscriptionActions } from "@/hosted/billing/subscription/compute-subscription-actions";
 import {
 	ComputeSubscriptionCard,
-	type ComputeSubscriptionIdentity,
 	computeSubscriptionCardView,
 	computeSubscriptionPlanLabel,
+	StoreSubscriptionNotice,
 } from "@/hosted/billing/subscription/compute-subscription-card";
 import {
 	type ComputeSubscriptionManagementResult,
@@ -39,7 +52,6 @@ import {
 	resolvePerformancePlan,
 } from "@/hosted/billing/subscription/subscription-utils";
 import { agentSectionHref } from "@/lib/agent-routes";
-import { formatShortDate } from "@/lib/format";
 import { useProductAccess } from "@/lib/product-access";
 import { shouldBlockQueryError } from "@/lib/query-state";
 
@@ -99,55 +111,6 @@ function subscriptionManagement(
 	});
 }
 
-export function computeSubscriptionAssignment(
-	subscription: Pick<
-		ComputeSubscriptionListItem,
-		"deployment_id" | "is_orphan" | "subscription_id" | "subscription_kind"
-	>,
-	reusableSubscriptionIds: ReadonlySet<string>,
-): "available" | "assigned" | "unavailable" {
-	if (subscription.subscription_kind === "included_basic") {
-		return subscription.deployment_id && !subscription.is_orphan ? "assigned" : "unavailable";
-	}
-	if (reusableSubscriptionIds.has(subscription.subscription_id)) return "available";
-	return subscription.deployment_id && !subscription.is_orphan ? "assigned" : "unavailable";
-}
-
-export function computeSubscriptionIdentity(
-	subscription: Pick<
-		ComputeSubscriptionListItem,
-		"agent_name" | "deployment_id" | "subscription_kind"
-	>,
-	assignment: "available" | "assigned" | "unavailable",
-	agentTile: AgentTile | undefined,
-	href: string | null,
-	inventoryUncertain = false,
-): ComputeSubscriptionIdentity | undefined {
-	if (subscription.subscription_kind === "included_basic" && assignment !== "assigned") {
-		return undefined;
-	}
-	if (assignment === "available") {
-		return { kind: "available", label: "Available for a new agent" };
-	}
-	if (assignment === "unavailable") {
-		if (inventoryUncertain) return undefined;
-		// iforge: no deployment on the subscription means none was recorded (e.g. one
-		// never assigned to an agent), not that one was deleted, as 14a679bac did for
-		// Transactions. "Deleted agent" stays for a recorded deployment that is gone.
-		return {
-			kind: "unavailable",
-			label: subscription.deployment_id ? "Deleted agent" : "No agent",
-		};
-	}
-	return {
-		kind: "agent",
-		name: agentTile?.name ?? subscription.agent_name ?? "Agent",
-		agentType: agentTile?.agentType ?? null,
-		avatarUrl: agentTile?.avatarUrl,
-		href: href ?? undefined,
-	};
-}
-
 export function SubscriptionLoadMore({
 	isLoading,
 	onLoadMore,
@@ -158,13 +121,13 @@ export function SubscriptionLoadMore({
 	return (
 		<div className="flex justify-center">
 			<Button variant="outline" onClick={onLoadMore} disabled={isLoading}>
-				{isLoading ? "Loading…" : "Load more"}
+				{isLoading ? listCopy.loading : listCopy.loadMore}
 			</Button>
 		</div>
 	);
 }
 
-function SubscriptionRow({
+export function SubscriptionRow({
 	subscription,
 	deployment,
 	agentTile,
@@ -220,19 +183,9 @@ function SubscriptionRow({
 				formatShortDate(subscription.current_period_end),
 			)
 		: null;
-	const recoveryNotice = (() => {
-		switch (recoveryTarget?.kind) {
-			case "top_up":
-				return "Top up Wallet to settle the outstanding balance. Payment source changes apply to future renewals.";
-			case "invoice":
-			case "fix_payment":
-				return "Resolve the outstanding payment to restore this subscription. Payment source changes apply to future renewals.";
-			case "start_new":
-				return startNewHref ? "Start a new subscription from Agent settings." : null;
-			case undefined:
-				return null;
-		}
-	})();
+	const recoveryNotice = computeSubscriptionRecoveryNotice(recoveryTarget, {
+		canStartNew: startNewHref !== null,
+	});
 	const hasActions =
 		actions.some((candidate) => candidate.kind !== "start_new") || startNewHref !== null;
 	const fundingSource =
@@ -242,23 +195,32 @@ function SubscriptionRow({
 	const managementReason =
 		actions.find((candidate) => candidate.kind === "upgrade" || candidate.kind === "manage")
 			?.disabledReason ?? null;
-	const view = computeSubscriptionCardView({
-		status: recovery.status,
-		planSlug: subscription.plan_slug,
-		fundingSource:
-			fundingSource === "included_basic"
-				? "included"
-				: fundingSource === "stripe" || fundingSource === "wallet"
-					? fundingSource
-					: "unavailable",
-		priceCents: subscription.price_cents,
-		currency: subscription.currency,
-		billingTermMonths: subscription.billing_term_months,
-		scheduleVerb: recovery.schedule?.verb ?? lifecycle.dateVerb,
-		scheduleAt: recovery.schedule?.at ?? lifecycle.dateAt,
-		scheduleFallback: recovery.schedule?.fallback ?? undefined,
-		includeSchedule: !isHistoricalAccountSubscription(subscription),
-	});
+	const storeManagement = fundingSource === "store" ? subscription.store_management : null;
+	const view =
+		fundingSource === "store"
+			? storeSubscriptionCardView({
+					planSlug: subscription.plan_slug,
+					billingTermMonths: subscription.billing_term_months,
+					management: storeManagement,
+					fallbackStatus: recovery.status,
+				})
+			: computeSubscriptionCardView({
+					status: recovery.status,
+					planSlug: subscription.plan_slug,
+					fundingSource:
+						fundingSource === "included_basic"
+							? "included"
+							: fundingSource === "stripe" || fundingSource === "wallet"
+								? fundingSource
+								: "unavailable",
+					priceCents: subscription.price_cents,
+					currency: subscription.currency,
+					billingTermMonths: subscription.billing_term_months,
+					scheduleVerb: recovery.schedule?.verb ?? lifecycle.dateVerb,
+					scheduleAt: recovery.schedule?.at ?? lifecycle.dateAt,
+					scheduleFallback: recovery.schedule?.fallback ?? undefined,
+					includeSchedule: !isHistoricalAccountSubscription(subscription),
+				});
 	const identity = computeSubscriptionIdentity(
 		subscription,
 		assignment,
@@ -283,8 +245,11 @@ function SubscriptionRow({
 				identity={identity}
 				className="lg:row-span-full lg:grid-rows-subgrid lg:[&>[data-slot=compute-subscription-actions]]:row-start-5"
 				notice={
-					recoveryNotice || pendingPlanCopy || managementReason ? (
+					fundingSource === "store" || recoveryNotice || pendingPlanCopy || managementReason ? (
 						<div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+							{fundingSource === "store" ? (
+								<StoreSubscriptionNotice management={storeManagement} />
+							) : null}
 							{recoveryNotice ? <p>{recoveryNotice}</p> : null}
 							{managementReason ? <p>{managementReason}</p> : null}
 							{pendingPlanCopy ? (
@@ -305,11 +270,13 @@ function SubscriptionRow({
 							onPlanChange={() => onPlanChange(subscription)}
 							onStartNew={
 								startNewHref
-									? { kind: "link", href: startNewHref, label: "Open Agent settings" }
+									? { kind: "link", href: startNewHref, label: listCopy.openAgentSettings }
 									: null
 							}
 							cancelCopy={{
-								title: `Cancel ${computeSubscriptionPlanLabel(subscription.plan_slug)} subscription?`,
+								title: computeSubscriptionCancelTitle(
+									computeSubscriptionPlanLabel(subscription.plan_slug),
+								),
 								description: <p>{cancellationCopy.description}</p>,
 								confirmLabel: cancellationCopy.confirmLabel,
 								successDescription: (result) =>
@@ -330,46 +297,9 @@ function SubscriptionRow({
 	);
 }
 
-function subscriptionStatusPriority(status: string): number {
-	switch (status) {
-		case "trialing":
-		case "active":
-			return 0;
-		case "past_due":
-			return 1;
-		case "canceling":
-			return 2;
-		case "canceled":
-			return 3;
-		default:
-			return 4;
-	}
-}
-
-export function sortLoadedSubscriptions(
-	subscriptions: readonly ComputeSubscriptionListItem[],
-): ComputeSubscriptionListItem[] {
-	return subscriptions
-		.map((subscription, index) => ({ subscription, index }))
-		.sort(
-			(a, b) =>
-				subscriptionStatusPriority(a.subscription.status) -
-					subscriptionStatusPriority(b.subscription.status) || a.index - b.index,
-		)
-		.map(({ subscription }) => subscription);
-}
-
-export function reusableInventoryState(
-	error: unknown,
-	data: readonly unknown[] | undefined,
-): "loading" | "error" | "ready" {
-	if (shouldBlockQueryError(error, data)) return "error";
-	return data === undefined ? "loading" : "ready";
-}
-
 const SUBSCRIPTION_CARD_GRID_CLASS = "grid gap-2 lg:grid-cols-2";
 
-function SubscriptionListSkeleton({ label = "Loading subscriptions" }: { label?: string }) {
+function SubscriptionListSkeleton({ label = listCopy.loadingSubscriptions }: { label?: string }) {
 	return (
 		<div className={SUBSCRIPTION_CARD_GRID_CLASS} role="status">
 			<span className="sr-only">{label}</span>
@@ -467,8 +397,8 @@ export function SubscriptionsSection({ agentTiles }: { agentTiles: readonly Agen
 			<SettingsSection
 				data-hosted="true"
 				headingLevel={3}
-				title="Your subscriptions"
-				description="Manage every compute subscription in one place."
+				title={billingCopy.subscriptions}
+				description={billingCopy.subscriptionsDescription}
 			>
 				{subscriptions.isLoading ? (
 					<SubscriptionListSkeleton />
@@ -477,16 +407,16 @@ export function SubscriptionsSection({ agentTiles }: { agentTiles: readonly Agen
 						normalizer={billingErrorNormalizer}
 						error={subscriptions.error}
 						onRetry={() => void subscriptions.refetch()}
-						title="Couldn't load subscriptions"
+						title={BILLING_ERROR_TITLES.loadSubscriptions}
 					/>
 				) : availabilityState === "loading" ? (
-					<SubscriptionListSkeleton label="Loading subscription availability" />
+					<SubscriptionListSkeleton label={listCopy.loadingAvailability} />
 				) : availabilityState === "error" ? (
 					<ApiErrorPanel
 						normalizer={billingErrorNormalizer}
 						error={reusableSubscriptions.error}
 						onRetry={() => void reusableSubscriptions.refetch()}
-						title="Couldn't load subscription availability"
+						title={BILLING_ERROR_TITLES.loadSubscriptionAvailability}
 					/>
 				) : rows.length || subscriptions.hasNextPage ? (
 					<>
@@ -500,9 +430,7 @@ export function SubscriptionsSection({ agentTiles }: { agentTiles: readonly Agen
 									onClick={() => setShowHistory((current) => !current)}
 								>
 									<History />
-									{showHistory
-										? "Hide history"
-										: `Show history${endedRows.length ? ` (${endedRows.length})` : ""}`}
+									{showHistory ? listCopy.hideHistory : listCopy.showHistory(endedRows.length)}
 								</Button>
 							</div>
 						) : null}
@@ -540,12 +468,8 @@ export function SubscriptionsSection({ agentTiles }: { agentTiles: readonly Agen
 							<EmptyState
 								variant="inset"
 								icon={CreditCard}
-								title="No current subscriptions"
-								description={
-									endedRows.length
-										? "Ended subscriptions are hidden. Show history to view them."
-										: "Load more records to find current subscriptions."
-								}
+								title={listCopy.noCurrentSubscriptions}
+								description={endedRows.length ? listCopy.endedHidden : listCopy.loadMoreToFind}
 								className="py-8 md:p-8"
 							/>
 						)}
@@ -560,7 +484,7 @@ export function SubscriptionsSection({ agentTiles }: { agentTiles: readonly Agen
 								normalizer={billingErrorNormalizer}
 								error={subscriptions.error}
 								onRetry={() => void subscriptions.fetchNextPage()}
-								title="Couldn't load more subscriptions"
+								title={BILLING_ERROR_TITLES.loadMoreSubscriptions}
 							/>
 						) : null}
 					</>
@@ -568,9 +492,8 @@ export function SubscriptionsSection({ agentTiles }: { agentTiles: readonly Agen
 					<EmptyState
 						variant="inset"
 						icon={CreditCard}
-						title="No compute subscriptions"
-						// iforge (06.3 L11): a plan no longer needs an agent.
-						description="Compute subscriptions will appear here after you choose a plan."
+						title={billingCopy.emptySubscriptions}
+						description={billingCopy.emptySubscriptionsDescription}
 						className="py-8 md:p-8"
 					/>
 				)}

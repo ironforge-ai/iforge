@@ -1214,6 +1214,33 @@ def test_out_of_scope_entries_all_still_exist_and_carry_a_reason() -> None:
     assert all(reason.strip() for reason in residual.OUT_OF_SCOPE.values())
 
 
+@_NEEDS_GIT
+def test_the_mobile_app_is_scanned_and_is_not_a_blanket_exclusion() -> None:
+    """06.5 D-07. The Expo app carries an iforge identity, so the guard must read it.
+
+    Markdown made ``apps/mobile`` look covered while its config and source were never read, and
+    the sync step that added the app parked it in ``OUT_OF_SCOPE`` as a whole. Both are asserted
+    away here by set membership, so a later rename of the pathspec cannot quietly drop the app.
+    """
+    scanned = set(residual._ls_files(list(residual.SCAN_PATHSPEC)))
+    must_be_scanned = (
+        "apps/mobile/app.config.js",
+        "apps/mobile/eas.json",
+        "apps/mobile/package.json",
+        "apps/mobile/src/lib/config/runtime-config.ts",
+    )
+
+    assert sorted(path for path in must_be_scanned if path not in scanned) == []
+    assert "apps/mobile" in residual.COVERAGE_ROOTS
+    assert "apps/mobile" not in residual.OUT_OF_SCOPE
+    assert not any(
+        entry.startswith("path:apps/mobile/src") and entry.rstrip("/*") == "path:apps/mobile/src"
+        for _, entry in residual.iter_allowlist_entries(
+            (residual.ROOT / "config" / "rebrand-allowlist.txt").read_text(encoding="utf-8")
+        )
+    )
+
+
 def test_both_rebrand_guards_are_wired_into_the_canonical_test_run() -> None:
     """BRAND-03 is a standing property, not phase scaffolding (T-03.1-38).
 
@@ -1256,8 +1283,10 @@ def test_the_migration_runbook_still_matches_the_env_contract() -> None:
     # 06.1-04 retired it on user directive (no Clawdi-name aliases, 2026-09-30). 06.1-11 added
     # the two step-4 public names (R9): 47 runtime pairs + 4 VITE keys. 06.1-14 added the six
     # desktop release names (D-23): 53 runtime pairs + 4 VITE keys. Quick 261203-kae removed the
-    # six dead clean-runner resource-limit pairs: 47 runtime pairs + 4 VITE keys.
-    assert len(pairs) == 51
+    # six dead clean-runner resource-limit pairs: 47 runtime pairs + 4 VITE keys. 06.5-06 added
+    # IFORGE_NO_MODIFY_PATH and the VITE_IFORGE_MARKETING_URL build-time key: 48 + 5. 06.5-10
+    # added IFORGE_RUNTIME_OPENCLAW_HOT_APPLY and IFORGE_RUNTIME_PROFILE: 50 + 5.
+    assert len(pairs) == 55
     undocumented = [pair for pair in pairs if pair[0] not in runbook or pair[1] not in runbook]
 
     assert undocumented == []
@@ -1539,7 +1568,7 @@ _DEFERRED_PRINTED_PATHS: tuple[tuple[str, str], ...] = (
     ("packages/cli/src/commands/serve.ts", "(missing ~/."),
     ("packages/cli/src/commands/serve.ts", "` to write ~/."),
     ("packages/cli/src/commands/teardown.ts", "is not registered (no ~/."),
-    ("packages/cli/src/index.ts", "Read or write CLI configuration (~/."),
+    ("packages/cli/src/cli/register/config.ts", "Read or write CLI configuration (~/."),
     ("packages/cli/src/lib/sessions-lock.ts", "is corrupted; resetting."),
     ("packages/cli/src/lib/skills-lock.ts", "is corrupted; resetting."),
     ("packages/cli/src/lib/state.ts", "is corrupted; resetting."),

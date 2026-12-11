@@ -1,13 +1,13 @@
-"use client";
-
-import { useAuth, useSignIn } from "@clerk/tanstack-react-start";
+import { useAuth, useClerk, useSignIn } from "@clerk/tanstack-react-start";
+import {
+	type ClawdiDesktopBridge,
+	clawdiDesktopBridge,
+	type DesktopWebSession,
+} from "@iforge/shared/desktop";
 import { createFileRoute } from "@tanstack/react-router";
 import { LoaderCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { DesktopWindowDragRegion } from "@/components/desktop-window-drag-region";
 import { Button } from "@/components/ui/button";
-import { useDesktopBridge } from "@/lib/desktop";
-import { restoreDesktopSession } from "@/lib/desktop-session";
 import { routeHeadTitle } from "@/lib/document-title";
 
 export const Route = createFileRoute("/desktop-auth")({
@@ -15,43 +15,58 @@ export const Route = createFileRoute("/desktop-auth")({
 	component: DesktopAuthPage,
 });
 
-function DesktopAuthPage() {
-	const { isLoaded: authLoaded, isSignedIn, userId } = useAuth();
+export function DesktopAuthPage() {
+	const [desktopBridge, setDesktopBridge] = useState<ClawdiDesktopBridge | null>(null);
+	const [loaded, setLoaded] = useState(false);
+	useEffect(() => {
+		setDesktopBridge(clawdiDesktopBridge());
+		setLoaded(true);
+	}, []);
+	if (!loaded) return null;
+	if (!desktopBridge)
+		return (
+			<main className="flex min-h-dvh items-center justify-center bg-background p-6">
+				<div className="flex max-w-sm flex-col items-center gap-4 text-center">
+					<h1 className="text-lg font-semibold">Open this page in iforge Desktop</h1>
+					<p className="text-sm text-muted-foreground">
+						Desktop sign-in is available only inside the iforge app.
+					</p>
+					<Button onClick={() => window.location.replace("/")}>Open Dashboard</Button>
+				</div>
+			</main>
+		);
+	return <DesktopTicketSignIn desktopBridge={desktopBridge} />;
+}
+
+function DesktopTicketSignIn({ desktopBridge }: { desktopBridge: ClawdiDesktopBridge }) {
+	const { isLoaded: authLoaded, isSignedIn, userId, sessionId } = useAuth();
 	const { signIn } = useSignIn();
-	const desktopBridge = useDesktopBridge();
+	const clerk = useClerk();
 	const attempted = useRef(false);
 	const [failed, setFailed] = useState(false);
 	const [recovering, setRecovering] = useState<"retry" | "sign-in" | null>(null);
 
 	async function recover(action: "retry" | "sign-in") {
-		if (desktopBridge) {
-			setRecovering(action);
-			try {
-				await (action === "retry" ? desktopBridge.retryDashboard() : desktopBridge.signIn());
-			} catch {
-				setFailed(true);
-			} finally {
-				setRecovering(null);
-			}
-			return;
+		setRecovering(action);
+		try {
+			if (action === "sign-in") desktopBridge.openConnector();
+			else window.location.reload();
+		} catch {
+			setFailed(true);
+		} finally {
+			setRecovering(null);
 		}
-		window.location.replace("/sign-in");
 	}
 
 	useEffect(() => {
-		if (!authLoaded || desktopBridge === undefined || attempted.current) return;
+		if (!authLoaded || attempted.current) return;
 		attempted.current = true;
 
-		const params = new URLSearchParams(window.location.hash.slice(1));
-		const account = params.get("account");
 		window.history.replaceState(null, "", window.location.pathname);
 		void restoreDesktopSession({
-			userId: isSignedIn ? userId : null,
-			accountId: desktopBridge ? account : userId || "browser",
-			createTicket: () =>
-				desktopBridge
-					? desktopBridge.createDashboardSession()
-					: Promise.resolve(params.get("ticket") ?? ""),
+			bridge: desktopBridge,
+			session: isSignedIn && userId && sessionId ? { userId, sessionId } : null,
+			signOut: () => clerk.signOut(() => undefined),
 			consumeTicket: async (ticket) => {
 				const { error } = await signIn.ticket({ ticket });
 				if (error || signIn.status !== "complete") throw new Error("Sign-in failed.");
@@ -59,33 +74,28 @@ function DesktopAuthPage() {
 				if (finalized.error) throw new Error("Sign-in finalization failed.");
 			},
 		})
-			.then(() => window.location.replace("/"))
+			.then((consumed) => window.location.replace(consumed ? "/desktop-auth" : "/"))
 			.catch(() => setFailed(true));
-	}, [authLoaded, desktopBridge, isSignedIn, signIn, userId]);
+	}, [authLoaded, desktopBridge, isSignedIn, signIn, userId, sessionId, clerk]);
 
 	return (
 		<main className="flex min-h-dvh items-center justify-center bg-background p-6">
-			{desktopBridge ? <DesktopWindowDragRegion /> : null}
 			<div className="flex max-w-sm flex-col items-center gap-4 text-center">
 				{failed ? (
 					<>
 						<h1 className="text-lg font-semibold">Desktop sign-in expired</h1>
-						{desktopBridge ? (
-							<div className="flex items-center gap-2">
-								<Button
-									disabled={recovering !== null}
-									onClick={() => void recover("sign-in")}
-									variant="outline"
-								>
-									Sign in again
-								</Button>
-								<Button disabled={recovering !== null} onClick={() => void recover("retry")}>
-									{recovering === "retry" ? "Retrying…" : "Try again"}
-								</Button>
-							</div>
-						) : (
-							<Button onClick={() => void recover("sign-in")}>Sign in</Button>
-						)}
+						<div className="flex items-center gap-2">
+							<Button
+								disabled={recovering !== null}
+								onClick={() => void recover("sign-in")}
+								variant="outline"
+							>
+								Sign in again
+							</Button>
+							<Button disabled={recovering !== null} onClick={() => void recover("retry")}>
+								{recovering === "retry" ? "Retrying…" : "Try again"}
+							</Button>
+						</div>
 					</>
 				) : (
 					<>
@@ -96,4 +106,32 @@ function DesktopAuthPage() {
 			</div>
 		</main>
 	);
+}
+
+/** The preload is the only ticket source. Clerk consumes each token once. */
+export async function restoreDesktopSession(options: {
+	bridge: ClawdiDesktopBridge | null;
+	session: DesktopWebSession | null;
+	signOut: () => Promise<void>;
+	consumeTicket: (ticket: string) => Promise<void>;
+}): Promise<boolean> {
+	if (!options.bridge) throw new Error("Open this page in iforge Desktop.");
+	let result = await options.bridge.createDashboardSession(options.session);
+	if (result.status === "sign-out") {
+		if (!options.session) throw new Error("Invalid Desktop session.");
+		// Revoke the previous account's Clerk session before minting a new ticket.
+		await options.signOut();
+		result = await options.bridge.createDashboardSession(null);
+	}
+	if (!result.accountId || result.accountId.length > 256)
+		throw new Error("Invalid Desktop session.");
+	if (result.status === "signed-in") {
+		if (options.session?.userId !== result.accountId)
+			throw new Error("Dashboard account mismatch.");
+		return false;
+	}
+	if (result.status !== "ticket" || !result.ticket || result.ticket.length > 8192)
+		throw new Error("Invalid Desktop session.");
+	await options.consumeTicket(result.ticket);
+	return true;
 }

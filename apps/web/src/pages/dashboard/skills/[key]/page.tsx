@@ -1,5 +1,22 @@
 "use client";
 
+import { stripFrontmatter } from "@iforge/shared/api";
+import { detailLayoutClasses, skillDetailClasses } from "@iforge/shared/ui";
+import { skillDraftUnchanged, skillFormCopy, skillRemovalTitle } from "@iforge/shared/view";
+
+export { stripFrontmatter } from "@iforge/shared/api";
+
+import {
+	agentDisplayName,
+	cleanMachineName,
+	decodeResourceRouteParam,
+	displayProjectName,
+	errorMessage,
+	formatCount,
+	LIBRARY_COPY,
+	projectResourceHref,
+	relativeTime,
+} from "@iforge/shared/view";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import {
@@ -20,7 +37,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiErrorPanel } from "@/components/api-error-panel";
 import { useSetBreadcrumbSegmentTitle, useSetBreadcrumbTitle } from "@/components/breadcrumb-title";
-import { agentDisplayName, cleanMachineName } from "@/components/dashboard/agent-label";
 import { useAgentProjectBindings } from "@/components/dashboard/agent-project-bindings-query";
 import { useAgentProjectBrowseAccess } from "@/components/dashboard/agent-project-browse-access";
 import { resolveAgentProjectScope } from "@/components/dashboard/agent-project-scope";
@@ -37,7 +53,7 @@ import { Markdown } from "@/components/markdown";
 import { Stat } from "@/components/meta/stat";
 import { PageHeader, PageHeaderSkeleton } from "@/components/page-header";
 import { CENTERED_PAGE_WIDTH_CLASS } from "@/components/page-width";
-import { displayProjectName, ProjectIdentity } from "@/components/projects/project-metadata";
+import { ProjectIdentity } from "@/components/projects/project-metadata";
 import { SendSkillDialog } from "@/components/skills/send-skill-dialog";
 import { SkillRemovalDescription } from "@/components/skills/skill-removal-description";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -57,27 +73,17 @@ import {
 } from "@/lib/agent-routes";
 import { ApiError, unwrap, useApi, useOpenApi } from "@/lib/api";
 import { isApiNotFoundError } from "@/lib/api-errors";
-import { decodeResourceRouteParam, projectResourceHref } from "@/lib/project-resource-model";
 import { shouldBlockQueryError } from "@/lib/query-state";
 import { RESOURCE_TINT_CLASSES } from "@/lib/resource-identity";
 import { skillCapabilities } from "@/lib/skill-authority";
 import { useCommittedLocation } from "@/lib/use-committed-location";
-import { cn, errorMessage, relativeTime } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import {
 	removeDeletedSkillQueries,
 	skillDetailQueryKey,
 	skillDetailQueryPrefix,
 	skillDetailViewState,
 } from "@/pages/dashboard/skills/skill-query-cache";
-
-// Strip the leading `---\n...\n---` YAML frontmatter so the markdown
-// renderer doesn't show "name:" / "description:" lines (already
-// rendered above in PageHeader) and so the closing
-// `---` doesn't render as a stray `<hr>` next to the Separator.
-export function stripFrontmatter(raw: string): string {
-	const m = raw.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?([\s\S]*)$/);
-	return m ? (m[1] ?? "") : raw;
-}
 
 // nuqs used to require a Suspense boundary here; router-owned search does
 // not suspend, so the page renders directly.
@@ -265,15 +271,15 @@ export function SkillDetailContent({
 
 	const startEdit = () => {
 		if (!capabilities?.canUpdate) {
-			toast.error("This Skill is read-only here");
+			toast.error("This skill is read-only here");
 			return;
 		}
 		if (!targetProjectId) {
-			toast.error("Open this Skill from a Project before editing it");
+			toast.error("Open this skill from a project before editing it");
 			return;
 		}
 		if (!skill?.content) {
-			toast.error("This Skill has no instructions to edit");
+			toast.error("This skill has no instructions to edit");
 			return;
 		}
 		setDraftName(skill.name);
@@ -300,8 +306,8 @@ export function SkillDetailContent({
 	const saveEdit = useMutation({
 		mutationFn: async () => {
 			if (!targetProjectId) throw new Error("No project available for this skill");
-			if (!capabilities?.canUpdate) throw new Error("This Skill is read-only here");
-			if (!editingHash) throw new Error("Reload this Skill before saving");
+			if (!capabilities?.canUpdate) throw new Error("This skill is read-only here");
+			if (!editingHash) throw new Error("Reload this skill before saving");
 			// `content_hash` here is an If-Match PRECONDITION — the
 			// hash the editor saw when this page loaded, NOT the
 			// new content's hash. The backend route accepts it as
@@ -327,7 +333,7 @@ export function SkillDetailContent({
 		},
 		onSuccess: () => {
 			toast.success("Skill saved", {
-				description: "The Project Skill was updated.",
+				description: "The project skill was updated.",
 			});
 			setIsEditing(false);
 			setDraftName("");
@@ -359,7 +365,7 @@ export function SkillDetailContent({
 	const uninstall = useMutation({
 		mutationFn: async () => {
 			if (!targetProjectId) throw new Error("Project not loaded yet");
-			if (!capabilities?.canDelete) throw new Error("This Skill is read-only here");
+			if (!capabilities?.canDelete) throw new Error("This skill is read-only here");
 			return unwrap(
 				await api.DELETE("/v1/projects/{project_id}/skills/{skill_key}", {
 					params: { path: { project_id: targetProjectId, skill_key: skillKey } },
@@ -367,16 +373,16 @@ export function SkillDetailContent({
 			);
 		},
 		onSuccess: async () => {
-			toast.success("Skill removed from Project", {
+			toast.success("Skill removed from project", {
 				description: sourceProjectName
-					? `Removed from ${sourceProjectName}. Other Projects keep their copies.`
-					: "Removed from this Project. Other Projects keep their copies.",
+					? `Removed from ${sourceProjectName}. Other projects keep their copies.`
+					: "Removed from this project. Other projects keep their copies.",
 			});
 			await removeDeletedSkillQueries(queryClient, skillKey);
 			void router.navigate({ href: skillListHref });
 		},
 		onError: (e) =>
-			toast.error("Couldn't remove Skill from Project", { description: errorMessage(e) }),
+			toast.error("Couldn't remove skill from project", { description: errorMessage(e) }),
 	});
 
 	const onUninstall = () => {
@@ -385,7 +391,7 @@ export function SkillDetailContent({
 			return;
 		}
 		if (!capabilities?.canDelete) {
-			toast.error("This Skill is read-only here");
+			toast.error("This skill is read-only here");
 			return;
 		}
 		uninstall.mutate();
@@ -395,7 +401,7 @@ export function SkillDetailContent({
 	const agentCaption = isAgentSyncProjection
 		? skillAgentLabel
 			? `synced from ${skillAgentLabel}`
-			: "synced from Agent"
+			: "synced from agent"
 		: sourceProjectName
 			? `in ${sourceProjectName}`
 			: null;
@@ -415,7 +421,7 @@ export function SkillDetailContent({
 			draftInstructions.trim() !== stripFrontmatter(skill.content ?? "").trim());
 
 	return (
-		<div className={cn(CENTERED_PAGE_WIDTH_CLASS.page, "space-y-5 px-4 lg:px-6")}>
+		<div className={cn(CENTERED_PAGE_WIDTH_CLASS.page, detailLayoutClasses.detailPage)}>
 			<UnsavedNavigationGuard dirty={editDirty} busy={saveEdit.isPending} />
 			<DetailBackLink
 				href={skillListHref}
@@ -428,15 +434,15 @@ export function SkillDetailContent({
 					onRetry={() => {
 						void scopedBindings.refetch();
 					}}
-					title="Couldn't load Agent Skill access"
+					title="Couldn't load agent skill access"
 				/>
 			) : agentProjectUnavailable ? (
 				<DetailNotFound
-					title="Project not available to this Agent"
+					title="Project not available to this agent"
 					message={
 						!selectedProjectId
-							? "The Workspace is not available yet. Return to Projects and try again."
-							: "The requested Project is not available through this Agent. Choose an available Project first."
+							? "The workspace is not available yet. Return to Projects and try again."
+							: "The requested project is not available through this agent. Choose an available project first."
 					}
 				/>
 			) : viewState === "missing-key" ? (
@@ -446,7 +452,7 @@ export function SkillDetailContent({
 					title="Skill not found"
 					message={
 						isAgentScope
-							? "This Skill was not found in this Agent's Projects."
+							? "This skill was not found in this agent's projects."
 							: errorMessage(skillQuery.error)
 					}
 				/>
@@ -459,16 +465,16 @@ export function SkillDetailContent({
 					title="Couldn't load skill"
 				/>
 			) : viewState === "loading" ? (
-				<div className="space-y-3 py-2" data-testid="agent-skill-detail-loading">
+				<div className={skillDetailClasses.loading} data-testid="agent-skill-detail-loading">
 					<PageHeaderSkeleton icon actions />
 				</div>
 			) : viewState === "detail" && skill ? (
 				<>
 					{needsExplicitProject ? (
 						<Alert>
-							<AlertTitle>Choose a Project to make changes</AlertTitle>
+							<AlertTitle>Choose a project to make changes</AlertTitle>
 							<AlertDescription>
-								This older link is view-only. Open the Skill from a Project&apos;s Skills page to
+								This older link is view-only. Open the skill from a project&apos;s Skills page to
 								edit or remove that exact copy.
 							</AlertDescription>
 						</Alert>
@@ -487,8 +493,8 @@ export function SkillDetailContent({
 									variant="secondary"
 									title={
 										needsExplicitProject
-											? "Open this Skill from a Project to make changes."
-											: "This Skill must be changed from its source."
+											? "Open this skill from a project to make changes."
+											: "This skill must be changed from its source."
 									}
 								>
 									{needsExplicitProject
@@ -503,7 +509,7 @@ export function SkillDetailContent({
 									<SendSkillDialog skill={skill}>
 										<Button variant="outline" size="sm">
 											<Copy />
-											Copy or move
+											{LIBRARY_COPY.copyOrMove}
 										</Button>
 									</SendSkillDialog>
 									<Button
@@ -513,7 +519,7 @@ export function SkillDetailContent({
 										disabled={!skill.content || !isProjectReady}
 										title={
 											!skill.content
-												? "No instructions are available for this Skill yet"
+												? "No instructions are available for this skill yet"
 												: !isProjectReady
 													? "Project unavailable"
 													: undefined
@@ -523,9 +529,9 @@ export function SkillDetailContent({
 										Edit
 									</Button>
 									<ConfirmAction
-										title={`Remove ${skill.name} from Project?`}
+										title={skillRemovalTitle(skill.name)}
 										description={<SkillRemovalDescription projectName={sourceProjectName} />}
-										confirmLabel="Remove from project"
+										confirmLabel={LIBRARY_COPY.removeFromProject}
 										destructive
 										onConfirm={onUninstall}
 									>
@@ -534,10 +540,10 @@ export function SkillDetailContent({
 											size="sm"
 											disabled={uninstall.isPending || !isProjectReady}
 											title={!isProjectReady ? "Project unavailable" : undefined}
-											className="text-destructive hover:text-destructive"
+											className={skillDetailClasses.removeAction}
 										>
 											<Trash2 />
-											Remove from project
+											{LIBRARY_COPY.removeFromProject}
 										</Button>
 									</ConfirmAction>
 								</>
@@ -560,9 +566,18 @@ export function SkillDetailContent({
 											!draftName.trim() ||
 											!draftDescription.trim() ||
 											!draftInstructions.trim() ||
-											(draftName === skill.name &&
-												draftDescription === (skill.description ?? "") &&
-												draftInstructions.trim() === stripFrontmatter(skill.content ?? "").trim())
+											skillDraftUnchanged(
+												{
+													name: draftName,
+													description: draftDescription,
+													instructions: draftInstructions,
+												},
+												{
+													name: skill.name,
+													description: skill.description ?? "",
+													instructions: stripFrontmatter(skill.content ?? ""),
+												},
+											)
 										}
 									>
 										<Save />
@@ -573,7 +588,7 @@ export function SkillDetailContent({
 						}
 						status={
 							<DetailMeta>
-								<span>{isAgentSyncProjection ? "Workspace Skill" : "Project Skill"}</span>
+								<span>{isAgentSyncProjection ? "Workspace skill" : "Project skill"}</span>
 								{skill.source_repo ? (
 									<>
 										<span>·</span>
@@ -581,18 +596,18 @@ export function SkillDetailContent({
 											href={`https://github.com/${skill.source_repo}`}
 											target="_blank"
 											rel="noreferrer"
-											className="inline-flex items-center gap-1 hover:text-foreground"
+											className={skillDetailClasses.projectLink}
 										>
 											{skill.source_repo}
-											<ExternalLink className="size-3" />
+											<ExternalLink className={skillDetailClasses.metadataIcon} />
 										</a>
 									</>
 								) : null}
 								{agentCaption ? (
 									<>
 										<span>·</span>
-										<span className="inline-flex items-center gap-1">
-											<Laptop className="size-3" />
+										<span className={skillDetailClasses.inlineMeta}>
+											<Laptop className={skillDetailClasses.metadataIcon} />
 											{agentCaption}
 										</span>
 									</>
@@ -611,23 +626,22 @@ export function SkillDetailContent({
 
 					<DetailStats>
 						<Stat icon={Tag} label={`v${skill.version}`} />
-						<Stat
-							icon={FileText}
-							label={`${skill.file_count} file${skill.file_count === 1 ? "" : "s"}`}
-						/>
+						{skill.file_count !== null ? (
+							<Stat icon={FileText} label={formatCount(skill.file_count, "file")} />
+						) : null}
 					</DetailStats>
 
-					<DetailPanel className="space-y-3">
-						<div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-							<div className="space-y-1">
-								<div className="flex items-center gap-2">
-									<FolderKanban className="size-4 text-muted-foreground" />
-									<h2 className="text-sm font-semibold">Project</h2>
+					<DetailPanel className={skillDetailClasses.panel}>
+						<div className={skillDetailClasses.panelHeading}>
+							<div className={skillDetailClasses.headingStack}>
+								<div className={skillDetailClasses.headingRow}>
+									<FolderKanban className={skillDetailClasses.headingIcon} />
+									<h2 className={skillDetailClasses.heading}>Project</h2>
 								</div>
-								<p className="text-xs text-muted-foreground">
+								<p className={skillDetailClasses.subtitle}>
 									{isAgentSyncProjection
-										? "This Skill is synced from the Agent and is read-only here. Manage it on the Agent."
-										: "This Skill belongs to this Project. Linked Agents use it automatically."}
+										? "This skill is synced from the agent and is read-only here. Manage it on the agent."
+										: "This skill belongs to this project. Linked agents use it automatically."}
 								</p>
 							</div>
 							<Badge variant={isReadOnly ? "secondary" : "outline"}>
@@ -637,30 +651,29 @@ export function SkillDetailContent({
 						{skillProject ? (
 							<ProjectIdentity project={skillProject} showAccess titleClassName="text-sm" />
 						) : sourceProjectName ? (
-							<div className="rounded-md border bg-background/70 px-3 py-2.5">
-								<div className="text-sm font-medium">{sourceProjectName}</div>
-								<p className="mt-1 text-xs text-muted-foreground">
+							<div className={skillDetailClasses.projectCard}>
+								<div className={skillDetailClasses.projectName}>{sourceProjectName}</div>
+								<p className={skillDetailClasses.projectDescription}>
 									Project details are still loading.
 								</p>
 							</div>
 						) : (
 							<EmptyState
 								variant="inset"
-								description="No Project information is available for this Skill."
+								description="No project information is available for this skill."
 							/>
 						)}
 					</DetailPanel>
 
 					{isEditing ? (
-						<DetailPanel className="space-y-4">
+						<DetailPanel className={skillDetailClasses.instructionPanel}>
 							<div>
-								<h2 className="text-sm font-semibold">Edit skill</h2>
-								<p className="mt-1 text-xs text-muted-foreground">
-									Saving updates this Project Skill. Linked Agents receive the new version
-									automatically, and imported support files stay attached.
+								<h2 className={skillDetailClasses.heading}>{skillFormCopy.editTitle}</h2>
+								<p className={skillDetailClasses.projectDescription}>
+									{skillFormCopy.editDescription}
 								</p>
 							</div>
-							<div className="space-y-1.5">
+							<div className={skillDetailClasses.field}>
 								<Label htmlFor="edit-skill-name">Skill name</Label>
 								<Input
 									id="edit-skill-name"
@@ -670,7 +683,7 @@ export function SkillDetailContent({
 									disabled={saveEdit.isPending}
 								/>
 							</div>
-							<div className="space-y-1.5">
+							<div className={skillDetailClasses.field}>
 								<Label htmlFor="edit-skill-description">Description</Label>
 								<Input
 									id="edit-skill-description"
@@ -680,7 +693,7 @@ export function SkillDetailContent({
 									disabled={saveEdit.isPending}
 								/>
 							</div>
-							<div className="space-y-1.5">
+							<div className={skillDetailClasses.field}>
 								<Label htmlFor="edit-skill-instructions">Instructions</Label>
 								<Textarea
 									ref={textareaRef}
@@ -688,65 +701,65 @@ export function SkillDetailContent({
 									name="skill-instructions"
 									value={draftInstructions}
 									onChange={(event) => setDraftInstructions(event.target.value)}
-									className="min-h-[420px] text-sm leading-relaxed"
+									className={skillDetailClasses.textarea}
 									autoComplete="off"
 									disabled={saveEdit.isPending}
 								/>
 							</div>
 						</DetailPanel>
 					) : skill.content ? (
-						<DetailPanel className="space-y-4">
-							<div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-								<div className="space-y-1">
-									<div className="flex items-center gap-2">
-										<BookOpen className="size-4 text-muted-foreground" />
-										<h2 className="text-sm font-semibold">Instruction file</h2>
+						<DetailPanel className={skillDetailClasses.instructionPanel}>
+							<div className={skillDetailClasses.panelHeading}>
+								<div className={skillDetailClasses.headingStack}>
+									<div className={skillDetailClasses.headingRow}>
+										<BookOpen className={skillDetailClasses.headingIcon} />
+										<h2 className={skillDetailClasses.heading}>Instruction file</h2>
 									</div>
-									<p className="text-xs text-muted-foreground">
+									<p className={skillDetailClasses.subtitle}>
 										{isAgentSyncProjection
-											? "This Skill belongs to the Agent's Workspace. Edit it on the Agent."
-											: "This instruction file belongs to the Project. Linked Agents use updates automatically."}
+											? "This skill belongs to the agent's workspace. Edit it on the agent."
+											: "This instruction file belongs to the project. Linked agents use updates automatically."}
 									</p>
 								</div>
-								<Badge variant="secondary">
-									{skill.file_count} file{skill.file_count === 1 ? "" : "s"}
-								</Badge>
+								{skill.file_count !== null ? (
+									<Badge variant="secondary">{formatCount(skill.file_count, "file")}</Badge>
+								) : null}
 							</div>
 							{skillBody ? (
-								<div className="prose prose-sm max-w-none dark:prose-invert">
+								<div className={skillDetailClasses.markdown}>
 									<Markdown content={skillBody} />
 								</div>
 							) : (
 								<EmptyState
 									variant="inset"
-									description="This Skill has no additional instructions."
+									description="This skill has no additional instructions."
 								/>
 							)}
 						</DetailPanel>
 					) : (
-						<DetailPanel className="space-y-4">
-							<div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-								<div className="space-y-1">
-									<div className="flex items-center gap-2">
-										<BookOpen className="size-4 text-muted-foreground" />
-										<h2 className="text-sm font-semibold">Instruction file</h2>
+						<DetailPanel className={skillDetailClasses.instructionPanel}>
+							<div className={skillDetailClasses.panelHeading}>
+								<div className={skillDetailClasses.headingStack}>
+									<div className={skillDetailClasses.headingRow}>
+										<BookOpen className={skillDetailClasses.headingIcon} />
+										<h2 className={skillDetailClasses.heading}>Instruction file</h2>
 									</div>
-									<p className="text-xs text-muted-foreground">
+									<p className={skillDetailClasses.subtitle}>
 										{isAgentSyncProjection
-											? "This Skill was synced from the Agent, but its instructions are not available yet."
-											: "This Project Skill has no editable instruction body."}
+											? "This skill was synced from the agent, but its instructions are not available yet."
+											: "This project skill has no editable instruction body."}
 									</p>
 								</div>
-								<Badge variant="secondary">
-									{skill.file_count} file{skill.file_count === 1 ? "" : "s"}
-								</Badge>
+								{skill.file_count !== null ? (
+									<Badge variant="secondary">{formatCount(skill.file_count, "file")}</Badge>
+								) : null}
 							</div>
 							<EmptyState
 								variant="inset"
 								description={
 									isAgentSyncProjection
-										? "The preview will appear after the Agent syncs its Skill files."
-										: "This Skill has no instructions."
+										? "The preview will appear after the agent syncs its skill files."
+										: "This skill has no instructions."
 								}
 							/>
 						</DetailPanel>

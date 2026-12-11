@@ -18,18 +18,22 @@ import { adapterRegistry } from "../adapters/registry";
 import { ApiClient, unwrap } from "../lib/api-client";
 import type { SkillSummary } from "../lib/api-schemas";
 import { getClawdiAccessToken } from "../lib/clerk-oauth";
-import { getConfig, isLoggedIn } from "../lib/config";
+import { requireUuid } from "../lib/cli-options";
+import { commandResult, emit, message, wantsJson } from "../lib/command-output";
+import { getConfig } from "../lib/config";
 import { errMessage } from "../lib/errors";
 import { parseFrontmatter } from "../lib/frontmatter";
 import { fetchGithubSkillArchive, readBoundedResponseBytes } from "../lib/github-skill-archive";
 import { resolveProjectId } from "../lib/project-resolver";
+import { confirmOrRequireYes } from "../lib/prompts";
+import { requireAuth } from "../lib/require-auth";
 import { sanitizeMetadata } from "../lib/sanitize";
 import {
 	fetchDefaultProjectId,
 	fetchProjectIdForEnv,
 	getEnvIdByAgent,
 } from "../lib/select-adapter";
-import { sanitizeSkillKey } from "../lib/skill-key";
+import { assertValidSkillKey, sanitizeSkillKey } from "../lib/skill-key";
 import {
 	readProjectSkillMaterialization,
 	readSkillProjectionState,
@@ -40,13 +44,6 @@ import {
 import { type ParsedSource, parseSource } from "../lib/source-parser";
 import { snapshotSkillArchive, tarSingleFile } from "../lib/tar";
 import { isInteractive } from "../lib/tty";
-
-function requireAuth() {
-	if (!isLoggedIn()) {
-		console.log(chalk.red("Not logged in. Run `iforge auth login` first."));
-		process.exit(1);
-	}
-}
 
 async function fetchAllSkills(api: ApiClient, projectId?: string): Promise<SkillSummary[]> {
 	const items: SkillSummary[] = [];
@@ -80,7 +77,7 @@ interface SkillMutationTarget {
 
 function requireSkillsAdapter(adapter: AgentAdapter): SkillCapableAdapter {
 	if (!adapter.skills) {
-		throw new Error(`${adapterRegistry[adapter.agentType].displayName} does not support Skills.`);
+		throw new Error(`${adapterRegistry[adapter.agentType].displayName} does not support skills.`);
 	}
 	return adapter as SkillCapableAdapter;
 }
@@ -99,7 +96,7 @@ async function resolveAgentProjectTarget(
 	const agentId = project.origin_environment_id;
 	if (!agentId) {
 		throw new Error(
-			"This Workspace no longer has a live Agent identity. Skill mutation is disabled.",
+			"This workspace no longer has a live agent identity. Skill mutation is disabled.",
 		);
 	}
 	const agent = unwrap(
@@ -108,12 +105,12 @@ async function resolveAgentProjectTarget(
 		}),
 	);
 	if (agent.default_project_id !== projectId) {
-		throw new Error("The Workspace identity changed; refusing an unfenced Skill mutation.");
+		throw new Error("The workspace identity changed; refusing an unfenced skill mutation.");
 	}
 	if (getEnvIdByAgent(agent.agent_type) !== agentId) {
 		const machineName = agent.machine_name || "another machine";
 		throw new Error(
-			`This Workspace belongs to ${machineName}'s ${agent.agent_type} Agent. Run the command on that machine.`,
+			`This workspace belongs to ${machineName}'s ${agent.agent_type} agent. Run the command on that machine.`,
 		);
 	}
 	const entry = adapterRegistry[agent.agent_type as keyof typeof adapterRegistry];
@@ -172,11 +169,37 @@ function countFiles(dir: string): number {
 
 export { readBoundedResponseBytes };
 
+export async function skillShow(
+	key: string,
+	opts: { project?: string; json?: boolean } = {},
+): Promise<void> {
+	requireAuth();
+	assertValidSkillKey(key);
+	const api = new ApiClient();
+	const projectId = requireUuid(
+		await resolveProjectId(api.baseUrl, await api.getAccessToken(), opts.project),
+		"Project ID",
+	);
+	const skill = unwrap(
+		await api.GET("/v1/projects/{project_id}/skills/{skill_key}", {
+			params: { path: { project_id: projectId, skill_key: key } },
+		}),
+	);
+	if (opts.json) {
+		emit({ schemaVersion: "clawdi.skillShow.v1", project_id: projectId, skill });
+	} else {
+		console.log(
+			`${skill.name} (${skill.skill_key}, v${skill.version})\n${skill.content ?? "No skill content available."}`,
+		);
+	}
+}
+
 async function installGithubSkillForAgent(
 	api: ApiClient,
 	source: Extract<ParsedSource, { type: "github" }>,
 	target: SkillMutationTarget & { agentId: string; adapter: SkillCapableAdapter },
-): Promise<void> {
+	json?: boolean,
+) {
 	const downloaded = await fetchGithubSkillArchive(source);
 
 	// Local activation is authoritative and guarded by the adapter's managed
@@ -203,7 +226,7 @@ async function installGithubSkillForAgent(
 			committedSnapshot.hash,
 		);
 	} catch (error) {
-		console.log(
+		console.error(
 			chalk.yellow(
 				`Installed ${sanitizeMetadata(downloaded.skillKey)} locally; the dashboard will retry the update the next time the daemon syncs.`,
 			),
@@ -217,11 +240,13 @@ async function installGithubSkillForAgent(
 		skillKey: downloaded.skillKey,
 		hash: committedSnapshot.hash,
 	});
-	console.log(
+	message(
+		json,
 		chalk.green(
 			`✓ Installed ${sanitizeMetadata(result.name)} for ${adapterRegistry[target.adapter.agentType].displayName} (v${result.version}, ${result.file_count} files)`,
 		),
 	);
+	return result;
 }
 
 export async function skillList(opts: { json?: boolean; project?: string } = {}) {
@@ -238,8 +263,8 @@ export async function skillList(opts: { json?: boolean; project?: string } = {})
 	}
 	const skills = await fetchAllSkills(api, projectId);
 
-	if (opts.json || !process.stdout.isTTY) {
-		console.log(JSON.stringify(skills, null, 2));
+	if (wantsJson(opts)) {
+		emit({ schemaVersion: "clawdi.skillList.v2", skills });
 		return;
 	}
 
@@ -260,7 +285,7 @@ export async function skillList(opts: { json?: boolean; project?: string } = {})
 
 export async function skillAdd(
 	path: string,
-	opts: { yes?: boolean; agent?: string; project?: string } = {},
+	opts: { yes?: boolean; agent?: string; project?: string; json?: boolean } = {},
 ) {
 	requireAuth();
 	const resolved = resolve(path);
@@ -282,7 +307,7 @@ export async function skillAdd(
 	if (stat.isDirectory()) {
 		const skillMdPath = join(resolved, "SKILL.md");
 		if (!existsSync(skillMdPath)) {
-			console.log(chalk.red("Directory must contain a SKILL.md"));
+			console.error(chalk.red("Directory must contain a SKILL.md"));
 			process.exit(1);
 		}
 		skillMdSource = readFileSync(skillMdPath, "utf-8");
@@ -346,8 +371,9 @@ export async function skillAdd(
 	// uploading skills that agents can't meaningfully surface.
 	const { data } = parseFrontmatter(skillMdSource);
 	if (!data.name || !data.description) {
-		console.log(chalk.red("SKILL.md must declare both `name` and `description` in frontmatter."));
-		console.log(
+		console.error(chalk.red("SKILL.md must declare both `name` and `description` in frontmatter."));
+		message(
+			opts.json,
 			chalk.gray("  Example:\n    ---\n    name: my-skill\n    description: what it does\n    ---"),
 		);
 		process.exit(1);
@@ -363,10 +389,16 @@ export async function skillAdd(
 				`skill_key:   ${skillKey}\n` +
 				`files:       ${fileCount}`,
 			"Skill to upload",
+			{ output: process.stderr },
 		);
-		const ok = await p.confirm({ message: "Upload this skill?", initialValue: true });
+		const ok = await p.confirm({
+			output: process.stderr,
+			message: "Upload this skill?",
+			initialValue: true,
+		});
 		if (p.isCancel(ok) || !ok) {
-			p.cancel("Cancelled.");
+			p.cancel("Cancelled.", { output: process.stderr });
+			commandResult(opts.json, "clawdi.skillAdd.v1", { skill_key: skillKey, status: "cancelled" });
 			return;
 		}
 	}
@@ -394,9 +426,9 @@ export async function skillAdd(
 				committedSnapshot.hash,
 			);
 		} catch (error) {
-			console.log(
+			console.error(
 				chalk.yellow(
-					`Saved ${sanitizeMetadata(skillKey)} in the Agent filesystem; the dashboard will retry the update the next time the daemon syncs.`,
+					`Saved ${sanitizeMetadata(skillKey)} in the agent filesystem; the dashboard will retry the update the next time the daemon syncs.`,
 				),
 			);
 			throw error;
@@ -418,16 +450,18 @@ export async function skillAdd(
 		);
 	}
 
-	console.log(
+	message(
+		opts.json,
 		chalk.green(
 			`✓ Uploaded ${sanitizeMetadata(result.skill_key)} (v${result.version}, ${result.file_count} files)`,
 		),
 	);
+	commandResult(opts.json, "clawdi.skillAdd.v1", { project_id: target.projectId, ...result });
 }
 
 export async function skillInstall(
 	repoInput: string,
-	opts: { agent?: string; project?: string } = {},
+	opts: { agent?: string; project?: string; json?: boolean } = {},
 ) {
 	requireAuth();
 
@@ -435,41 +469,48 @@ export async function skillInstall(
 	try {
 		parsed = parseSource(repoInput);
 	} catch (e) {
-		console.log(chalk.red(errMessage(e)));
+		console.error(chalk.red(errMessage(e)));
 		process.exit(1);
 	}
 
 	if (parsed.type !== "github") {
-		console.log(
+		console.error(
 			chalk.red(`Only GitHub sources are supported by the backend for now (got ${parsed.type}).`),
 		);
 		process.exit(1);
 	}
 	if (opts.agent && opts.project) {
-		console.log(chalk.red("Pass either --project or --agent, not both."));
+		console.error(chalk.red("Pass either --project or --agent, not both."));
 		process.exit(1);
 	}
 
 	const api = new ApiClient();
 	const target = await resolveSkillMutationTarget(api, opts);
 	if (target.agentId && target.adapter) {
-		console.log(
+		message(
+			opts.json,
 			chalk.cyan(
 				`Fetching from ${parsed.owner}/${parsed.repo}${parsed.path ? `/${parsed.path}` : ""}...`,
 			),
 		);
-		await installGithubSkillForAgent(api, parsed, {
-			projectId: target.projectId,
-			agentId: target.agentId,
-			adapter: target.adapter,
-		});
+		const result = await installGithubSkillForAgent(
+			api,
+			parsed,
+			{
+				projectId: target.projectId,
+				agentId: target.agentId,
+				adapter: target.adapter,
+			},
+			opts.json,
+		);
+		commandResult(opts.json, "clawdi.skillInstall.v1", { project_id: target.projectId, ...result });
 		return;
 	}
 
 	const repo = `${parsed.owner}/${parsed.repo}`;
 	const path = parsed.path;
 
-	console.log(chalk.cyan(`Fetching from ${repo}${path ? `/${path}` : ""}...`));
+	message(opts.json, chalk.cyan(`Fetching from ${repo}${path ? `/${path}` : ""}...`));
 
 	const installResult = unwrap(
 		await api.POST("/v1/projects/{project_id}/skills/install", {
@@ -478,17 +519,38 @@ export async function skillInstall(
 		}),
 	);
 
-	console.log(
+	message(
+		opts.json,
 		chalk.green(
 			`\n✓ Installed ${sanitizeMetadata(installResult.name)} in cloud (v${installResult.version}, ${installResult.file_count} files)`,
 		),
 	);
+	commandResult(opts.json, "clawdi.skillInstall.v1", {
+		project_id: target.projectId,
+		...installResult,
+	});
 }
 
-export async function skillRm(key: string, opts: { agent?: string; project?: string } = {}) {
+export async function skillRm(
+	key: string,
+	opts: { agent?: string; project?: string; yes?: boolean; json?: boolean } = {},
+) {
 	requireAuth();
 	const api = new ApiClient();
 	const target = await resolveSkillMutationTarget(api, opts);
+	if (
+		!(await confirmOrRequireYes(`Remove skill ${sanitizeMetadata(key)}?`, {
+			yes: opts.yes,
+			action: "remove this skill",
+		}))
+	) {
+		commandResult(opts.json, "clawdi.skillRm.v1", {
+			project_id: target.projectId,
+			skill_key: key,
+			status: "cancelled",
+		});
+		return;
+	}
 	if (target.agentId && target.adapter) {
 		const materialization = readProjectSkillMaterialization({
 			agentType: target.adapter.agentType,
@@ -510,13 +572,18 @@ export async function skillRm(key: string, opts: { agent?: string; project?: str
 			});
 		}
 		if (materialization && !hasAgentProjection) {
-			console.log(chalk.green(`✓ Removed ${sanitizeMetadata(key)} from Agent`));
+			message(opts.json, chalk.green(`✓ Removed ${sanitizeMetadata(key)} from agent`));
+			commandResult(opts.json, "clawdi.skillRm.v1", {
+				project_id: target.projectId,
+				skill_key: key,
+				status: "removed",
+			});
 			return;
 		}
 		try {
 			await api.deleteAgentSkill(target.agentId, key, target.projectId);
 		} catch (error) {
-			console.log(
+			console.error(
 				chalk.yellow(
 					`Removed ${sanitizeMetadata(key)} locally; the dashboard will retry the update the next time the daemon syncs.`,
 				),
@@ -536,7 +603,12 @@ export async function skillRm(key: string, opts: { agent?: string; project?: str
 			}),
 		);
 	}
-	console.log(chalk.green(`✓ Removed ${sanitizeMetadata(key)}`));
+	message(opts.json, chalk.green(`✓ Removed ${sanitizeMetadata(key)}`));
+	commandResult(opts.json, "clawdi.skillRm.v1", {
+		project_id: target.projectId,
+		skill_key: key,
+		status: "removed",
+	});
 }
 
 export function skillInit(nameArg?: string) {
@@ -548,7 +620,7 @@ export function skillInit(nameArg?: string) {
 	const displayPath = hasName ? `${name}/SKILL.md` : "SKILL.md";
 
 	if (existsSync(skillMd)) {
-		console.log(chalk.yellow(`A skill already exists at ${displayPath}`));
+		console.error(chalk.yellow(`A skill already exists at ${displayPath}`));
 		return;
 	}
 

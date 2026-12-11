@@ -1,11 +1,11 @@
 "use client";
 
+import { agentDisplayName } from "@iforge/shared/view";
 import { useQueryClient } from "@tanstack/react-query";
 import { Blocks } from "lucide-react";
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiErrorPanel } from "@/components/api-error-panel";
-import { agentDisplayName } from "@/components/dashboard/agent-label";
 import { EmptyState } from "@/components/empty-state";
 import { PageHeader, PageHeaderSkeleton } from "@/components/page-header";
 import { CENTERED_PAGE_WIDTH_CLASS } from "@/components/page-width";

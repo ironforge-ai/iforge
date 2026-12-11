@@ -127,7 +127,7 @@ class UsageEvent(Base, TimestampMixin):
     cost_usd_micros: Mapped[int] = mapped_column(BigInteger, server_default="0")
 
     # Free text, deliberately. The repo convention for an enum-shaped column
-    # is `String` plus a CHECK constraint (see `session_permission.py`), and
+    # is `String` plus a CHECK constraint (see `companion_tool_policy.py`), and
     # its absence here is a decision, not an oversight: the recorded design
     # named 4 error kinds and the live store already carries 9. The
     # vocabulary is owned by IronHermes and can grow at any time, so a CHECK

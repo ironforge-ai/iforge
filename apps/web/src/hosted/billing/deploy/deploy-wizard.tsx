@@ -1,6 +1,15 @@
 "use client";
 
 import { validateHostedDeployPersona } from "@iforge/shared/api";
+import { deployWizardClasses } from "@iforge/shared/ui";
+import {
+	agentSurfaceCopy,
+	DEPLOY_CHANNEL_COPY,
+	deployComputeResourceLabels,
+	deployConfigurationSummary,
+	deployFormCopy,
+	resolveDeployChannel,
+} from "@iforge/shared/view";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -121,6 +130,7 @@ import {
 	TimezoneCombobox,
 } from "@/hosted/billing/deploy/language-timezone-controls";
 import {
+	billingErrorDetail,
 	billingErrorNormalizer,
 	deploymentRequestTerminalOutcome,
 	deploySubmissionErrorPresentation,
@@ -136,6 +146,7 @@ import {
 	usePlans,
 	useResolveDeploymentRequest,
 	useSubscriptionCreateQuote,
+	useTrialOffer,
 } from "@/hosted/billing/hooks";
 import {
 	forgetIdempotencyAttempt,
@@ -200,7 +211,6 @@ import {
 } from "@/hosted/v2/ai-providers/model-binding";
 import { useAiProviderBindingDraft } from "@/hosted/v2/ai-providers/use-ai-provider-binding-draft";
 import { isApiAuthError, normalizeApiError } from "@/lib/api-errors";
-import { resolveDeployChannel } from "@/lib/deploy-channel";
 import { env } from "@/lib/env";
 import { IS_HOSTED } from "@/lib/hosted";
 import { shouldBlockQueryError } from "@/lib/query-state";
@@ -209,6 +219,7 @@ import { cn } from "@/lib/utils";
 type Compute = "basic" | "performance";
 type DeployPaymentMethod = "card" | "wallet";
 type NativeDeployCheckout = {
+	cardlessTrial: boolean;
 	clientSecret: CheckoutSessionClientSecret;
 	requestKey: string;
 	summary: StripeCheckoutSummary;
@@ -234,26 +245,24 @@ const aiProviderErrorNormalizer: ApiErrorNormalizer = {
 
 function computeCheckoutSummary({
 	offer,
-	plan,
 	termMonths,
 	tierLabel,
 	trialDays,
 }: {
 	offer: BillingOffer;
-	plan: Plan;
 	termMonths: number;
 	tierLabel: "Basic" | "Performance";
 	trialDays: number | null;
 }): StripeCheckoutSummary {
 	const effectiveMonthly = formatCents(offer.effective_monthly_price_cents);
 	const agentLabel =
-		tierLabel === "Basic" ? "additional hosted Basic agent" : "hosted Performance agent";
+		tierLabel === "Basic" ? "additional Cloud Agent on Basic" : "Cloud Agent on Performance";
 	return {
 		detail:
 			termMonths === 1
 				? `Per ${agentLabel}, billed monthly.`
 				: `${effectiveMonthly}/mo effective per ${agentLabel}.`,
-		planName: plan.name,
+		planName: `${tierLabel} plan`,
 		priceLabel: `${formatCents(offer.price_cents)}${billingTermSuffix(termMonths)}`,
 		termLabel: billingTermLabel(termMonths),
 		trialDays,
@@ -268,18 +277,16 @@ function ComputePriceBlock({
 	testId: string;
 }) {
 	return (
-		<div data-testid={testId} className="flex min-w-0 flex-col items-end text-right tabular-nums">
-			<div className="flex items-baseline justify-end leading-5">
-				<span className="whitespace-nowrap text-sm font-semibold text-foreground">
-					{presentation.primary}
-				</span>
+		<div data-testid={testId} className={deployWizardClasses.planPrice}>
+			<div className={deployWizardClasses.planPriceHeading}>
+				<span className={deployWizardClasses.planPriceValue}>{presentation.primary}</span>
 			</div>
-			<div className="text-xs leading-4 font-normal text-muted-foreground">
+			<div className={deployWizardClasses.planPriceMeta}>
 				{presentation.secondary}
 				{presentation.savings ? (
 					<>
 						{" "}
-						<span className="whitespace-nowrap" data-testid={`${testId}-savings`}>
+						<span className={deployWizardClasses.priceSegment} data-testid={`${testId}-savings`}>
 							· {presentation.savings}
 						</span>
 					</>
@@ -300,15 +307,16 @@ function ComputeResources({
 	ramGb: number;
 	diskGb: number;
 }) {
+	const resources = deployComputeResourceLabels(vcpu, ramGb, diskGb);
 	return (
-		<span className="text-xs">
-			<span className="whitespace-nowrap">{vcpu} vCPU</span>
+		<span className={deployWizardClasses.specs}>
+			<span className={deployWizardClasses.priceSegment}>{resources[0]}</span>
 			{" · "}
-			<span className="whitespace-nowrap" data-testid={testId}>
-				{ramGb} GB RAM
+			<span className={deployWizardClasses.priceSegment} data-testid={testId}>
+				{resources[1]}
 			</span>
 			{" · "}
-			<span className="whitespace-nowrap">{diskGb} GB storage</span>
+			<span className={deployWizardClasses.priceSegment}>{resources[2]}</span>
 		</span>
 	);
 }
@@ -317,6 +325,7 @@ export function DeployWizard() {
 	const search = useRouterState({ select: (state) => state.location.searchStr });
 	const channel = (false as boolean) ? resolveDeployChannel(search) : null; // iforge (06.1 D-10): partner deploy channels are unreachable
 	const [preinstallBundle, setPreinstallBundle] = useState(true);
+	const pluginBundle = channel && preinstallBundle ? channel : null;
 	const router = useRouter();
 	const queryClient = useQueryClient();
 	const billingClient = useBillingClient();
@@ -432,10 +441,11 @@ export function DeployWizard() {
 		[acceptDeployment],
 	);
 	useCheckoutReturnHandler({
-		onCancelCopy: "You were not charged. Your Agent was not deployed.",
+		onCancelCopy: "You were not charged. Your agent was not deployed.",
 		onNavigate: navigateCheckoutReturn,
 	});
 	const plans = usePlans();
+	const trialOffer = useTrialOffer(pluginBundle);
 	// FREE_TIER_OFFERED (deploy-defaults.ts) withdraws the free Basic slot: the
 	// included subscription source is never offered, so the availability query
 	// never runs and can never block a user selecting the paid tier.
@@ -539,7 +549,7 @@ export function DeployWizard() {
 					computePlanSlug: COMPUTE_PERFORMANCE_SLUG,
 					offer: perfOfferSelection.offer,
 					plan: perfPlan,
-					tierLabel: "Performance",
+					tierLabel: agentSurfaceCopy.performance,
 				}
 			: subscriptionSource?.mode === "new" &&
 					compute === "basic" &&
@@ -559,6 +569,8 @@ export function DeployWizard() {
 				paidSelection.offer.card_trial_period_days,
 			)
 		: null;
+	// The checkout response confirms whether the trial was applied.
+	const cardlessTrial = selectedCardTrial !== null && trialOffer.data?.cardless_trial === true;
 	const walletBillingTerm = supportedBillingTerm(paidSelection?.billingTermMonths ?? 1);
 	const walletDisabledReason = walletBillingTerm
 		? null
@@ -691,7 +703,7 @@ export function DeployWizard() {
 	const submitBlockingReason = (() => {
 		if (submitting) return null;
 		if (personaError) return personaError;
-		if (!subscriptionSource) return "Choose a subscription source.";
+		if (!subscriptionSource) return deployFormCopy.chooseSource;
 		if (subscriptionSource.mode === "included") {
 			if (includedBasicAvailable === undefined) {
 				return blockingIncludedBasicError
@@ -709,7 +721,7 @@ export function DeployWizard() {
 			}
 			if (subscriptionSource.mode === "new") {
 				if (!plansResolved) return "Waiting for compute plans.";
-				if (!computePlanReady) return "Choose an available compute plan.";
+				if (!computePlanReady) return deployFormCopy.choosePlan;
 			}
 		}
 		if (!managedPrimaryModelReady) {
@@ -725,14 +737,13 @@ export function DeployWizard() {
 		if (byokReason) return byokReason;
 		if (subscriptionSource.mode === "new" && paidSelection && paymentMethod === "wallet") {
 			if (!wallet.data) {
-				return wallet.error
-					? "Retry loading your Wallet balance above."
-					: "Loading your Wallet balance.";
+				return wallet.error ? deployFormCopy.walletRetry : deployFormCopy.walletLoading;
 			}
-			if (visibleSubscriptionQuoteError) return "Retry the Wallet quote above.";
-			if (visibleSubscriptionQuoteFetching && !walletDebit) return "Refreshing your Wallet quote.";
-			if (!walletDebit) return "Waiting for your Wallet quote.";
-			if (walletInsufficient) return "Top up your Wallet to continue.";
+			if (visibleSubscriptionQuoteError) return deployFormCopy.walletQuoteRetry;
+			if (visibleSubscriptionQuoteFetching && !walletDebit)
+				return deployFormCopy.walletQuoteRefreshing;
+			if (!walletDebit) return deployFormCopy.walletQuoteWaiting;
+			if (walletInsufficient) return deployFormCopy.walletTopUpRequired;
 		}
 		return null;
 	})();
@@ -794,7 +805,7 @@ export function DeployWizard() {
 			const quoteResult = await subscriptionCreateQuote.refetch();
 			if (quoteResult.error) throw quoteResult.error;
 		} catch (error) {
-			toast.error("Couldn’t refresh Wallet quote", {
+			toast.error("Couldn't refresh wallet quote", {
 				description: normalizeBillingError(error),
 			});
 		}
@@ -814,7 +825,7 @@ export function DeployWizard() {
 		}
 	}
 
-	function showDeploySubmissionError(error: unknown) {
+	function showDeploySubmissionError(error: unknown, options: { firstSend?: boolean } = {}) {
 		const presentation = deploySubmissionErrorPresentation(
 			error,
 			subscriptionSource?.mode === "existing"
@@ -824,6 +835,7 @@ export function DeployWizard() {
 						? "wallet_creation"
 						: "card_checkout"
 					: "included_creation",
+			options,
 		);
 		toast.error(presentation.title, {
 			id: "deploy-submit-error",
@@ -841,19 +853,17 @@ export function DeployWizard() {
 		aiFields: DeployAiFields,
 		computePlanSlug: ComputePlanSlug,
 	): DeployRequest {
-		return {
-			...buildHostedDeployRequest({
-				computePlanSlug,
-				runtime,
-				persona: {
-					agentName,
-					language,
-					timezone,
-				},
-				aiFields,
-			}),
-			...(channel && preinstallBundle ? { plugin_bundle: "sui" as const } : {}),
-		};
+		return buildHostedDeployRequest({
+			computePlanSlug,
+			runtime,
+			persona: {
+				agentName,
+				language,
+				timezone,
+			},
+			aiFields,
+			pluginBundle,
+		});
 	}
 
 	function redirectTo(url: string | null | undefined): boolean {
@@ -935,12 +945,15 @@ export function DeployWizard() {
 		setSubmitting(true);
 		let escrowRequestId: string | null = null;
 		let forgetEscrowAttempt: (() => void) | null = null;
+		// True only while this Wallet attempt's key was minted for this send, i.e. never sent before.
+		let walletFirstSend = false;
 		try {
 			const aiFields = aiDeployFields();
 			if (!aiFields) return;
 			if (subscriptionSource.mode === "existing") {
 				if (!selectedReusableSubscription) return;
 				const selection = existingSubscriptionCreateSelection(selectedReusableSubscription);
+				if (!selection) return;
 				const subscriptionSelection = {
 					mode: "existing",
 					subscription_id: selectedReusableSubscription.subscription_id,
@@ -1019,7 +1032,10 @@ export function DeployWizard() {
 						walletCreateAttemptRef.current,
 						"subscription-wallet-deploy",
 						fingerprint,
-						mintAttemptKey,
+						(prefix) => {
+							walletFirstSend = true;
+							return mintAttemptKey(prefix);
+						},
 					);
 					walletCreateAttemptRef.current = attempt;
 					escrowRequestId = attempt.key;
@@ -1055,7 +1071,7 @@ export function DeployWizard() {
 						: start());
 					if (outcome.flowType !== "subscription_activation") {
 						throw new Error(
-							"Wallet payment could not be confirmed. Review the payment method and try again.",
+							"Wallet payment couldn't be confirmed. Review the payment method and try again.",
 						);
 					}
 					forgetIdempotencyAttempt("subscription-wallet-deploy", fingerprint);
@@ -1086,23 +1102,34 @@ export function DeployWizard() {
 							deployConfig: withDeployRequestId(deployConfig, checkoutKey),
 						} as const)
 					: target;
+				const firstAttempt = checkoutAttemptRef.current;
+				const execute = (attempt: IdempotencyAttempt) =>
+					createSubscription.execute({
+						selection,
+						subscriptionSelection,
+						target: sentTarget,
+						uiMode: cardCheckoutUiMode,
+						idempotencyKey: attempt.key,
+						quote: lastSuccessfulSubscriptionQuote,
+					});
 				const start = () =>
-					createSubscription
-						.execute({
-							selection,
-							subscriptionSelection,
-							target: sentTarget,
-							uiMode: cardCheckoutUiMode,
-							idempotencyKey: checkoutKey,
-							quote: lastSuccessfulSubscriptionQuote,
-						})
-						.catch((error: unknown) => {
-							if (isIdempotencyKeyReusedError(error)) {
-								forgetIdempotencyAttempt("subscription-checkout", checkoutFingerprint);
-								checkoutAttemptRef.current = null;
-							}
+					execute(firstAttempt).catch((error: unknown) => {
+						if (isIdempotencyKeyReusedError(error)) {
+							forgetIdempotencyAttempt("subscription-checkout", checkoutFingerprint);
+							checkoutAttemptRef.current = null;
 							throw error;
-						});
+						}
+						if (billingErrorDetail(error)?.code !== "checkout_attempt_expired") throw error;
+						forgetIdempotencyAttempt("subscription-checkout", checkoutFingerprint);
+						checkoutAttemptRef.current = idempotencyAttemptFor(
+							null,
+							"subscription-checkout",
+							checkoutFingerprint,
+							newIdempotencyKey,
+						);
+						// Only this first failure is retried; a second failure reaches the outer handler.
+						return execute(checkoutAttemptRef.current);
+					});
 				const outcome = await (needsKey
 					? withEscrowFirst({ ...escrowSteps(checkoutKey), start })
 					: start());
@@ -1116,11 +1143,12 @@ export function DeployWizard() {
 				const clientSecret = checkoutSessionClientSecret(result);
 				if (cardCheckoutUiMode === CHECKOUT_ELEMENTS_UI_MODE && clientSecret) {
 					setCheckoutSession({
+						cardlessTrial:
+							Boolean(result.trial_period_days) && trialOffer.data?.cardless_trial === true,
 						clientSecret,
 						requestKey: checkoutAttemptRef.current.key,
 						summary: computeCheckoutSummary({
 							offer: paidSelection.offer,
-							plan: paidSelection.plan,
 							termMonths: paidSelection.billingTermMonths,
 							tierLabel: paidSelection.tierLabel,
 							trialDays: result.trial_period_days ?? null,
@@ -1131,7 +1159,7 @@ export function DeployWizard() {
 				}
 				if (redirectTo(checkoutRedirectUrl(result))) return;
 				throw new Error(
-					"Secure checkout could not be opened. Review the payment method and try again.",
+					"Secure checkout couldn't be opened. Review the payment method and try again.",
 				);
 			}
 			if (subscriptionSource.mode !== "included") return;
@@ -1175,7 +1203,7 @@ export function DeployWizard() {
 				void subscriptionCreateQuote.refetch();
 				if (walletTopUp.handleFundingError(e)) return;
 			}
-			showDeploySubmissionError(e);
+			showDeploySubmissionError(e, { firstSend: walletFirstSend });
 		} finally {
 			setSubmitting(false);
 		}
@@ -1187,8 +1215,8 @@ export function DeployWizard() {
 			: paidSelection
 				? paymentMethod === "wallet"
 					? walletInsufficient
-						? "Top up Wallet"
-						: "Pay & deploy"
+						? deployFormCopy.topUpWallet
+						: deployFormCopy.payAndDeploy
 					: "Continue"
 				: "Deploy";
 	const primaryProvider = providerList.find(
@@ -1225,7 +1253,9 @@ export function DeployWizard() {
 								state: walletQuoteState,
 								walletDebit,
 							})
-						: cardDeployAmountPresentation(paidSelection.offer)
+						: cardlessTrial && selectedCardTrial
+							? { amount: selectedCardTrial.label, caption: "No card required", detail: null }
+							: cardDeployAmountPresentation(paidSelection.offer)
 					: null;
 	const walletTopUpAction =
 		paidSelection !== null && paymentMethod === "wallet" && walletInsufficient;
@@ -1242,16 +1272,14 @@ export function DeployWizard() {
 	const visibleSubmitBlockingReason = amountExplainsBlocking ? null : submitBlockingReason;
 	const selectedComputeLabel = selectedReusableSubscription
 		? selectedReusableSubscription.plan_slug === COMPUTE_PERFORMANCE_SLUG
-			? "Performance"
+			? agentSurfaceCopy.performance
 			: "Basic"
 		: subscriptionSource?.mode === "included"
 			? "Basic"
 			: compute === "performance"
-				? "Performance"
+				? agentSurfaceCopy.performance
 				: "Basic";
-	const summaryLine = [runtimeSummary, aiSummary, `${selectedComputeLabel} compute`]
-		.filter(Boolean)
-		.join(" · ");
+	const summaryLine = deployConfigurationSummary(runtimeSummary, aiSummary, selectedComputeLabel);
 
 	const plansLoadError =
 		(shouldBlockQueryError(plans.error, plans.data) ? plans.error : null) ??
@@ -1313,14 +1341,14 @@ export function DeployWizard() {
 				busy={false}
 			/>
 			<form
-				className="flex flex-col gap-6"
+				className={deployWizardClasses.form}
 				onSubmit={(event) => {
 					event.preventDefault();
 					if (canSubmit) void runAction(onDeploy);
 				}}
 			>
-				<PageHeader title="Deploy an Agent" />
-				<SettingsSection title="Agent software">
+				<PageHeader title={agentSurfaceCopy.deployAnAgent} />
+				<SettingsSection title={agentSurfaceCopy.agentSoftware}>
 					<div className={ENTITY_CHOICE_GRID_CLASS}>
 						{offeredHostedRuntimes().map((offered) => (
 							<EntityChoiceCard
@@ -1333,7 +1361,9 @@ export function DeployWizard() {
 								title={runtimeDisplayName(offered)}
 								description={runtimeBlurb(offered)}
 								badge={
-									offered === "hermes" ? <Badge variant="secondary">Recommended</Badge> : undefined
+									offered === "hermes" ? (
+										<Badge variant="secondary">{agentSurfaceCopy.recommended}</Badge>
+									) : undefined
 								}
 							/>
 						))}
@@ -1341,7 +1371,7 @@ export function DeployWizard() {
 				</SettingsSection>
 
 				{channel ? (
-					<SettingsSection title="Preinstalled plugins">
+					<SettingsSection title={DEPLOY_CHANNEL_COPY.preinstalledPlugins}>
 						<div className={ENTITY_CHOICE_GRID_CLASS}>
 							<EntityChoiceCard
 								selected={preinstallBundle}
@@ -1352,22 +1382,22 @@ export function DeployWizard() {
 										<Package />
 									</IconChip>
 								}
-								title="Sui bundle"
-								description="Includes Sui ecosystem Store plugins and their skills and MCP servers."
+								title={DEPLOY_CHANNEL_COPY.suiBundleTitle}
+								description={DEPLOY_CHANNEL_COPY.suiBundleDescription}
 							/>
 						</div>
 					</SettingsSection>
 				) : null}
-				<SettingsSection title="AI providers">
-					<div className="flex flex-col gap-4">
+				<SettingsSection title={agentSurfaceCopy.aIProviders2}>
+					<div className={deployWizardClasses.providerChoices}>
 						<div className={ENTITY_CHOICE_GRID_CLASS} data-testid="provider-choice-grid">
 							<EntityChoiceCard
 								selected={managedProviderSelected}
 								onClick={() => selectAiProviderChoice(MANAGED_AI_CHOICE)}
 								icon={<ProviderIcon provider={MANAGED_PROVIDER_ID} />}
 								title={MANAGED_PROVIDER_LABEL}
-								description="No setup required. Usage draws from your Wallet."
-								badge={<Badge variant="secondary">Recommended</Badge>}
+								description={agentSurfaceCopy.noSetupRequiredUsageDrawsFromYour}
+								badge={<Badge variant="secondary">{agentSurfaceCopy.recommended}</Badge>}
 							/>
 							<EntityChoiceCard
 								selected={aiAccessMode === "unmanaged"}
@@ -1378,12 +1408,12 @@ export function DeployWizard() {
 									</IconChip>
 								}
 								title={authCardLabel("unmanaged")}
-								description="Deploy first, then configure model access inside the Agent."
+								description={agentSurfaceCopy.deployFirstThenConfigureModelAccessInside}
 							/>
 							{aiProviders.isLoading ? (
-								<Skeleton className="h-[74px] w-full rounded-lg" />
+								<Skeleton className={deployWizardClasses.providerSkeleton} />
 							) : shouldBlockQueryError(aiProviders.error, aiProviders.data) ? (
-								<div className="@2xl/main:col-span-2">
+								<div className={deployWizardClasses.providerError}>
 									<ApiErrorPanel
 										title="Couldn't load providers"
 										error={aiProviders.error}
@@ -1409,7 +1439,7 @@ export function DeployWizard() {
 										description={issue?.message ?? providerCatalogDescription(provider)}
 										badge={
 											issue ? (
-												<Badge variant="secondary">Unavailable</Badge>
+												<Badge variant="secondary">{agentSurfaceCopy.unavailable}</Badge>
 											) : (
 												<AuthBadge auth={provider.auth} />
 											)
@@ -1508,8 +1538,8 @@ export function DeployWizard() {
 					</div>
 				</SettingsSection>
 
-				<SettingsSection title="Compute">
-					<div className="flex min-w-0 flex-col gap-4">
+				<SettingsSection title={agentSurfaceCopy.compute}>
+					<div className={deployWizardClasses.compute}>
 						<SubscriptionSourcePicker
 							value={subscriptionSource}
 							onChange={setSubscriptionSource}
@@ -1536,15 +1566,15 @@ export function DeployWizard() {
 								title="Couldn't load compute plans"
 							/>
 						) : subscriptionSource?.mode === "new" && plans.isLoading ? (
-							<p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">
-								<Spinner className="size-3.5" /> Loading compute plans…
+							<p className={deployWizardClasses.loadingPlans} role="status">
+								<Spinner className={deployWizardClasses.actionIcon} /> Loading compute plans…
 							</p>
 						) : null}
 						{subscriptionSource?.mode === "new" &&
 						paidSelection &&
 						(compute === "performance" ? perfOffers : basicOffers).length > 1 ? (
-							<div className="flex max-w-xs flex-col gap-1.5">
-								<span className="text-xs text-muted-foreground">Billing term</span>
+							<div className={deployWizardClasses.billingTerm}>
+								<span className={deployWizardClasses.fieldLabel}>{deployFormCopy.billingTerm}</span>
 								<TermSwitcher
 									offers={compute === "performance" ? perfOffers : basicOffers}
 									value={compute === "performance" ? perfBillingTermMonths : basicBillingTermMonths}
@@ -1575,7 +1605,7 @@ export function DeployWizard() {
 													diskGb={basicPlan.disk_size}
 												/>
 											) : (
-												<span className="text-xs">Basic plan unavailable</span>
+												<span className={deployWizardClasses.specs}>Basic plan unavailable</span>
 											)
 										}
 										detailsPlacement="trailing"
@@ -1587,9 +1617,11 @@ export function DeployWizard() {
 												/>
 											) : null
 										}
-										badge={basicPricePresentation ? null : <Badge>Unavailable</Badge>}
+										badge={
+											basicPricePresentation ? null : <Badge>{agentSurfaceCopy.unavailable}</Badge>
+										}
 										disabled={!basicPlan || !basicOfferSelection}
-										className="items-center p-3"
+										className={deployWizardClasses.computeChoice}
 									/>
 									<EntityChoiceCard
 										selected={compute === "performance"}
@@ -1599,11 +1631,11 @@ export function DeployWizard() {
 												: undefined
 										}
 										icon={
-											<IconChip size="sm" tint="bg-identity-8-bg text-identity-8-fg">
+											<IconChip size="sm" tint={deployWizardClasses.performanceTint}>
 												<Zap />
 											</IconChip>
 										}
-										title="Performance"
+										title={agentSurfaceCopy.performance}
 										description={
 											perfPlan ? (
 												<ComputeResources
@@ -1613,7 +1645,9 @@ export function DeployWizard() {
 													diskGb={perfPlan.disk_size}
 												/>
 											) : (
-												<span className="text-xs">Performance plan unavailable</span>
+												<span className={deployWizardClasses.specs}>
+													Performance plan unavailable
+												</span>
 											)
 										}
 										detailsPlacement="trailing"
@@ -1625,14 +1659,18 @@ export function DeployWizard() {
 												/>
 											) : null
 										}
-										badge={perfPricePresentation ? null : <Badge>Unavailable</Badge>}
+										badge={
+											perfPricePresentation ? null : <Badge>{agentSurfaceCopy.unavailable}</Badge>
+										}
 										disabled={!perfPlan || !perfOfferSelection}
-										className="items-center p-3"
+										className={deployWizardClasses.computeChoice}
 									/>
 								</div>
 								{paidSelection ? (
-									<div className="flex flex-col gap-3">
-										<div className="text-sm font-medium">Payment method</div>
+									<div className={deployWizardClasses.paymentMethods}>
+										<div className={deployWizardClasses.fieldTitle}>
+											{deployFormCopy.paymentMethod}
+										</div>
 										<div className={ENTITY_CHOICE_GRID_CLASS}>
 											<EntityChoiceCard
 												selected={paymentMethod === "card"}
@@ -1642,8 +1680,12 @@ export function DeployWizard() {
 														<CreditCard />
 													</IconChip>
 												}
-												title="Card subscription"
-												description="Recurring subscription via Stripe. Manage or cancel anytime."
+												title={cardlessTrial ? deployFormCopy.trialTitle : deployFormCopy.cardTitle}
+												description={
+													cardlessTrial
+														? deployFormCopy.trialDescription
+														: deployFormCopy.cardDescription
+												}
 												badge={
 													selectedCardTrial ? (
 														<Badge variant="secondary">{selectedCardTrial.label}</Badge>
@@ -1660,18 +1702,15 @@ export function DeployWizard() {
 														<WalletCards />
 													</IconChip>
 												}
-												title="Wallet balance"
-												description={
-													walletDisabledReason ??
-													"Paid upfront from your Wallet balance. Renews from Wallet."
-												}
+												title={deployFormCopy.walletTitle}
+												description={walletDisabledReason ?? deployFormCopy.walletDescription}
 												disabled={walletDisabledReason !== null}
 											/>
 										</div>
 									</div>
 								) : null}
 								{compute === "basic" && basicPlan && !basicOfferSelection ? (
-									<p className="text-xs text-destructive" role="alert">
+									<p className={deployWizardClasses.error} role="alert">
 										Paid Basic checkout isn’t available. Retry plans or choose Performance.
 									</p>
 								) : null}
@@ -1681,17 +1720,17 @@ export function DeployWizard() {
 						compute === "performance" &&
 						perfPlan &&
 						!perfOfferSelection ? (
-							<p className="text-xs text-destructive" role="alert">
+							<p className={deployWizardClasses.error} role="alert">
 								Performance pricing isn’t available. Retry plans before deploying.
 							</p>
 						) : null}
 					</div>
 				</SettingsSection>
-				<div className="pb-32 @2xl/main:pb-24">
-					<SettingsSection title="Personalize">
-						<div className="flex max-w-2xl flex-col gap-4">
-							<div className="flex w-full max-w-md flex-col gap-1.5">
-								<Label htmlFor="agent-name">Name in iforge</Label>
+				<div className={deployWizardClasses.personalizeSection}>
+					<SettingsSection title={agentSurfaceCopy.personalize}>
+						<div className={deployWizardClasses.personalize}>
+							<div className={deployWizardClasses.nameField}>
+								<Label htmlFor="agent-name">{deployFormCopy.name}</Label>
 								<Input
 									id="agent-name"
 									value={agentName}
@@ -1706,7 +1745,7 @@ export function DeployWizard() {
 									onBlur={() => setAgentName((name) => name.trim())}
 								/>
 								{nameError ? (
-									<p id="agent-name-error" className="text-xs text-destructive" role="alert">
+									<p id="agent-name-error" className={deployWizardClasses.error} role="alert">
 										{nameError}
 									</p>
 								) : null}
@@ -1726,96 +1765,93 @@ export function DeployWizard() {
 									</p>
 								) : null}
 								{nameLimitReached ? (
-									<span className="sr-only" role="status" aria-live="polite">
+									<span
+										className={deployWizardClasses.screenReaderOnly}
+										role="status"
+										aria-live="polite"
+									>
 										{`Name limit reached. You can enter up to ${DEPLOY_AGENT_NAME_MAX_LENGTH} characters.`}
 									</span>
 								) : null}
 							</div>
-							<div className="flex flex-wrap items-start gap-4">
-								<div className="flex flex-col gap-1.5">
-									<Label htmlFor="agent-language">Language</Label>
-									<Select
-										items={LANGUAGE_SELECT_ITEMS}
-										value={language || "default"}
-										onValueChange={(v) => {
-											setLanguage(v === null || v === "default" ? "" : v);
-										}}
-									>
-										<SelectTrigger id="agent-language" type="button">
-											<SelectValue />
-										</SelectTrigger>
-										<SelectContent>
-											<SelectGroup>
-												<SelectItem value="default">Default</SelectItem>
-												{LANGUAGE_OPTIONS.map((l) => (
-													<SelectItem key={l.code} value={l.code}>
-														{l.label}
-													</SelectItem>
-												))}
-											</SelectGroup>
-										</SelectContent>
-									</Select>
-								</div>
-								{tzOptions.length > 0 ? (
-									<div className="flex w-full max-w-sm min-w-0 flex-col gap-1.5">
-										<Label htmlFor="agent-timezone">Timezone</Label>
-										<TimezoneCombobox
-											id="agent-timezone"
-											value={timezone}
-											onValueChange={setTimezone}
-											options={tzOptions}
-										/>
-									</div>
-								) : null}
+							<div className={deployWizardClasses.languageField}>
+								<Label htmlFor="agent-language">{deployFormCopy.language}</Label>
+								<Select
+									items={LANGUAGE_SELECT_ITEMS}
+									value={language || "default"}
+									onValueChange={(v) => {
+										setLanguage(v === null || v === "default" ? "" : v);
+									}}
+								>
+									<SelectTrigger id="agent-language" type="button">
+										<SelectValue />
+									</SelectTrigger>
+									<SelectContent>
+										<SelectGroup>
+											<SelectItem value="default">{agentSurfaceCopy.default}</SelectItem>
+											{LANGUAGE_OPTIONS.map((l) => (
+												<SelectItem key={l.code} value={l.code}>
+													{l.label}
+												</SelectItem>
+											))}
+										</SelectGroup>
+									</SelectContent>
+								</Select>
 							</div>
+							{tzOptions.length > 0 ? (
+								<div className={deployWizardClasses.timezoneField}>
+									<Label htmlFor="agent-timezone">{deployFormCopy.timezone}</Label>
+									<TimezoneCombobox
+										id="agent-timezone"
+										value={timezone}
+										onValueChange={setTimezone}
+										options={tzOptions}
+									/>
+								</div>
+							) : null}
 						</div>
 					</SettingsSection>
 				</div>
 
 				{/* Sticky action bar */}
-				<div
-					data-testid="deploy-action-bar"
-					className="sticky bottom-0 z-10 -mx-4 border-t bg-background/90 px-4 pt-3 pb-[calc(--spacing(3)+env(safe-area-inset-bottom))] backdrop-blur lg:-mx-6 lg:px-6"
-				>
+				<div data-testid="deploy-action-bar" className={deployWizardClasses.actionBar}>
 					{acceptedDeploymentHydrationFailed ? (
 						<Alert
 							data-testid="accepted-deployment-hydration-error"
 							variant="destructive"
-							className="mb-3"
+							className={deployWizardClasses.hydrationError}
 						>
 							<TriangleAlert />
 							<AlertTitle>Agent couldn’t be opened</AlertTitle>
 							<AlertDescription>
 								{acceptedDeploymentRecovery?.target.kind === "deploy_request"
-									? "Retrying resumes this deployment and opens the Agent. It won’t create or charge for another one."
-									: "Retrying loads the deployed Agent without creating another one."}
+									? "Retrying resumes this setup and opens the agent. It won't create or charge for another one."
+									: "Retrying loads the deployed agent without creating another one."}
 							</AlertDescription>
 						</Alert>
 					) : null}
-					<div className="flex flex-col gap-2 @2xl/main:flex-row @2xl/main:items-center @2xl/main:justify-between">
+					<div className={deployWizardClasses.actionBarContent}>
 						<div
 							data-testid="deploy-configuration-summary"
-							className="min-w-0 truncate text-xs text-muted-foreground sm:text-sm"
+							className={deployWizardClasses.configurationSummary}
 						>
 							{summaryLine}
 						</div>
-						<div className="flex w-full shrink-0 flex-col gap-2 @2xl/main:w-auto @2xl/main:flex-row @2xl/main:items-center @2xl/main:justify-end">
+						<div className={deployWizardClasses.checkout}>
 							{deployAmount ? (
 								<div
 									data-testid="deploy-amount"
-									className="flex min-w-0 flex-col @2xl/main:w-56 @2xl/main:items-end @2xl/main:text-right"
+									className={deployWizardClasses.amount}
 									aria-live="polite"
 								>
-									<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 @2xl/main:justify-end">
-										<span className="font-semibold tabular-nums text-foreground">
-											{deployAmount.amount}
-										</span>
+									<div className={deployWizardClasses.amountHeading}>
+										<span className={deployWizardClasses.amountValue}>{deployAmount.amount}</span>
 										{paymentMethod === "wallet" && walletQuoteState === "error" ? (
 											<Button
 												type="button"
 												variant="link"
 												size="sm"
-												className="h-auto p-0"
+												className={deployWizardClasses.refreshQuote}
 												disabled={
 													(wallet.isFetching && wallet.data === undefined) ||
 													subscriptionCreateQuote.isFetching
@@ -1827,18 +1863,16 @@ export function DeployWizard() {
 										) : null}
 									</div>
 									{deployAmount.caption ? (
-										<span className="whitespace-nowrap text-xs text-muted-foreground">
+										<span className={deployWizardClasses.amountCaption}>
 											{deployAmount.caption}
 										</span>
 									) : null}
 									{deployAmount.detail ? (
-										<span className="whitespace-nowrap text-xs font-medium text-destructive">
-											{deployAmount.detail}
-										</span>
+										<span className={deployWizardClasses.amountError}>{deployAmount.detail}</span>
 									) : null}
 								</div>
 							) : null}
-							<div className="flex min-w-0 flex-col gap-1 @2xl/main:w-40 @2xl/main:items-end">
+							<div className={deployWizardClasses.submitGroup}>
 								<Button
 									type={
 										acceptedDeploymentHydrationFailed || walletTopUpAction ? "button" : "submit"
@@ -1859,7 +1893,7 @@ export function DeployWizard() {
 												? () => walletTopUp.show(walletShortfallUsd)
 												: undefined
 									}
-									className="w-full shrink-0"
+									className={deployWizardClasses.submit}
 								>
 									{submitting ? (
 										<Spinner data-icon="inline-start" />
@@ -1869,7 +1903,7 @@ export function DeployWizard() {
 										<Rocket data-icon="inline-start" />
 									)}
 									{submitting
-										? "Deploying…"
+										? deployFormCopy.deploying
 										: acceptedDeploymentHydrationFailed
 											? "Retry"
 											: deployLabel}
@@ -1881,7 +1915,7 @@ export function DeployWizard() {
 						<p
 							id="deploy-blocking-reason"
 							className={cn(
-								"mt-1 max-w-sm text-xs @2xl/main:ml-auto @2xl/main:text-right",
+								deployWizardClasses.blockingReason,
 								nameError ? "text-destructive" : "text-muted-foreground",
 							)}
 							role="status"
@@ -1912,8 +1946,13 @@ export function DeployWizard() {
 					if (!next) setCheckoutSession(null);
 				}}
 				clientSecret={checkoutSession?.clientSecret ?? null}
+				cardlessTrial={checkoutSession?.cardlessTrial}
 				title={`Complete ${checkoutSession?.tierLabel ?? "compute"} checkout`}
-				description="Enter payment details without leaving this page. Redirect-based payment methods return here after confirmation."
+				description={
+					checkoutSession?.cardlessTrial
+						? "Review your free trial. No card required."
+						: "Enter payment details without leaving this page. Redirect-based payment methods return here after confirmation."
+				}
 				summary={checkoutSession?.summary ?? null}
 				onComplete={() => {
 					if (checkoutSession) {

@@ -2,6 +2,14 @@ name: Publish Agent v2 CLI
 
 on:
   workflow_dispatch:
+    inputs:
+      macos_signing:
+        description: macOS native CLI signing mode
+        type: choice
+        default: developer-id
+        options:
+          - developer-id
+          - adhoc
   push:
     branches: [main]
     paths:
@@ -13,11 +21,67 @@ concurrency:
 
 env:
   CLI_ARTIFACT_NAME: iforge-cli-release
+  CLI_FINAL_ARTIFACT_NAME: iforge-cli-release-final
 
 # This repository builds, verifies, and publishes one immutable artifact.
 # Prereleases publish to beta; stable releases publish to latest.
 jobs:
+  release-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          registry-url: "https://registry.npmjs.org"
+      # Gate the expensive build and protected publisher with a standard job output.
+      # https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/pass-job-outputs
+      # https://docs.github.com/en/webhooks/webhook-events-and-payloads#push (before)
+      # https://docs.npmjs.com/cli/v11/commands/npm-view
+      - name: Check version bump and npm registry
+        id: check
+        working-directory: packages/cli
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PREVIOUS_SHA: ${{ github.event.before }}
+        run: |
+          package_name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          test "$package_name" = "@iforge/cli"
+          if [ "$EVENT_NAME" = push ]; then
+            previous_version=$(git show "$PREVIOUS_SHA:packages/cli/package.json" | node -p "JSON.parse(require('node:fs').readFileSync(0, 'utf8')).version")
+            if [ "$version" = "$previous_version" ]; then
+              echo "Skipping CLI publish: version $version did not change."
+              echo "publish=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          # Read the existing package's full version list so registry errors fail
+          # explicitly instead of being mistaken for an unpublished version.
+          versions_json=$(npm view "$package_name" versions --json)
+          VERSIONS_JSON="$versions_json" VERSION="$version" node - <<'NODE'
+          const fs = require("node:fs");
+          const versions = JSON.parse(process.env.VERSIONS_JSON);
+          if (!Array.isArray(versions) || !versions.every((version) => typeof version === "string")) {
+            throw new Error("npm returned an invalid package version list");
+          }
+          const published = versions.includes(process.env.VERSION);
+          console.log(published
+            ? `Skipping CLI publish: @iforge/cli@${process.env.VERSION} is already on npm.`
+            : `Publishing new CLI version: ${process.env.VERSION}.`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `publish=${!published}\n`);
+          NODE
+
   build-immutable-artifact:
+    needs: release-check
+    if: needs.release-check.outputs.publish == 'true'
     runs-on: ${{ vars.CI_RUNNER || 'blacksmith-16vcpu-ubuntu-2404' }}
     permissions:
       contents: read
@@ -60,10 +124,10 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.14"
+          bun-version-file: package.json
 
       - name: Install workspace dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Typecheck
         working-directory: packages/cli
@@ -104,7 +168,7 @@ jobs:
           tarball_sha=$(sha256sum "$tarball_path" | cut -d' ' -f1)
           printf '%s  %s\n' "$tarball_sha" "$tarball" > "$release_dir/$tarball.sha256"
           cp dist-release/iforge-cli-*.tar.gz "$release_dir/"
-          cp dist-release/iforge-cli-manifest.txt "$release_dir/"
+          cp dist-release/iforge-cli-manifest-v2.txt "$release_dir/"
           cp ../../install.sh "$release_dir/"
           (cd "$release_dir" && sha256sum --check "$tarball.sha256")
           bun run scripts/check-native-release.mjs "$release_dir" "$(node -p "require('./package.json').version")"
@@ -124,14 +188,188 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish-immutable-artifact-with-oidc:
+  sign-macos-native:
     needs: build-immutable-artifact
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      MACOS_SIGNING: ${{ github.event_name == 'workflow_dispatch' && inputs.macos_signing == 'adhoc' && 'adhoc' || 'developer-id' }}
+      CLI_VERSION: ${{ needs['build-immutable-artifact'].outputs.version }}
+    steps:
+      - name: Record macOS signing mode
+        run: |
+          printf 'macOS native CLI signing mode: `%s`\n' "$MACOS_SIGNING" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Install manifest validation dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Download unsigned CLI release artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ env.CLI_ARTIFACT_NAME }}
+          path: release
+
+      - name: Sign and notarize macOS native CLI archives
+        if: env.MACOS_SIGNING == 'developer-id'
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          set -euo pipefail
+          # Every successful run of this job can reach the publisher. Missing
+          # credentials must fail before a final release artifact is uploaded.
+          if [ -z "${CSC_LINK:-}" ] || [ -z "${CSC_KEY_PASSWORD:-}" ] || \
+             [ -z "${APPLE_API_KEY_CONTENT:-}" ] || [ -z "${APPLE_API_KEY_ID:-}" ] || \
+             [ -z "${APPLE_API_ISSUER:-}" ]; then
+            echo "Apple CLI signing credentials are incomplete; refusing to publish unsigned native archives." >&2
+            exit 1
+          fi
+
+          bash ./apps/desktop/scripts/with-signing-keychain.sh bash -s <<'SIGN'
+          set -euo pipefail
+          umask 077
+          entitlements="$PWD/packages/cli/scripts/macos-cli-entitlements.plist"
+          export APPLE_API_KEY="$RUNNER_TEMP/AuthKey_${APPLE_API_KEY_ID}.p8"
+          trap 'rm -f "$APPLE_API_KEY"' EXIT
+          printf '%s' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY"
+          unset APPLE_API_KEY_CONTENT
+          xcrun notarytool history --key "$APPLE_API_KEY" \
+            --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER" > /dev/null
+
+          for target in darwin-x64 darwin-arm64; do
+            asset="iforge-cli-$target.tar.gz"
+            archive="$PWD/release/$asset"
+            stage="$RUNNER_TEMP/iforge-cli-$target"
+            zip="$RUNNER_TEMP/iforge-cli-$target.zip"
+            result="$RUNNER_TEMP/iforge-cli-$target-notary.json"
+            submit_stderr="$RUNNER_TEMP/iforge-cli-$target-notary.stderr"
+            log="$RUNNER_TEMP/iforge-cli-$target-notary-log.json"
+            rm -rf "$stage" "$zip" "$result" "$submit_stderr" "$log"
+            mkdir -p "$stage"
+            # Preserve payload modes despite the signing key's restrictive umask.
+            tar -xpzf "$archive" -C "$stage"
+            cli="$stage/iforge"
+
+            # Bun documents these hardened-runtime exceptions for compiled
+            # executables because its runtime may JIT and allocate executable memory.
+            codesign --force --options runtime --timestamp \
+              --identifier dev.iforge.cli --entitlements "$entitlements" \
+              --sign "Developer ID Application" "$cli"
+            codesign --verify --strict --verbose=2 "$cli"
+            signature="$(codesign -dv --verbose=4 "$cli" 2>&1)"
+            printf '%s\n' "$signature" | grep -q '^Authority=Developer ID Application:'
+            printf '%s\n' "$signature" | grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$'
+
+            # Apple documents notarytool for release submissions:
+            # https://developer.apple.com/documentation/security/notarizing_macos_software_before_distribution
+            # TN2206 validates standalone command-line binaries with codesign
+            # (its example uses /sbin/md5):
+            # https://developer.apple.com/library/archive/technotes/tn2206/_index.html
+            # Bare executables cannot be stapled. Submit a zip to Apple's
+            # notary service, then retain the signed executable in its tarball.
+            ditto -c -k --keepParent "$cli" "$zip"
+            set +e
+            xcrun notarytool submit "$zip" --wait --timeout 30m --output-format json \
+              --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" \
+              --issuer "$APPLE_API_ISSUER" > "$result" 2> "$submit_stderr"
+            submit_exit=$?
+            set -e
+            submission_id="$(node -e 'const fs=require("node:fs"); const value=JSON.parse(fs.readFileSync(process.argv[1], "utf8")); process.stdout.write(typeof value.id === "string" ? value.id : "")' "$result" 2>/dev/null || true)"
+            submission_status="$(node -e 'const fs=require("node:fs"); const value=JSON.parse(fs.readFileSync(process.argv[1], "utf8")); process.stdout.write(typeof value.status === "string" ? value.status : "")' "$result" 2>/dev/null || true)"
+            if [ "$submit_exit" -ne 0 ] || [ "$submission_status" != "Accepted" ] || [ -z "$submission_id" ]; then
+              echo "Apple notarization did not succeed for $asset (status=${submission_status:-unknown}, exit=$submit_exit)." >&2
+              if [ -n "$submission_id" ]; then
+                if ! xcrun notarytool log "$submission_id" --output-format json \
+                  --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" \
+                  --issuer "$APPLE_API_ISSUER" > "$log"; then
+                  echo "Unable to retrieve the Apple notarization log." >&2
+                fi
+                cat "$log" >&2 || true
+              else
+                cat "$result" >&2 || true
+                cat "$submit_stderr" >&2 || true
+              fi
+              exit 1
+            fi
+            xcrun notarytool log "$submission_id" --output-format json \
+              --key "$APPLE_API_KEY" --key-id "$APPLE_API_KEY_ID" \
+              --issuer "$APPLE_API_ISSUER" > "$log"
+            # Gatekeeper's spctl assessment is app-oriented and may reject a
+            # correctly signed bare CLI as “does not seem to be an app”. Keep
+            # it as an informational diagnostic; codesign and notarytool are
+            # the release gates for this standalone executable.
+            if ! spctl --assess --type execute --verbose=4 "$cli"; then
+              echo "spctl informational assessment rejected the bare CLI; codesign and notarytool gates passed." >&2
+            fi
+
+            bun run packages/cli/scripts/package-native-release.mjs \
+              "$stage" "$PWD/release" "$target"
+            rm -rf "$stage" "$zip"
+          done
+          SIGN
+
+      - name: Ad-hoc sign macOS native CLI archives
+        if: env.MACOS_SIGNING == 'adhoc'
+        run: |
+          set -euo pipefail
+          entitlements="$PWD/packages/cli/scripts/macos-cli-entitlements.plist"
+          for target in darwin-x64 darwin-arm64; do
+            archive="$PWD/release/iforge-cli-$target.tar.gz"
+            stage="$RUNNER_TEMP/iforge-cli-$target"
+            mkdir -p "$stage"
+            tar -xpzf "$archive" -C "$stage"
+            cli="$stage/iforge"
+
+            codesign --force --sign - --options runtime \
+              --identifier dev.iforge.cli --entitlements "$entitlements" "$cli"
+            codesign --verify --strict --verbose=2 "$cli"
+            signature="$(codesign -dv --verbose=4 "$cli" 2>&1)"
+            printf '%s\n' "$signature" | grep -qx 'Signature=adhoc'
+            # The macos-15 arm64 image includes Rosetta for the Intel executable.
+            version="$("$cli" --version)"
+            test "$version" = "$CLI_VERSION"
+
+            bun run packages/cli/scripts/package-native-release.mjs \
+              "$stage" "$PWD/release" "$target"
+            rm -rf "$stage"
+          done
+
+      - name: Refresh and verify native release manifest
+        run: |
+          # Recompute archive hashes only after signing. These are the hashes
+          # consumed by installers, attestations, and release verification.
+          bun run packages/cli/scripts/refresh-native-release-manifest.mjs release "$CLI_VERSION"
+          bun run packages/cli/scripts/check-native-release.mjs release "$CLI_VERSION"
+
+      - name: Upload final CLI release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.CLI_FINAL_ARTIFACT_NAME }}
+          path: release/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-immutable-artifact-with-oidc:
+    needs: [build-immutable-artifact, sign-macos-native]
     # npm trusted publishing supports GitHub-hosted runners, not self-hosted runners.
     runs-on: ubuntu-latest
     environment: npm
     permissions:
       contents: write
       id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -144,7 +382,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: "1.3.14"
+          bun-version-file: package.json
 
       - name: Verify current workflow source
         env:
@@ -154,7 +392,7 @@ jobs:
           test "$(node -p "require('./packages/cli/package.json').version")" = "$VERSION"
 
       - name: Install immutable verification dependencies
-        run: bun install --frozen-lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
 
       - name: Verify trusted publishing toolchain
         run: |
@@ -165,7 +403,7 @@ jobs:
       - name: Download immutable CLI release artifact
         uses: actions/download-artifact@v8
         with:
-          name: ${{ env.CLI_ARTIFACT_NAME }}
+          name: ${{ env.CLI_FINAL_ARTIFACT_NAME }}
           path: release
 
       - name: Verify release artifact
@@ -178,9 +416,9 @@ jobs:
           tarball="$CLI_TARBALL_FILENAME"
           test -s "$tarball"
           test -s "$tarball.sha256"
-          test -s iforge-cli-manifest.txt
+          test -s iforge-cli-manifest-v2.txt
           test -s install.sh
-          for target in linux-x64 linux-arm64 linux-x64-musl linux-arm64-musl darwin-x64 darwin-arm64; do
+          for target in linux-x64 linux-arm64 linux-x64-musl linux-arm64-musl darwin-x64 darwin-arm64 win32-x64 win32-arm64; do
             test -s "iforge-cli-$target.tar.gz"
           done
           sha256sum --check "$tarball.sha256"
@@ -189,39 +427,12 @@ jobs:
           test "$(node -e "const fs=require('node:fs'); console.log(JSON.parse(fs.readFileSync(0,'utf8')).name)" <<< "$manifest")" = "@iforge/cli"
           test "$(node -e "const fs=require('node:fs'); console.log(JSON.parse(fs.readFileSync(0,'utf8')).version)" <<< "$manifest")" = "$VERSION"
 
-      - name: Publish or verify immutable tarball
-        id: publish
-        env:
-          CLI_TARBALL_FILENAME: ${{ needs['build-immutable-artifact'].outputs.cli_tarball_filename }}
-          NPM_TAG: ${{ needs['build-immutable-artifact'].outputs.npm_tag }}
-          VERSION: ${{ needs['build-immutable-artifact'].outputs.version }}
-        run: |
-          local_integrity=$(node -e 'const { createHash }=require("node:crypto"); const { readFileSync }=require("node:fs"); console.log(`sha512-${createHash("sha512").update(readFileSync(process.argv[1])).digest("base64")}`)' "./release/$CLI_TARBALL_FILENAME")
-          npm_release_visible() {
-            test "$(npm view "@iforge/cli@$VERSION" version 2>/dev/null)" = "$VERSION"
-          }
-          if ! npm_release_visible; then
-            npm publish "./release/$CLI_TARBALL_FILENAME" --access public --provenance --ignore-scripts --tag "$NPM_TAG"
-            registry_visible=false
-            for attempt in $(seq 1 12); do
-              if npm_release_visible; then
-                registry_visible=true
-                break
-              fi
-              if [ "$attempt" -lt 12 ]; then sleep 5; fi
-            done
-            if [ "$registry_visible" != "true" ]; then
-              echo "@iforge/cli@$VERSION was not visible in the npm registry after 60 seconds" >&2
-              exit 69
-            fi
-          fi
-          registry_version=$(npm view "@iforge/cli@$VERSION" version)
-          test "$registry_version" = "$VERSION"
-          published_integrity=$(npm view "@iforge/cli@$VERSION" dist.integrity)
-          if [ "$published_integrity" != "$local_integrity" ]; then
-            echo "@iforge/cli@$VERSION registry integrity does not match this workflow artifact" >&2
-            exit 65
-          fi
+      - name: Attest native release archives
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            release/iforge-cli-*.tar.gz
+            release/iforge-cli-manifest-v2.txt
 
       - name: Create or complete GitHub release
         id: release
@@ -269,7 +480,7 @@ jobs:
           if [ "$release_action" = "resume-draft" ]; then
             gh release upload "$tag" \
               release/iforge-cli-*.tar.gz \
-              release/iforge-cli-manifest.txt \
+              release/iforge-cli-manifest-v2.txt \
               release/install.sh \
               --clobber
             gh release edit "$tag" --draft=false
@@ -285,7 +496,7 @@ jobs:
           args=(
             release create "$tag"
             release/iforge-cli-*.tar.gz
-            release/iforge-cli-manifest.txt
+            release/iforge-cli-manifest-v2.txt
             release/install.sh
             --target "$GITHUB_SHA"
             --title "iforge CLI v$VERSION"
@@ -309,3 +520,39 @@ jobs:
           fi
           gh "${args[@]}"
           gh release edit "$tag" --draft=false
+      - name: Publish or verify immutable tarball
+        id: publish
+        env:
+          CLI_TARBALL_FILENAME: ${{ needs['build-immutable-artifact'].outputs.cli_tarball_filename }}
+          NPM_TAG: ${{ needs['build-immutable-artifact'].outputs.npm_tag }}
+          VERSION: ${{ needs['build-immutable-artifact'].outputs.version }}
+        run: |
+          # JavaScript template literals below intentionally use shell single quotes.
+          # https://www.shellcheck.net/wiki/SC2016
+          # shellcheck disable=SC2016
+          local_integrity=$(node -e 'const { createHash }=require("node:crypto"); const { readFileSync }=require("node:fs"); console.log(`sha512-${createHash("sha512").update(readFileSync(process.argv[1])).digest("base64")}`)' "./release/$CLI_TARBALL_FILENAME")
+          npm_release_visible() {
+            test "$(npm view "@iforge/cli@$VERSION" version 2>/dev/null)" = "$VERSION"
+          }
+          if ! npm_release_visible; then
+            npm publish "./release/$CLI_TARBALL_FILENAME" --access public --provenance --ignore-scripts --tag "$NPM_TAG"
+            registry_visible=false
+            for attempt in $(seq 1 12); do
+              if npm_release_visible; then
+                registry_visible=true
+                break
+              fi
+              if [ "$attempt" -lt 12 ]; then sleep 5; fi
+            done
+            if [ "$registry_visible" != "true" ]; then
+              echo "@iforge/cli@$VERSION was not visible in the npm registry after 60 seconds" >&2
+              exit 69
+            fi
+          fi
+          registry_version=$(npm view "@iforge/cli@$VERSION" version)
+          test "$registry_version" = "$VERSION"
+          published_integrity=$(npm view "@iforge/cli@$VERSION" dist.integrity)
+          if [ "$published_integrity" != "$local_integrity" ]; then
+            echo "@iforge/cli@$VERSION registry integrity does not match this workflow artifact" >&2
+            exit 65
+          fi

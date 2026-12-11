@@ -1,6 +1,7 @@
 "use client";
 
 import { useAuth, useClerk, useSession, useUser } from "@clerk/tanstack-react-start";
+import { clawdiDesktopBridge } from "@iforge/shared/desktop";
 import { useCallback } from "react";
 import { ApiError } from "@/lib/api-errors";
 import { resetChatwoot } from "@/lib/chatwoot";
@@ -87,6 +88,7 @@ export function useAuthActions() {
 	if (env.VITE_DEV_AUTH_BYPASS) {
 		return {
 			signOut: async ({ redirectUrl }: { redirectUrl?: string } = {}) => {
+				if (await signOutOfDesktop()) return;
 				resetChatwoot();
 				if (typeof window !== "undefined" && redirectUrl) {
 					window.location.href = redirectUrl;
@@ -95,18 +97,10 @@ export function useAuthActions() {
 		};
 	}
 	const clerk = useClerk();
-	const desktopBridge = typeof window === "undefined" ? undefined : window.clawdiDesktop;
-	if (desktopBridge) {
-		return {
-			signOut: async () => {
-				resetChatwoot();
-				await desktopBridge.signOut();
-			},
-		};
-	}
 	return {
 		...clerk,
 		signOut: async ({ redirectUrl }: { redirectUrl?: string } = {}) => {
+			if (await signOutOfDesktop()) return;
 			resetChatwoot();
 			await clerk.signOut({ redirectUrl });
 		},
@@ -119,4 +113,12 @@ export function useSessionIdentity() {
 	if (env.VITE_DEV_AUTH_BYPASS) return JSON.stringify([DEV_USER.id, "dev_browser_session"]);
 	const { isLoaded, session } = useSession();
 	return isLoaded && session ? JSON.stringify([session.user.id, session.id]) : null;
+}
+
+async function signOutOfDesktop(): Promise<boolean> {
+	const bridge = clawdiDesktopBridge();
+	if (!bridge) return false;
+	await bridge.signOut();
+	resetChatwoot();
+	return true;
 }

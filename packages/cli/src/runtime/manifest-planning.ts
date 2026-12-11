@@ -273,6 +273,8 @@ export function runtimeConvergenceWithoutApply(input: {
 		// Reporting a skip for a converge that never applied would tell the control plane the
 		// runtime is running in a degraded shape it is not running in at all.
 		unsupportedCompanionKinds: [],
+		hermesNativeEnvConflicts: [],
+		managedLocaleConflicts: [],
 		agentPluginFailedNames: input.agentPluginFailedNames ?? [],
 		outputs: {
 			processManager: "systemd",
@@ -320,6 +322,7 @@ export function validateRuntimeProjectionPlan(input: {
 	const home = hostedRuntimeProjectionHome(manifest, paths);
 	const localeBlock = manifest.locale ? managedLocaleBlock(manifest.locale) : null;
 	if (localeBlock) {
+		// Plan the same marker repairs as apply without writing; remaining conflicts are advisory.
 		for (const name of Object.keys(manifest.runtimes)) {
 			if (manifest.runtimes[name]?.enabled !== true) continue;
 			if (name === "openclaw") {

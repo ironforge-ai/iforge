@@ -1,0 +1,17 @@
+@import "tailwindcss";
+@import "uniwind";
+@import "./theme.generated.css";
+@import "./web-classes.generated.css";
+
+/* Geist matches the Web font stack. React Native needs one family per weight. */
+@theme {
+	--font-sans: "Geist-Regular";
+	--font-normal: "Geist-Regular";
+	--font-medium: "Geist-Medium";
+	--font-semibold: "Geist-SemiBold";
+	--font-bold: "Geist-Bold";
+	--font-mono: "GeistMono-Regular";
+}
+
+@source "./app";
+@source "./src";

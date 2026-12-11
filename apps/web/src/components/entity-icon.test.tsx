@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DESTINATIONS } from "@iforge/shared";
+import { FRAMEWORK_BRAND_ICON_IDS } from "@iforge/shared/view";
 import { renderToStaticMarkup } from "react-dom/server";
-import { FRAMEWORK_BRAND_ICON_IDS } from "@/components/entity-brand-icon-ids";
 import { frameworkBrandIcon } from "@/components/entity-brand-icons";
 import { EntityIcon } from "@/components/entity-icon";
 
@@ -17,6 +17,7 @@ const FRAMEWORK_ICON_SOURCES: Readonly<Record<string, string>> = {
 	codex: "lobehub",
 	pi: "lobehub",
 	opencode: "lobehub",
+	dsh: "lobehub",
 	ironhermes: "clawdi",
 };
 

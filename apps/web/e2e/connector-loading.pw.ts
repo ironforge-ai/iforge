@@ -36,7 +36,7 @@ for (const width of [1440, 375]) {
 			await logo.promise;
 			await route.fulfill({
 				contentType: "image/png",
-				body: readFileSync(new URL("../public/favicon-32x32.png", import.meta.url)),
+				body: readFileSync(new URL("../public/apple-touch-icon.png", import.meta.url)),
 			});
 		});
 		await page.route("**/v1/**", async (route) => {

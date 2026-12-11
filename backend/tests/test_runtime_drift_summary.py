@@ -16,6 +16,7 @@ from app.main import app
 from app.models.hosted_runtime import HostedRuntimeState
 from app.models.runtime_observation import V2RuntimeObservationInbox
 from app.schemas.runtime_observation import (
+    HostedRuntimeObservedUserActivityV1,
     RuntimeDriftObservationHead,
     RuntimeDriftSourceAuthority,
     RuntimeObservationEventV2,
@@ -104,9 +105,13 @@ async def observe(
     boot="boot-1",
     sequence=1,
     activity=None,
+    components=None,
     skills=None,
     provider_conflicts=None,
     service_withdrawals=None,
+    integrations=None,
+    runtime_restart=None,
+    converge_error=None,
     apply_receipt_id="apply-receipt-0001",
     boot_nonce="boot-nonce-000001",
 ):
@@ -127,6 +132,7 @@ async def observe(
             },
             "boot": None,
             "cli": None,
+            "components": components,
             "agentPlugins": {"schemaVersion": 1, "installations": []},
             "applyReceiptId": apply_receipt_id,
             "bootNonce": boot_nonce,
@@ -134,9 +140,12 @@ async def observe(
             "sequence": sequence,
             "eventId": str(uuid.uuid4()),
             "userActivity": activity,
+            "convergeError": converge_error,
             "skills": skills,
             **({"providerConflicts": provider_conflicts} if provider_conflicts else {}),
             **({"serviceWithdrawals": service_withdrawals} if service_withdrawals else {}),
+            **({"integrations": integrations} if integrations else {}),
+            **({"runtimeRestart": runtime_restart} if runtime_restart else {}),
         }
     )
     result = await ingest_runtime_observation(
@@ -273,8 +282,29 @@ async def test_order_binding_source_and_read_only_batch(
     assert all("consumer_cursors" not in query for query in statements)
 
 
+@pytest.mark.parametrize(
+    ("classifier_version", "count", "error"),
+    [(2, -1, "greater than or equal to 0"), (1, 0, "requires classifierVersion 2")],
+)
+def test_user_activity_rejects_invalid_counts(classifier_version, count, error):
+    with pytest.raises(ValidationError, match=error):
+        HostedRuntimeObservedUserActivityV1.model_validate(
+            {
+                "schemaVersion": 1,
+                "classifierVersion": classifier_version,
+                "classification": "known_no_user_input",
+                "lastUserInputAt": None,
+                "recentUserInputCount": count,
+                "observedAt": "2026-08-02T00:00:00Z",
+                "completeAt": "2026-08-02T00:00:00Z",
+                "enabledRuntimes": ["openclaw"],
+            }
+        )
+
+
+@pytest.mark.parametrize(("classifier_version", "count"), [(1, None), (2, None), (2, 0)])
 async def test_fresh_expired_ambiguous_heads_and_coalesced_user_activity(
-    summary_client, runtime, db_session
+    summary_client, runtime, db_session, classifier_version, count
 ):
     now = datetime.now(UTC) - timedelta(seconds=2)
     old = now - timedelta(seconds=settings.runtime_observation_freshness_seconds + 10)
@@ -286,7 +316,7 @@ async def test_fresh_expired_ambiguous_heads_and_coalesced_user_activity(
     )
     activity = {
         "schemaVersion": 1,
-        "classifierVersion": 1,
+        "classifierVersion": classifier_version,
         "classification": "known_no_user_input",
         "lastUserInputAt": None,
         "observedAt": old.isoformat(),
@@ -294,6 +324,8 @@ async def test_fresh_expired_ambiguous_heads_and_coalesced_user_activity(
         "enabledRuntimes": ["openclaw"],
         "error": None,
     }
+    if classifier_version == 2:
+        activity["recentUserInputCount"] = count
     skills = {
         "schemaVersion": 1,
         "entries": [
@@ -317,15 +349,48 @@ async def test_fresh_expired_ambiguous_heads_and_coalesced_user_activity(
             {"runtime": "hermes", "providerId": "banban", "code": "native_credential_pool_conflict"}
         ],
     }
+    components = {
+        "schemaVersion": 1,
+        "entries": [
+            {
+                "component": "openclaw-ui",
+                "status": "ok",
+                "configRevision": "d" * 64,
+                "accessRevision": "e" * 64,
+                "invocationId": "f" * 32,
+            }
+        ],
+    }
     withdrawals = {"schemaVersion": 1, "entries": [{"runtime": "hermes", "service": "dashboard"}]}
+    integrations = {
+        "schemaVersion": 1,
+        "entries": [
+            {"kind": "channel", "runtime": "hermes", "integration": "telegram", "state": "fatal"}
+        ],
+    }
+    runtime_restart = {
+        "schemaVersion": 1,
+        "entries": [
+            {
+                "runtime": "hermes",
+                "reason": "upstream_restart_drain",
+                "activeWork": 1,
+                "budgetSeconds": 1875,
+            }
+        ],
+    }
     first = await observe(
         db_session,
         fresh,
         old,
         activity=activity,
+        components=components,
         skills=skills,
         provider_conflicts=conflicts,
         service_withdrawals=withdrawals,
+        integrations=integrations,
+        runtime_restart=runtime_restart,
+        converge_error="convergence warning",
     )
     coalesced = await observe(
         db_session,
@@ -333,9 +398,13 @@ async def test_fresh_expired_ambiguous_heads_and_coalesced_user_activity(
         now,
         sequence=2,
         activity=activity,
+        components=components,
         skills=skills,
         provider_conflicts=conflicts,
         service_withdrawals=withdrawals,
+        integrations=integrations,
+        runtime_restart=runtime_restart,
+        converge_error="convergence warning",
     )
     assert first.stream_position == coalesced.stream_position
     await observe(db_session, expired, old - timedelta(seconds=1), boot="boot-older")
@@ -399,28 +468,43 @@ async def test_fresh_expired_ambiguous_heads_and_coalesced_user_activity(
     assert set(diagnostics) == {
         "activeCliVersion",
         "applied",
+        "components",
+        "truncated",
         "agentPlugins",
         "skills",
         "userActivity",
+        "error",
+        "convergeError",
         "providerConflicts",
         "serviceWithdrawals",
+        "integrations",
+        "runtimeRestart",
     }
+    assert diagnostics["components"] == components
+    assert diagnostics["convergeError"] == "convergence warning"
     assert diagnostics["skills"] == skills
     assert diagnostics["providerConflicts"] == conflicts
     assert diagnostics["serviceWithdrawals"] == withdrawals
+    assert diagnostics["integrations"] == integrations
+    assert diagnostics["runtimeRestart"] == runtime_restart
     assert observations[3]["head"]["diagnostics"]["skills"] is None
     assert observations[3]["head"]["diagnostics"]["providerConflicts"] is None
     assert observations[3]["head"]["diagnostics"]["serviceWithdrawals"] is None
+    assert observations[3]["head"]["diagnostics"]["integrations"] is None
+    assert observations[3]["head"]["diagnostics"]["runtimeRestart"] is None
     assert observations[1]["head"]["diagnostics"] == dict.fromkeys(diagnostics)
     assert diagnostics["activeCliVersion"] == "1.2.3"
     assert diagnostics["agentPlugins"] == {"schemaVersion": 1, "installations": []}
     assert diagnostics["applied"]["sourceRevision"] == REVISION
     assert diagnostics["applied"]["instanceId"] == f"instance-{fresh['environmentId']}"
-    assert diagnostics["userActivity"] == {
-        **activity,
+    expected_activity = {
+        **{key: value for key, value in activity.items() if key != "recentUserInputCount"},
         "observedAt": old.isoformat().replace("+00:00", "Z"),
         "completeAt": old.isoformat().replace("+00:00", "Z"),
     }
+    if count is not None:
+        expected_activity["recentUserInputCount"] = count
+    assert diagnostics["userActivity"] == expected_activity
     assert observations[3]["head"]["runtimeIdentity"]["bootSessionId"] == "boot-current"
     legacy = await summary_client.post(ENDPOINT, json={"bindings": [selected]})
     assert legacy.status_code == 200, legacy.text
@@ -435,6 +519,8 @@ async def test_fresh_expired_ambiguous_heads_and_coalesced_user_activity(
         {"userActivity": {}},
         {"providerConflicts": {"schemaVersion": 1, "entries": []}},
         {"serviceWithdrawals": {"schemaVersion": 1, "entries": []}},
+        {"integrations": {"schemaVersion": 1, "entries": []}},
+        {"runtimeRestart": {"schemaVersion": 1, "entries": []}},
         {"rawPayload": {}},
     ):
         with pytest.raises(ValidationError):

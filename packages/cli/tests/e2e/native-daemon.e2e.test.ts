@@ -18,6 +18,7 @@ import {
 	createNativeReleaseFixture,
 	derivedNativeFixtureVersions,
 	deriveNativeVersion,
+	type NativeReleaseFixture,
 	readNativeIdentity,
 	runNativeInstaller,
 } from "./native-fixture";
@@ -77,9 +78,32 @@ afterAll(() => {
 const nativeDescribe = nativeBinary && process.platform === "linux" ? describe : describe.skip;
 
 nativeDescribe("native daemon invocation smoke", () => {
-	it("installs through a fake supervisor and executes one nested command RPC", async () => {
+	let root: string | undefined;
+	let releases: { old: NativeReleaseFixture; current: NativeReleaseFixture } | undefined;
+
+	// Preparing two full release archives has its own deadline, independent of the daemon smoke.
+	beforeAll(() => {
 		if (!nativeBinary) throw new Error("native binary is required");
-		const root = mkdtempSync(join(tmpdir(), "clawdi-native-daemon-"));
+		root = mkdtempSync(join(tmpdir(), "clawdi-native-daemon-"));
+		const currentIdentity = readNativeIdentity(nativeBinary);
+		const [oldVersion] = derivedNativeFixtureVersions(currentIdentity.version, 1);
+		if (!oldVersion) throw new Error("old native fixture version is required");
+		const oldBinary = join(root, `clawdi-${oldVersion}`);
+		deriveNativeVersion(nativeBinary, oldBinary, oldVersion);
+		const resourceRoot = join(nativeBinary, "..");
+		releases = {
+			old: createNativeReleaseFixture({ root, binary: oldBinary, resourceRoot }),
+			current: createNativeReleaseFixture({ root, binary: nativeBinary, resourceRoot }),
+		};
+	}, 60_000);
+
+	afterAll(() => {
+		if (root) rmSync(root, { recursive: true, force: true });
+	});
+
+	// Two full native installs share this deadline. RPC readiness is bounded separately.
+	it("installs through a fake supervisor and executes one nested command RPC", async () => {
+		if (!root || !releases) throw new Error("native release fixtures are required");
 		const home = join(root, "home");
 		const clawdiHome = join(root, "clawdi-home");
 		const stateDir = join(root, "serve-state");
@@ -100,18 +124,8 @@ nativeDescribe("native daemon invocation smoke", () => {
 			mode: 0o755,
 		});
 		chmodSync(systemctl, 0o755);
-		const currentIdentity = readNativeIdentity(nativeBinary);
-		const [oldVersion] = derivedNativeFixtureVersions(currentIdentity.version, 1);
-		if (!oldVersion) throw new Error("old native fixture version is required");
-		const oldBinary = join(root, `clawdi-${oldVersion}`);
-		deriveNativeVersion(nativeBinary, oldBinary, oldVersion);
-		const oldRelease = createNativeReleaseFixture({
-			root,
-			binary: oldBinary,
-			resourceRoot: join(nativeBinary, ".."),
-		});
 		const installation = runNativeInstaller({
-			fixture: oldRelease,
+			fixture: releases.old,
 			prefix,
 			home,
 			clawdiHome,
@@ -120,7 +134,7 @@ nativeDescribe("native daemon invocation smoke", () => {
 		expect(installation.code, installation.stderr).toBe(0);
 		const stableLauncher = join(prefix, "bin", "iforge");
 		expect((await runBinary(stableLauncher, ["--version"], {}, root)).stdout.trim()).toBe(
-			oldVersion,
+			releases.old.version,
 		);
 
 		const env = {
@@ -145,6 +159,17 @@ nativeDescribe("native daemon invocation smoke", () => {
 		let daemonStdout = "";
 		let daemonStderr = "";
 		try {
+			const signedOut = await runBinary(
+				stableLauncher,
+				["push", "--no-color"],
+				{ ...env, CLAWDI_AUTH_TOKEN: "", NO_COLOR: "", FORCE_COLOR: "1" },
+				root,
+			);
+			expect(signedOut.code).toBe(4);
+			expect(signedOut.stdout).toBe("");
+			expect(signedOut.stderr).toContain("Not signed in");
+			expect(signedOut.stderr).not.toContain(String.fromCharCode(27));
+
 			const installed = await runBinary(
 				stableLauncher,
 				["daemon", "install", "--host", "127.0.0.1", "--port", "0"],
@@ -164,14 +189,22 @@ nativeDescribe("native daemon invocation smoke", () => {
 			const unitPath = join(home, ".config", "systemd", "user", daemonUnitFileName());
 			expect(existsSync(unitPath)).toBe(true);
 			const execStart = readFileSync(unitPath, "utf-8").match(/^ExecStart=(.+)$/m)?.[1];
-			expect(execStart).toBe(`${stableLauncher} daemon run`);
-			const currentRelease = createNativeReleaseFixture({
-				root,
-				binary: nativeBinary,
-				resourceRoot: join(nativeBinary, ".."),
-			});
+			expect(execStart).toBe(
+				`${stableLauncher} daemon run --auth-token-file ${join(clawdiHome, "auth-token")}`,
+			);
+			expect(readFileSync(unitPath, "utf-8")).not.toContain(API_KEY);
+			// Desktop uses the first argv verbatim. The second also checks that
+			// process-wide color configuration never reaches daemon option validation.
+			for (const args of [
+				["daemon", "doctor", "--json"],
+				["daemon", "doctor", "--no-color", "--json"],
+			]) {
+				const doctor = await runBinary(stableLauncher, args, env, root);
+				expect(doctor.code, doctor.stderr).toBe(0);
+				expect(JSON.parse(doctor.stdout).cli_version).toBe(releases.old.version);
+			}
 			const upgraded = runNativeInstaller({
-				fixture: currentRelease,
+				fixture: releases.current,
 				prefix,
 				home,
 				clawdiHome,
@@ -179,7 +212,7 @@ nativeDescribe("native daemon invocation smoke", () => {
 			});
 			expect(upgraded.code, upgraded.stderr).toBe(0);
 			expect((await runBinary(stableLauncher, ["--version"], {}, root)).stdout.trim()).toBe(
-				currentIdentity.version,
+				releases.current.version,
 			);
 			expect(readFileSync(unitPath, "utf8")).toContain(`ExecStart=${stableLauncher} daemon run`);
 
@@ -212,11 +245,12 @@ nativeDescribe("native daemon invocation smoke", () => {
 			});
 			const rpc = (await rpcResponse.json()) as {
 				error?: { message?: string };
-				result?: { exit_code?: number; stdout?: string };
+				result?: { exit_code?: number; stdout?: string; stderr?: string };
 			};
 			expect(rpc.error).toBeUndefined();
 			expect(rpc.result?.exit_code).toBe(0);
-			expect(rpc.result?.stdout).toContain("Dry run");
+			expect(rpc.result?.stdout).toBe("");
+			expect(rpc.result?.stderr).toContain("Dry run");
 
 			daemon.kill("SIGTERM");
 			await withTimeout(daemon.exited, 5_000);
@@ -236,10 +270,8 @@ nativeDescribe("native daemon invocation smoke", () => {
 					daemonStderr || "(empty)",
 				].join("\n"),
 			);
-		} finally {
-			rmSync(root, { recursive: true, force: true });
 		}
-	}, 30_000);
+	}, 60_000);
 });
 
 async function runBinary(

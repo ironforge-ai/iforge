@@ -1,7 +1,10 @@
 import chalk from "chalk";
-
-import { authedJson, projectAuthOrExit } from "../lib/project-command-utils";
+import { ApiClient, unwrap } from "../lib/api-client";
+import { requireUuid } from "../lib/cli-options";
+import { commandResult, message } from "../lib/command-output";
+import { projectAuthOrExit } from "../lib/project-command-utils";
 import { resolveProjectId } from "../lib/project-resolver";
+import { confirmOrRequireYes } from "../lib/prompts";
 
 /**
  * `iforge project invites <project> [--cancel <id>]` — owner-side view
@@ -16,22 +19,9 @@ import { resolveProjectId } from "../lib/project-resolver";
  * Recipient-side listing also lives under `iforge inbox`.
  */
 
-interface InvitationItem {
-	id: string;
-	project_id: string;
-	project_name: string;
-	project_kind: string;
-	owner_display: string;
-	owner_handle: string;
-	invitee_email: string;
-	invited_by_user_id: string;
-	invited_by_display: string | null;
-	created_at: string;
-}
-
 export async function projectInvitesCommand(
 	projectArg: string,
-	opts: { cancel?: string },
+	opts: { cancel?: string; yes?: boolean; json?: boolean },
 ): Promise<void> {
 	const ctx = await projectAuthOrExit();
 	if (!ctx) return;
@@ -40,22 +30,49 @@ export async function projectInvitesCommand(
 	const projectId = await resolveProjectId(apiUrl, apiKey, projectArg);
 
 	if (opts.cancel) {
-		await authedJson<{ status: string }>(
-			apiUrl,
-			apiKey,
-			`/v1/projects/${projectId}/invitations/${opts.cancel}`,
-			{ method: "DELETE" },
+		const invitationId = requireUuid(opts.cancel, "Invitation ID");
+		if (
+			!(await confirmOrRequireYes(`Cancel invitation ${opts.cancel}?`, {
+				yes: opts.yes,
+				action: "cancel this project invitation",
+			}))
+		) {
+			commandResult(opts.json, "clawdi.projectInvites.v1", {
+				project_id: projectId,
+				id: invitationId,
+				status: "declined",
+			});
+			process.exitCode = 1;
+			return;
+		}
+		unwrap(
+			await new ApiClient({ baseUrl: apiUrl, authToken: apiKey }).DELETE(
+				"/v1/projects/{project_id}/invitations/{invitation_id}",
+				{
+					params: { path: { project_id: projectId, invitation_id: invitationId } },
+				},
+			),
 		);
-		console.log(`${chalk.green("✓")} Invitation cancelled.`);
-		console.log(chalk.gray("  The recipient will no longer see it in their inbox."));
+		message(opts.json, `${chalk.green("✓")} Invitation canceled.`);
+		message(opts.json, chalk.gray("  The recipient will no longer see it in their inbox."));
+		commandResult(opts.json, "clawdi.projectInvites.v1", {
+			project_id: projectId,
+			id: invitationId,
+			status: "canceled",
+		});
 		return;
 	}
 
-	const items = await authedJson<InvitationItem[]>(
-		apiUrl,
-		apiKey,
-		`/v1/projects/${projectId}/invitations`,
+	const items = unwrap(
+		await new ApiClient({ baseUrl: apiUrl, authToken: apiKey }).GET(
+			"/v1/projects/{project_id}/invitations",
+			{ params: { path: { project_id: projectId } } },
+		),
 	);
+	if (opts.json) {
+		commandResult(true, "clawdi.projectInvites.v1", { project_id: projectId, invitations: items });
+		return;
+	}
 	if (items.length === 0) {
 		console.log("No pending invites on this project.");
 		console.log();
@@ -67,7 +84,7 @@ export async function projectInvitesCommand(
 	console.log(chalk.bold(`Pending project invites (${items.length})`));
 	console.log(
 		chalk.gray(
-			"  Accepting grants viewer read access, including CLI Vault runtime reads. Agent use is separate.",
+			"  Accepting grants viewer read access, including CLI vault runtime reads. Agent use is separate.",
 		),
 	);
 	for (const inv of items) {
@@ -78,6 +95,6 @@ export async function projectInvitesCommand(
 	}
 	console.log();
 	console.log(
-		chalk.gray("Cancel: ") + chalk.cyan(`iforge project invites ${projectArg} --cancel <id>`),
+		chalk.gray("Cancel: ") + chalk.cyan(`iforge project invites ${projectArg} --cancel <id> --yes`),
 	);
 }

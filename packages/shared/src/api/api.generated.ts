@@ -14,7 +14,10 @@ export interface paths {
         /** List Api Keys */
         get: operations["list_api_keys_v1_auth_keys_get"];
         put?: never;
-        /** Create Api Key */
+        /**
+         * Create Api Key
+         * @deprecated
+         */
         post: operations["create_api_key_v1_auth_keys_post"];
         delete?: never;
         options?: never;
@@ -764,7 +767,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/cli/auth/device": {
+    "/v1/cli/auth/oauth/desktop-session/revoke": {
         parameters: {
             query?: never;
             header?: never;
@@ -773,79 +776,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Start Device Flow */
-        post: operations["start_device_flow_v1_cli_auth_device_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/cli/auth/poll": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Poll Device Flow */
-        post: operations["poll_device_flow_v1_cli_auth_poll_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/cli/auth/lookup": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
         /**
-         * Lookup Device Flow
-         * @description Web dashboard reads this to render the approve screen.
+         * Revoke Desktop Session
+         * @description Revoke only a Clerk session owned by the authenticated CLI account.
          */
-        get: operations["lookup_device_flow_v1_cli_auth_lookup_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/cli/auth/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve Device Flow */
-        post: operations["approve_device_flow_v1_cli_auth_approve_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/cli/auth/deny": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Deny Device Flow */
-        post: operations["deny_device_flow_v1_cli_auth_deny_post"];
+        post: operations["revoke_desktop_session_v1_cli_auth_oauth_desktop_session_revoke_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1633,7 +1568,7 @@ export interface paths {
         post?: never;
         /**
          * Revoke Share
-         * @description Revoke one owned snapshot or legacy live link by its exact inventory ID.
+         * @description Revoke one owned snapshot by its exact inventory ID.
          */
         delete: operations["revoke_share_v1_session_shares__share_id__delete"];
         options?: never;
@@ -2248,71 +2183,17 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/sessions/{session_id}/permissions": {
+    "/v1/agents/{agent_id}/profiles": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Session Permissions
-         * @description List active permissions for a session — drives the Share popover.
-         *
-         *     Returns rows in newest-first order. Today the popover only renders
-         *     the `kind='link'` row (if any); when invite-by-people lands, the
-         *     same response shape powers the "people with access" list.
-         */
-        get: operations["list_session_permissions_v1_sessions__session_id__permissions_get"];
-        put?: never;
-        /**
-         * Create Session Permission
-         * @description Idempotent permission grant.
-         *
-         *     For today's "Public access" toggle the body is just
-         *     `{"kind": "link"}`. The handler:
-         *       - normalises the body (lowercases email, validates kind matches the
-         *         identifier columns),
-         *       - returns the existing active row if one already matches the
-         *         composite key (so toggling on twice is a no-op),
-         *       - inserts a new row otherwise. The
-         *         `uq_active_permission_per_principal` partial unique index closes
-         *         the race between concurrent callers — the loser's INSERT raises
-         *         IntegrityError and we re-read.
-         */
-        post: operations["create_session_permission_v1_sessions__session_id__permissions_post"];
-        /**
-         * Revoke Session Permission
-         * @description Revoke the active permission matching the composite key.
-         *
-         *     Toggle-off path: `DELETE …/permissions?kind=link`. Soft-delete
-         *     (`revoked_at = now()`) preserves the row for future audit.
-         */
-        delete: operations["revoke_session_permission_v1_sessions__session_id__permissions_delete"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/public/sessions/{session_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Get Shared Session Detail
-         * @description Detail payload for the public HTML share page.
-         *
-         *     Server-side rendered by `/s/[id]/page.tsx` so the page works
-         *     without JS (curl, link unfurlers, agents that don't run a browser).
-         *     Field allow-list lives in `public_session_base_fields` — same shape
-         *     the `.json` export serializes, so a new Session column added without
-         *     updating that helper can't silently leak.
-         */
-        get: operations["get_shared_session_detail_v1_public_sessions__session_id__get"];
-        put?: never;
+        /** List Agent Profiles */
+        get: operations["list_agent_profiles_v1_agents__agent_id__profiles_get"];
+        /** Put Agent Profiles */
+        put: operations["put_agent_profiles_v1_agents__agent_id__profiles_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2320,77 +2201,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/public/sessions/{session_id}/messages": {
+    "/v1/agents/{agent_id}/profiles/{profile_key}/attribute-sessions": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * Get Shared Session Messages
-         * @description Paginated messages, mirroring the authed `/messages` endpoint.
-         *
-         *     Reuses the same `session_content.load_session_messages` cache so a
-         *     popular shared link doesn't re-parse the source JSON per visitor.
-         */
-        get: operations["get_shared_session_messages_v1_public_sessions__session_id__messages_get"];
+        get?: never;
         put?: never;
-        post?: never;
+        /** Attribute Sessions */
+        post: operations["attribute_sessions_v1_agents__agent_id__profiles__profile_key__attribute_sessions_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/v1/public/sessions/{session_id}/export.md": {
+    "/v1/agents/{agent_id}/profiles/{profile_key}/rename": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * Export Shared Session Markdown
-         * @description Agent-friendly Markdown export.
-         *
-         *     Body opens with a YAML front-matter block declaring source / agent
-         *     / model / project / counts — that's how an LLM ingesting the page
-         *     knows it's reading a Clawdi session and which agent / project it
-         *     came from.
-         *
-         *     `Content-Type: text/markdown; charset=utf-8` and `Cache-Control: no-store`:
-         *     revoke-immediacy beats CDN saving — the
-         *     `(file_key, content_hash)` cache in `load_session_messages`
-         *     already absorbs the parse cost.
-         */
-        get: operations["export_shared_session_markdown_v1_public_sessions__session_id__export_md_get"];
+        get?: never;
         put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/public/sessions/{session_id}/export.json": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Export Shared Session Json
-         * @description Structured JSON export — public-stripped variant.
-         *
-         *     `include_owner_metadata=False`: drops local_session_id,
-         *     machine_name, and any other field the share link is not meant
-         *     to expose.
-         */
-        get: operations["export_shared_session_json_v1_public_sessions__session_id__export_json_get"];
-        put?: never;
-        post?: never;
+        /** Rename Profile */
+        post: operations["rename_profile_v1_agents__agent_id__profiles__profile_key__rename_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3340,7 +3178,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Platform Get Api Key Usage */
+        get: operations["platform_get_api_key_usage_v1_platform_auth_keys__key_id__get"];
         put?: never;
         post?: never;
         /** Platform Revoke Api Key */
@@ -3624,6 +3463,23 @@ export interface paths {
         put?: never;
         /** Create Vault */
         post: operations["create_vault_v1_vault_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/vault/{slug}/attachments/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attach Vault */
+        post: operations["attach_vault_v1_vault__slug__attachments__project_id__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4802,6 +4658,25 @@ export interface components {
             /** Version */
             version?: string | null;
         };
+        /** AgentProfileResponse */
+        AgentProfileResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Profile Key */
+            profile_key: string;
+            /** Is Default */
+            is_default: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "active" | "removed";
+            /** Session Count */
+            session_count: number;
+        };
         /** AgentProjectBindingResponse */
         AgentProjectBindingResponse: {
             /** Id */
@@ -5031,7 +4906,7 @@ export interface components {
              */
             convergence: "installed" | "failed" | "not_observed";
             /** Observation Error Code */
-            observation_error_code?: string | null;
+            observation_error_code?: ("reconcile_failed" | "guard_blocked" | "guard_confirmation_required" | "evidence_missing" | "evidence_mismatch") | null;
             /** Observed At */
             observed_at?: string | null;
         };
@@ -5714,15 +5589,6 @@ export interface components {
             /** Ref */
             ref: string;
         };
-        /** ApiKeyCreate */
-        ApiKeyCreate: {
-            /** Label */
-            label: string;
-            /** Environment Id */
-            environment_id?: string | null;
-            /** Scopes */
-            scopes?: string[] | null;
-        };
         /**
          * ApiKeyCreated
          * @description Returned only on creation — includes the raw key (shown once).
@@ -5745,8 +5611,15 @@ export interface components {
             expires_at: string | null;
             /** Revoked At */
             revoked_at: string | null;
+            /** Scopes */
+            scopes: string[] | null;
             /** Raw Key */
             raw_key: string;
+        };
+        /** ApiKeyCreationRetiredResponse */
+        ApiKeyCreationRetiredResponse: {
+            /** Detail */
+            detail: string;
         };
         /** ApiKeyResponse */
         ApiKeyResponse: {
@@ -5767,6 +5640,8 @@ export interface components {
             expires_at: string | null;
             /** Revoked At */
             revoked_at: string | null;
+            /** Scopes */
+            scopes: string[] | null;
         };
         /** ApiKeyRevokeResponse */
         ApiKeyRevokeResponse: {
@@ -5775,6 +5650,30 @@ export interface components {
              * @constant
              */
             status: "revoked";
+        };
+        /**
+         * ApiKeyUsageResponse
+         * @description Usage metadata for rotation decisions, without credential material.
+         */
+        ApiKeyUsageResponse: {
+            /** Id */
+            id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Last Used At */
+            last_used_at: string | null;
+            /** Expires At */
+            expires_at: string | null;
+            /** Revoked At */
+            revoked_at: string | null;
+        };
+        /** AttributeSessionsRequest */
+        AttributeSessionsRequest: {
+            /** Local Session Ids */
+            local_session_ids: string[];
         };
         /** BindingCreate */
         BindingCreate: {
@@ -5818,6 +5717,8 @@ export interface components {
              * Format: uuid
              */
             environment_id: string;
+            /** Profile Key */
+            profile_key?: string | null;
             /**
              * Append Id
              * Format: uuid
@@ -5866,6 +5767,8 @@ export interface components {
         Body_upload_session_content_v1_sessions__local_session_id__upload_post: {
             /** Environment Id */
             environment_id?: string | null;
+            /** Profile Key */
+            profile_key?: string | null;
             /** Expected Content Hash */
             expected_content_hash?: string | null;
             /** File */
@@ -5998,6 +5901,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Connection Issue */
+            connection_issue?: ("authentication_failed" | "disallowed_intents" | "invalid_intents" | "invalid_configuration") | null;
             /** Webhook Secret */
             webhook_secret: string;
             /** Agent Link Id */
@@ -6035,6 +5940,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Connection Issue */
+            connection_issue?: ("authentication_failed" | "disallowed_intents" | "invalid_intents" | "invalid_configuration") | null;
         };
         /** ChannelActivityItemResponse */
         ChannelActivityItemResponse: {
@@ -6280,6 +6187,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Connection Issue */
+            connection_issue?: ("authentication_failed" | "disallowed_intents" | "invalid_intents" | "invalid_configuration") | null;
             /**
              * Access
              * @enum {string}
@@ -7912,80 +7821,34 @@ export interface components {
             /** Project Id */
             project_id: string;
         };
+        /** DesktopSessionRequest */
+        DesktopSessionRequest: {
+            /** User Id */
+            user_id: string;
+            /** Session Id */
+            session_id: string;
+        };
+        /** DesktopSessionRevokeRequest */
+        DesktopSessionRevokeRequest: {
+            /** Session Id */
+            session_id: string;
+        };
         /**
          * DesktopSessionTicketResponse
-         * @description Short-lived, one-use Clerk ticket for the first-party desktop shell.
+         * @description One-use Clerk sign-in token transported privately through Desktop's preload.
          */
         DesktopSessionTicketResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ticket" | "signed-in" | "sign-out";
             /** Ticket */
-            ticket: string;
+            ticket?: string | null;
             /** Expires In */
             expires_in: number;
-        };
-        /** DeviceApproveRequest */
-        DeviceApproveRequest: {
-            /** User Code */
-            user_code: string;
-        };
-        /** DeviceDenyRequest */
-        DeviceDenyRequest: {
-            /** User Code */
-            user_code: string;
-        };
-        /** DeviceLookupResponse */
-        DeviceLookupResponse: {
-            /** User Code */
-            user_code: string;
-            /** Client Label */
-            client_label: string | null;
-            /** Status */
-            status: string;
-            /**
-             * Expires At
-             * Format: date-time
-             */
-            expires_at: string;
-        };
-        /** DevicePollRequest */
-        DevicePollRequest: {
-            /** Device Code */
-            device_code: string;
-        };
-        /** DevicePollResponse */
-        DevicePollResponse: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "pending" | "approved" | "denied" | "expired";
-            /** Api Key */
-            api_key?: string | null;
-        };
-        /** DeviceStartRequest */
-        DeviceStartRequest: {
-            /** Client Label */
-            client_label?: string | null;
-        };
-        /** DeviceStartResponse */
-        DeviceStartResponse: {
-            /** Device Code */
-            device_code: string;
-            /** User Code */
-            user_code: string;
-            /** Verification Uri */
-            verification_uri: string;
-            /** Expires In */
-            expires_in: number;
-            /** Interval */
-            interval: number;
-        };
-        /** DeviceTerminalResponse */
-        DeviceTerminalResponse: {
-            /**
-             * Status
-             * @enum {string}
-             */
-            status: "approved" | "denied";
+            /** Clerk User Id */
+            clerk_user_id: string;
         };
         /** EmbedBackfillResponse */
         EmbedBackfillResponse: {
@@ -8005,8 +7868,11 @@ export interface components {
              * @description Deprecated and ignored; agent default names are assigned by the server.
              */
             default_name?: string | null;
-            /** Agent Type */
-            agent_type: string;
+            /**
+             * Agent Type
+             * @enum {string}
+             */
+            agent_type: "claude_code" | "codex" | "openclaw" | "hermes" | "ironhermes" | "pi" | "opencode" | "dsh";
             /** Agent Version */
             agent_version?: string | null;
             /** Os */
@@ -8018,6 +7884,8 @@ export interface components {
         EnvironmentCreatedResponse: {
             /** Id */
             id: string;
+            /** Dashboard Url */
+            dashboard_url?: string | null;
         };
         /** EnvironmentReorderRequest */
         EnvironmentReorderRequest: {
@@ -8819,6 +8687,39 @@ export interface components {
             entries: components["schemas"]["HostedRuntimeObservedComponentV1"][];
         };
         /**
+         * HostedRuntimeObservedIntegrationV1
+         * @description Native channel state, independent of core runtime serving readiness.
+         */
+        HostedRuntimeObservedIntegrationV1: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "channel";
+            /**
+             * Runtime
+             * @constant
+             */
+            runtime: "hermes";
+            /** Integration */
+            integration: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "connected" | "connecting" | "retrying" | "disconnected" | "fatal" | "paused" | "unknown";
+        };
+        /** HostedRuntimeObservedIntegrationsV1 */
+        HostedRuntimeObservedIntegrationsV1: {
+            /**
+             * Schemaversion
+             * @constant
+             */
+            schemaVersion: 1;
+            /** Entries */
+            entries: components["schemas"]["HostedRuntimeObservedIntegrationV1"][];
+        };
+        /**
          * HostedRuntimeObservedProviderConflictV1
          * @description A Cloud provider the runtime skipped because native configuration owns it.
          */
@@ -8849,6 +8750,36 @@ export interface components {
         /** HostedRuntimeObservedProviderPayload */
         HostedRuntimeObservedProviderPayload: {
             [key: string]: components["schemas"]["JsonValue"];
+        };
+        /**
+         * HostedRuntimeObservedRuntimeRestartEntryV1
+         * @description A bounded, upstream-requested runtime restart drain.
+         */
+        HostedRuntimeObservedRuntimeRestartEntryV1: {
+            /**
+             * Runtime
+             * @constant
+             */
+            runtime: "hermes";
+            /**
+             * Reason
+             * @constant
+             */
+            reason: "upstream_restart_drain";
+            /** Activework */
+            activeWork: number;
+            /** Budgetseconds */
+            budgetSeconds: number;
+        };
+        /** HostedRuntimeObservedRuntimeRestartV1 */
+        HostedRuntimeObservedRuntimeRestartV1: {
+            /**
+             * Schemaversion
+             * @constant
+             */
+            schemaVersion: 1;
+            /** Entries */
+            entries: components["schemas"]["HostedRuntimeObservedRuntimeRestartEntryV1"][];
         };
         /**
          * HostedRuntimeObservedServiceWithdrawalV1
@@ -8904,7 +8835,7 @@ export interface components {
              */
             status: "installed" | "removed" | "failed" | "unknown";
             /** Errorcode */
-            errorCode?: ("reconcile_failed" | "evidence_missing" | "evidence_mismatch") | null;
+            errorCode?: ("reconcile_failed" | "guard_blocked" | "guard_confirmation_required" | "evidence_missing" | "evidence_mismatch") | null;
         };
         /** HostedRuntimeObservedSkillsV1 */
         HostedRuntimeObservedSkillsV1: {
@@ -8987,9 +8918,9 @@ export interface components {
             schemaVersion: 1;
             /**
              * Classifierversion
-             * @constant
+             * @enum {integer}
              */
-            classifierVersion: 1;
+            classifierVersion: 1 | 2;
             /**
              * Classification
              * @enum {string}
@@ -8997,6 +8928,8 @@ export interface components {
             classification: "known_last_user_input" | "known_no_user_input" | "unknown";
             /** Lastuserinputat */
             lastUserInputAt: string | null;
+            /** Recentuserinputcount */
+            recentUserInputCount?: number | null;
             /**
              * Observedat
              * Format: date-time
@@ -9457,12 +9390,6 @@ export interface components {
             issuer: string;
             /** Client Id */
             client_id: string;
-            /** Audience */
-            audience: string;
-            /** Authorized Parties */
-            authorized_parties?: string[];
-            /** Redirect Uri */
-            redirect_uri: string;
         };
         /**
          * OAuthRevokeRequest
@@ -9566,8 +9493,11 @@ export interface components {
              * @description Canonical Agent name supplied by the owning control plane.
              */
             default_name?: string | null;
-            /** Agent Type */
-            agent_type: string;
+            /**
+             * Agent Type
+             * @enum {string}
+             */
+            agent_type: "claude_code" | "codex" | "openclaw" | "hermes" | "ironhermes" | "pi" | "opencode" | "dsh";
             /** Agent Version */
             agent_version?: string | null;
             /**
@@ -9720,6 +9650,32 @@ export interface components {
             synced_at: string;
             /** Plugins */
             plugins: components["schemas"]["PluginCatalogEntryResponse"][];
+        };
+        /** ProfileInventoryItem */
+        ProfileInventoryItem: {
+            /** Upstream Key */
+            upstream_key: string;
+            /** Is Default */
+            is_default: boolean;
+        };
+        /** ProfileInventoryRequest */
+        ProfileInventoryRequest: {
+            /** Complete */
+            complete: boolean;
+            /** Profiles */
+            profiles: components["schemas"]["ProfileInventoryItem"][];
+        };
+        /** ProfileRenameRequest */
+        ProfileRenameRequest: {
+            /** New Upstream Key */
+            new_upstream_key: string;
+        };
+        /** ProfileSessionMoveResponse */
+        ProfileSessionMoveResponse: {
+            /** Sessions Moved */
+            sessions_moved: number;
+            /** Suppressions Moved */
+            suppressions_moved: number;
         };
         /** ProjectAgentDeltaBody */
         ProjectAgentDeltaBody: {
@@ -10056,108 +10012,6 @@ export interface components {
              */
             expected_incarnation_id: string;
         };
-        /**
-         * PublicSessionExportResponse
-         * @description Public-safe structured session export payload.
-         */
-        PublicSessionExportResponse: {
-            /** Id */
-            id: string;
-            /** Summary */
-            summary: string | null;
-            /** Project Path */
-            project_path: string | null;
-            /** Agent Type */
-            agent_type: string | null;
-            /** Model */
-            model: string | null;
-            /** Models Used */
-            models_used: string[] | null;
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /** Ended At */
-            ended_at: string | null;
-            /** Last Activity At */
-            last_activity_at: string | null;
-            /** Duration Seconds */
-            duration_seconds: number | null;
-            /** Message Count */
-            message_count: number;
-            /** Input Tokens */
-            input_tokens: number;
-            /** Output Tokens */
-            output_tokens: number;
-            /** Cache Read Tokens */
-            cache_read_tokens: number;
-            /** Tags */
-            tags: string[] | null;
-            /** Status */
-            status: string;
-            /** Related Refs */
-            related_refs?: {
-                [key: string]: string[] | null;
-            } | null;
-            /** Owner Name */
-            owner_name: string | null;
-            /** Owner Avatar Url */
-            owner_avatar_url: string | null;
-            /** Messages */
-            messages: components["schemas"]["SessionMessageResponse"][];
-            /** Share Url */
-            share_url: string;
-        };
-        /**
-         * PublicSessionResponse
-         * @description Public-safe session detail payload for `/v1/public/sessions/{id}`.
-         */
-        PublicSessionResponse: {
-            /** Id */
-            id: string;
-            /** Summary */
-            summary: string | null;
-            /** Project Path */
-            project_path: string | null;
-            /** Agent Type */
-            agent_type: string | null;
-            /** Model */
-            model: string | null;
-            /** Models Used */
-            models_used: string[] | null;
-            /**
-             * Started At
-             * Format: date-time
-             */
-            started_at: string;
-            /** Ended At */
-            ended_at: string | null;
-            /** Last Activity At */
-            last_activity_at: string | null;
-            /** Duration Seconds */
-            duration_seconds: number | null;
-            /** Message Count */
-            message_count: number;
-            /** Input Tokens */
-            input_tokens: number;
-            /** Output Tokens */
-            output_tokens: number;
-            /** Cache Read Tokens */
-            cache_read_tokens: number;
-            /** Tags */
-            tags: string[] | null;
-            /** Status */
-            status: string;
-            /** Related Refs */
-            related_refs?: {
-                [key: string]: string[] | null;
-            } | null;
-            /** Owner Name */
-            owner_name: string | null;
-            /** Owner Avatar Url */
-            owner_avatar_url: string | null;
-        };
         /** PublicSessionShareExportResponse */
         PublicSessionShareExportResponse: {
             /** Id */
@@ -10297,11 +10151,20 @@ export interface components {
             /** Activecliversion */
             activeCliVersion: string | null;
             applied: components["schemas"]["HostedRuntimeObservedAppliedV2"] | null;
+            components?: components["schemas"]["HostedRuntimeObservedComponentsV1"] | null;
+            /** Truncated */
+            truncated?: boolean | null;
             skills?: components["schemas"]["HostedRuntimeObservedSkillsV1"] | null;
             agentPlugins: components["schemas"]["HostedRuntimeObservedAgentPluginsV1"] | null;
             userActivity: components["schemas"]["HostedRuntimeObservedUserActivityV1"] | null;
+            /** Error */
+            error?: string | null;
+            /** Convergeerror */
+            convergeError?: string | null;
             providerConflicts?: components["schemas"]["HostedRuntimeObservedProviderConflictsV1"] | null;
             serviceWithdrawals?: components["schemas"]["HostedRuntimeObservedServiceWithdrawalsV1"] | null;
+            integrations?: components["schemas"]["HostedRuntimeObservedIntegrationsV1"] | null;
+            runtimeRestart?: components["schemas"]["HostedRuntimeObservedRuntimeRestartV1"] | null;
         };
         /** RuntimeDriftObservationHead */
         RuntimeDriftObservationHead: {
@@ -10533,6 +10396,8 @@ export interface components {
             userActivity?: components["schemas"]["HostedRuntimeObservedUserActivityV1"] | null;
             providerConflicts?: components["schemas"]["HostedRuntimeObservedProviderConflictsV1"] | null;
             serviceWithdrawals?: components["schemas"]["HostedRuntimeObservedServiceWithdrawalsV1"] | null;
+            integrations?: components["schemas"]["HostedRuntimeObservedIntegrationsV1"] | null;
+            runtimeRestart?: components["schemas"]["HostedRuntimeObservedRuntimeRestartV1"] | null;
             /** Error */
             error?: string | null;
             /** Convergeerror */
@@ -10966,6 +10831,8 @@ export interface components {
             query: string;
             /** Results */
             results: components["schemas"]["SearchHit"][];
+            /** Failed Sources */
+            failed_sources?: string[];
         };
         /** SessionAttachmentPart */
         SessionAttachmentPart: {
@@ -10994,6 +10861,8 @@ export interface components {
         };
         /** SessionBatchRequest */
         SessionBatchRequest: {
+            /** Profile Key */
+            profile_key?: string | null;
             /** Sessions */
             sessions: components["schemas"]["SessionCreate"][];
         };
@@ -11089,6 +10958,11 @@ export interface components {
         };
         /** SessionDetailResponse */
         SessionDetailResponse: {
+            /**
+             * Profile Key
+             * @default
+             */
+            profile_key: string;
             /** Id */
             id: string;
             /** Local Session Id */
@@ -11204,6 +11078,8 @@ export interface components {
         };
         /** SessionEventCommitRequest */
         SessionEventCommitRequest: {
+            /** Profile Key */
+            profile_key?: string | null;
             /**
              * Append Id
              * Format: uuid
@@ -11233,6 +11109,8 @@ export interface components {
         };
         /** SessionEventGenerationCreate */
         SessionEventGenerationCreate: {
+            /** Profile Key */
+            profile_key?: string | null;
             /**
              * Environment Id
              * Format: uuid
@@ -11361,6 +11239,11 @@ export interface components {
         };
         /** SessionListItemResponse */
         SessionListItemResponse: {
+            /**
+             * Profile Key
+             * @default
+             */
+            profile_key: string;
             /** Id */
             id: string;
             /** Local Session Id */
@@ -11515,76 +11398,6 @@ export interface components {
             anchor_offset?: number | null;
             search_navigation?: components["schemas"]["SessionSearchNavigationResponse"] | null;
         };
-        /**
-         * SessionPermissionCreate
-         * @description `POST /v1/sessions/{id}/permissions` body.
-         *
-         *     Legacy live-link access uses `{"kind": "link"}`. Future
-         *     invite-by-email sends `{"kind": "email",
-         *     "email": "alice@x.com"}`; future direct user grant sends
-         *     `{"kind": "user", "user_id": "..."}`.
-         */
-        SessionPermissionCreate: {
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "link" | "user" | "email";
-            /** User Id */
-            user_id?: string | null;
-            /** Email */
-            email?: string | null;
-            /** Role */
-            role?: "viewer" | null;
-        };
-        /**
-         * SessionPermissionResponse
-         * @description One row from `session_permissions`.
-         *
-         *     Returned by `GET /v1/sessions/{id}/permissions` and as the body of
-         *     `POST /v1/sessions/{id}/permissions`. Identifier columns mirror
-         *     Google Drive's `permissions` resource: a `kind` discriminator plus
-         *     explicit fields for whichever principal type is populated.
-         */
-        SessionPermissionResponse: {
-            /** Id */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "link" | "user" | "email";
-            /** User Id */
-            user_id?: string | null;
-            /** Email */
-            email?: string | null;
-            /**
-             * Role
-             * @constant
-             */
-            role: "viewer";
-            /** Invited By */
-            invited_by?: string | null;
-            /** Accepted At */
-            accepted_at?: string | null;
-            /** Expires At */
-            expires_at?: string | null;
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-        };
-        /**
-         * SessionPermissionsResponse
-         * @description `GET /v1/sessions/{id}/permissions` — active permissions for a
-         *     session, newest-first. Preserves legacy live-link management and can
-         *     later support a "people with access" list.
-         */
-        SessionPermissionsResponse: {
-            /** Permissions */
-            permissions: components["schemas"]["SessionPermissionResponse"][];
-        };
         /** SessionReasoningEvent */
         SessionReasoningEvent: {
             /** Seq */
@@ -11668,9 +11481,9 @@ export interface components {
             id: string;
             /**
              * Kind
-             * @enum {string}
+             * @constant
              */
-            kind: "snapshot" | "live";
+            kind: "snapshot";
             /** Session Id */
             session_id: string;
             /** Session Title */
@@ -12879,28 +12692,15 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ApiKeyCreate"];
-            };
-        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            410: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiKeyCreated"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ApiKeyCreationRetiredResponse"];
                 };
             };
         };
@@ -14378,7 +14178,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DesktopSessionRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -14389,30 +14193,6 @@ export interface operations {
                     "application/json": components["schemas"]["DesktopSessionTicketResponse"];
                 };
             };
-        };
-    };
-    start_device_flow_v1_cli_auth_device_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DeviceStartRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeviceStartResponse"];
-                };
-            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -14424,7 +14204,7 @@ export interface operations {
             };
         };
     };
-    poll_device_flow_v1_cli_auth_poll_post: {
+    revoke_desktop_session_v1_cli_auth_oauth_desktop_session_revoke_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -14433,7 +14213,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["DevicePollRequest"];
+                "application/json": components["schemas"]["DesktopSessionRevokeRequest"];
             };
         };
         responses: {
@@ -14443,104 +14223,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DevicePollResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    lookup_device_flow_v1_cli_auth_lookup_get: {
-        parameters: {
-            query: {
-                code: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeviceLookupResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    approve_device_flow_v1_cli_auth_approve_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DeviceApproveRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeviceTerminalResponse"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    deny_device_flow_v1_cli_auth_deny_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["DeviceDenyRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["DeviceTerminalResponse"];
+                    "application/json": components["schemas"]["OAuthRevokeResponse"];
                 };
             };
             /** @description Validation Error */
@@ -15337,6 +15020,7 @@ export interface operations {
         parameters: {
             query: {
                 environment_id: string;
+                profile_key?: string | null;
             };
             header?: never;
             path: {
@@ -15649,9 +15333,7 @@ export interface operations {
     };
     revoke_share_v1_session_shares__share_id__delete: {
         parameters: {
-            query?: {
-                kind?: "snapshot" | "live";
-            };
+            query?: never;
             header?: never;
             path: {
                 share_id: string;
@@ -16649,6 +16331,7 @@ export interface operations {
                 agent?: string | null;
                 /** @description Filter by agent environment */
                 environment_id?: string | null;
+                profile_key?: string | null;
                 /** @description Filter by model (multi) */
                 model?: string[] | null;
                 /** @description Filter by tag (multi, AND semantics — every requested tag must be present) */
@@ -16661,8 +16344,8 @@ export interface operations {
                 has_pr?: boolean | null;
                 /** @description Filter cron/heartbeat sessions. Automated = summary starts with 'Cron:' or '[' — the same heuristic the dashboard feed uses to mute them visually. */
                 automated?: boolean | null;
-                sort?: string;
-                order?: string;
+                sort?: "last_activity_at" | "updated_at" | "started_at" | "message_count" | "tokens" | "relevance";
+                order?: "asc" | "desc";
                 page?: number;
                 page_size?: number;
                 /** @description Filter to last_activity_at >= since */
@@ -16869,7 +16552,10 @@ export interface operations {
     };
     extract_session_memories_v1_sessions__local_session_id__extract_post: {
         parameters: {
-            query?: never;
+            query?: {
+                environment_id?: string | null;
+                profile_key?: string | null;
+            };
             header?: {
                 "X-Clawdi-Machine-Id"?: string | null;
             };
@@ -16931,12 +16617,12 @@ export interface operations {
             };
         };
     };
-    list_session_permissions_v1_sessions__session_id__permissions_get: {
+    list_agent_profiles_v1_agents__agent_id__profiles_get: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                session_id: string;
+                agent_id: string;
             };
             cookie?: never;
         };
@@ -16948,7 +16634,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionPermissionsResponse"];
+                    "application/json": components["schemas"]["AgentProfileResponse"][];
                 };
             };
             /** @description Validation Error */
@@ -16962,18 +16648,20 @@ export interface operations {
             };
         };
     };
-    create_session_permission_v1_sessions__session_id__permissions_post: {
+    put_agent_profiles_v1_agents__agent_id__profiles_put: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Clawdi-Machine-Id"?: string | null;
+            };
             path: {
-                session_id: string;
+                agent_id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SessionPermissionCreate"];
+                "application/json": components["schemas"]["ProfileInventoryRequest"];
             };
         };
         responses: {
@@ -16983,7 +16671,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["SessionPermissionResponse"];
+                    "application/json": components["schemas"]["AgentProfileResponse"][];
                 };
             };
             /** @description Validation Error */
@@ -16997,49 +16685,23 @@ export interface operations {
             };
         };
     };
-    revoke_session_permission_v1_sessions__session_id__permissions_delete: {
-        parameters: {
-            query: {
-                kind: string;
-                user_id?: string | null;
-                email?: string | null;
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    get_shared_session_detail_v1_public_sessions__session_id__get: {
+    attribute_sessions_v1_agents__agent_id__profiles__profile_key__attribute_sessions_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Clawdi-Machine-Id"?: string | null;
+            };
             path: {
-                session_id: string;
+                agent_id: string;
+                profile_key: string;
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttributeSessionsRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -17047,7 +16709,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PublicSessionResponse"];
+                    "application/json": components["schemas"]["ProfileSessionMoveResponse"];
                 };
             };
             /** @description Validation Error */
@@ -17061,51 +16723,23 @@ export interface operations {
             };
         };
     };
-    get_shared_session_messages_v1_public_sessions__session_id__messages_get: {
-        parameters: {
-            query?: {
-                offset?: number;
-                limit?: number;
-                direction?: "asc" | "desc";
-            };
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SessionMessagesPage"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    export_shared_session_markdown_v1_public_sessions__session_id__export_md_get: {
+    rename_profile_v1_agents__agent_id__profiles__profile_key__rename_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Clawdi-Machine-Id"?: string | null;
+            };
             path: {
-                session_id: string;
+                agent_id: string;
+                profile_key: string;
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileRenameRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -17113,38 +16747,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    export_shared_session_json_v1_public_sessions__session_id__export_json_get: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                session_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PublicSessionExportResponse"];
+                    "application/json": components["schemas"]["ProfileSessionMoveResponse"];
                 };
             };
             /** @description Validation Error */
@@ -18959,6 +18562,43 @@ export interface operations {
             };
         };
     };
+    platform_get_api_key_usage_v1_platform_auth_keys__key_id__get: {
+        parameters: {
+            query: {
+                kind: "clerk" | "partner_tenant";
+                ref: string;
+            };
+            header?: {
+                "X-Admin-Key"?: string | null;
+                Authorization?: string | null;
+            };
+            path: {
+                key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiKeyUsageResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     platform_revoke_api_key_v1_platform_auth_keys__key_id__delete: {
         parameters: {
             query?: never;
@@ -19789,6 +19429,41 @@ export interface operations {
                 "application/json": components["schemas"]["VaultCreate"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VaultCreatedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_vault_v1_vault__slug__attachments__project_id__post: {
+        parameters: {
+            query: {
+                /** @description Required exact existing Vault identity; never creates. */
+                vault_id: string;
+            };
+            header?: never;
+            path: {
+                slug: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -21336,6 +21011,7 @@ export interface operations {
             header: {
                 "Idempotency-Key": string;
                 "X-Admin-Key"?: string | null;
+                Authorization?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -21407,6 +21083,7 @@ export interface operations {
             header: {
                 "Idempotency-Key": string;
                 "X-Admin-Key"?: string | null;
+                Authorization?: string | null;
             };
             path: {
                 environment_id: string;
@@ -21483,6 +21160,7 @@ export interface operations {
             query?: never;
             header?: {
                 "X-Admin-Key"?: string | null;
+                Authorization?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -21518,6 +21196,7 @@ export interface operations {
             query?: never;
             header?: {
                 "X-Admin-Key"?: string | null;
+                Authorization?: string | null;
             };
             path: {
                 environment_id: string;
@@ -21555,6 +21234,7 @@ export interface operations {
             query?: never;
             header?: {
                 "X-Admin-Key"?: string | null;
+                Authorization?: string | null;
             };
             path: {
                 environment_id: string;
@@ -21592,6 +21272,7 @@ export interface operations {
             query?: never;
             header?: {
                 "X-Admin-Key"?: string | null;
+                Authorization?: string | null;
             };
             path: {
                 environment_id: string;
@@ -21629,6 +21310,7 @@ export interface operations {
             query?: never;
             header?: {
                 "X-Admin-Key"?: string | null;
+                Authorization?: string | null;
             };
             path: {
                 environment_id: string;

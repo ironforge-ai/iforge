@@ -12,6 +12,33 @@ export function windowsTaskLogPath(root: string): string {
 	return join(root, "serve", "windows-task", "daemon.log");
 }
 
+export function renderWindowsTaskLauncher(
+	invocation: CurrentCliInvocation,
+	env: readonly { key: string; value: string }[],
+	log: string,
+): string {
+	if (env.some(({ key }) => key === "IFORGE_AUTH_TOKEN" || key === "CLAWDI_AUTH_TOKEN")) {
+		throw new Error("Windows task configuration cannot contain IFORGE_AUTH_TOKEN.");
+	}
+	return (
+		"\uFEFF" +
+		[
+			// Windows PowerShell represents redirected native stderr as ErrorRecords.
+			// Daemon diagnostic output must not abort the supervising action.
+			"$ErrorActionPreference = 'Continue'",
+			"[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
+			"$OutputEncoding = [Console]::OutputEncoding",
+			...env.map(({ key, value }) => `$env:${key} = ${powershellLiteral(value)}`),
+			// Pin UTF-16LE rather than relying on PowerShell's redirection defaults.
+			`& ${[invocation.command, ...invocation.args].map(powershellLiteral).join(" ")} 2>&1 | Out-File -LiteralPath ${powershellLiteral(log)} -Encoding unicode -Append -ErrorAction Stop`,
+			// Exit 2 requires user intervention. Other spontaneous exits must restart
+			// just as launchd KeepAlive/systemd Restart=always do.
+			"if ($LASTEXITCODE -eq 2) { exit 0 }; exit 1",
+			"",
+		].join("\n")
+	);
+}
+
 function powershell(script: string): string {
 	return execFileSync(
 		"powershell.exe",
@@ -43,15 +70,40 @@ try { $task = $folder.GetTask($name) } catch {
 `;
 const stop = `
 if ($task) {
+  $failedKills = @()
   foreach ($instance in @($task.GetInstances(0))) {
     $enginePid = [int]$instance.EnginePID
     if ($enginePid -le 0) { throw 'iforge task reported an invalid engine PID.' }
-    & "$env:SystemRoot\\System32\\taskkill.exe" /PID $enginePid /T /F | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Unable to stop iforge task process tree ($enginePid)." }
+    $engine = Get-Process -Id $enginePid -ErrorAction SilentlyContinue
+    if (!$engine) { continue }
+    # Windows PowerShell 5.1 turns native stderr into ErrorRecords. Capture it
+    # without aborting stop when a child exits during taskkill.
+    $previousErrorActionPreference = $ErrorActionPreference
+    try {
+      $ErrorActionPreference = 'Continue'
+      $taskkillOutput = & "$env:SystemRoot\\System32\\taskkill.exe" /PID $enginePid /T /F 2>&1
+      $taskkillExitCode = $LASTEXITCODE
+    } finally {
+      $ErrorActionPreference = $previousErrorActionPreference
+    }
+    if ($taskkillExitCode -ne 0) {
+      $failedKills += [pscustomobject]@{
+        Process = $engine
+        Diagnostic = "taskkill PID $enginePid exited $taskkillExitCode : $($taskkillOutput | Out-String)"
+      }
+    }
   }
+  # TerminateProcess is asynchronous and may report ACCESS_DENIED for an
+  # already-terminated process with open handles. Wait for actual exit.
+  # https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-terminateprocess
   $deadline = [DateTime]::UtcNow.AddSeconds(20)
-  while ($task.GetInstances(0).Count -gt 0) {
-    if ([DateTime]::UtcNow -gt $deadline) { throw 'iforge task did not stop.' }
+  while ($true) {
+    $remainingEngines = @($failedKills | Where-Object { !$_.Process.WaitForExit(0) })
+    if ($task.GetInstances(0).Count -eq 0 -and $remainingEngines.Count -eq 0) { break }
+    if ([DateTime]::UtcNow -gt $deadline) {
+      $diagnostics = ($failedKills | ForEach-Object { $_.Diagnostic }) -join [Environment]::NewLine
+      throw "iforge task did not stop within 20 seconds. $diagnostics"
+    }
     Start-Sleep -Milliseconds 200
   }
 }
@@ -98,25 +150,7 @@ $directoryInfo.SetAccessControl($acl)
 	const launcher = join(directory, "run.ps1");
 	const log = windowsTaskLogPath(root);
 	// Windows PowerShell 5.1 requires a BOM to read non-ASCII paths as UTF-8.
-	writeFileSync(
-		launcher,
-		"\uFEFF" +
-			[
-				// Windows PowerShell represents redirected native stderr as ErrorRecords.
-				// Daemon diagnostic output must not abort the supervising action.
-				"$ErrorActionPreference = 'Continue'",
-				"[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)",
-				"$OutputEncoding = [Console]::OutputEncoding",
-				...env.map(({ key, value }) => `$env:${key} = ${powershellLiteral(value)}`),
-				// Pin UTF-16LE rather than relying on PowerShell's redirection defaults.
-				`& ${[invocation.command, ...invocation.args].map(powershellLiteral).join(" ")} 2>&1 | Out-File -LiteralPath ${powershellLiteral(log)} -Encoding unicode -Append -ErrorAction Stop`,
-				// Exit 2 requires user intervention. Other spontaneous exits must restart
-				// just as launchd KeepAlive/systemd Restart=always do.
-				"if ($LASTEXITCODE -eq 2) { exit 0 }; exit 1",
-				"",
-			].join("\n"),
-		{ mode: 0o600 },
-	);
+	writeFileSync(launcher, renderWindowsTaskLauncher(invocation, env, log), { mode: 0o600 });
 	powershell(`${connect}
 $definition = $service.NewTask(0)
 $definition.RegistrationInfo.Description = 'iforge per-user background Sync'

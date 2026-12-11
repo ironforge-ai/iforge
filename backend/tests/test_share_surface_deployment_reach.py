@@ -7,8 +7,14 @@ reach" becomes a build-breaking fact rather than a review-time hope.
 Three routers form the complete public/share surface:
 
   - ``app.routes.sharing``          — owner-facing project sharing (10 routes)
-  - ``app.routes.public_sessions``  — anonymous shared-session reads (4 routes)
+  - ``app.routes.session_shares``   — immutable session snapshot shares: the
+                                      owner's inventory plus the anonymous
+                                      ``/public/session-shares`` reads (8 routes)
   - ``app.routes.share_redeem``     — public share-token endpoints (3 routes)
+
+Upstream retired the mutable per-session grants and their anonymous reads in
+#1812; ``session_shares`` is the only session surface left, so the same reach
+rule now pins that router.
 
 The suite pins two facts, mirroring the test-enforced-contract discipline of
 ``test_iforge_companion_docs_contract.py``:
@@ -45,14 +51,18 @@ from pydantic import BaseModel
 
 from app.core.config import settings
 from app.models.project_share_link import ProjectShareLink
-from app.routes.public_sessions import router as public_sessions_router
+from app.routes.session_shares import router as session_shares_router
 from app.routes.share_redeem import router as share_redeem_router
 from app.routes.sharing import router as sharing_router
 from app.schemas.admin import AdminRuntimeStateResponse
+from app.schemas.common import Paginated
 from app.schemas.session import (
-    PublicSessionExportResponse,
-    PublicSessionResponse,
+    PublicSessionShareExportResponse,
+    PublicSessionShareResponse,
     SessionMessagesPage,
+    SessionShareListItemResponse,
+    SessionShareResponse,
+    SessionSharesResponse,
 )
 from app.schemas.sharing import (
     InvitationCancelResponse,
@@ -68,7 +78,7 @@ from app.schemas.sharing import (
     UnshareResponse,
 )
 from app.services.sharing import generate_share_token, hash_share_token
-from tests.test_public_sessions import _enable_link, _seed_session_with_content
+from tests.test_session_shares import _seed_session
 
 # --- Reach detector ---------------------------------------------------------
 #
@@ -186,18 +196,23 @@ PINNED_ROUTES: dict[tuple[str, str], object] = {
     ("DELETE", "/projects/{project_id}/members/{member_user_id}"): ProjectMemberRemoveResponse,
     ("POST", "/projects/{project_id}/leave"): ProjectLeaveResponse,
     ("POST", "/projects/{project_id}/unshare"): UnshareResponse,
-    # app/routes/public_sessions.py — anonymous shared-session reads (4 routes)
-    ("GET", "/public/sessions/{session_id}"): PublicSessionResponse,
-    ("GET", "/public/sessions/{session_id}/messages"): SessionMessagesPage,
-    ("GET", "/public/sessions/{session_id}/export.md"): None,  # markdown body, pinned below
-    ("GET", "/public/sessions/{session_id}/export.json"): PublicSessionExportResponse,
+    # app/routes/session_shares.py — snapshot shares: owner inventory (4 routes) and
+    # anonymous reads of a frozen snapshot (4 routes)
+    ("GET", "/session-shares"): Paginated[SessionShareListItemResponse],
+    ("GET", "/sessions/{session_id}/shares"): SessionSharesResponse,
+    ("POST", "/sessions/{session_id}/shares"): SessionShareResponse,
+    ("DELETE", "/session-shares/{share_id}"): None,  # 204, no body
+    ("GET", "/public/session-shares/{share_id}"): PublicSessionShareResponse,
+    ("GET", "/public/session-shares/{share_id}/messages"): SessionMessagesPage,
+    ("GET", "/public/session-shares/{share_id}/export.md"): None,  # markdown body, pinned below
+    ("GET", "/public/session-shares/{share_id}/export.json"): PublicSessionShareExportResponse,
     # app/routes/share_redeem.py — public share-token endpoints (3 routes)
     ("GET", "/share/{token}/preview"): ShareRedeemResponse,
     ("POST", "/share/{token}/redeem"): ShareRedeemResponse,
     ("POST", "/share/{token}/upgrade"): ShareUpgradeResponse,
 }
 
-_SURFACE_ROUTERS = (sharing_router, public_sessions_router, share_redeem_router)
+_SURFACE_ROUTERS = (sharing_router, session_shares_router, share_redeem_router)
 
 
 def _live_route_inventory() -> set[tuple[str, str]]:
@@ -260,9 +275,12 @@ def test_no_pinned_schema_exposes_reach_fields():
 
 def test_non_model_routes_are_body_pinned():
     """Routes without a response model must be exactly the markdown export,
-    which the rendered-body test below covers."""
+    which the rendered-body test below covers, and the bodiless 204 revoke."""
     model_free = {key for key, annotation in PINNED_ROUTES.items() if annotation is None}
-    assert model_free == {("GET", "/public/sessions/{session_id}/export.md")}
+    assert model_free == {
+        ("GET", "/public/session-shares/{share_id}/export.md"),
+        ("DELETE", "/session-shares/{share_id}"),
+    }
 
 
 # --- Rendered-body reach checks (one representative fixture per surface) ----
@@ -285,22 +303,40 @@ async def test_sharing_rendered_share_link_creation_has_no_reach(client, workspa
 
 
 @pytest.mark.asyncio
-async def test_public_session_rendered_bodies_have_no_reach(client, anon_client):
-    """public_sessions.py surface: anonymous detail + JSON export bodies and
-    the markdown export text carry no reach-shaped keys and no URLs pointing
-    off the web origin."""
-    sid, _ = await _seed_session_with_content(client, local_session_id="sess-d08-reach")
-    await _enable_link(client, sid)
+async def test_session_share_rendered_bodies_have_no_reach(client, anon_client):
+    """session_shares.py surface: the owner's create and inventory bodies, the
+    anonymous snapshot detail, messages and JSON export, and the markdown export
+    text carry no reach-shaped keys and no URLs pointing off the web origin."""
+    sid, _local_id, _messages = await _seed_session(client)
 
-    detail = await anon_client.get(f"/v1/public/sessions/{sid}")
+    created = await client.post(f"/v1/sessions/{sid}/shares", json={"scope": "session"})
+    assert created.status_code == 201, created.text
+    share = created.json()
+    assert not find_reach_in_rendered(share)
+    assert urlsplit(share["share_url"]).hostname in _allowed_url_hosts()
+
+    inventory = await client.get("/v1/session-shares")
+    assert inventory.status_code == 200, inventory.text
+    assert inventory.json()["items"], "the inventory must carry the share it is checking"
+    assert not find_reach_in_rendered(inventory.json())
+
+    listed = await client.get(f"/v1/sessions/{sid}/shares")
+    assert listed.status_code == 200, listed.text
+    assert not find_reach_in_rendered(listed.json())
+
+    detail = await anon_client.get(f"/v1/public/session-shares/{share['id']}")
     assert detail.status_code == 200, detail.text
     assert not find_reach_in_rendered(detail.json())
 
-    export_json = await anon_client.get(f"/v1/public/sessions/{sid}/export.json")
+    messages = await anon_client.get(f"/v1/public/session-shares/{share['id']}/messages")
+    assert messages.status_code == 200, messages.text
+    assert not find_reach_in_rendered(messages.json())
+
+    export_json = await anon_client.get(f"/v1/public/session-shares/{share['id']}/export.json")
     assert export_json.status_code == 200, export_json.text
     assert not find_reach_in_rendered(export_json.json())
 
-    export_md = await anon_client.get(f"/v1/public/sessions/{sid}/export.md")
+    export_md = await anon_client.get(f"/v1/public/session-shares/{share['id']}/export.md")
     assert export_md.status_code == 200, export_md.text
     md_findings = _find_disallowed_urls(export_md.text, "$.export_md")
     assert not md_findings, md_findings

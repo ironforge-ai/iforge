@@ -2,6 +2,7 @@ import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { normalizeCloudApiBaseUrl, normalizeHostedDeployApiBaseUrl } from "./api-origin";
 import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, writePrivateFileAtomic } from "./private-file";
+import { normalizeProject } from "./project-path";
 import { stateRoot } from "./state-root";
 
 // The state root has ONE owner: `lib/state-root.ts` (P33-05). The lazy-resolution rule, the
@@ -26,12 +27,26 @@ export interface ClawdiConfig {
 	// Default-on. Set to false to opt out of background auto-updates.
 	// `CLAWDI_NO_AUTO_UPDATE=1` env var has the same effect for ad-hoc opt-out.
 	autoUpdate?: boolean;
+	excludeProjects?: string[];
 }
 
 // Keys accepted by `iforge config set/get/unset`. Add a new entry here
 // when introducing a new persistent setting.
-export const CONFIG_KEYS = ["apiUrl", "deployApiUrl", "autoUpdate"] as const;
+export const CONFIG_KEYS = ["apiUrl", "deployApiUrl", "autoUpdate", "excludeProjects"] as const;
 export type ConfigKey = (typeof CONFIG_KEYS)[number];
+
+export type ConfigValue = string | boolean | string[];
+export type ConfigValueSource =
+	| "CLAWDI_API_URL"
+	| "CLAWDI_DEPLOY_API_URL"
+	| "CLAWDI_NO_AUTO_UPDATE"
+	| "config.json"
+	| "default";
+
+export interface EffectiveConfigValue {
+	value: ConfigValue;
+	source: ConfigValueSource;
+}
 
 export interface LegacyClawdiAuth {
 	authType?: "api_key";
@@ -55,13 +70,8 @@ export interface ClerkOAuthAuth {
 	accessTokenExpiresAt: string;
 	issuer: string;
 	clientId: string;
-	audience: string;
-	/** Clerk Account Portal/custom-domain origins accepted from the optional `azp` claim. */
-	authorizedParties?: string[];
 	tokenEndpoint: string;
 	scopes: string[];
-	/** Stable Clerk user id from the OAuth access token `sub` claim. */
-	subject: string;
 	/** Cloud-local user id, populated after `/v1/auth/me` succeeds. */
 	userId: string;
 	email?: string;
@@ -71,27 +81,25 @@ export interface ClerkOAuthAuth {
 
 export type ClawdiAuth = LegacyClawdiAuth | ClerkOAuthAuth;
 
-/**
- * Short-lived PKCE transaction state persisted between `iforge auth login`
- * and `iforge auth complete` for SSH and non-interactive callers. It contains
- * no access or refresh credential.
- */
-export interface PendingAuth {
-	authType: "clerk_oauth_pkce";
+/** Private device authorization state used by login and complete. */
+export interface PendingDeviceAuth {
+	authType: "clerk_oauth_device";
 	state: string;
-	codeVerifier: string;
-	authorizationUrl: string;
-	redirectUri: string;
+	deviceCode: string;
+	userCode: string;
+	verificationUri: string;
+	verificationUriComplete?: string;
+	interval: number;
 	issuer: string;
 	clientId: string;
-	audience: string;
-	authorizedParties: string[];
 	tokenEndpoint: string;
 	expiresAt: string;
 	apiUrl: string;
-	endpointBinding?: CredentialEndpointBinding;
+	endpointBinding: CredentialEndpointBinding;
 	scopes: string[];
 }
+
+export type PendingAuth = PendingDeviceAuth;
 
 function readJson<T>(path: string): T | null {
 	if (!existsSync(path)) return null;
@@ -111,6 +119,12 @@ function readStoredConfig(): StoredConfigRecord {
 	else if (typeof normalized.autoUpdate !== "boolean") delete normalized.autoUpdate;
 	if (typeof normalized.apiUrl !== "string") delete normalized.apiUrl;
 	if (typeof normalized.deployApiUrl !== "string") delete normalized.deployApiUrl;
+	if (
+		!Array.isArray(normalized.excludeProjects) ||
+		!normalized.excludeProjects.every((path) => typeof path === "string" && path.length > 0)
+	) {
+		delete normalized.excludeProjects;
+	}
 	return normalized;
 }
 
@@ -136,12 +150,48 @@ export function getConfig(): ClawdiConfig {
 		deployApiUrl:
 			process.env.CLAWDI_DEPLOY_API_URL || stored.deployApiUrl || DEFAULT_DEPLOY_API_URL,
 		autoUpdate: stored.autoUpdate,
+		excludeProjects: stored.excludeProjects ?? [],
 	};
 }
 
-/** Raw config on disk, without env overrides. Used by `config list / get`. */
+/** Raw config on disk, without env overrides. */
 export function getStoredConfig(): Partial<ClawdiConfig> {
 	return readStoredConfig();
+}
+
+/** Resolve every user-facing config value using the same precedence as runtime code. */
+export function getEffectiveConfig(): Record<ConfigKey, EffectiveConfigValue> {
+	const stored = getStoredConfig();
+	return {
+		apiUrl: {
+			value: process.env.CLAWDI_API_URL || stored.apiUrl || DEFAULT_API_URL,
+			source: process.env.CLAWDI_API_URL
+				? "CLAWDI_API_URL"
+				: stored.apiUrl
+					? "config.json"
+					: "default",
+		},
+		deployApiUrl: {
+			value: process.env.CLAWDI_DEPLOY_API_URL || stored.deployApiUrl || DEFAULT_DEPLOY_API_URL,
+			source: process.env.CLAWDI_DEPLOY_API_URL
+				? "CLAWDI_DEPLOY_API_URL"
+				: stored.deployApiUrl
+					? "config.json"
+					: "default",
+		},
+		autoUpdate: {
+			value: process.env.CLAWDI_NO_AUTO_UPDATE ? false : (stored.autoUpdate ?? true),
+			source: process.env.CLAWDI_NO_AUTO_UPDATE
+				? "CLAWDI_NO_AUTO_UPDATE"
+				: stored.autoUpdate !== undefined
+					? "config.json"
+					: "default",
+		},
+		excludeProjects: {
+			value: stored.excludeProjects ?? [],
+			source: stored.excludeProjects !== undefined ? "config.json" : "default",
+		},
+	};
 }
 
 export function setConfig(config: Pick<ClawdiConfig, "apiUrl"> & Partial<ClawdiConfig>) {
@@ -155,6 +205,15 @@ export function setConfig(config: Pick<ClawdiConfig, "apiUrl"> & Partial<ClawdiC
 	if (config.autoUpdate !== undefined && typeof config.autoUpdate !== "boolean") {
 		throw new Error("autoUpdate must be true or false.");
 	}
+	if (config.excludeProjects !== undefined) {
+		if (
+			!Array.isArray(config.excludeProjects) ||
+			!config.excludeProjects.every((path) => typeof path === "string" && path.length > 0)
+		) {
+			throw new Error("excludeProjects must be a list of project paths.");
+		}
+		normalized.excludeProjects = config.excludeProjects.map(normalizeProject);
+	}
 	writeJson(configFile(), normalized);
 }
 
@@ -164,11 +223,18 @@ export function setConfigKey(key: ConfigKey, value: string) {
 	writeJson(configFile(), { ...current, [key]: normalized });
 }
 
-function normalizeConfigValue(key: ConfigKey, value: string): string | boolean {
+function normalizeConfigValue(key: ConfigKey, value: string): string | boolean | string[] {
 	if (key === "autoUpdate") {
 		if (value === "true") return true;
 		if (value === "false") return false;
 		throw new Error("autoUpdate must be true or false.");
+	}
+	if (key === "excludeProjects") {
+		return value
+			.split(",")
+			.map((path) => path.trim())
+			.filter((path) => path.length > 0)
+			.map(normalizeProject);
 	}
 	return normalizeConfigUrl(key, value);
 }
@@ -219,7 +285,8 @@ export function isLoggedIn(): boolean {
 }
 
 export function getPendingAuth(): PendingAuth | null {
-	return readRecoverablePrivateJson<PendingAuth>(pendingAuthFile());
+	const pending = readRecoverablePrivateJson<PendingAuth>(pendingAuthFile());
+	return pending?.authType === "clerk_oauth_device" ? pending : null;
 }
 
 export function setPendingAuth(pending: PendingAuth) {

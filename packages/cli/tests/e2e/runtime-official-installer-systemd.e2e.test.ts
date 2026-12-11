@@ -46,7 +46,6 @@ import {
 	convergeRuntimeManifest,
 } from "../../src/runtime/manifest";
 import type { RuntimeManifest } from "../../src/runtime/manifest-contract";
-import { runtimeCommandCurrentRevision } from "../../src/runtime/manifest-install";
 import type { HostedSkillSource } from "../../src/runtime/manifest-resources";
 import {
 	HOSTED_RUNTIME_BUNDLE_V2_MEDIA_TYPE,
@@ -54,10 +53,7 @@ import {
 	type RuntimeManifestLoad,
 } from "../../src/runtime/manifest-source";
 import { readComponentServiceState, runtimeComponentIsReady } from "../../src/runtime/observed";
-import { LEGACY_CLAWDI_MANAGED_PROVIDER_PLUGIN_ID } from "../../src/runtime/openclaw-legacy-provider-plugin";
-import { openClawPluginCapabilityConsentArgs } from "../../src/runtime/openclaw-plugin-cli";
 import { getRuntimePaths } from "../../src/runtime/paths";
-import { HERMES_DASHBOARD_BUILD_REVISION_FILE } from "../../src/runtime/runtime-systemd-reconciliation";
 import { ensureRuntimePlatformDirectory, ensureRuntimeStateDirs } from "../../src/runtime/state";
 import {
 	applySystemdRuntimeUpdate,
@@ -122,89 +118,6 @@ function runOpenClawAsRuntimeUser(input: {
 	);
 }
 
-function installLegacyManagedProviderPlugin(input: {
-	commandPath: string;
-	home: string;
-	configPath: string;
-	stateDir: string;
-	runtimeUid: number;
-	runtimeGid: number;
-}): { sourceDir: string; installDir: string } {
-	const sourceDir = join(
-		input.stateDir,
-		"managed-sources",
-		LEGACY_CLAWDI_MANAGED_PROVIDER_PLUGIN_ID,
-	);
-	const installDir = join(input.stateDir, "extensions", LEGACY_CLAWDI_MANAGED_PROVIDER_PLUGIN_ID);
-	mkdirSync(sourceDir, { recursive: true, mode: 0o700 });
-	chmodSync(dirname(sourceDir), 0o700);
-	chownSync(dirname(sourceDir), input.runtimeUid, input.runtimeGid);
-	writeFileSync(
-		join(sourceDir, "index.js"),
-		`export default { id: ${JSON.stringify(LEGACY_CLAWDI_MANAGED_PROVIDER_PLUGIN_ID)}, name: "Clawdi Managed Provider Metadata", register() {} };\n`,
-		{ mode: 0o600 },
-	);
-	writeFileSync(
-		join(sourceDir, "openclaw.plugin.json"),
-		`${JSON.stringify(
-			{
-				id: LEGACY_CLAWDI_MANAGED_PROVIDER_PLUGIN_ID,
-				enabledByDefault: true,
-				activation: { onStartup: false },
-				setup: {
-					providers: [{ id: "clawdi", authMethods: ["api-key"], envVars: ["CLAWDI_AI_API_KEY"] }],
-					requiresRuntime: false,
-				},
-				configSchema: { type: "object", additionalProperties: false, properties: {} },
-			},
-			null,
-			2,
-		)}\n`,
-		{ mode: 0o600 },
-	);
-	writeFileSync(
-		join(sourceDir, "package.json"),
-		`${JSON.stringify(
-			{
-				name: "@clawdi/openclaw-managed-provider",
-				version: "1.0.0",
-				private: true,
-				type: "module",
-				openclaw: { extensions: ["./index.js"] },
-			},
-			null,
-			2,
-		)}\n`,
-		{ mode: 0o600 },
-	);
-	chownTreeWithoutFollowingLinks(sourceDir, input.runtimeUid, input.runtimeGid);
-	const run = (args: string[]) =>
-		runOpenClawAsRuntimeUser({
-			commandPath: input.commandPath,
-			home: input.home,
-			configPath: input.configPath,
-			stateDir: input.stateDir,
-			args,
-		});
-	const consentArgs = openClawPluginCapabilityConsentArgs("install", (args) => {
-		const result = run(args);
-		return {
-			status: result.status,
-			stdout: String(result.stdout ?? ""),
-			stderr: String(result.stderr ?? ""),
-		};
-	});
-	const installed = run(["plugins", "install", sourceDir, "--force", ...consentArgs]);
-	expect(installed.status, installed.stderr).toBe(0);
-	const inspected = run(["plugins", "inspect", LEGACY_CLAWDI_MANAGED_PROVIDER_PLUGIN_ID, "--json"]);
-	expect(inspected.status, inspected.stderr).toBe(0);
-	expect(JSON.parse(String(inspected.stdout))).toMatchObject({
-		plugin: { id: LEGACY_CLAWDI_MANAGED_PROVIDER_PLUGIN_ID },
-		install: { source: "path", sourcePath: sourceDir, installPath: installDir },
-	});
-	return { sourceDir, installDir };
-}
-
 const OPENCLAW_PROVIDER_AUTH_E2E_HELPER = `
 import { pathToFileURL } from "node:url";
 const [sdkPath, action, rawTargets] = process.argv.slice(1);
@@ -246,7 +159,9 @@ for (const [index, target] of targets.entries()) {
       );
     }
   } else if (action === "inspect") {
-    const store = sdk.ensureAuthProfileStoreForLocalUpdate(agentDir);
+    const store = typeof sdk.ensureAuthProfileStoreForLocalUpdateAsync === "function"
+      ? await sdk.ensureAuthProfileStoreForLocalUpdateAsync(agentDir)
+      : sdk.ensureAuthProfileStoreForLocalUpdate(agentDir);
     observations.push({
       profiles: store.profiles,
       order: store.order,
@@ -678,15 +593,7 @@ exec /usr/bin/systemctl "$@"
 							runtime === "hermes"
 								? {
 										dashboard: {
-											args: [
-												"dashboard",
-												"--host",
-												"0.0.0.0",
-												"--port",
-												"9119",
-												"--no-open",
-												"--skip-build",
-											],
+											args: ["dashboard", "--host", "0.0.0.0", "--port", "9119", "--no-open"],
 										},
 									}
 								: {},
@@ -957,8 +864,10 @@ exec /usr/bin/systemctl "$@"
 					runUserSystemctl("show", unitName, "--property=MainPID", "--value").stdout,
 				);
 				expect(pid).toBeGreaterThan(1);
-				expect(pid).not.toBe(firstPids.get(unitName));
-				expect(readFileSync(`/proc/${pid}/environ`, "utf8").split("\0")).toContain(
+				// Native official base refreshes are reload-only; iforge must not restart
+				// an active gateway just because the installer changed base-unit bytes.
+				expect(pid).toBe(firstPids.get(unitName));
+				expect(readFileSync(`/proc/${pid}/environ`, "utf8").split("\0")).not.toContain(
 					"IFORGE_TEST_NATIVE_REFRESH=1",
 				);
 				expect(runUserSystemctl("show", unitName, "--property=NeedDaemonReload").stdout).toContain(
@@ -1335,15 +1244,6 @@ test("projects a large OpenClaw provider model-list reduction through the public
 		expect(providerAuthSdkPath).not.toBeNull();
 		if (!providerAuthSdkPath) throw new Error("official OpenClaw provider-auth SDK is unavailable");
 		expect(resolveSdk(runtimeHome, [commandPath], SDK_EXPORTS.sessionTranscript)).not.toBeNull();
-		const legacyProviderPlugin = installLegacyManagedProviderPlugin({
-			commandPath,
-			home: runtimeHome,
-			configPath,
-			stateDir: openClawStateDir,
-			runtimeUid,
-			runtimeGid,
-		});
-		const configWithLegacyProviderPlugin = JSON.parse(readFileSync(configPath, "utf8"));
 		const authTargets = [null, activeAgentDir, secondaryAgentDir];
 		const runProviderAuthHelper = (action: "seed" | "inspect") =>
 			spawnSync(
@@ -1463,7 +1363,7 @@ test("projects a large OpenClaw provider model-list reduction through the public
 			configPath,
 			`${JSON.stringify(
 				{
-					...configWithLegacyProviderPlugin,
+					...existingConfig,
 					agents: {
 						...existingConfig.agents,
 						list: [{ id: "main", workspace: null }],
@@ -1477,21 +1377,8 @@ test("projects a large OpenClaw provider model-list reduction through the public
 		chownSync(configPath, runtimeUid, runtimeGid);
 		const beforeBytes = Buffer.byteLength(readFileSync(configPath, "utf8"));
 		expect(beforeBytes).toBeGreaterThan(5_000);
-		expect(existsSync(legacyProviderPlugin.sourceDir)).toBe(true);
-		expect(existsSync(legacyProviderPlugin.installDir)).toBe(true);
-
 		const convergence = convergeRuntimeManifest(load, paths, { cacheLastGood: false });
 		expect(convergence.installErrors).toEqual([]);
-		const removedPlugin = runOpenClawAsRuntimeUser({
-			commandPath,
-			home: runtimeHome,
-			configPath,
-			stateDir: openClawStateDir,
-			args: ["plugins", "inspect", LEGACY_CLAWDI_MANAGED_PROVIDER_PLUGIN_ID, "--json"],
-		});
-		expect(removedPlugin.status).not.toBe(0);
-		expect(existsSync(legacyProviderPlugin.sourceDir)).toBe(false);
-		expect(existsSync(legacyProviderPlugin.installDir)).toBe(false);
 		const doctor = runOpenClawAsRuntimeUser({
 			commandPath,
 			home: runtimeHome,
@@ -2791,8 +2678,9 @@ WantedBy=default.target
 			10,
 		);
 		expect(repairedPid).toBeGreaterThan(1);
-		// Native unit adoption does not bypass proof that changed content was activated.
-		expect(repairedPid).not.toBe(tamperedPid);
+		// Tenant edits to an official base unit are native-owned and do not require
+		// a iforge restart when the iforge drop-in and environment are unchanged.
+		expect(repairedPid).toBe(tamperedPid);
 		expect((await converge()).installErrors).toEqual([]);
 		expect(runUserSystemctl("show", unitName, "--property=MainPID").stdout.trim()).toBe(
 			`MainPID=${repairedPid}`,
@@ -2967,13 +2855,6 @@ function installBehavioralGuardHermesRuntime(): void {
 	);
 	mkdirSync(join(dashboardRoot, "assets"), { recursive: true });
 	writeFileSync(join(dashboardRoot, "index.html"), "<html>Hermes dashboard</html>\n");
-	const commandRevision = runtimeCommandCurrentRevision(
-		join(HOSTED_RUNTIME_HOME, ".local", "bin", "hermes"),
-		HOSTED_RUNTIME_HOME,
-		HOSTED_RUNTIME_HOME,
-	);
-	if (!commandRevision) throw new Error("could not resolve the behavioral Hermes revision");
-	writeFileSync(join(dashboardRoot, HERMES_DASHBOARD_BUILD_REVISION_FILE), `${commandRevision}\n`);
 	chownTreeWithoutFollowingLinks(dashboardRoot, 10_001, 10_001);
 }
 
@@ -3062,15 +2943,7 @@ function behavioralGuardLoad(input: {
 					run: { args: ["gateway", "run"] },
 					services: {
 						dashboard: {
-							args: [
-								"dashboard",
-								"--host",
-								"0.0.0.0",
-								"--port",
-								"9119",
-								"--no-open",
-								"--skip-build",
-							],
+							args: ["dashboard", "--host", "0.0.0.0", "--port", "9119", "--no-open"],
 						},
 					},
 				},
@@ -3293,7 +3166,16 @@ exec /usr/bin/systemctl "$@"
 			);
 			return components?.entries.find((entry) => entry.component === "hermes-ui")?.status;
 		};
-		expect(await componentStatus()).toBe("ok");
+		const expectComponentStatusOk = async () => {
+			const deadline = Date.now() + VIRGIN_RUNTIME_PORT_TIMEOUT_MS;
+			let status = await componentStatus();
+			while (status !== "ok" && Date.now() < deadline) {
+				await Bun.sleep(100);
+				status = await componentStatus();
+			}
+			expect(status).toBe("ok");
+		};
+		await expectComponentStatusOk();
 		const initialGatewayEnvironment = readFileSync(
 			join(paths.systemdEnvRoot, "hermes-gateway.service.env"),
 			"utf8",
@@ -3310,7 +3192,7 @@ exec /usr/bin/systemctl "$@"
 		const failedFinalState = behavioralGuardObservableState(paths, skillRoot);
 		expect(directoryFileDigests(paths.runConfigRoot)).toEqual(initialRunConfigs);
 		expect(readFileSync(paths.appliedState, "utf8")).toBe(initialAppliedBytes);
-		expect(await componentStatus()).toBe("ok");
+		await expectComponentStatusOk();
 		expect(failedFinalState.appliedState.generation).toBe(1);
 		expect(failedFinalState.lastGood.generation).toBe(1);
 		expect(failedFinalState.skillTree["SKILL.md"]).toContain(
@@ -3346,7 +3228,7 @@ exec /usr/bin/systemctl "$@"
 		expect(readFileSync(failureMarker, "utf8").trim()).toBe("consumed");
 		expect(readFileSync(dashboardConfigPath, "utf8")).toBe(retainedBytes);
 		expect(readFileSync(paths.appliedState, "utf8")).toBe(retainedApplied);
-		expect(await componentStatus()).toBe("ok");
+		await expectComponentStatusOk();
 
 		const repaired = await convergeBehavioralGuard(generationThree, paths, generationThreeSkill);
 		expect([...repaired.installErrors, ...repaired.resourceProjectionErrors]).toEqual([]);

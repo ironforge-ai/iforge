@@ -1,0 +1,58 @@
+services:
+  fixture:
+    image: ${POSTGRES_DRILL_IMAGE:?use scripts/test.sh postgres-drill}
+    entrypoint: [bash, /repo/scripts/postgres-drill/tests/integration.sh]
+    volumes:
+      - ../../..:/repo:ro
+      - fixture:/fixture
+      - scratch:/scratch
+    tmpfs:
+      - /var/lib/postgresql:rw,size=1m
+    network_mode: none
+    cpus: 2
+    mem_limit: 1g
+  checks:
+    image: ${POSTGRES_DRILL_IMAGE:?use scripts/test.sh postgres-drill}
+    user: postgres
+    entrypoint: [bash, /repo/scripts/postgres-drill/tests/failure.sh]
+    volumes:
+      - ../../..:/repo:ro
+      - fixture:/fixture:ro
+      - scratch:/scratch
+    tmpfs:
+      - /var/lib/postgresql:rw,size=1m
+    network_mode: none
+    cpus: 2
+    mem_limit: 1g
+  commands:
+    image: python:3.13-slim
+    entrypoint: [python, -B, /repo/scripts/postgres-drill/tests/docker_commands.py]
+    volumes:
+      - ../../..:/repo:ro
+      - fixture:/fixture:ro
+    environment:
+      - POSTGRES_DRILL_IMAGE
+      - DRILL_TEST_PROJECT
+      - DRILL_TEST_ENV
+    network_mode: none
+  unit:
+    image: python:3.13-slim
+    entrypoint: [python, -B, -m, unittest, discover, -s, /repo/scripts/postgres-drill/tests, -p, 'test_*.py', -v]
+    volumes:
+      - ../../..:/repo:ro
+    network_mode: none
+  lint:
+    image: ghcr.io/astral-sh/ruff:0.16.4
+    volumes:
+      - ../../..:/repo:ro
+    entrypoint: [/ruff, check, --no-cache, /repo/scripts/postgres-drill]
+    network_mode: none
+  shellcheck:
+    image: koalaman/shellcheck:v0.11.0
+    volumes:
+      - ../../..:/repo:ro
+    entrypoint: [shellcheck, /repo/scripts/postgres-drill/fetch.sh, /repo/scripts/postgres-drill/check.sh, /repo/scripts/postgres-drill/tests/integration.sh, /repo/scripts/postgres-drill/tests/run.sh, /repo/scripts/postgres-drill/tests/failure.sh]
+    network_mode: none
+volumes:
+  fixture:
+  scratch:

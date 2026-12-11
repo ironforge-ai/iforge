@@ -18,14 +18,14 @@ export type CurrentUser = Schemas["CurrentUserResponse"];
 export type AccountSuspendedProblem = Schemas["AccountSuspendedProblem"];
 export type ApiKey = Schemas["ApiKeyResponse"];
 export type ApiKeyCreated = Schemas["ApiKeyCreated"];
-export type ApiKeyCreate = Schemas["ApiKeyCreate"];
-export type DeviceLookupResponse = Schemas["DeviceLookupResponse"];
 
 // ── Dashboard ────────────────────────────────────────────────────────────
 export type DashboardStats = Schemas["DashboardStatsResponse"];
 export type ContributionDay = Schemas["ContributionDayResponse"];
 
 // ── Sessions ─────────────────────────────────────────────────────────────
+export type AgentProfile = Schemas["AgentProfileResponse"];
+export type ProfileInventoryRequest = Schemas["ProfileInventoryRequest"];
 export type SessionListItem = Schemas["SessionListItemResponse"];
 export type SessionDetail = Schemas["SessionDetailResponse"];
 export type SessionMessage = Schemas["SessionMessageResponse"];

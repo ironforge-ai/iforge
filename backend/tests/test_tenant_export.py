@@ -756,7 +756,6 @@ async def test_export_coverage_completeness_and_secretish_dispositions() -> None
     for name in (
         "ai_provider_auth_payloads",
         "companion_installation_secrets",
-        "device_authorizations",
         "vault_credential_profiles",
     ):
         assert EXPORT_COVERAGE[name] == "excluded:secretish", name
@@ -1921,7 +1920,7 @@ async def test_storage_outage_fails_the_export_for_retry(
 
 
 async def _register_agent(
-    client: httpx.AsyncClient, machine_id: str, agent_type: str = "claude-code"
+    client: httpx.AsyncClient, machine_id: str, agent_type: str = "claude_code"
 ) -> str:
     """Register one agent through the real route and return its environment id."""
     response = await client.post(
@@ -1965,7 +1964,7 @@ async def test_equal_local_ids_from_two_agents_export_both_bodies(
     if protocol == "snapshot-v1":
         shared_local = f"shared-{uuid.uuid4().hex[:12]}"
         started = datetime.now(UTC).isoformat()
-        for agent, agent_type in (("one", "claude-code"), ("two", "codex")):
+        for agent, agent_type in (("one", "claude_code"), ("two", "codex")):
             env_id = await _register_agent(
                 client, f"export-{agent}-{uuid.uuid4().hex[:8]}", agent_type
             )

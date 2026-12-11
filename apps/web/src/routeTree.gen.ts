@@ -11,23 +11,32 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as ProtectedRouteImport } from './routes/_protected'
 import { Route as DesktopAuthRouteImport } from './routes/desktop-auth'
+import { Route as GetStartedDotmdRouteImport } from './routes/get-started[.]md'
+import { Route as LlmsDottxtRouteImport } from './routes/llms[.]txt'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
+import { Route as SkillDotmdRouteImport } from './routes/skill[.]md'
 import { Route as VaultRequestRouteImport } from './routes/vault-request'
+import { Route as DotwellKnownAppleAppSiteAssociationRouteImport } from './routes/[.]well-known/apple-app-site-association'
+import { Route as DotwellKnownAssetlinksDotjsonRouteImport } from './routes/[.]well-known/assetlinks[.]json'
 import { Route as ProtectedDashboardRouteImport } from './routes/_protected/_dashboard'
-import { Route as ProtectedCliAuthorizeRouteImport } from './routes/_protected/cli-authorize'
 import { Route as ProtectedDeactivatedRouteImport } from './routes/_protected/deactivated'
 import { Route as ProtectedRuntimeHandoffRouteImport } from './routes/_protected/runtime-handoff'
+import { Route as DesktopConnectRouteImport } from './routes/desktop.connect'
 import { Route as SIdRouteImport } from './routes/s/$id'
 import { Route as SChar123idChar125DotjsonRouteImport } from './routes/s/{$id}[.]json'
 import { Route as SChar123idChar125DotmdRouteImport } from './routes/s/{$id}[.]md'
 import { Route as ShareTokenRouteImport } from './routes/share/$token'
 import { Route as SignInSplatRouteImport } from './routes/sign-in/$'
 import { Route as SignUpSplatRouteImport } from './routes/sign-up/$'
+import { Route as DotwellKnownAgentSkillsIndexDotjsonRouteImport } from './routes/[.]well-known/agent-skills/index[.]json'
 import { Route as ProtectedDashboardIndexRouteImport } from './routes/_protected/_dashboard/index'
 import { Route as ProtectedDashboardAiProvidersRouteImport } from './routes/_protected/_dashboard/ai-providers'
+import { Route as ProtectedDashboardDashboardRouteImport } from './routes/_protected/_dashboard/dashboard'
 import { Route as ProtectedDashboardDeployRouteImport } from './routes/_protected/_dashboard/deploy'
 import { Route as ProtectedTerminalIdRouteImport } from './routes/_protected/terminal/$id'
+import { Route as ApiChatwootIdentityRouteImport } from './routes/api/chatwoot/identity'
+import { Route as SkillsIforgeSKILLDotmdRouteImport } from './routes/skills/iforge/SKILL[.]md'
 import { Route as ProtectedDashboardAdminIndexRouteImport } from './routes/_protected/_dashboard/admin/index'
 import { Route as ProtectedDashboardAgentsIndexRouteImport } from './routes/_protected/_dashboard/agents/index'
 import { Route as ProtectedDashboardAgentsIdRouteImport } from './routes/_protected/_dashboard/agents/$id'
@@ -76,6 +85,16 @@ const DesktopAuthRoute = DesktopAuthRouteImport.update({
   path: '/desktop-auth',
   getParentRoute: () => rootRouteImport,
 } as any)
+const GetStartedDotmdRoute = GetStartedDotmdRouteImport.update({
+  id: '/get-started.md',
+  path: '/get-started.md',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LlmsDottxtRoute = LlmsDottxtRouteImport.update({
+  id: '/llms.txt',
+  path: '/llms.txt',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SignInRoute = SignInRouteImport.update({
   id: '/sign-in',
   path: '/sign-in',
@@ -86,18 +105,30 @@ const SignUpRoute = SignUpRouteImport.update({
   path: '/sign-up',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SkillDotmdRoute = SkillDotmdRouteImport.update({
+  id: '/skill.md',
+  path: '/skill.md',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VaultRequestRoute = VaultRequestRouteImport.update({
   id: '/vault-request',
   path: '/vault-request',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DotwellKnownAppleAppSiteAssociationRoute =
+  DotwellKnownAppleAppSiteAssociationRouteImport.update({
+    id: '/.well-known/apple-app-site-association',
+    path: '/.well-known/apple-app-site-association',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+const DotwellKnownAssetlinksDotjsonRoute =
+  DotwellKnownAssetlinksDotjsonRouteImport.update({
+    id: '/.well-known/assetlinks.json',
+    path: '/.well-known/assetlinks.json',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ProtectedDashboardRoute = ProtectedDashboardRouteImport.update({
   id: '/_dashboard',
-  getParentRoute: () => ProtectedRoute,
-} as any)
-const ProtectedCliAuthorizeRoute = ProtectedCliAuthorizeRouteImport.update({
-  id: '/cli-authorize',
-  path: '/cli-authorize',
   getParentRoute: () => ProtectedRoute,
 } as any)
 const ProtectedDeactivatedRoute = ProtectedDeactivatedRouteImport.update({
@@ -109,6 +140,11 @@ const ProtectedRuntimeHandoffRoute = ProtectedRuntimeHandoffRouteImport.update({
   id: '/runtime-handoff',
   path: '/runtime-handoff',
   getParentRoute: () => ProtectedRoute,
+} as any)
+const DesktopConnectRoute = DesktopConnectRouteImport.update({
+  id: '/desktop/connect',
+  path: '/desktop/connect',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const SIdRoute = SIdRouteImport.update({
   id: '/s/$id',
@@ -141,6 +177,12 @@ const SignUpSplatRoute = SignUpSplatRouteImport.update({
   path: '/$',
   getParentRoute: () => SignUpRoute,
 } as any)
+const DotwellKnownAgentSkillsIndexDotjsonRoute =
+  DotwellKnownAgentSkillsIndexDotjsonRouteImport.update({
+    id: '/.well-known/agent-skills/index.json',
+    path: '/.well-known/agent-skills/index.json',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ProtectedDashboardIndexRoute = ProtectedDashboardIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -150,6 +192,12 @@ const ProtectedDashboardAiProvidersRoute =
   ProtectedDashboardAiProvidersRouteImport.update({
     id: '/ai-providers',
     path: '/ai-providers',
+    getParentRoute: () => ProtectedDashboardRoute,
+  } as any)
+const ProtectedDashboardDashboardRoute =
+  ProtectedDashboardDashboardRouteImport.update({
+    id: '/dashboard',
+    path: '/dashboard',
     getParentRoute: () => ProtectedDashboardRoute,
   } as any)
 const ProtectedDashboardDeployRoute =
@@ -162,6 +210,16 @@ const ProtectedTerminalIdRoute = ProtectedTerminalIdRouteImport.update({
   id: '/terminal/$id',
   path: '/terminal/$id',
   getParentRoute: () => ProtectedRoute,
+} as any)
+const ApiChatwootIdentityRoute = ApiChatwootIdentityRouteImport.update({
+  id: '/api/chatwoot/identity',
+  path: '/api/chatwoot/identity',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SkillsIforgeSKILLDotmdRoute = SkillsIforgeSKILLDotmdRouteImport.update({
+  id: '/skills/iforge/SKILL.md',
+  path: '/skills/iforge/SKILL.md',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const ProtectedDashboardAdminIndexRoute =
   ProtectedDashboardAdminIndexRouteImport.update({
@@ -395,21 +453,30 @@ const ProtectedDashboardAgentsIdProjectAccessProjectIdVaultsRoute =
 export interface FileRoutesByFullPath {
   '/': typeof ProtectedDashboardIndexRoute
   '/desktop-auth': typeof DesktopAuthRoute
+  '/get-started.md': typeof GetStartedDotmdRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/sign-in': typeof SignInRouteWithChildren
   '/sign-up': typeof SignUpRouteWithChildren
+  '/skill.md': typeof SkillDotmdRoute
   '/vault-request': typeof VaultRequestRoute
-  '/cli-authorize': typeof ProtectedCliAuthorizeRoute
+  '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
+  '/.well-known/assetlinks.json': typeof DotwellKnownAssetlinksDotjsonRoute
   '/deactivated': typeof ProtectedDeactivatedRoute
   '/runtime-handoff': typeof ProtectedRuntimeHandoffRoute
+  '/desktop/connect': typeof DesktopConnectRoute
   '/s/$id': typeof SIdRoute
   '/s/{$id}.json': typeof SChar123idChar125DotjsonRoute
   '/s/{$id}.md': typeof SChar123idChar125DotmdRoute
   '/share/$token': typeof ShareTokenRoute
   '/sign-in/$': typeof SignInSplatRoute
   '/sign-up/$': typeof SignUpSplatRoute
+  '/.well-known/agent-skills/index.json': typeof DotwellKnownAgentSkillsIndexDotjsonRoute
   '/ai-providers': typeof ProtectedDashboardAiProvidersRoute
+  '/dashboard': typeof ProtectedDashboardDashboardRoute
   '/deploy': typeof ProtectedDashboardDeployRoute
   '/terminal/$id': typeof ProtectedTerminalIdRoute
+  '/api/chatwoot/identity': typeof ApiChatwootIdentityRoute
+  '/skills/iforge/SKILL.md': typeof SkillsIforgeSKILLDotmdRoute
   '/agents/$id': typeof ProtectedDashboardAgentsIdRouteWithChildren
   '/channels/$id': typeof ProtectedDashboardChannelsIdRoute
   '/connectors/$name': typeof ProtectedDashboardConnectorsNameRoute
@@ -452,21 +519,30 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof ProtectedDashboardIndexRoute
   '/desktop-auth': typeof DesktopAuthRoute
+  '/get-started.md': typeof GetStartedDotmdRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/sign-in': typeof SignInRouteWithChildren
   '/sign-up': typeof SignUpRouteWithChildren
+  '/skill.md': typeof SkillDotmdRoute
   '/vault-request': typeof VaultRequestRoute
-  '/cli-authorize': typeof ProtectedCliAuthorizeRoute
+  '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
+  '/.well-known/assetlinks.json': typeof DotwellKnownAssetlinksDotjsonRoute
   '/deactivated': typeof ProtectedDeactivatedRoute
   '/runtime-handoff': typeof ProtectedRuntimeHandoffRoute
+  '/desktop/connect': typeof DesktopConnectRoute
   '/s/$id': typeof SIdRoute
   '/s/{$id}.json': typeof SChar123idChar125DotjsonRoute
   '/s/{$id}.md': typeof SChar123idChar125DotmdRoute
   '/share/$token': typeof ShareTokenRoute
   '/sign-in/$': typeof SignInSplatRoute
   '/sign-up/$': typeof SignUpSplatRoute
+  '/.well-known/agent-skills/index.json': typeof DotwellKnownAgentSkillsIndexDotjsonRoute
   '/ai-providers': typeof ProtectedDashboardAiProvidersRoute
+  '/dashboard': typeof ProtectedDashboardDashboardRoute
   '/deploy': typeof ProtectedDashboardDeployRoute
   '/terminal/$id': typeof ProtectedTerminalIdRoute
+  '/api/chatwoot/identity': typeof ApiChatwootIdentityRoute
+  '/skills/iforge/SKILL.md': typeof SkillsIforgeSKILLDotmdRoute
   '/channels/$id': typeof ProtectedDashboardChannelsIdRoute
   '/connectors/$name': typeof ProtectedDashboardConnectorsNameRoute
   '/memories/$id': typeof ProtectedDashboardMemoriesIdRoute
@@ -508,22 +584,31 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/_protected': typeof ProtectedRouteWithChildren
   '/desktop-auth': typeof DesktopAuthRoute
+  '/get-started.md': typeof GetStartedDotmdRoute
+  '/llms.txt': typeof LlmsDottxtRoute
   '/sign-in': typeof SignInRouteWithChildren
   '/sign-up': typeof SignUpRouteWithChildren
+  '/skill.md': typeof SkillDotmdRoute
   '/vault-request': typeof VaultRequestRoute
+  '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
+  '/.well-known/assetlinks.json': typeof DotwellKnownAssetlinksDotjsonRoute
   '/_protected/_dashboard': typeof ProtectedDashboardRouteWithChildren
-  '/_protected/cli-authorize': typeof ProtectedCliAuthorizeRoute
   '/_protected/deactivated': typeof ProtectedDeactivatedRoute
   '/_protected/runtime-handoff': typeof ProtectedRuntimeHandoffRoute
+  '/desktop/connect': typeof DesktopConnectRoute
   '/s/$id': typeof SIdRoute
   '/s/{$id}.json': typeof SChar123idChar125DotjsonRoute
   '/s/{$id}.md': typeof SChar123idChar125DotmdRoute
   '/share/$token': typeof ShareTokenRoute
   '/sign-in/$': typeof SignInSplatRoute
   '/sign-up/$': typeof SignUpSplatRoute
+  '/.well-known/agent-skills/index.json': typeof DotwellKnownAgentSkillsIndexDotjsonRoute
   '/_protected/_dashboard/ai-providers': typeof ProtectedDashboardAiProvidersRoute
+  '/_protected/_dashboard/dashboard': typeof ProtectedDashboardDashboardRoute
   '/_protected/_dashboard/deploy': typeof ProtectedDashboardDeployRoute
   '/_protected/terminal/$id': typeof ProtectedTerminalIdRoute
+  '/api/chatwoot/identity': typeof ApiChatwootIdentityRoute
+  '/skills/iforge/SKILL.md': typeof SkillsIforgeSKILLDotmdRoute
   '/_protected/_dashboard/': typeof ProtectedDashboardIndexRoute
   '/_protected/_dashboard/agents/$id': typeof ProtectedDashboardAgentsIdRouteWithChildren
   '/_protected/_dashboard/channels/$id': typeof ProtectedDashboardChannelsIdRoute
@@ -569,21 +654,30 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/desktop-auth'
+    | '/get-started.md'
+    | '/llms.txt'
     | '/sign-in'
     | '/sign-up'
+    | '/skill.md'
     | '/vault-request'
-    | '/cli-authorize'
+    | '/.well-known/apple-app-site-association'
+    | '/.well-known/assetlinks.json'
     | '/deactivated'
     | '/runtime-handoff'
+    | '/desktop/connect'
     | '/s/$id'
     | '/s/{$id}.json'
     | '/s/{$id}.md'
     | '/share/$token'
     | '/sign-in/$'
     | '/sign-up/$'
+    | '/.well-known/agent-skills/index.json'
     | '/ai-providers'
+    | '/dashboard'
     | '/deploy'
     | '/terminal/$id'
+    | '/api/chatwoot/identity'
+    | '/skills/iforge/SKILL.md'
     | '/agents/$id'
     | '/channels/$id'
     | '/connectors/$name'
@@ -626,21 +720,30 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/desktop-auth'
+    | '/get-started.md'
+    | '/llms.txt'
     | '/sign-in'
     | '/sign-up'
+    | '/skill.md'
     | '/vault-request'
-    | '/cli-authorize'
+    | '/.well-known/apple-app-site-association'
+    | '/.well-known/assetlinks.json'
     | '/deactivated'
     | '/runtime-handoff'
+    | '/desktop/connect'
     | '/s/$id'
     | '/s/{$id}.json'
     | '/s/{$id}.md'
     | '/share/$token'
     | '/sign-in/$'
     | '/sign-up/$'
+    | '/.well-known/agent-skills/index.json'
     | '/ai-providers'
+    | '/dashboard'
     | '/deploy'
     | '/terminal/$id'
+    | '/api/chatwoot/identity'
+    | '/skills/iforge/SKILL.md'
     | '/channels/$id'
     | '/connectors/$name'
     | '/memories/$id'
@@ -681,22 +784,31 @@ export interface FileRouteTypes {
     | '__root__'
     | '/_protected'
     | '/desktop-auth'
+    | '/get-started.md'
+    | '/llms.txt'
     | '/sign-in'
     | '/sign-up'
+    | '/skill.md'
     | '/vault-request'
+    | '/.well-known/apple-app-site-association'
+    | '/.well-known/assetlinks.json'
     | '/_protected/_dashboard'
-    | '/_protected/cli-authorize'
     | '/_protected/deactivated'
     | '/_protected/runtime-handoff'
+    | '/desktop/connect'
     | '/s/$id'
     | '/s/{$id}.json'
     | '/s/{$id}.md'
     | '/share/$token'
     | '/sign-in/$'
     | '/sign-up/$'
+    | '/.well-known/agent-skills/index.json'
     | '/_protected/_dashboard/ai-providers'
+    | '/_protected/_dashboard/dashboard'
     | '/_protected/_dashboard/deploy'
     | '/_protected/terminal/$id'
+    | '/api/chatwoot/identity'
+    | '/skills/iforge/SKILL.md'
     | '/_protected/_dashboard/'
     | '/_protected/_dashboard/agents/$id'
     | '/_protected/_dashboard/channels/$id'
@@ -741,13 +853,22 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   ProtectedRoute: typeof ProtectedRouteWithChildren
   DesktopAuthRoute: typeof DesktopAuthRoute
+  GetStartedDotmdRoute: typeof GetStartedDotmdRoute
+  LlmsDottxtRoute: typeof LlmsDottxtRoute
   SignInRoute: typeof SignInRouteWithChildren
   SignUpRoute: typeof SignUpRouteWithChildren
+  SkillDotmdRoute: typeof SkillDotmdRoute
   VaultRequestRoute: typeof VaultRequestRoute
+  DotwellKnownAppleAppSiteAssociationRoute: typeof DotwellKnownAppleAppSiteAssociationRoute
+  DotwellKnownAssetlinksDotjsonRoute: typeof DotwellKnownAssetlinksDotjsonRoute
+  DesktopConnectRoute: typeof DesktopConnectRoute
   SIdRoute: typeof SIdRoute
   SChar123idChar125DotjsonRoute: typeof SChar123idChar125DotjsonRoute
   SChar123idChar125DotmdRoute: typeof SChar123idChar125DotmdRoute
   ShareTokenRoute: typeof ShareTokenRoute
+  DotwellKnownAgentSkillsIndexDotjsonRoute: typeof DotwellKnownAgentSkillsIndexDotjsonRoute
+  ApiChatwootIdentityRoute: typeof ApiChatwootIdentityRoute
+  SkillsIforgeSKILLDotmdRoute: typeof SkillsIforgeSKILLDotmdRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -766,6 +887,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DesktopAuthRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/get-started.md': {
+      id: '/get-started.md'
+      path: '/get-started.md'
+      fullPath: '/get-started.md'
+      preLoaderRoute: typeof GetStartedDotmdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/llms.txt': {
+      id: '/llms.txt'
+      path: '/llms.txt'
+      fullPath: '/llms.txt'
+      preLoaderRoute: typeof LlmsDottxtRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/sign-in': {
       id: '/sign-in'
       path: '/sign-in'
@@ -780,6 +915,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignUpRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/skill.md': {
+      id: '/skill.md'
+      path: '/skill.md'
+      fullPath: '/skill.md'
+      preLoaderRoute: typeof SkillDotmdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/vault-request': {
       id: '/vault-request'
       path: '/vault-request'
@@ -787,18 +929,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VaultRequestRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/.well-known/apple-app-site-association': {
+      id: '/.well-known/apple-app-site-association'
+      path: '/.well-known/apple-app-site-association'
+      fullPath: '/.well-known/apple-app-site-association'
+      preLoaderRoute: typeof DotwellKnownAppleAppSiteAssociationRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/.well-known/assetlinks.json': {
+      id: '/.well-known/assetlinks.json'
+      path: '/.well-known/assetlinks.json'
+      fullPath: '/.well-known/assetlinks.json'
+      preLoaderRoute: typeof DotwellKnownAssetlinksDotjsonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_protected/_dashboard': {
       id: '/_protected/_dashboard'
       path: ''
       fullPath: '/'
       preLoaderRoute: typeof ProtectedDashboardRouteImport
-      parentRoute: typeof ProtectedRoute
-    }
-    '/_protected/cli-authorize': {
-      id: '/_protected/cli-authorize'
-      path: '/cli-authorize'
-      fullPath: '/cli-authorize'
-      preLoaderRoute: typeof ProtectedCliAuthorizeRouteImport
       parentRoute: typeof ProtectedRoute
     }
     '/_protected/deactivated': {
@@ -814,6 +963,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/runtime-handoff'
       preLoaderRoute: typeof ProtectedRuntimeHandoffRouteImport
       parentRoute: typeof ProtectedRoute
+    }
+    '/desktop/connect': {
+      id: '/desktop/connect'
+      path: '/desktop/connect'
+      fullPath: '/desktop/connect'
+      preLoaderRoute: typeof DesktopConnectRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/s/$id': {
       id: '/s/$id'
@@ -857,6 +1013,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SignUpSplatRouteImport
       parentRoute: typeof SignUpRoute
     }
+    '/.well-known/agent-skills/index.json': {
+      id: '/.well-known/agent-skills/index.json'
+      path: '/.well-known/agent-skills/index.json'
+      fullPath: '/.well-known/agent-skills/index.json'
+      preLoaderRoute: typeof DotwellKnownAgentSkillsIndexDotjsonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_protected/_dashboard/': {
       id: '/_protected/_dashboard/'
       path: '/'
@@ -869,6 +1032,13 @@ declare module '@tanstack/react-router' {
       path: '/ai-providers'
       fullPath: '/ai-providers'
       preLoaderRoute: typeof ProtectedDashboardAiProvidersRouteImport
+      parentRoute: typeof ProtectedDashboardRoute
+    }
+    '/_protected/_dashboard/dashboard': {
+      id: '/_protected/_dashboard/dashboard'
+      path: '/dashboard'
+      fullPath: '/dashboard'
+      preLoaderRoute: typeof ProtectedDashboardDashboardRouteImport
       parentRoute: typeof ProtectedDashboardRoute
     }
     '/_protected/_dashboard/deploy': {
@@ -884,6 +1054,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/terminal/$id'
       preLoaderRoute: typeof ProtectedTerminalIdRouteImport
       parentRoute: typeof ProtectedRoute
+    }
+    '/api/chatwoot/identity': {
+      id: '/api/chatwoot/identity'
+      path: '/api/chatwoot/identity'
+      fullPath: '/api/chatwoot/identity'
+      preLoaderRoute: typeof ApiChatwootIdentityRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/skills/iforge/SKILL.md': {
+      id: '/skills/iforge/SKILL.md'
+      path: '/skills/iforge/SKILL.md'
+      fullPath: '/skills/iforge/SKILL.md'
+      preLoaderRoute: typeof SkillsIforgeSKILLDotmdRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/_protected/_dashboard/admin/': {
       id: '/_protected/_dashboard/admin/'
@@ -1230,6 +1414,7 @@ const ProtectedDashboardAgentsIdRouteWithChildren =
 
 interface ProtectedDashboardRouteChildren {
   ProtectedDashboardAiProvidersRoute: typeof ProtectedDashboardAiProvidersRoute
+  ProtectedDashboardDashboardRoute: typeof ProtectedDashboardDashboardRoute
   ProtectedDashboardDeployRoute: typeof ProtectedDashboardDeployRoute
   ProtectedDashboardIndexRoute: typeof ProtectedDashboardIndexRoute
   ProtectedDashboardAgentsIdRoute: typeof ProtectedDashboardAgentsIdRouteWithChildren
@@ -1256,6 +1441,7 @@ interface ProtectedDashboardRouteChildren {
 
 const ProtectedDashboardRouteChildren: ProtectedDashboardRouteChildren = {
   ProtectedDashboardAiProvidersRoute: ProtectedDashboardAiProvidersRoute,
+  ProtectedDashboardDashboardRoute: ProtectedDashboardDashboardRoute,
   ProtectedDashboardDeployRoute: ProtectedDashboardDeployRoute,
   ProtectedDashboardIndexRoute: ProtectedDashboardIndexRoute,
   ProtectedDashboardAgentsIdRoute: ProtectedDashboardAgentsIdRouteWithChildren,
@@ -1286,7 +1472,6 @@ const ProtectedDashboardRouteWithChildren =
 
 interface ProtectedRouteChildren {
   ProtectedDashboardRoute: typeof ProtectedDashboardRouteWithChildren
-  ProtectedCliAuthorizeRoute: typeof ProtectedCliAuthorizeRoute
   ProtectedDeactivatedRoute: typeof ProtectedDeactivatedRoute
   ProtectedRuntimeHandoffRoute: typeof ProtectedRuntimeHandoffRoute
   ProtectedTerminalIdRoute: typeof ProtectedTerminalIdRoute
@@ -1295,7 +1480,6 @@ interface ProtectedRouteChildren {
 
 const ProtectedRouteChildren: ProtectedRouteChildren = {
   ProtectedDashboardRoute: ProtectedDashboardRouteWithChildren,
-  ProtectedCliAuthorizeRoute: ProtectedCliAuthorizeRoute,
   ProtectedDeactivatedRoute: ProtectedDeactivatedRoute,
   ProtectedRuntimeHandoffRoute: ProtectedRuntimeHandoffRoute,
   ProtectedTerminalIdRoute: ProtectedTerminalIdRoute,
@@ -1331,13 +1515,24 @@ const SignUpRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   ProtectedRoute: ProtectedRouteWithChildren,
   DesktopAuthRoute: DesktopAuthRoute,
+  GetStartedDotmdRoute: GetStartedDotmdRoute,
+  LlmsDottxtRoute: LlmsDottxtRoute,
   SignInRoute: SignInRouteWithChildren,
   SignUpRoute: SignUpRouteWithChildren,
+  SkillDotmdRoute: SkillDotmdRoute,
   VaultRequestRoute: VaultRequestRoute,
+  DotwellKnownAppleAppSiteAssociationRoute:
+    DotwellKnownAppleAppSiteAssociationRoute,
+  DotwellKnownAssetlinksDotjsonRoute: DotwellKnownAssetlinksDotjsonRoute,
+  DesktopConnectRoute: DesktopConnectRoute,
   SIdRoute: SIdRoute,
   SChar123idChar125DotjsonRoute: SChar123idChar125DotjsonRoute,
   SChar123idChar125DotmdRoute: SChar123idChar125DotmdRoute,
   ShareTokenRoute: ShareTokenRoute,
+  DotwellKnownAgentSkillsIndexDotjsonRoute:
+    DotwellKnownAgentSkillsIndexDotjsonRoute,
+  ApiChatwootIdentityRoute: ApiChatwootIdentityRoute,
+  SkillsIforgeSKILLDotmdRoute: SkillsIforgeSKILLDotmdRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

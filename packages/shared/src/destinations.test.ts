@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DESTINATIONS } from "./destinations";
 
@@ -25,12 +25,15 @@ function readRepoFile(relativePath: string): string {
 	return readFileSync(join(REPO_ROOT, relativePath), "utf8");
 }
 
-function expectNoUpstreamHost(relativePath: string): void {
+function expectNoUpstreamHost(
+	relativePath: string,
+	needles: readonly string[] = [UPSTREAM_APEX],
+): void {
 	const text = readRepoFile(relativePath);
 	const offenders = text
 		.split("\n")
 		.map((line, index) => ({ line, number: index + 1 }))
-		.filter((entry) => entry.line.includes(UPSTREAM_APEX))
+		.filter((entry) => needles.some((needle) => entry.line.includes(needle)))
 		.map((entry) => `${relativePath}:${entry.number}: ${entry.line.trim()}`);
 	expect(offenders).toEqual([]);
 }
@@ -110,7 +113,7 @@ describe("DESTINATIONS", () => {
 			expect(raw).not.toContain("?");
 			expect(raw).not.toContain("#");
 			// Origin-shaped members carry no trailing slash: the canonical origin form is
-			// what `isProductionCloudApiOrigin`'s exact `===` compares against.
+			// what an exact origin `===` comparison needs.
 			expect(`${member}:${raw.endsWith("/")}`).toBe(`${member}:false`);
 		}
 	});
@@ -270,16 +273,17 @@ describe("baked-in build defaults agree with the authority", () => {
 });
 
 /**
- * The desktop app (06.1-14, D-08/D-23). Its main process exposes a privileged preload bridge
- * to whatever origin DASHBOARD_ORIGIN names and hands the bundled CLI its production API
- * origins, so each must come from the authority and no upstream host may survive beside it
+ * The desktop app (06.1-14, D-08/D-23). It embeds the dashboard in a sandboxed window pinned to
+ * the origin `dashboard-window.ts` defaults to (#1842 replaced the system-browser launcher
+ * `dashboard-browser.ts`, which #1751 had introduced) and hands the bundled CLI its production
+ * API origins, so each must come from the authority and no upstream host may survive beside it
  * (T-06.1-22).
  */
 describe("the desktop app reaches only the authority's hosts", () => {
 	const DESKTOP_SOURCES = [
 		"apps/desktop/src/main.ts",
 		"apps/desktop/src/native-cli.ts",
-		"apps/desktop/src/shell-preload.ts",
+		"apps/desktop/src/dashboard-window.ts",
 		"apps/desktop/scripts/smoke-packaged.mjs",
 		"apps/desktop/scripts/fake-native-smoke.sh",
 		"apps/desktop/README.md",
@@ -291,11 +295,8 @@ describe("the desktop app reaches only the authority's hosts", () => {
 	});
 
 	test("the dashboard origin and both API origins are read from DESTINATIONS", () => {
-		expect(readRepoFile("apps/desktop/src/main.ts")).toContain(
-			"const DASHBOARD_ORIGIN = DESTINATIONS.dashboardOrigin;",
-		);
-		expect(readRepoFile("apps/desktop/src/shell-preload.ts")).toContain(
-			"location.origin === DESTINATIONS.dashboardOrigin",
+		expect(readRepoFile("apps/desktop/src/dashboard-window.ts")).toContain(
+			"export const DASHBOARD_ORIGIN: string = DESTINATIONS.dashboardOrigin;",
 		);
 		const nativeCli = readRepoFile("apps/desktop/src/native-cli.ts");
 		expect(nativeCli).toContain("const PRODUCTION_CLOUD_API_URL = DESTINATIONS.cloudApiOrigin;");
@@ -309,6 +310,50 @@ describe("the desktop app reaches only the authority's hosts", () => {
 		};
 		expect(manifest.homepage).toBe(DESTINATIONS.webOrigin);
 		expect(manifest.build.linux.maintainer).toContain(`<${DESTINATIONS.supportEmail}>`);
+	});
+});
+
+/**
+ * The mobile app (06.5 D-07, D-18). It is merged and rebranded but not shipped, so what it must
+ * never do is name an upstream host or claim the upstream app id: a build pointing at Clawdi
+ * hosts or the `ai.clawdi.app` id is the spoofing case T-06.5-50 names, and a bundle id that
+ * disagrees with the app-link `appId` makes the association files open no app (T-06.5-51).
+ */
+describe("the mobile app names only the authority's hosts and the iforge app id", () => {
+	const UPSTREAM_MOBILE_NEEDLES = [UPSTREAM_APEX, "clawdi.dev", "ai.clawdi.app"] as const;
+	const MOBILE_CONFIG_DIR = join(REPO_ROOT, "apps/mobile/src/lib/config");
+	const MOBILE_SOURCES = [
+		"apps/mobile/app.config.js",
+		"apps/mobile/eas.json",
+		...readdirSync(MOBILE_CONFIG_DIR).map((name) => `apps/mobile/src/lib/config/${name}`),
+	];
+
+	test("no upstream host or app id survives in the mobile config files", () => {
+		for (const relativePath of MOBILE_SOURCES) {
+			expectNoUpstreamHost(relativePath, UPSTREAM_MOBILE_NEEDLES);
+		}
+	});
+
+	test("the bundle id and the Android package equal the app-link appId", () => {
+		const links = readRepoFile("apps/web/src/lib/app-links.server.ts");
+		const appId = /^const appId = "([^"]+)";$/m.exec(links)?.[1];
+		expect(appId).toBe("dev.iforge.app");
+		const config = readRepoFile("apps/mobile/app.config.js");
+		expect(config).toContain(`bundleIdentifier: "${appId}"`);
+		expect(config).toContain(`package: "${appId}"`);
+	});
+
+	test("the app identity is iforge", () => {
+		const config = readRepoFile("apps/mobile/app.config.js");
+		expect(config).toContain('name: "iforge"');
+		expect(config).toContain('slug: "iforge"');
+		expect(config).toContain('scheme: "iforge"');
+		const manifest = JSON.parse(readRepoFile("apps/mobile/package.json")) as { name: string };
+		expect(manifest.name).toBe("@iforge/mobile");
+		// Store product ids are prefixed by the app id they are configured under.
+		const products = readRepoFile("apps/mobile/src/platform/store/compute-subscription.ts");
+		expect(products).toContain('"dev.iforge.app.compute.basic.monthly"');
+		expect(products).not.toContain("ai.clawdi.app");
 	});
 });
 

@@ -1,4 +1,5 @@
 import chalk from "chalk";
+import { emit } from "../lib/command-output";
 
 import { projectAlias, projectAuthOrExit } from "../lib/project-command-utils";
 import { listProjects } from "../lib/project-resolver";
@@ -12,7 +13,7 @@ export async function projectListCommand(opts: {
 	json?: boolean;
 	sharedWithMe?: boolean;
 	owned?: boolean;
-	includeEnvs?: boolean;
+	includeWorkspaces?: boolean;
 }): Promise<void> {
 	const ctx = await projectAuthOrExit();
 	if (!ctx) return;
@@ -25,16 +26,16 @@ export async function projectListCommand(opts: {
 
 	const projects = await listProjects(apiUrl, apiKey);
 	const environmentProjects = projects.filter((s) => s.kind === "environment");
-	const defaultProjects = opts.includeEnvs
+	const defaultProjects = opts.includeWorkspaces
 		? projects
 		: projects.filter((s) => s.kind !== "environment");
 	const owned = defaultProjects.filter((s) => s.is_owner !== false && s.kind !== "environment");
 	const shared = defaultProjects.filter((s) => s.is_owner === false);
-	const machines = opts.includeEnvs
+	const machines = opts.includeWorkspaces
 		? projects.filter((s) => s.kind === "environment" && s.is_owner !== false)
 		: [];
 	const visibleProjects = opts.sharedWithMe ? shared : opts.owned ? owned : projects;
-	const filteredVisibleProjects = opts.includeEnvs
+	const filteredVisibleProjects = opts.includeWorkspaces
 		? visibleProjects
 		: visibleProjects.filter((s) => s.kind !== "environment");
 
@@ -44,50 +45,45 @@ export async function projectListCommand(opts: {
 			slug: s.slug,
 			name: s.name,
 			kind: s.kind,
-			is_owner: true,
-			owner_display: s.owner_display ?? null,
-			owner_handle: s.owner_handle ?? null,
+			isOwner: true,
+			ownerDisplay: s.owner_display ?? null,
+			ownerHandle: s.owner_handle ?? null,
 		}));
 		const sharedProjects = shared.map((s) => ({
 			id: s.id,
 			slug: s.slug,
 			name: s.name,
 			kind: s.kind,
-			is_owner: false,
-			owner_display: s.owner_display ?? null,
-			owner_handle: s.owner_handle ?? null,
+			isOwner: false,
+			ownerDisplay: s.owner_display ?? null,
+			ownerHandle: s.owner_handle ?? null,
 		}));
-		console.log(
-			JSON.stringify(
-				{
-					projects: filteredVisibleProjects.map((s) => ({
+		emit({
+			schemaVersion: "clawdi.projectList.v2",
+			projects: filteredVisibleProjects.map((s) => ({
+				id: s.id,
+				slug: s.slug,
+				name: s.name,
+				kind: s.kind,
+				isOwner: s.is_owner !== false,
+				ownerDisplay: s.owner_display ?? null,
+				ownerHandle: s.owner_handle ?? null,
+			})),
+			ownedProjects,
+			sharedProjects,
+			environmentProjects: opts.includeWorkspaces
+				? environmentProjects.map((s) => ({
 						id: s.id,
 						slug: s.slug,
 						name: s.name,
 						kind: s.kind,
-						is_owner: s.is_owner !== false,
-						owner_display: s.owner_display ?? null,
-						owner_handle: s.owner_handle ?? null,
-					})),
-					owned_projects: ownedProjects,
-					shared_projects: sharedProjects,
-					environment_projects: opts.includeEnvs
-						? environmentProjects.map((s) => ({
-								id: s.id,
-								slug: s.slug,
-								name: s.name,
-								kind: s.kind,
-								is_owner: s.is_owner !== false,
-								owner_display: s.owner_display ?? null,
-								owner_handle: s.owner_handle ?? null,
-							}))
-						: [],
-					hidden_environment_project_count: opts.includeEnvs ? 0 : environmentProjects.length,
-				},
-				null,
-				2,
-			),
-		);
+						isOwner: s.is_owner !== false,
+						ownerDisplay: s.owner_display ?? null,
+						ownerHandle: s.owner_handle ?? null,
+					}))
+				: [],
+			hiddenEnvironmentProjectCount: opts.includeWorkspaces ? 0 : environmentProjects.length,
+		});
 		return;
 	}
 
@@ -103,10 +99,10 @@ export async function projectListCommand(opts: {
 			console.log("No projects yet.");
 			console.log(`Create one: ${chalk.cyan('iforge project create "Engineering"')}`);
 		}
-		if (!opts.includeEnvs && environmentProjects.length > 0 && !opts.sharedWithMe) {
+		if (!opts.includeWorkspaces && environmentProjects.length > 0 && !opts.sharedWithMe) {
 			console.log(
 				chalk.gray(
-					`Hidden Agent Workspaces: ${environmentProjects.length}. Show them with \`iforge project list --include-workspaces\`.`,
+					`Hidden agent workspaces: ${environmentProjects.length}. Show them with \`iforge project list --include-workspaces\`.`,
 				),
 			);
 		}
@@ -131,8 +127,8 @@ export async function projectListCommand(opts: {
 
 	if (!opts.sharedWithMe && machines.length > 0) {
 		if (owned.length > 0) console.log();
-		console.log(chalk.bold(`Agent Workspaces (${machines.length}):`));
-		console.log(chalk.gray("  Private resources permanently used by one registered Agent."));
+		console.log(chalk.bold(`Agent workspaces (${machines.length}):`));
+		console.log(chalk.gray("  Private resources permanently used by one registered agent."));
 		for (const s of machines) {
 			const alias = projectAlias(s);
 			console.log(
@@ -148,7 +144,7 @@ export async function projectListCommand(opts: {
 	if (!opts.owned && shared.length > 0) {
 		if (!opts.sharedWithMe) console.log();
 		console.log(chalk.bold(`Shared with me (${shared.length}):`));
-		console.log(chalk.gray("  Viewer access is read-only. Link to an Agent when needed."));
+		console.log(chalk.gray("  Viewer access is read-only. Link to an agent when needed."));
 		for (const s of shared) {
 			const alias = projectAlias(s);
 			console.log(
@@ -159,16 +155,16 @@ export async function projectListCommand(opts: {
 			);
 			console.log(`    ${chalk.gray(`Open:  iforge project show ${alias}`)}`);
 			console.log(
-				`    ${chalk.gray(`Link to Agent: iforge agent projects link <agent-id> --project ${alias}`)}`,
+				`    ${chalk.gray(`Link to agent: iforge agent projects link <agent-id> --project ${alias}`)}`,
 			);
 		}
 	}
 
-	if (!opts.includeEnvs && environmentProjects.length > 0 && !opts.sharedWithMe) {
+	if (!opts.includeWorkspaces && environmentProjects.length > 0 && !opts.sharedWithMe) {
 		if (owned.length > 0 || shared.length > 0) console.log();
 		console.log(
 			chalk.gray(
-				`Hidden Agent Workspaces: ${environmentProjects.length}. Show them with \`iforge project list --include-workspaces\`.`,
+				`Hidden agent workspaces: ${environmentProjects.length}. Show them with \`iforge project list --include-workspaces\`.`,
 			),
 		);
 	}

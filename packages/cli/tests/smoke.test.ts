@@ -72,9 +72,78 @@ describe("CLI smoke — src entry", () => {
 		expect(stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
 	});
 
+	it.each([false, true])(
+		"startup removes only obsolete rename journals (CLAWDI_HOME=%s)",
+		async (override) => {
+			const { tmpdir } = await import("node:os");
+			const { existsSync, mkdtempSync, readFileSync, rmSync } = await import("node:fs");
+			const root = mkdtempSync(join(tmpdir(), "clawdi-smoke-profile-journal-"));
+			const state = join(root, override ? "custom-state" : ".iforge");
+			const journal = join(state, "profile-renames");
+			const receipts = join(state, "sessions.lock");
+			mkdirSync(journal, { recursive: true });
+			writeFileSync(join(journal, "obsolete.json"), "legacy-journal");
+			writeFileSync(receipts, "unchanged-receipts");
+			try {
+				const env = { HOME: root, CLAWDI_HOME: override ? state : undefined };
+				expect((await runCli(["--version"], env)).code).toBe(0);
+				expect(existsSync(journal)).toBeFalse();
+				expect(readFileSync(receipts, "utf8")).toBe("unchanged-receipts");
+				expect((await runCli(["--version"], env)).code).toBe(0);
+			} finally {
+				rmSync(root, { recursive: true, force: true });
+			}
+		},
+	);
+
 	it("--help lists ordinary commands and hides Hosted operator surfaces", async () => {
 		const { stdout, code } = await runCli(["--help"]);
 		expect(code).toBe(0);
+		const groupHeadings = [
+			"Get started",
+			"Sync",
+			"Context",
+			"Secrets",
+			"Cloud Agents",
+			"Maintenance",
+		];
+		let previousHeadingOffset = -1;
+		for (const heading of groupHeadings) {
+			expect(stdout).toContain(`${heading}\n`);
+			const headingOffset = stdout.indexOf(`${heading}\n`);
+			expect(headingOffset).toBeGreaterThan(previousHeadingOffset);
+			previousHeadingOffset = headingOffset;
+		}
+		for (const command of [
+			"auth",
+			"status",
+			"wallet",
+			"config",
+			"setup",
+			"teardown",
+			"push",
+			"pull",
+			"daemon",
+			"ai-provider",
+			"channel",
+			"vault",
+			"read",
+			"inject",
+			"skill",
+			"session",
+			"memory",
+			"doctor",
+			"update",
+			"mcp",
+			"run",
+			"project",
+			"agent",
+			"inbox",
+			"help",
+		]) {
+			const commandRows = stdout.match(new RegExp(`^  ${command}(?:\\||\\s)`, "gm")) ?? [];
+			expect(commandRows).toHaveLength(1);
+		}
 		for (const cmd of [
 			"auth",
 			"status",
@@ -139,11 +208,11 @@ describe("CLI smoke — src entry", () => {
 			expect(code).toBe(0);
 			const parsed = JSON.parse(stdout);
 			expect(parsed.schemaVersion).toBe("clawdi.capabilities.v1");
-			expect(parsed.commands).toContain("runtime");
-			expect(parsed.commands).toContain("deploy");
-			expect(parsed.commands).toContain("channel");
-			expect(parsed.updateMode).toBe("local-self-update");
-			expect(parsed.providerApply).toBeUndefined();
+			expect(parsed.capabilities.commands).toContain("runtime");
+			expect(parsed.capabilities.commands).toContain("deploy");
+			expect(parsed.capabilities.commands).toContain("channel");
+			expect(parsed.capabilities.updateMode).toBe("local-self-update");
+			expect(parsed.capabilities.providerApply).toBeUndefined();
 		} finally {
 			rmSync(fakeHome, { recursive: true, force: true });
 		}
@@ -201,10 +270,10 @@ describe("CLI smoke — src entry", () => {
 		}
 	});
 
-	it("hides config paths and --runtime-service while preserving both parsers", async () => {
+	it("shows config paths and hides --runtime-service while preserving both parsers", async () => {
 		const configHelp = await runCli(["config", "--help"]);
 		expect(configHelp.code).toBe(0);
-		expect(configHelp.stdout).not.toMatch(/^\s+paths(?:\s|$)/m);
+		expect(configHelp.stdout).toMatch(/^\s+paths(?:\s|$)/m);
 
 		const runHelp = await runCli(["run", "--help"]);
 		expect(runHelp.code).toBe(0);
@@ -225,7 +294,7 @@ describe("CLI smoke — src entry", () => {
 			});
 			expect(parsed.code).toBe(1);
 			expect(parsed.stderr).not.toContain("unknown option");
-			expect(parsed.stdout).toContain("No hosted run config for hermes");
+			expect(parsed.stderr).toContain("No hosted run config for hermes");
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -384,8 +453,8 @@ describe("CLI smoke — src entry", () => {
 				IFORGE_RUN_DIR: join(root, "run", "clawdi"),
 			});
 			expect(result.code).not.toBe(0);
-			expect(result.stderr).toContain("disabled in hosted runtime mode");
-			expect(result.stderr).toContain("managed by the hosted runtime installation");
+			expect(result.stderr).toContain("disabled inside Cloud Agents");
+			expect(result.stderr).toContain("managed by the Cloud Agent runtime");
 		} finally {
 			rmSync(root, { recursive: true, force: true });
 		}
@@ -399,7 +468,7 @@ describe("CLI smoke — src entry", () => {
 		mkdirSync(fakeHome, { recursive: true });
 
 		try {
-			const proc = Bun.spawn(["bun", srcEntry, "status"], {
+			const proc = Bun.spawn(["bun", srcEntry, "status", "--json"], {
 				stdout: "pipe",
 				stderr: "pipe",
 				env: { ...process.env, HOME: fakeHome, IFORGE_API_URL: "http://127.0.0.1:0" },
@@ -407,7 +476,7 @@ describe("CLI smoke — src entry", () => {
 			const stdout = await new Response(proc.stdout).text();
 			const code = await proc.exited;
 			expect(code).toBe(0);
-			// stdout is piped (non-TTY), so status auto-renders JSON.
+			// JSON is emitted only when explicitly requested.
 			const parsed = JSON.parse(stdout);
 			expect(parsed.loggedIn).toBe(false);
 		} finally {
@@ -436,6 +505,65 @@ describe("CLI smoke — src entry", () => {
 			expect(code).toBe(0);
 		} finally {
 			rmSync(fakeHome, { recursive: true, force: true });
+		}
+	});
+
+	it("config get prints the effective default value", async () => {
+		const { tmpdir } = await import("node:os");
+		const { mkdirSync, rmSync } = await import("node:fs");
+		const fakeHome = join(tmpdir(), `clawdi-smoke-cfg-get-${Date.now()}`);
+		mkdirSync(fakeHome, { recursive: true });
+
+		try {
+			const result = await runCli(["config", "get", "apiUrl"], {
+				HOME: fakeHome,
+				IFORGE_API_URL: undefined,
+				IFORGE_NO_AUTO_UPDATE: undefined,
+			});
+			expect(result.code).toBe(0);
+			expect(result.stdout.trim()).toBe("http://localhost:8000");
+			expect(result.stderr).toBe("");
+		} finally {
+			rmSync(fakeHome, { recursive: true, force: true });
+		}
+	});
+
+	it("config list JSON includes effective values and their sources", async () => {
+		const { tmpdir } = await import("node:os");
+		const { mkdirSync, rmSync, writeFileSync } = await import("node:fs");
+		const fakeHome = join(tmpdir(), `clawdi-smoke-cfg-list-${Date.now()}`);
+		mkdirSync(join(fakeHome, ".iforge"), { recursive: true });
+		writeFileSync(
+			join(fakeHome, ".iforge", "config.json"),
+			JSON.stringify({ apiUrl: "https://disk.example", autoUpdate: false }),
+		);
+
+		try {
+			const result = await runCli(["config", "list", "--json"], {
+				HOME: fakeHome,
+				IFORGE_API_URL: "https://env.example",
+				IFORGE_NO_AUTO_UPDATE: undefined,
+			});
+			expect(result.code).toBe(0);
+			const parsed = JSON.parse(result.stdout);
+			expect(parsed.schemaVersion).toBe("iforge.config.v1");
+			expect(parsed.values).toMatchObject({
+				apiUrl: { value: "https://env.example", source: "IFORGE_API_URL" },
+				autoUpdate: { value: false, source: "config.json" },
+			});
+			expect(result.stderr).toBe("");
+		} finally {
+			rmSync(fakeHome, { recursive: true, force: true });
+		}
+	});
+
+	it("rejects malformed numeric flags before running a command", async () => {
+		for (const value of ["abc", "0", "-1", "1.5"]) {
+			const result = await runCli(["session", "search", "query", "--limit", value]);
+			expect(result.code).toBe(1);
+			expect(result.stdout).toBe("");
+			expect(result.stderr).toContain(`option '--limit <n>' argument '${value}' is invalid`);
+			expect(result.stderr).toContain("must be a positive integer");
 		}
 	});
 });

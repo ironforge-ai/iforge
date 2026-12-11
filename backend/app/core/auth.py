@@ -1,16 +1,28 @@
+"""Classify authenticated credentials once, then gate routes by principal.
+
+Web sessions and first-party CLI OAuth represent the same user; credential
+management uses the browser-only `require_web_auth` gate. API keys retain their
+scope and Agent fences, including legacy NULL-scope compatibility. Runtime keys
+still require scopes at HTTP/MCP boundaries, even when their scope list is NULL.
+Platform workload OAuth uses its separate PlatformMutationAuth context.
+"""
+
 from __future__ import annotations
 
+# The module-level httpx name remains a patch seam for transport tests.
+# pyright: reportUnusedImport=false
 import asyncio
 import hashlib
 import hmac
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from enum import StrEnum
 from uuid import UUID
 
-import httpx
+import httpx  # noqa: F401 - retained as a patch seam for Clerk transport tests
 import jwt
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Depends, Header, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, JsonValue, TypeAdapter, ValidationError
 from sqlalchemy import and_, bindparam, or_, select
@@ -28,8 +40,14 @@ from app.schemas.problem import ACCOUNT_SUSPENDED_DETAIL, AccountSuspendedProble
 from app.services.app_setting_registry import CLERK_CLI_OAUTH_SPEC
 from app.services.app_settings import AppSettingUnavailable, resolve_app_setting
 from app.services.billing_gate import ensure_unlocked
-from app.services.clerk_backend import clerk_backend_headers, clerk_user_url
+from app.services.clerk_backend import (
+    ClerkBackendError,
+    clerk_backend_headers,
+    clerk_user_url,
+    get_clerk_backend_client,
+)
 from app.services.clerk_cli_oauth_settings import ClerkCliOAuthSetting
+from app.services.metrics import record_authenticated_request
 from app.services.principal_lifecycle import (
     PrincipalIdentityConflictError,
     PrincipalSuspendedError,
@@ -150,6 +168,103 @@ async def _assert_active_user_or_401(db: AsyncSession, user_id: UUID) -> None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account has been terminated") from None
 
 
+async def assert_active_user_or_401(db: AsyncSession, user_id: UUID) -> None:
+    """Reject missing, suspended, or terminated users with an auth response."""
+    await _assert_active_user_or_401(db, user_id)
+
+
+class AuthPrincipal(StrEnum):
+    """Credential authority, distinct from the persisted User.principal_kind.
+
+    Keep scope presence and Agent binding explicit: legacy NULL-scope runtime
+    keys pass user gates today but do not bypass scope gates. Managed unbound
+    keys are also distinct from connected self-managed CLI credentials.
+    """
+
+    WEB_SESSION = "web_session"
+    CLI_OAUTH = "cli_oauth"
+    DEV_BYPASS = "dev_bypass"
+    API_KEY_LEGACY = "api_key_legacy"
+    API_KEY_SCOPED = "api_key_scoped"
+    API_KEY_ENV_LEGACY = "api_key_env_legacy"
+    API_KEY_ENV_SCOPED = "api_key_env_scoped"
+    API_KEY_MANAGED_LEGACY = "api_key_managed_legacy"
+    API_KEY_MANAGED_SCOPED = "api_key_managed_scoped"
+    API_KEY_MANAGED_ENV_LEGACY = "api_key_managed_env_legacy"
+    API_KEY_MANAGED_ENV_SCOPED = "api_key_managed_env_scoped"
+    API_KEY_RUNTIME_LEGACY = "api_key_runtime_legacy"
+    API_KEY_RUNTIME_SCOPED = "api_key_runtime_scoped"
+
+
+_USER_PRINCIPALS = frozenset(
+    {AuthPrincipal.WEB_SESSION, AuthPrincipal.CLI_OAUTH, AuthPrincipal.DEV_BYPASS}
+)
+_SCOPED_API_KEY_PRINCIPALS = frozenset(
+    {
+        AuthPrincipal.API_KEY_SCOPED,
+        AuthPrincipal.API_KEY_ENV_SCOPED,
+        AuthPrincipal.API_KEY_MANAGED_SCOPED,
+        AuthPrincipal.API_KEY_MANAGED_ENV_SCOPED,
+        AuthPrincipal.API_KEY_RUNTIME_SCOPED,
+    }
+)
+_ENV_BOUND_API_KEY_PRINCIPALS = frozenset(
+    {
+        AuthPrincipal.API_KEY_ENV_LEGACY,
+        AuthPrincipal.API_KEY_ENV_SCOPED,
+        AuthPrincipal.API_KEY_MANAGED_ENV_LEGACY,
+        AuthPrincipal.API_KEY_MANAGED_ENV_SCOPED,
+        AuthPrincipal.API_KEY_RUNTIME_LEGACY,
+        AuthPrincipal.API_KEY_RUNTIME_SCOPED,
+    }
+)
+_RUNTIME_PRINCIPALS = frozenset(
+    {AuthPrincipal.API_KEY_RUNTIME_LEGACY, AuthPrincipal.API_KEY_RUNTIME_SCOPED}
+)
+_MANAGED_LEGACY_PRINCIPALS = frozenset(
+    {
+        AuthPrincipal.API_KEY_MANAGED_LEGACY,
+        AuthPrincipal.API_KEY_MANAGED_SCOPED,
+        AuthPrincipal.API_KEY_MANAGED_ENV_LEGACY,
+        AuthPrincipal.API_KEY_MANAGED_ENV_SCOPED,
+    }
+)
+_CONNECTED_AGENT_PRINCIPALS = frozenset(
+    {AuthPrincipal.CLI_OAUTH, AuthPrincipal.API_KEY_LEGACY, AuthPrincipal.API_KEY_SCOPED}
+)
+
+
+def _resolve_principal(
+    api_key: ApiKey | None, *, oauth_cli: bool, dev_bypass: bool
+) -> AuthPrincipal:
+    if api_key is not None:
+        scoped = api_key.scopes is not None
+        if api_key.managed:
+            if api_key.environment_id is not None:
+                if api_key.runtime_deployment_id:
+                    return (
+                        AuthPrincipal.API_KEY_RUNTIME_SCOPED
+                        if scoped
+                        else AuthPrincipal.API_KEY_RUNTIME_LEGACY
+                    )
+                return (
+                    AuthPrincipal.API_KEY_MANAGED_ENV_SCOPED
+                    if scoped
+                    else AuthPrincipal.API_KEY_MANAGED_ENV_LEGACY
+                )
+            return (
+                AuthPrincipal.API_KEY_MANAGED_SCOPED
+                if scoped
+                else AuthPrincipal.API_KEY_MANAGED_LEGACY
+            )
+        if api_key.environment_id is not None:
+            return AuthPrincipal.API_KEY_ENV_SCOPED if scoped else AuthPrincipal.API_KEY_ENV_LEGACY
+        return AuthPrincipal.API_KEY_SCOPED if scoped else AuthPrincipal.API_KEY_LEGACY
+    if dev_bypass:
+        return AuthPrincipal.DEV_BYPASS
+    return AuthPrincipal.CLI_OAUTH if oauth_cli else AuthPrincipal.WEB_SESSION
+
+
 class AuthContext:
     def __init__(
         self,
@@ -159,13 +274,18 @@ class AuthContext:
         oauth_cli: bool = False,
         oauth_access_expires_at: datetime | None = None,
         credential_expires_at: datetime | None = None,
+        dev_bypass: bool = False,
     ):
         self.user = user
         self.api_key = api_key
+        # Both get_auth variants (and direct credential revalidation) construct
+        # this once from validated credentials before any permission gate runs.
+        self.principal = _resolve_principal(api_key, oauth_cli=oauth_cli, dev_bypass=dev_bypass)
         # Keep `is_cli` API-key-only for compatibility with the existing
         # scope and capability gates. OAuth CLI access tokens carry this
         # separate marker so routes can explicitly opt into that identity.
         self.oauth_cli = oauth_cli
+        self.dev_bypass = dev_bypass
         if oauth_cli and (
             oauth_access_expires_at is None
             or oauth_access_expires_at.tzinfo is None
@@ -191,6 +311,21 @@ class AuthContext:
     def bound_environment_id(self) -> UUID | None:
         """Environment fence carried by an Agent-bound API key."""
         return self.api_key.environment_id if self.api_key is not None else None
+
+
+def _credential_kind(ctx: AuthContext) -> str:
+    """Preserve the existing metric labels independently of permission kinds."""
+    if is_runtime_deployment_principal(ctx):
+        return "runtime_key"
+    if ctx.principal in _MANAGED_LEGACY_PRINCIPALS:
+        return "managed_legacy_key"
+    if is_env_bound_api_key(ctx):
+        return "env_api_key"
+    if ctx.principal not in _USER_PRINCIPALS:
+        return "personal_api_key"
+    if ctx.principal == AuthPrincipal.DEV_BYPASS:
+        return "dev_bypass"
+    return "clerk_oauth_cli" if ctx.principal == AuthPrincipal.CLI_OAUTH else "clerk_session"
 
 
 async def _auth_via_api_key(
@@ -291,6 +426,42 @@ def _validated_api_key_auth_context(
     )
 
 
+async def revalidate_auth_context(db: AsyncSession, auth: AuthContext) -> AuthContext:
+    """Reacquire current authority after releasing a request transaction for I/O."""
+    if auth.api_key is not None:
+        key_hash = auth.api_key.key_hash
+        if await lock_api_key_user_authority_shared(db, key_hash) is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "API key has been revoked")
+        authority = await _load_api_key_authority(db, key_hash)
+        if authority is None:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "API key has been revoked")
+        return _validated_api_key_auth_context(authority, now=datetime.now(UTC))
+    if auth.user.principal_kind == PRINCIPAL_KIND_CLERK and auth.user.clerk_id is not None:
+        try:
+            await assert_clerk_principal_active(
+                db, subject=auth.user.clerk_id, issuer=auth.user.clerk_issuer
+            )
+        except PrincipalSuspendedError:
+            raise AccountSuspendedHTTPException() from None
+        except PrincipalTerminatedError:
+            raise HTTPException(
+                status.HTTP_401_UNAUTHORIZED, "Account has been terminated"
+            ) from None
+    await _assert_active_user_or_401(db, auth.user_id)
+    user = await db.get(User, auth.user_id, populate_existing=True)
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
+    if auth.credential_expires_at is not None and auth.credential_expires_at <= datetime.now(UTC):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Credentials have expired")
+    return AuthContext(
+        user=user,
+        oauth_cli=auth.oauth_cli,
+        oauth_access_expires_at=auth.oauth_access_expires_at,
+        credential_expires_at=auth.credential_expires_at,
+        dev_bypass=auth.dev_bypass,
+    )
+
+
 async def _auth_via_dev_bypass(
     token: str, db: AsyncSession, *, enforce_billing_gate: bool = True
 ) -> AuthContext | None:
@@ -354,7 +525,7 @@ async def _auth_via_dev_bypass(
     # skipped only for `get_auth_billing_exempt` (06.3 D-03, identity bootstrap).
     if enforce_billing_gate:
         await ensure_unlocked(db, user)
-    return AuthContext(user=user)
+    return AuthContext(user=user, dev_bypass=True)
 
 
 async def _fetch_clerk_primary_email(clerk_user_id: str) -> str | None:
@@ -372,8 +543,7 @@ async def _fetch_clerk_primary_email(clerk_user_id: str) -> str | None:
     # default. Set an explicit one.
     headers = clerk_backend_headers()
     try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            resp = await client.get(url, headers=headers)
+        resp = await get_clerk_backend_client().get(url, headers=headers)
         if resp.status_code != 200:
             logger.warning(
                 "clerk backend api returned %s for user %s",
@@ -382,7 +552,7 @@ async def _fetch_clerk_primary_email(clerk_user_id: str) -> str | None:
             )
             return None
         data = ClerkUserResponse.model_validate_json(resp.content)
-    except (httpx.HTTPError, ValidationError) as e:
+    except (ClerkBackendError, ValidationError) as e:
         logger.warning("clerk backend api lookup failed for %s: %s", clerk_user_id, e)
         return None
 
@@ -1136,11 +1306,25 @@ async def _resolve_auth(token: str, db: AsyncSession, *, enforce_billing_gate: b
     raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
 
 
+async def authenticate_credentials(
+    credentials: HTTPAuthorizationCredentials,
+    db: AsyncSession,
+    *,
+    enforce_billing_gate: bool = True,
+) -> AuthContext:
+    """Resolve and revalidate credentials without counting a new HTTP request."""
+    return await _resolve_auth(
+        credentials.credentials, db, enforce_billing_gate=enforce_billing_gate
+    )
+
+
 async def get_auth(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_session),
 ) -> AuthContext:
-    return await _resolve_auth(credentials.credentials, db, enforce_billing_gate=True)
+    ctx = await authenticate_credentials(credentials, db)
+    record_authenticated_request(_credential_kind(ctx), "user")
+    return ctx
 
 
 async def get_auth_billing_exempt(
@@ -1160,7 +1344,9 @@ async def get_auth_billing_exempt(
     exempt twin of `get_auth_short_session`, so MCP, SSE and short-session
     routes stay gated.
     """
-    return await _resolve_auth(credentials.credentials, db, enforce_billing_gate=False)
+    ctx = await authenticate_credentials(credentials, db, enforce_billing_gate=False)
+    record_authenticated_request(_credential_kind(ctx), "user")
+    return ctx
 
 
 async def get_auth_short_session(
@@ -1183,25 +1369,19 @@ async def get_auth_short_session(
     """
     from app.core.database import async_session_factory
 
-    token = credentials.credentials
     async with async_session_factory() as db:
-        ctx = await _auth_via_dev_bypass(token, db)
-        if not ctx:
-            ctx = await _auth_via_api_key(token, db)
-        if not ctx:
-            ctx = await _auth_via_clerk_jwt(token, db)
-    if not ctx:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
+        ctx = await authenticate_credentials(credentials, db)
+    record_authenticated_request(_credential_kind(ctx), "user")
     return ctx
 
 
 def require_auth_scopes(auth: AuthContext, *needed: str) -> None:
     """Enforce API-key scopes consistently across HTTP and MCP boundaries."""
-    if not auth.is_cli or auth.api_key is None:
+    if not is_scoped_api_key(auth) and not is_runtime_deployment_principal(auth):
+        return
+    if auth.api_key is None:
         return
     scopes = auth.api_key.scopes
-    if scopes is None and not is_runtime_deployment_principal(auth):
-        return
     missing = list(needed) if scopes is None else [scope for scope in needed if scope not in scopes]
     if missing:
         raise HTTPException(
@@ -1225,10 +1405,8 @@ def require_scope_short_session(*needed: str):
 
 def require_scope(*needed: str):
     """Build a FastAPI dependency that gates a route on `auth.api_key`
-    holding all of the given scope strings. Clerk-JWT auth (`is_cli =
-    False`) bypasses the check — interactive dashboard sessions
-    have implicit full access for now; tightening that comes with
-    the authz overhaul, not v1.
+    holding all of the given scope strings. Web sessions and CLI OAuth
+    bypass the check because both represent the user.
 
     API keys with `scopes=NULL` keep wide access for legacy
     compatibility. Strict-v2 runtime deployment keys instead carry
@@ -1246,11 +1424,11 @@ def require_any_scope(*accepted: str):
     """Require at least one accepted scope for scoped CLI keys."""
 
     async def _check(auth: AuthContext = Depends(get_auth)) -> AuthContext:
-        if not auth.is_cli or auth.api_key is None:
+        if not is_scoped_api_key(auth) and not is_runtime_deployment_principal(auth):
+            return auth
+        if auth.api_key is None:
             return auth
         scopes = auth.api_key.scopes
-        if scopes is None and not is_runtime_deployment_principal(auth):
-            return auth
         if scopes is not None and any(scope in scopes for scope in accepted):
             return auth
         raise HTTPException(
@@ -1263,14 +1441,14 @@ def require_any_scope(*accepted: str):
 
 async def require_cli_auth(auth: AuthContext = Depends(get_auth)) -> AuthContext:
     """Require a legacy API key or the first-party OAuth CLI identity."""
-    if not auth.is_cli and not auth.oauth_cli:
+    if auth.principal in {AuthPrincipal.WEB_SESSION, AuthPrincipal.DEV_BYPASS}:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This endpoint requires CLI authentication")
     return auth
 
 
 async def require_oauth_cli_auth(auth: AuthContext = Depends(get_auth)) -> AuthContext:
     """Require a validated Clerk Public OAuth App CLI access token."""
-    if not auth.oauth_cli:
+    if auth.principal != AuthPrincipal.CLI_OAUTH:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             "This endpoint requires OAuth CLI authentication",
@@ -1280,38 +1458,19 @@ async def require_oauth_cli_auth(auth: AuthContext = Depends(get_auth)) -> AuthC
 
 def is_scoped_api_key(auth: AuthContext) -> bool:
     """Any api_key with an explicit scope list is treated as
-    "narrow capability" and rejected from user-only routes. Today
-    that's just Agent API keys with narrow scopes, but the
-    check is on the scope list rather than `environment_id` so a
-    future scoped Personal key — minted with explicit scopes but
-    no env binding — slips into the same protective bucket
-    instead of inheriting Personal's wide-access bypass."""
-    return auth.is_cli and auth.api_key is not None and auth.api_key.scopes is not None
+    "narrow capability" and rejected from user-only routes, whether
+    or not the internal issuer supplied an environment binding."""
+    return auth.principal in _SCOPED_API_KEY_PRINCIPALS
 
 
 def is_runtime_deployment_principal(auth: AuthContext) -> bool:
     """Identify one fenced strict-v2 workload independently of its permissions."""
-    key = auth.api_key
-    return bool(
-        auth.is_cli
-        and key is not None
-        and key.managed
-        and key.environment_id is not None
-        and key.runtime_deployment_id
-    )
+    return auth.principal in _RUNTIME_PRINCIPALS
 
 
 def is_connected_agent_principal(auth: AuthContext) -> bool:
     """Identify a current self-managed CLI, never a deployment-bound workload."""
-    if auth.oauth_cli:
-        return auth.api_key is None
-    key = auth.api_key
-    return bool(
-        key is not None
-        and not key.managed
-        and key.environment_id is None
-        and key.runtime_deployment_id is None
-    )
+    return auth.principal in _CONNECTED_AGENT_PRINCIPALS
 
 
 def is_env_bound_api_key(auth: AuthContext) -> bool:
@@ -1328,7 +1487,7 @@ def is_env_bound_api_key(auth: AuthContext) -> bool:
     Distinct from `is_scoped_api_key`: the latter is about
     capability narrowing (used to reject from user-only routes);
     this one is about env-project identity and visibility."""
-    return auth.is_cli and auth.api_key is not None and auth.api_key.environment_id is not None
+    return auth.principal in _ENV_BOUND_API_KEY_PRINCIPALS
 
 
 async def require_user_auth(auth: AuthContext = Depends(get_auth)) -> AuthContext:
@@ -1337,9 +1496,8 @@ async def require_user_auth(auth: AuthContext = Depends(get_auth)) -> AuthContex
     surface is intended for the user themselves (their laptop
     CLI, the dashboard).
 
-    Legacy v1 Agent environment keys with `scopes=None` (the default
-    for keys minted via `POST /v1/auth/keys` with `environment_id`
-    set) PASS this gate by explicit policy. Strict-v2 runtime
+    Legacy v1 Agent environment keys with `scopes=None` PASS this
+    gate by explicit policy. Strict-v2 runtime
     deployment keys carry explicit scopes and are evaluated as scoped
     keys. The blast-radius boundary for Agent API keys is enforced
     inside the route's own `project_ids_visible_to` /
@@ -1385,7 +1543,7 @@ async def require_user_auth_unbound(
     additional rejection: api_keys bound to a specific environment
     cannot invoke sharing operations.
     """
-    if auth.is_cli and auth.api_key is not None and auth.api_key.environment_id is not None:
+    if is_env_bound_api_key(auth):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
             "user-level auth is required (Agent API keys cannot manage account resources)",
@@ -1402,8 +1560,7 @@ async def require_user_cli(auth: AuthContext = Depends(get_auth)) -> AuthContext
     as `require_user_auth` — `clawdi run` from a hosted agent pod
     must resolve vault plaintext for the env it's bound to.
     Per-env data filtering is enforced inside the resolve handler."""
-    if not auth.is_cli and not auth.oauth_cli:
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "This endpoint requires CLI authentication")
+    await require_cli_auth(auth)
     if is_scoped_api_key(auth):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -1431,6 +1588,7 @@ async def optional_web_auth(
     token = credentials.credentials
     ctx = await _auth_via_dev_bypass(token, db)
     if ctx:
+        record_authenticated_request(_credential_kind(ctx), "user")
         return ctx
     try:
         ctx = await _auth_via_clerk_jwt(token, db)
@@ -1439,27 +1597,38 @@ async def optional_web_auth(
         # public access permissions. We deliberately do NOT fall back to
         # API-key auth here (see docstring).
         return None
-    return None if ctx is not None and ctx.oauth_cli else ctx
+    if ctx is None or ctx.principal == AuthPrincipal.CLI_OAUTH:
+        return None
+    record_authenticated_request(_credential_kind(ctx), "user")
+    return ctx
+
+
+async def require_user_session(auth: AuthContext = Depends(get_auth)) -> AuthContext:
+    """Require a Clerk web JWT or first-party CLI OAuth token, never an API key.
+
+    A first-party CLI OAuth token is the user. Only credential minting and
+    management stays browser-only through `require_web_auth`. API keys remain
+    blocked so a leaked deploy key cannot manage the user's other resources.
+    """
+    if auth.principal not in _USER_PRINCIPALS:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This endpoint is not available to API keys")
+    return auth
 
 
 async def require_web_auth(auth: AuthContext = Depends(get_auth)) -> AuthContext:
-    """Require dashboard authentication (Clerk JWT only, not API key).
+    """Require browser authentication for credential minting and management.
 
-    Used by endpoints whose intent is human-in-the-browser — e.g. the device
-    authorization approval flow. Refusing API keys here means a leaked key
-    can't be turned into a *new* API key by an attacker calling the approve
-    endpoint themselves.
+    Refusing API keys and CLI OAuth tokens prevents a leaked credential from
+    enumerating or revoking other credentials, or approving another device.
     """
-    if auth.is_cli or auth.oauth_cli:
+    if auth.principal not in {AuthPrincipal.WEB_SESSION, AuthPrincipal.DEV_BYPASS}:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "This endpoint requires dashboard authentication"
         )
     return auth
 
 
-async def require_admin_api_key(
-    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
-) -> None:
+def verify_admin_api_key(x_admin_key: str | None) -> None:
     """Gate admin-only endpoints (`POST/DELETE /v1/admin/auth/keys`) with
     a shared secret in the `X-Admin-Key` header. Used by SaaS batch tooling
     + ops-side scripts that don't have a per-user Clerk JWT in context.
@@ -1477,6 +1646,15 @@ async def require_admin_api_key(
         )
     if not x_admin_key or not hmac.compare_digest(x_admin_key, expected):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid admin auth")
+
+
+async def require_admin_api_key(
+    request: Request,
+    x_admin_key: str | None = Header(default=None, alias="X-Admin-Key"),
+) -> None:
+    verify_admin_api_key(x_admin_key)
+    surface = "v2_runtime" if request.url.path.startswith("/v2/runtime/") else "admin"
+    record_authenticated_request("admin_key", surface)
 
 
 class ShareTokenContext:

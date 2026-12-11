@@ -1,8 +1,8 @@
 """D-17 completeness guard: deletion coverage is a test-enforced contract.
 
 Sweeps `Base.metadata.tables` for tenant-scoped columns BY NAME — not by
-FK introspection, because Memory/Skill/Vault/V2RuntimeEnvironmentFence/
-DeviceAuthorization carry FK-less user columns an FK-based guard would
+FK introspection, because Memory/Skill/Vault/V2RuntimeEnvironmentFence
+carry FK-less user columns an FK-based guard would
 miss (RESEARCH Pattern 5 / Pitfall 7). Any flagged table without an
 explicit `PURGE_COVERAGE` disposition fails CI, naming the offenders: a
 future model with a tenant column and no deletion handling breaks the
@@ -100,7 +100,7 @@ def test_dispositions_use_the_closed_vocabulary() -> None:
 
 
 def test_fkless_tenant_models_are_flagged_by_the_column_sweep() -> None:
-    """Regression pins for the FK-less five (RESEARCH Pattern 5): these
+    """Regression pins for the FK-less four (RESEARCH Pattern 5): these
     carry plain UUID tenant columns with NO ForeignKey — the sweep must
     catch what FK introspection misses (Pitfall 7).
 
@@ -113,14 +113,11 @@ def test_fkless_tenant_models_are_flagged_by_the_column_sweep() -> None:
     assert "vaults" in flagged and "user_id" in flagged["vaults"]
     assert "v2_runtime_environment_fences" in flagged
     assert "owner_id" in flagged["v2_runtime_environment_fences"]
-    assert "device_authorizations" in flagged
-    assert "user_id" in flagged["device_authorizations"]
     for name in (
         "memories",
         "skills",
         "vaults",
         "v2_runtime_environment_fences",
-        "device_authorizations",
     ):
         assert name in PURGE_COVERAGE, name
 

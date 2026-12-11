@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
@@ -19,7 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
-import { gzipSync } from "node:zlib";
+import { compareSemver } from "../../src/lib/semver";
 import {
 	configuredNativeBinary,
 	createNativeReleaseFixture,
@@ -37,11 +37,167 @@ const nativeBinary = configuredNativeBinary();
 const enabled = nativeBinary && process.platform === "linux" && process.arch === "x64";
 const roots: string[] = [];
 
-afterAll(() => {
+afterEach(() => {
 	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 (enabled ? describe : describe.skip)("native installer lifecycle", () => {
+	it("adds the zsh PATH block once and preserves it on a second install", () => {
+		const input = pathInstallerFixture("prefix with spaces and $cash");
+		const profile = join(input.home, ".zshrc");
+		const existing = "# Existing shell settings\n";
+		writeFileSync(profile, existing);
+		const options = { ...input, env: { SHELL: "/bin/zsh" } };
+		const first = runNativeInstaller(options);
+		expect(first.code, first.stderr).toBe(0);
+		expect(first.stdout).toContain(`Added ${input.prefix}/bin to PATH in ${profile}.`);
+		expect(first.stdout).toContain("Open a new terminal, or run:");
+		const configured = readFileSync(profile, "utf8");
+		expect(configured.startsWith(existing)).toBeTrue();
+		expect(configured.split("# Added by the iforge installer")).toHaveLength(2);
+		const shell = command("sh", ["-c", '. "$1"; . "$1"; printf "%s\\n" "$PATH"', "sh", profile], {
+			...process.env,
+			PATH: "/usr/bin:/bin",
+		});
+		expect(shell.code, shell.stderr).toBe(0);
+		expect(shell.stdout.trim()).toBe(`${input.prefix}/bin:/usr/bin:/bin`);
+		const alreadyConfigured = command(
+			"sh",
+			["-c", '. "$1"; printf "%s\\n" "$PATH"', "sh", profile],
+			{ ...process.env, PATH: `/usr/bin:${input.prefix}/bin:/bin` },
+		);
+		expect(alreadyConfigured.stdout.trim()).toBe(`/usr/bin:${input.prefix}/bin:/bin`);
+		const second = runNativeInstaller(options);
+		expect(second.code, second.stderr).toBe(0);
+		expect(readFileSync(profile, "utf8")).toBe(configured);
+	}, 120_000);
+
+	it("leaves shell profiles untouched when PATH modification is disabled", () => {
+		const input = pathInstallerFixture();
+		const profile = join(input.home, ".zshrc");
+		const existing = "# Keep my shell profile unchanged\n";
+		writeFileSync(profile, existing);
+		const result = runNativeInstaller({
+			...input,
+			env: { SHELL: "/bin/zsh", IFORGE_NO_MODIFY_PATH: "1" },
+		});
+		expect(result.code, result.stderr).toBe(0);
+		expect(result.stdout).toContain(
+			`Add ${input.prefix}/bin to PATH to run iforge. (IFORGE_NO_MODIFY_PATH is set.)`,
+		);
+		expect(readFileSync(profile, "utf8")).toBe(existing);
+		expect(readdirSync(input.home)).toEqual([".zshrc"]);
+	}, 120_000);
+
+	it("leaves shell profiles untouched when the install directory is already on PATH", () => {
+		const input = pathInstallerFixture();
+		const profile = join(input.home, ".zshrc");
+		const existing = "# PATH is already configured\n";
+		writeFileSync(profile, existing);
+		const result = runNativeInstaller({
+			...input,
+			includePrefixInPath: true,
+			env: { SHELL: "/bin/zsh" },
+		});
+		expect(result.code, result.stderr).toBe(0);
+		expect(result.stdout).not.toContain("Added ");
+		expect(result.stdout).not.toContain("Add ");
+		expect(readFileSync(profile, "utf8")).toBe(existing);
+		expect(readdirSync(input.home)).toEqual([".zshrc"]);
+	}, 120_000);
+
+	for (const scenario of [
+		{ shell: "/bin/bash", profile: ".bashrc" },
+		{ shell: "/bin/sh", profile: ".profile" },
+		{
+			shell: "/bin/zsh",
+			profile: "zsh-config/.zshrc",
+			variable: "ZDOTDIR",
+			configDirectory: "zsh-config",
+		},
+		{
+			shell: "/bin/fish",
+			profile: "shell-config/fish/conf.d/iforge.fish",
+			variable: "XDG_CONFIG_HOME",
+			configDirectory: "shell-config",
+		},
+	]) {
+		it(`creates ${scenario.profile} for ${scenario.shell}`, () => {
+			const input = pathInstallerFixture();
+			const profile = join(input.home, scenario.profile);
+			const configHome = scenario.configDirectory
+				? join(input.home, scenario.configDirectory)
+				: input.home;
+			const result = runNativeInstaller({
+				...input,
+				env: {
+					SHELL: scenario.shell,
+					...(scenario.variable ? { [scenario.variable]: configHome } : {}),
+				},
+			});
+			expect(result.code, result.stderr).toBe(0);
+			expect(result.stdout).toContain(`Added ${input.prefix}/bin to PATH in ${profile}.`);
+			expect(mode(profile)).toBe(0o644);
+			if (scenario.shell === "/bin/fish") {
+				expect(readFileSync(profile, "utf8")).toContain(`fish_add_path -g "${input.prefix}/bin"`);
+			} else {
+				const shell = command("sh", ["-c", '. "$1"; printf "%s\\n" "$PATH"', "sh", profile], {
+					...process.env,
+					PATH: "/usr/bin:/bin",
+				});
+				expect(shell.code, shell.stderr).toBe(0);
+				expect(shell.stdout.trim()).toBe(`${input.prefix}/bin:/usr/bin:/bin`);
+			}
+		}, 120_000);
+	}
+
+	for (const permissions of [0o444, 0o200]) {
+		it(`uses manual PATH instructions for a profile with mode ${permissions.toString(8)}`, () => {
+			const input = pathInstallerFixture();
+			const profile = join(input.home, ".zshrc");
+			const existing = "# Keep my shell profile unchanged\n";
+			writeFileSync(profile, existing);
+			chmodSync(profile, permissions);
+			const result = runNativeInstaller({ ...input, env: { SHELL: "/bin/zsh" } });
+			expect(result.code, result.stderr).toBe(0);
+			expect(result.stdout).toContain(`Add ${input.prefix}/bin to PATH to run iforge.`);
+			chmodSync(profile, 0o644);
+			expect(readFileSync(profile, "utf8")).toBe(existing);
+			expect(command(join(input.prefix, "bin", "iforge"), ["--version"]).code).toBe(0);
+		}, 120_000);
+	}
+
+	it("preserves owned profile symlinks and skips targets belonging to another user", () => {
+		const input = pathInstallerFixture();
+		const profile = join(input.home, ".zshrc");
+		const ownedTarget = join(input.home, "shell-rc");
+		writeFileSync(ownedTarget, "# Existing shell settings\n");
+		symlinkSync(ownedTarget, profile);
+		const owned = runNativeInstaller({ ...input, env: { SHELL: "/bin/zsh" } });
+		expect(owned.code, owned.stderr).toBe(0);
+		expect(owned.stdout).toContain(`Added ${input.prefix}/bin to PATH in ${profile}.`);
+		expect(readlinkSync(profile)).toBe(ownedTarget);
+		expect(readFileSync(ownedTarget, "utf8")).toContain("# Added by the iforge installer");
+		rmSync(profile);
+		const target = "/etc/profile";
+		const before = readFileSync(target, "utf8");
+		expect(statSync(target).uid).not.toBe(statSync(input.home).uid);
+		symlinkSync(target, profile);
+		const result = runNativeInstaller({ ...input, env: { SHELL: "/bin/zsh" } });
+		expect(result.code, result.stderr).toBe(0);
+		expect(result.stdout).toContain(`Add ${input.prefix}/bin to PATH to run iforge.`);
+		expect(readlinkSync(profile)).toBe(target);
+		expect(readFileSync(target, "utf8")).toBe(before);
+	}, 120_000);
+
+	it("uses manual PATH instructions when HOME is missing", () => {
+		const input = pathInstallerFixture();
+		const result = runNativeInstaller({ ...input, env: { HOME: "", SHELL: "/bin/zsh" } });
+		expect(result.code, result.stderr).toBe(0);
+		expect(result.stdout).toContain(`Add ${input.prefix}/bin to PATH to run iforge.`);
+		expect(readdirSync(input.home)).toEqual([]);
+	}, 120_000);
+
 	it("installs, switches exact versions, prunes conservatively, and resolves packaged resources", async () => {
 		if (!nativeBinary) throw new Error("native binary is required");
 		const root = fixtureRoot();
@@ -178,6 +334,74 @@ afterAll(() => {
 		expect(readdirSync(nativeRoot).filter((entry) => entry.startsWith(".stage-"))).toEqual([]);
 	}, 120_000);
 
+	it("automatic activation preserves a newer version installed after discovery", () => {
+		if (!nativeBinary) throw new Error("native binary is required");
+		const root = fixtureRoot();
+		const home = join(root, "home");
+		const clawdiHome = join(root, "clawdi-home");
+		const prefix = join(root, "prefix");
+		mkdirSync(home);
+		mkdirSync(clawdiHome);
+		const base = createNativeReleaseFixture({
+			root,
+			binary: nativeBinary,
+			resourceRoot: dirname(nativeBinary),
+		});
+		const version = derivedNativeFixtureVersions(base.version, 1)[0];
+		if (!version) throw new Error("derived version is required");
+		const binary = join(root, "derived-iforge");
+		deriveNativeVersion(nativeBinary, binary, version);
+		const derived = createNativeReleaseFixture({
+			root,
+			binary,
+			resourceRoot: dirname(nativeBinary),
+		});
+		const [older, newer] = [base, derived].sort((a, b) => compareSemver(a.version, b.version));
+		if (!older || !newer) throw new Error("two releases are required");
+		const installed = runNativeInstaller({
+			fixture: newer,
+			prefix,
+			home,
+			clawdiHome,
+			testRoot: root,
+		});
+		expect(installed.code, installed.stderr).toBe(0);
+		const launcher = join(prefix, "bin", "iforge");
+		const activeTarget = readlinkSync(launcher);
+		const stage = join(prefix, "share", "iforge", ".stage-stale-auto-update");
+		cpSync(join(older.directory, "payload"), stage, { recursive: true });
+		cpSync(
+			join(older.directory, "iforge-cli-manifest-v2.txt"),
+			join(stage, "iforge-cli-manifest-v2.txt"),
+		);
+		const result = command(
+			join(stage, "iforge"),
+			[
+				"update",
+				"--native-activate",
+				"--native-auto-update",
+				"--native-stage",
+				stage,
+				"--native-prefix",
+				prefix,
+				"--native-version",
+				older.version,
+				"--native-target",
+				older.target,
+			],
+			{
+				...process.env,
+				HOME: home,
+				CLAWDI_HOME: clawdiHome,
+				IFORGE_NO_AUTO_UPDATE: "1",
+				IFORGE_NO_UPDATE_CHECK: "1",
+			},
+		);
+		expect(result.code, result.stderr).toBe(76);
+		expect(readlinkSync(launcher)).toBe(activeTarget);
+		expect(command(launcher, ["--version"]).stdout.trim()).toBe(newer.version);
+	}, 60_000);
+
 	it("fails closed for damaged archives and unowned launchers", () => {
 		if (!nativeBinary) throw new Error("native binary is required");
 		const root = fixtureRoot();
@@ -203,7 +427,7 @@ afterAll(() => {
 		const activeTarget = readlinkSync(launcher);
 
 		withReleaseClone(baseline, root, "checksum", (checksum) => {
-			const manifestPath = join(checksum.directory, "iforge-cli-manifest.txt");
+			const manifestPath = join(checksum.directory, "iforge-cli-manifest-v2.txt");
 			writeFileSync(
 				manifestPath,
 				readFileSync(manifestPath, "utf8").replace(
@@ -239,29 +463,20 @@ afterAll(() => {
 			);
 		});
 
-		withReleaseClone(baseline, root, "duplicate", (duplicate) => {
-			const plainTar = join(duplicate.directory, "duplicate.tar");
+		withReleaseClone(baseline, root, "traversal", (traversal) => {
 			run("tar", [
-				"-cf",
-				plainTar,
+				"-czf",
+				join(traversal.directory, `iforge-cli-${traversal.target}.tar.gz`),
+				"--transform=s|^egress-addon/iforge_egress_addon.py$|../escape.py|",
 				"-C",
-				join(duplicate.directory, "payload"),
+				join(traversal.directory, "payload"),
 				"iforge",
 				"egress-addon",
 				"skills",
 			]);
-			run("tar", ["-rf", plainTar, "-C", join(duplicate.directory, "payload"), "iforge"]);
-			const compressed = spawnSync("gzip", ["-c", plainTar], {
-				maxBuffer: 256 * 1024 * 1024,
-			});
-			if (compressed.status !== 0) throw new Error(`gzip failed: ${compressed.stderr}`);
-			writeFileSync(
-				join(duplicate.directory, `iforge-cli-${duplicate.target}.tar.gz`),
-				compressed.stdout,
-			);
-			rewriteNativeReleaseManifest(duplicate);
+			rewriteNativeReleaseManifest(traversal);
 			assertRejectedWithoutActivation(
-				duplicate,
+				traversal,
 				prefix,
 				home,
 				clawdiHome,
@@ -269,6 +484,7 @@ afterAll(() => {
 				launcher,
 				activeTarget,
 			);
+			expect(existsSync(join(prefix, "share", "iforge", "escape.py"))).toBeFalse();
 		});
 
 		withReleaseClone(baseline, root, "bomb", (bomb) => {
@@ -277,24 +493,6 @@ afterAll(() => {
 			truncateSync(bombPath, 513 * 1024 * 1024);
 			repack(bomb);
 			assertRejectedWithoutActivation(bomb, prefix, home, clawdiHome, root, launcher, activeTarget);
-		});
-
-		withReleaseClone(baseline, root, "listing-bomb", (listingBomb) => {
-			writeFileSync(
-				join(listingBomb.directory, `iforge-cli-${listingBomb.target}.tar.gz`),
-				gzipSync(manyEntryTar(72_000), { level: 1 }),
-			);
-			rewriteNativeReleaseManifest(listingBomb);
-			const listingRejected = assertRejectedWithoutActivation(
-				listingBomb,
-				prefix,
-				home,
-				clawdiHome,
-				root,
-				launcher,
-				activeTarget,
-			);
-			expect(listingRejected.stderr).toContain("path listing exceeds the size limit");
 		});
 
 		for (const kind of ["regular", "broken"] as const) {
@@ -322,6 +520,27 @@ afterAll(() => {
 		}
 	}, 120_000);
 });
+
+function pathInstallerFixture(prefixName = "prefix") {
+	if (!nativeBinary) throw new Error("native binary is required");
+	const root = fixtureRoot();
+	const home = join(root, "home");
+	const clawdiHome = join(root, "clawdi-home");
+	mkdirSync(home);
+	mkdirSync(clawdiHome);
+	return {
+		home,
+		clawdiHome,
+		prefix: join(root, prefixName),
+		testRoot: root,
+		includePrefixInPath: false,
+		fixture: createNativeReleaseFixture({
+			root,
+			binary: nativeBinary,
+			resourceRoot: dirname(nativeBinary),
+		}),
+	};
+}
 
 function fixtureRoot(): string {
 	const root = mkdtempSync(join(tmpdir(), "iforge-native-installer-"));
@@ -364,7 +583,7 @@ function assertPublicNativeModes(prefix: string, active: string): void {
 	}
 	expect(mode(join(active, "iforge"))).toBe(0o755);
 	for (const file of [
-		join(active, "iforge-cli-manifest.txt"),
+		join(active, "iforge-cli-manifest-v2.txt"),
 		join(active, "clawdi-native-install.txt"),
 		join(active, "skills", "iforge", "SKILL.md"),
 		join(active, "egress-addon", "iforge_egress_addon.py"),
@@ -474,34 +693,6 @@ function assertRejectedWithoutActivation(
 	expect(result.code).not.toBe(0);
 	expect(readlinkSync(launcher)).toBe(activeTarget);
 	return result;
-}
-
-function manyEntryTar(count: number): Buffer {
-	const archive = Buffer.alloc((count + 2) * 512);
-	const prefix = `skills/${"p".repeat(147)}`;
-	for (let index = 0; index < count; index += 1) {
-		const header = archive.subarray(index * 512, (index + 1) * 512);
-		const name = `${String(index).padStart(5, "0")}-${"x".repeat(90)}`;
-		header.write(name, 0, 100, "ascii");
-		writeTarOctal(header, 100, 8, 0o644);
-		writeTarOctal(header, 108, 8, 0);
-		writeTarOctal(header, 116, 8, 0);
-		writeTarOctal(header, 124, 12, 0);
-		writeTarOctal(header, 136, 12, 0);
-		header.fill(0x20, 148, 156);
-		header.write("0", 156, 1, "ascii");
-		header.write("ustar\0", 257, 6, "ascii");
-		header.write("00", 263, 2, "ascii");
-		header.write(prefix, 345, 155, "ascii");
-		let checksum = 0;
-		for (const byte of header) checksum += byte;
-		header.write(`${checksum.toString(8).padStart(6, "0")}\0 `, 148, 8, "ascii");
-	}
-	return archive;
-}
-
-function writeTarOctal(header: Buffer, offset: number, length: number, value: number): void {
-	header.write(`${value.toString(8).padStart(length - 1, "0")}\0`, offset, length, "ascii");
 }
 
 function run(commandName: string, args: string[]): void {

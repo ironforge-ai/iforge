@@ -1,0 +1,152 @@
+"use client";
+
+import { AGENT_PROFILES_PATH, type AgentProfile } from "@iforge/shared/api";
+import { agentProfilesClasses } from "@iforge/shared/ui";
+import {
+	AGENT_PROFILE_SEARCH_KEY,
+	AGENT_PROFILES_COPY,
+	agentProfileFilterOptions,
+	agentProfileName,
+	agentProfileRowLabel,
+	agentProfileSessionCount,
+	agentSessionProfileSelection,
+	hasMultipleProfiles,
+	sortAgentProfiles,
+} from "@iforge/shared/view";
+import { useQuery } from "@tanstack/react-query";
+import { parseAsString, useQueryState } from "nuqs";
+import { type ReactNode, useEffect } from "react";
+import { AgentIcon } from "@/components/dashboard/agent-icon";
+import { AgentOverviewSectionHeading } from "@/components/dashboard/agent-overview-layout";
+import { EntityRow } from "@/components/entity-card";
+import { DataTableFacetedFilter } from "@/components/ui/data-table-faceted-filter";
+import { StatusBadge } from "@/components/ui/status-badge";
+import { agentSectionLink } from "@/lib/agent-routes";
+import { useOpenApi } from "@/lib/api";
+
+export function useAgentProfiles(agentId: string, { enabled }: { enabled: boolean }) {
+	const $api = useOpenApi();
+	return useQuery({
+		...$api.queryOptions("get", AGENT_PROFILES_PATH, {
+			params: { path: { agent_id: agentId } },
+		}),
+		enabled,
+	});
+}
+
+/**
+ * Overview list of an Agent's profiles. Renders nothing for single-profile
+ * Agents so they keep today's layout.
+ */
+export function AgentProfilesOverview({
+	agentId,
+	agentName,
+	agentType,
+	profiles,
+	linkSessions,
+}: {
+	agentId: string;
+	agentName: string;
+	agentType: string | null | undefined;
+	profiles: readonly AgentProfile[] | undefined;
+	/** Link each row to the Sessions tab filtered to that profile. */
+	linkSessions: boolean;
+}) {
+	if (!hasMultipleProfiles(profiles)) return null;
+	return (
+		<section aria-labelledby="agent-profiles-heading" className={agentProfilesClasses.section}>
+			<AgentOverviewSectionHeading>
+				<h2 id="agent-profiles-heading" className={agentProfilesClasses.title}>
+					{AGENT_PROFILES_COPY.title}
+				</h2>
+			</AgentOverviewSectionHeading>
+			<ul className={agentProfilesClasses.list} data-testid="agent-profile-list">
+				{sortAgentProfiles(profiles).map((profile) => {
+					const name = agentProfileName(agentName, profile);
+					const removed = profile.state === "removed";
+					return (
+						<li
+							key={profile.id}
+							className={agentProfilesClasses.item}
+							data-testid="agent-profile-row"
+						>
+							<EntityRow
+								icon={<AgentIcon agent={agentType} size="lg" />}
+								title={name}
+								meta={agentProfileSessionCount(profile.session_count)}
+								// Liveness belongs to the Agent; a profile is only active or removed.
+								status={
+									removed ? <StatusBadge>{AGENT_PROFILES_COPY.removed}</StatusBadge> : undefined
+								}
+								link={
+									linkSessions
+										? agentSectionLink(agentId, "sessions", {
+												[AGENT_PROFILE_SEARCH_KEY]: profile.id,
+											})
+										: undefined
+								}
+								ariaLabel={agentProfileRowLabel(name, profile)}
+							/>
+						</li>
+					);
+				})}
+			</ul>
+		</section>
+	);
+}
+
+/**
+ * URL-backed profile filter for an Agent's session list. `profileKey` is
+ * undefined for "all profiles"; `pending` is true while a deep-linked profile
+ * is still being resolved, so callers can avoid flashing the unfiltered list.
+ * `onProfileChange` runs in the same update as the selection so callers can
+ * reset dependent state (such as the page) without an extra render.
+ */
+export function useAgentSessionProfileFilter({
+	agentName,
+	profiles,
+	profilesLoading,
+	onProfileChange,
+}: {
+	agentName: string;
+	profiles: readonly AgentProfile[] | undefined;
+	profilesLoading: boolean;
+	onProfileChange?: () => void;
+}): { profileKey: string | undefined; pending: boolean; filter: ReactNode } {
+	const [selectedId, setSelectedId] = useQueryState(
+		AGENT_PROFILE_SEARCH_KEY,
+		parseAsString.withOptions({ clearOnDefault: true, history: "replace" }),
+	);
+	const { unknown, pending, selected } = agentSessionProfileSelection({
+		selectedId,
+		profiles,
+		profilesLoading,
+	});
+	// A stale or mistyped `?profile=` id is dropped once the list confirms it is unknown.
+	useEffect(() => {
+		if (unknown) void setSelectedId(null);
+	}, [unknown, setSelectedId]);
+
+	if (!hasMultipleProfiles(profiles)) {
+		return { profileKey: undefined, pending, filter: null };
+	}
+	return {
+		profileKey: selected?.profile_key,
+		pending,
+		filter: (
+			<DataTableFacetedFilter
+				title={AGENT_PROFILES_COPY.filterTitle}
+				// The page already names the Agent; options use the profile name alone.
+				options={agentProfileFilterOptions(agentName, profiles).map((option) => ({
+					label: option.label,
+					value: option.id,
+				}))}
+				selected={selected ? [selected.id] : []}
+				onChange={(ids) => {
+					void setSelectedId(ids[0] ?? null);
+					onProfileChange?.();
+				}}
+			/>
+		),
+	};
+}

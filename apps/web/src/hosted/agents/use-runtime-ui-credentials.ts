@@ -1,9 +1,11 @@
 import type { RuntimeUiCredentials } from "@iforge/shared/api";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
 	HERMES_OIDC_BROWSER_SESSION_REFRESH_MS,
 	hermesOidcAuthorityIdentity,
 	primeHermesOidcBrowserSession,
+	primeHermesOidcBrowserSessionWithRefetch,
 } from "@/hosted/agents/hermes-oidc-browser-session";
 import { primeOpenClawBrowserSession } from "@/hosted/agents/openclaw-browser-session";
 import {
@@ -37,12 +39,19 @@ export type RuntimeUiAccessRequest = {
 	signal: AbortSignal;
 	/** False once the hook has moved on (unmount, clear, or a newer attempt). */
 	current: () => boolean;
+	/** Called with the resource version the Hermes session was primed at (a 412 refetch moves it). */
+	onHermesResourceVersion?: (resourceVersion: string) => void;
 };
 
 export type RuntimeUiAccessDependencies = {
 	client: Pick<BillingClient, "getRuntimeUiCredentials">;
 	getToken: () => Promise<string>;
 	storage: Storage | null;
+	/** Lets a stale Hermes priming (412) refetch the deployment once; absent, a 412 surfaces. */
+	hermesRefetch?: {
+		getDeployment: (id: string) => Promise<HostedDeployment>;
+		queryClient: QueryClient;
+	};
 };
 
 export type RuntimeUiAccessOutcome =
@@ -72,21 +81,33 @@ async function issueRuntimeUiCredentials(
  */
 export async function loadRuntimeUiAccess(
 	request: RuntimeUiAccessRequest,
-	{ client, getToken, storage }: RuntimeUiAccessDependencies,
+	{ client, getToken, storage, hermesRefetch }: RuntimeUiAccessDependencies,
 ): Promise<RuntimeUiAccessOutcome> {
 	const { id, resourceVersion, endpoint, signal, current } = request;
 	if (request.hermesOidcBrowserSessionUrl) {
 		const token = await getToken();
 		if (!current()) return SUPERSEDED;
-		await primeHermesOidcBrowserSession(
-			request.hermesOidcBrowserSessionUrl,
-			id,
-			request.trustedApiOrigin,
-			token,
-			resourceVersion,
-			signal,
-		);
+		const primedVersion = hermesRefetch
+			? await primeHermesOidcBrowserSessionWithRefetch({
+					url: request.hermesOidcBrowserSessionUrl,
+					deploymentId: id,
+					trustedApiOrigin: request.trustedApiOrigin,
+					token,
+					resourceVersion,
+					signal,
+					getDeployment: hermesRefetch.getDeployment,
+					queryClient: hermesRefetch.queryClient,
+				})
+			: await primeHermesOidcBrowserSession(
+					request.hermesOidcBrowserSessionUrl,
+					id,
+					request.trustedApiOrigin,
+					token,
+					resourceVersion,
+					signal,
+				).then(() => resourceVersion);
 		if (!current()) return SUPERSEDED;
+		request.onHermesResourceVersion?.(primedVersion);
 		return { kind: "hermes_oidc_primed" };
 	}
 	// Every attempt (first load, load(true)/reconnect, automatic re-run) issues a
@@ -121,6 +142,7 @@ export async function loadRuntimeUiAccess(
 /** Credentials and OIDC priming belong to the mounted console, never to a cross-route cache. */
 export function useRuntimeUiCredentials(deployment: HostedDeployment, endpoint: string | null) {
 	const client = useBillingClient();
+	const queryClient = useQueryClient();
 	const { id, metadata, spec } = deployment.resource;
 	const identity = useSessionIdentity();
 	const { getToken } = useAuthToken();
@@ -161,8 +183,10 @@ export function useRuntimeUiCredentials(deployment: HostedDeployment, endpoint: 
 	const mountedAuthorityIdentity = useRef(authorityIdentity);
 	const currentResourceVersion = useRef(metadata.resourceVersion);
 	const currentGetToken = useRef(getToken);
+	const currentClient = useRef(client);
 	currentResourceVersion.current = metadata.resourceVersion;
 	currentGetToken.current = getToken;
+	currentClient.current = client;
 
 	useLayoutEffect(() => {
 		active.current = true;
@@ -229,8 +253,26 @@ export function useRuntimeUiCredentials(deployment: HostedDeployment, endpoint: 
 							fresh,
 							signal: abort.signal,
 							current,
+							onHermesResourceVersion: (version) => {
+								currentResourceVersion.current = version;
+							},
 						},
-						{ client, getToken, storage: runtimeUiLocalStorage() },
+						{
+							client,
+							getToken,
+							storage: runtimeUiLocalStorage(),
+							hermesRefetch: {
+								getDeployment: async (deploymentId) => {
+									const freshDeployment = await client.getDeployment(deploymentId);
+									if (current()) {
+										// Keep a failed retry from triggering another load after the cache update.
+										requestedVersion.current = freshDeployment.resource.metadata.resourceVersion;
+									}
+									return freshDeployment;
+								},
+								queryClient,
+							},
+						},
 					);
 					if (!current()) return null;
 					switch (outcome.kind) {
@@ -270,6 +312,7 @@ export function useRuntimeUiCredentials(deployment: HostedDeployment, endpoint: 
 		},
 		[
 			client,
+			queryClient,
 			id,
 			metadata.resourceVersion,
 			metadata.generation,
@@ -301,14 +344,19 @@ export function useRuntimeUiCredentials(deployment: HostedDeployment, endpoint: 
 			try {
 				const token = await currentGetToken.current();
 				if (cancelled || mountedAuthorityIdentity.current !== authorityIdentity) return;
-				await primeHermesOidcBrowserSession(
-					hermesOidcBrowserSessionUrl,
-					id,
-					BILLING_API_ORIGIN,
+				const resourceVersion = await primeHermesOidcBrowserSessionWithRefetch({
+					url: hermesOidcBrowserSessionUrl,
+					deploymentId: id,
+					trustedApiOrigin: BILLING_API_ORIGIN,
 					token,
-					currentResourceVersion.current,
-					abort.signal,
-				);
+					resourceVersion: currentResourceVersion.current,
+					signal: abort.signal,
+					getDeployment: (deploymentId) => currentClient.current.getDeployment(deploymentId),
+					queryClient,
+				});
+				if (!cancelled && mountedAuthorityIdentity.current === authorityIdentity) {
+					currentResourceVersion.current = resourceVersion;
+				}
 			} catch {
 				nextDelay = HERMES_OIDC_BROWSER_SESSION_RETRY_MS;
 			} finally {
@@ -325,7 +373,14 @@ export function useRuntimeUiCredentials(deployment: HostedDeployment, endpoint: 
 			if (timer) clearTimeout(timer);
 			abort?.abort();
 		};
-	}, [isHermesOidc, hermesOidcPrimed, hermesOidcBrowserSessionUrl, authorityIdentity, id]);
+	}, [
+		isHermesOidc,
+		hermesOidcPrimed,
+		hermesOidcBrowserSessionUrl,
+		authorityIdentity,
+		id,
+		queryClient,
+	]);
 
 	useEffect(() => {
 		const shouldPrimeOpenClaw = spec.runtime === "openclaw" && !nativeHandoffLoaded;

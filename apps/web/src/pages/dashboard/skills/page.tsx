@@ -1,7 +1,21 @@
 "use client";
 
+import { detailLayoutClasses, skillsPageClasses } from "@iforge/shared/ui";
+import {
+	canManageCustomProject,
+	displayProjectName,
+	formatResourceCount,
+	getProjectResourceDefinition,
+	importSkillDescription,
+	isCustomProject,
+	isProjectOwner,
+	LIBRARY_COPY,
+	SKILLS_LIST_COPY,
+	skillsEmptyMessage,
+	skillsPageDescription,
+} from "@iforge/shared/view";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import { FolderKanban, Import as ImportIcon, Plus } from "lucide-react";
 import { parseAsString, useQueryState } from "nuqs";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
@@ -10,17 +24,11 @@ import { ApiErrorPanel } from "@/components/api-error-panel";
 import { EmptyState } from "@/components/empty-state";
 import { HERO_GRID_CLASS } from "@/components/entity-card";
 import { ListToolbar } from "@/components/list-toolbar";
-import { PageHeader } from "@/components/page-header";
+import { PageHeader, PageHeaderSkeleton } from "@/components/page-header";
 import { CENTERED_PAGE_WIDTH_CLASS } from "@/components/page-width";
 import { CreateProjectDialog } from "@/components/projects/create-project-dialog";
 import { ProjectActions } from "@/components/projects/project-actions";
-import {
-	canManageCustomProject,
-	displayProjectName,
-	isCustomProject,
-	isProjectOwner,
-	ProjectCompactPicker,
-} from "@/components/projects/project-metadata";
+import { ProjectCompactPicker } from "@/components/projects/project-metadata";
 import {
 	ProjectResourceCard,
 	ProjectResourceCardSkeleton,
@@ -41,13 +49,13 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchInput } from "@/components/ui/search-input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { unwrap, useApi, useOpenApi } from "@/lib/api";
 import { normalizeApiError } from "@/lib/api-errors";
 import type { components } from "@/lib/api-schemas";
-import { formatResourceCount, getProjectResourceDefinition } from "@/lib/project-resource-model";
 import { shouldBlockQueryError } from "@/lib/query-state";
-import { isBrowserWritableSkillProject, skillCapabilities } from "@/lib/skill-authority";
+import { isWritableSkillProject, skillCapabilities } from "@/lib/skill-authority";
 import { parseAsPositiveInt } from "@/lib/url-search-parsers";
 import { cn } from "@/lib/utils";
 
@@ -70,15 +78,44 @@ export default function SkillsPage() {
 }
 
 function SkillsPageSkeleton() {
+	// Suspense fallback can't use nuqs; read the raw param to pick the shape.
+	const hasProject = useRouterState({
+		select: (state) => Boolean(new URLSearchParams(state.location.searchStr).get("project")),
+	});
 	return (
-		<div className={cn(CENTERED_PAGE_WIDTH_CLASS.page, "space-y-6 px-4 lg:px-6")}>
-			<PageHeader title="Skills" description={SKILLS_RESOURCE.managementDescription} />
-			<div className={HERO_GRID_CLASS}>
-				{Array.from({ length: 3 }).map((_, index) => (
-					<ProjectResourceCardSkeleton key={index} />
-				))}
-			</div>
+		<div className={cn(CENTERED_PAGE_WIDTH_CLASS.page, detailLayoutClasses.page)}>
+			{hasProject ? (
+				<>
+					<PageHeaderSkeleton actions />
+					<ProjectSkillsSkeleton />
+				</>
+			) : (
+				<>
+					<PageHeader
+						title={SKILLS_LIST_COPY.title}
+						description={SKILLS_RESOURCE.managementDescription}
+					/>
+					<div className={HERO_GRID_CLASS}>
+						{Array.from({ length: 3 }).map((_, index) => (
+							<ProjectResourceCardSkeleton key={index} />
+						))}
+					</div>
+				</>
+			)}
 		</div>
+	);
+}
+
+/** Toolbar + Skill grid placeholder for a selected Project. */
+function ProjectSkillsSkeleton() {
+	return (
+		<>
+			<ListToolbar
+				search={<Skeleton className="h-9 w-full" />}
+				filters={<Skeleton className="h-9 w-full sm:w-72" />}
+			/>
+			<SkillCardGrid skills={[]} isLoading emptyMessage="" />
+		</>
 	);
 }
 
@@ -125,6 +162,9 @@ function SkillsPageInner() {
 	);
 	const projectResolved = projectsQuery.data !== undefined;
 	const staleProject = Boolean(projectParam && projectResolved && !selectedProject);
+	// A Project is requested but the list hasn't resolved; show the Project's
+	// Skills shape rather than the Project picker.
+	const projectPending = Boolean(projectParam && !projectResolved && !projectsQuery.error);
 	const projectError = shouldBlockQueryError(projectsQuery.error, projectsQuery.data)
 		? projectsQuery.error
 		: null;
@@ -156,9 +196,7 @@ function SkillsPageInner() {
 		setPage((current) => Math.min(current, pageCount));
 	}, [pageCount]);
 	const writable = Boolean(
-		selectedProject &&
-			isBrowserWritableSkillProject(selectedProject) &&
-			isProjectOwner(selectedProject),
+		selectedProject && isWritableSkillProject(selectedProject) && isProjectOwner(selectedProject),
 	);
 	useEffect(() => {
 		if (addParam !== "1" || !projectResolved) return;
@@ -181,7 +219,7 @@ function SkillsPageInner() {
 
 	const removeSkill = useMutation({
 		mutationFn: async (skillKey: string) => {
-			if (!selectedProject || !writable) throw new Error("This Project is read-only");
+			if (!selectedProject || !writable) throw new Error("This project is read-only");
 			return unwrap(
 				await api.DELETE("/v1/projects/{project_id}/skills/{skill_key}", {
 					params: {
@@ -199,56 +237,56 @@ function SkillsPageInner() {
 	});
 
 	return (
-		<div className={cn(CENTERED_PAGE_WIDTH_CLASS.page, "space-y-6 px-4 lg:px-6")}>
-			<PageHeader
-				title="Skills"
-				description={
-					selectedProject
-						? `Skills in ${displayProjectName(selectedProject)}. Linked Agents use the whole Project.`
-						: "Choose a Project to view or add its Skills."
-				}
-				actions={
-					selectedProject ? (
-						<>
-							{isProjectOwner(selectedProject) ? (
-								<ShareProjectDialog
-									projectId={selectedProject.id}
-									projectName={displayProjectName(selectedProject)}
-									projectKind={selectedProject.kind}
-								/>
-							) : null}
-							{writable ? (
-								<>
-									<Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
-										<ImportIcon />
-										Import from GitHub
-									</Button>
-									<Button size="sm" onClick={() => setCreateOpen(true)}>
-										<Plus />
-										Add skill
-									</Button>
-								</>
-							) : null}
-						</>
-					) : undefined
-				}
-			/>
+		<div className={cn(CENTERED_PAGE_WIDTH_CLASS.page, detailLayoutClasses.page)}>
+			{projectPending ? (
+				<PageHeaderSkeleton actions />
+			) : (
+				<PageHeader
+					title={SKILLS_LIST_COPY.title}
+					description={skillsPageDescription(selectedProject ?? undefined)}
+					actions={
+						selectedProject ? (
+							<>
+								{isProjectOwner(selectedProject) ? (
+									<ShareProjectDialog
+										projectId={selectedProject.id}
+										projectName={displayProjectName(selectedProject)}
+										projectKind={selectedProject.kind}
+									/>
+								) : null}
+								{writable ? (
+									<>
+										<Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+											<ImportIcon />
+											{LIBRARY_COPY.importSkill}
+										</Button>
+										<Button size="sm" onClick={() => setCreateOpen(true)}>
+											<Plus />
+											{LIBRARY_COPY.addSkill}
+										</Button>
+									</>
+								) : null}
+							</>
+						) : undefined
+					}
+				/>
+			)}
 
 			{projectError ? (
 				<ApiErrorPanel
 					error={projectError}
 					onRetry={() => void projectsQuery.refetch()}
-					title="Couldn't load Projects"
+					title={LIBRARY_COPY.loadProjectsFailed}
 				/>
 			) : null}
 
 			{legacyTarget && !projectParam ? (
 				<Alert>
-					<AlertTitle>Agent Workspace Skills moved to the Agent</AlertTitle>
+					<AlertTitle>Agent workspace skills moved to the agent</AlertTitle>
 					<AlertDescription className="space-y-2">
 						<p>
-							A Workspace contains one Agent&apos;s private resources. Open that Agent to view its
-							Workspace Skills, or choose a Project here.
+							A workspace contains one agent&apos;s private resources. Open that agent to view its
+							workspace skills, or choose a project here.
 						</p>
 						<Button
 							variant="outline"
@@ -264,14 +302,14 @@ function SkillsPageInner() {
 
 			{staleProject ? (
 				<Alert>
-					<AlertTitle>Project unavailable</AlertTitle>
-					<AlertDescription>
-						Choose another Project. It may have been archived or your access may have changed.
-					</AlertDescription>
+					<AlertTitle>{SKILLS_LIST_COPY.projectUnavailableTitle}</AlertTitle>
+					<AlertDescription>{SKILLS_LIST_COPY.projectUnavailableDescription}</AlertDescription>
 				</Alert>
 			) : null}
 
-			{!selectedProject ? (
+			{projectPending ? (
+				<ProjectSkillsSkeleton />
+			) : !selectedProject ? (
 				<ProjectSelection
 					projects={projects}
 					loading={!projectResolved && !projectError}
@@ -279,7 +317,7 @@ function SkillsPageInner() {
 						await queryClient.invalidateQueries({ queryKey: ["get", "/v1/projects"] });
 						selectProject(project.id);
 						toast.success("Project created", {
-							description: "Add the first Skill without leaving this page.",
+							description: "Add the first skill without leaving this page.",
 						});
 					}}
 				/>
@@ -293,7 +331,7 @@ function SkillsPageInner() {
 									void setSearch(v);
 									void setPage(1);
 								}}
-								placeholder="Search this Project…"
+								placeholder={SKILLS_LIST_COPY.searchProject}
 							/>
 						}
 						filters={
@@ -301,8 +339,8 @@ function SkillsPageInner() {
 								projects={projects}
 								value={selectedProject.id}
 								onValueChange={selectProject}
-								placeholder="Choose a Project"
-								ariaLabel="Choose Project"
+								placeholder={LIBRARY_COPY.chooseProject}
+								ariaLabel="Choose project"
 								className="w-full sm:w-72"
 							/>
 						}
@@ -310,11 +348,8 @@ function SkillsPageInner() {
 
 					{!writable ? (
 						<Alert>
-							<AlertTitle>Read-only Project</AlertTitle>
-							<AlertDescription>
-								You can view these Skills. Only the Project owner can add, edit, copy, move, or
-								remove them.
-							</AlertDescription>
+							<AlertTitle>{SKILLS_LIST_COPY.readOnlyTitle}</AlertTitle>
+							<AlertDescription>{SKILLS_LIST_COPY.readOnlyDescription}</AlertDescription>
 						</Alert>
 					) : null}
 
@@ -322,20 +357,14 @@ function SkillsPageInner() {
 						<ApiErrorPanel
 							error={skillsError}
 							onRetry={() => void skillsQuery.refetch()}
-							title="Couldn't load skills"
+							title={SKILLS_LIST_COPY.loadFailed}
 						/>
 					) : null}
 
 					<SkillCardGrid
 						skills={skills}
 						isLoading={skillsQuery.isLoading}
-						emptyMessage={
-							search.trim()
-								? "No Skills in this Project match that search."
-								: writable
-									? "No Skills yet. Add one with instructions or import one from GitHub."
-									: "No Skills are in this Project yet."
-						}
+						emptyMessage={skillsEmptyMessage({ search: search.trim(), writable })}
 						capabilitiesFor={(skill) => skillCapabilities(skill, selectedProject)}
 						actionsFor={(skill) =>
 							LibrarySkillInstallAction && skill.authority === "cloud" ? (
@@ -417,12 +446,12 @@ function ProjectSelection({
 		return (
 			<EmptyState
 				icon={FolderKanban}
-				description="Create a Project to bundle Skills and Vault access for Agents."
+				description={SKILLS_LIST_COPY.emptyProjects}
 				action={
 					<CreateProjectDialog onCreated={onProjectCreated}>
 						<Button>
 							<Plus />
-							Create project
+							{LIBRARY_COPY.createProject}
 						</Button>
 					</CreateProjectDialog>
 				}
@@ -430,8 +459,8 @@ function ProjectSelection({
 		);
 	}
 	return (
-		<section className="space-y-3">
-			<h2 className="text-sm font-medium">Choose a Project</h2>
+		<section className={skillsPageClasses.projectChooser}>
+			<h2 className={skillsPageClasses.projectChooserHeading}>{LIBRARY_COPY.chooseProject}</h2>
 			<div className={HERO_GRID_CLASS}>
 				{projects.map((project) => (
 					<ProjectResourceCard
@@ -471,7 +500,7 @@ function ImportSkillDialog({
 				.replace(/^https?:\/\/github\.com\//, "")
 				.replace(/\/$/, "");
 			const parts = clean.split("/").filter(Boolean);
-			if (parts.length < 2) throw new Error("Enter owner/repository or a GitHub Skill path");
+			if (parts.length < 2) throw new Error("Enter owner/repository or a GitHub skill path");
 			return unwrap(
 				await api.POST("/v1/projects/{project_id}/skills/install", {
 					params: { path: { project_id: project.id } },
@@ -486,10 +515,10 @@ function ImportSkillDialog({
 			void queryClient.invalidateQueries({ queryKey: ["skills", "project", project.id] });
 			void queryClient.invalidateQueries({ queryKey: ["get", "/v1/projects"] });
 			onOpenChange(false);
-			toast.success("Skill imported");
+			toast.success(SKILLS_LIST_COPY.imported);
 		},
 		onError: (error) =>
-			toast.error("Couldn't import skill", { description: normalizeApiError(error) }),
+			toast.error(SKILLS_LIST_COPY.importFailed, { description: normalizeApiError(error) }),
 	});
 	return (
 		<Dialog
@@ -504,11 +533,8 @@ function ImportSkillDialog({
 		>
 			<DialogContent>
 				<DialogHeader>
-					<DialogTitle>Import from GitHub</DialogTitle>
-					<DialogDescription>
-						Copy a GitHub Skill into {displayProjectName(project)}. This Project owns the imported
-						copy.
-					</DialogDescription>
+					<DialogTitle>{LIBRARY_COPY.importSkill}</DialogTitle>
+					<DialogDescription>{importSkillDescription(project)}</DialogDescription>
 				</DialogHeader>
 				<form
 					className="space-y-4"
@@ -518,24 +544,24 @@ function ImportSkillDialog({
 					}}
 				>
 					<div className="space-y-1.5">
-						<Label htmlFor="github-skill-source">Repository or Skill path</Label>
+						<Label htmlFor="github-skill-source">{SKILLS_LIST_COPY.importLabel}</Label>
 						<Input
 							id="github-skill-source"
 							value={source}
 							autoFocus
 							onChange={(event) => setSource(event.target.value)}
-							placeholder="owner/repository/path-to-skill"
+							placeholder={SKILLS_LIST_COPY.importPlaceholder}
 							autoComplete="off"
 							spellCheck={false}
 						/>
 					</div>
 					<DialogFooter>
 						<Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-							Cancel
+							{LIBRARY_COPY.cancel}
 						</Button>
 						<Button type="submit" disabled={!source.trim() || importSkill.isPending}>
 							{importSkill.isPending ? <Spinner /> : <ImportIcon />}
-							{importSkill.isPending ? "Importing…" : "Import skill"}
+							{importSkill.isPending ? SKILLS_LIST_COPY.importing : SKILLS_LIST_COPY.importSubmit}
 						</Button>
 					</DialogFooter>
 				</form>

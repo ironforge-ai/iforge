@@ -1,5 +1,6 @@
 "use client";
 
+import { fillCopyTemplate, formatShortDate, truncateForDisplay } from "@iforge/shared/view";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -20,7 +21,6 @@ import {
 	isAdminKeyError,
 	type TenantPurgeStatus,
 } from "@/lib/admin-client";
-import { fillCopyTemplate, formatShortDate, truncateForDisplay } from "@/lib/format";
 import { TenantPicker, tenantDisplayEmail } from "@/pages/dashboard/admin/export-section";
 
 /**

@@ -36,12 +36,16 @@ import {
 import chalk from "chalk";
 import { openInBrowser } from "../lib/browser";
 import { ClerkOAuthError } from "../lib/clerk-oauth";
+import { requireUuid } from "../lib/cli-options";
+import { emit } from "../lib/command-output";
+import { isAuthorizationRequired, mapHttpError } from "../lib/errors";
 import { HostedDeployAuthorizationError } from "../lib/hosted-deploy-auth";
 import {
 	HostedDeployApiError,
 	type HostedDeployCheckoutOperationResult,
 	HostedDeployClient,
 } from "../lib/hosted-deploy-client";
+import { AuthorizationRequiredError } from "../lib/require-auth";
 import { isInteractive } from "../lib/tty";
 
 export type DeployCommandOptions = {
@@ -71,7 +75,7 @@ export type DeployCommandDependencies = {
 type DeployAiMode = "managed" | "saved" | "unmanaged";
 type DeployPaymentMethod = "wallet" | "card";
 const HOSTED_CLI_PAID_CHECKOUT_UNAVAILABLE =
-	"This Hosted CLI authorization cannot purchase compute. No quote or payment was started; use the Web Deploy Wizard.";
+	"This CLI authorization can't purchase Cloud Agent plans. No quote or payment was started; use the deploy wizard in the dashboard.";
 
 export type ParsedDeployOptions = {
 	runtime?: HostedDeployRuntime;
@@ -101,9 +105,6 @@ export class DeployInputError extends Error {
 	}
 }
 
-const REQUEST_ID_PATTERN =
-	/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
 export function parseDeployCommandOptions(options: DeployCommandOptions): ParsedDeployOptions {
 	let runtime: HostedDeployRuntime | undefined;
 	if (options.runtime) {
@@ -121,7 +122,7 @@ export function parseDeployCommandOptions(options: DeployCommandOptions): Parsed
 		if (!value) {
 			throw new DeployInputError(
 				"invalid_provider",
-				"--provider must be managed, unmanaged, or an exact saved provider id.",
+				"--provider must be managed, unmanaged, or an exact saved provider ID.",
 			);
 		}
 		const keyword = value.toLowerCase();
@@ -184,8 +185,12 @@ export function parseDeployCommandOptions(options: DeployCommandOptions): Parsed
 	}
 
 	const requestId = options.requestId?.trim();
-	if (requestId && !REQUEST_ID_PATTERN.test(requestId)) {
-		throw new DeployInputError("invalid_request_id", "--request-id must be a UUID.");
+	if (requestId) {
+		try {
+			requireUuid(requestId, "--request-id", { rfc4122: true });
+		} catch {
+			throw new DeployInputError("invalid_request_id", "--request-id must be a UUID.");
+		}
 	}
 	const timezone = options.timezone;
 	if (timezone && !isValidHostedDeployTimezone(timezone)) {
@@ -248,30 +253,44 @@ export interface DeployPromptAdapter {
 
 class DeployCancelledError extends Error {
 	constructor() {
-		super("Deployment cancelled.");
+		super("Deploy canceled.");
 		this.name = "DeployCancelledError";
 	}
 }
 
 function clackPromptAdapter(): DeployPromptAdapter {
 	return {
-		intro: (message) => p.intro(message),
+		intro: (message) => p.intro(message, { output: process.stderr }),
 		async select(message, options, initialValue) {
-			const result = await p.select({ message, options: [...options], initialValue });
+			const result = await p.select({
+				output: process.stderr,
+				message,
+				options: [...options],
+				initialValue,
+			});
 			if (p.isCancel(result)) throw new DeployCancelledError();
 			return String(result);
 		},
 		async text(message, initialValue, placeholder) {
-			const result = await p.text({ message, initialValue, placeholder });
+			const result = await p.text({
+				output: process.stderr,
+				message,
+				initialValue,
+				placeholder,
+			});
 			if (p.isCancel(result)) throw new DeployCancelledError();
 			return result;
 		},
 		async confirm(message, initialValue = true) {
-			const result = await p.confirm({ message, initialValue });
+			const result = await p.confirm({
+				output: process.stderr,
+				message,
+				initialValue,
+			});
 			if (p.isCancel(result)) throw new DeployCancelledError();
 			return result;
 		},
-		note: (message, title) => p.note(message, title),
+		note: (message, title) => p.note(message, title, { output: process.stderr }),
 		outro: (message) => p.outro(message),
 	};
 }
@@ -337,11 +356,11 @@ function exactUsd(
 ): string {
 	const normalized = value?.trim() ?? "";
 	if (!/^-?\d+(?:\.\d+)?$/.test(normalized)) {
-		throw new Error(`Hosted Wallet quote is missing ${field}.`);
+		throw new Error(`Wallet quote is missing ${field}.`);
 	}
 	const amount = Number(normalized);
 	if (!Number.isFinite(amount) || (!options.allowNegative && amount < 0)) {
-		throw new Error(`Hosted Wallet quote contains an invalid ${field}.`);
+		throw new Error(`Wallet quote contains an invalid ${field}.`);
 	}
 	return normalized;
 }
@@ -416,7 +435,7 @@ function operationFailure(operation: HostedDeployOperation): PublicDeployFailure
 	const detail = projectedProblem ? publicProjectedDetail(projectedProblem.detail) : null;
 	return new PublicDeployFailure(
 		projectedProblem ? publicProjectedCode(projectedProblem.code) : "deployment_failed",
-		detail || "Hosted could not complete this deployment.",
+		detail || "iforge couldn't create this Cloud Agent.",
 	);
 }
 
@@ -426,16 +445,16 @@ function terminalRequestFailure(
 	if (requestStatus === "superseded") {
 		return new PublicDeployFailure(
 			"deployment_superseded",
-			"This deployment request was superseded by a newer attempt.",
+			"This deploy request was replaced by a newer attempt.",
 		);
 	}
 	if (requestStatus === "expired") {
 		return new PublicDeployFailure(
 			"deployment_request_expired",
-			"This deployment request expired before it could be completed.",
+			"This deploy request expired before it finished.",
 		);
 	}
-	return new PublicDeployFailure("deployment_failed", "Hosted could not complete this deployment.");
+	return new PublicDeployFailure("deployment_failed", "iforge couldn't create this Cloud Agent.");
 }
 
 type HostedDeployCheckoutSessionResult = Extract<
@@ -451,7 +470,7 @@ export function hostedCheckoutUrl(result: HostedDeployCheckoutSessionResult): st
 	} catch {
 		throw new PublicDeployFailure(
 			"invalid_checkout_url",
-			"Hosted did not return a valid secure card checkout URL.",
+			"iforge didn't return a valid secure checkout URL.",
 		);
 	}
 	if (
@@ -462,7 +481,7 @@ export function hostedCheckoutUrl(result: HostedDeployCheckoutSessionResult): st
 	) {
 		throw new PublicDeployFailure(
 			"invalid_checkout_url",
-			"Hosted did not return a valid secure card checkout URL.",
+			"iforge didn't return a valid secure checkout URL.",
 		);
 	}
 	return url.toString();
@@ -540,7 +559,7 @@ async function waitForDeploymentRequest({
 		if (projection.kind === "invalid_success") {
 			throw new PublicDeployFailure(
 				"invalid_deployment_result",
-				"Hosted completed the request without returning the agent identifier.",
+				"iforge completed the request without returning the agent ID.",
 			);
 		}
 		if (projection.kind === "operation" || projection.kind === "operation_name") {
@@ -603,7 +622,7 @@ export async function runDeployFlow(
 	if (!interactive && !parsed.requestId) {
 		throw new DeployInputError(
 			"request_id_required",
-			"--request-id is required for every non-interactive deploy before any Hosted mutation. Reuse the same UUID to recover an ambiguous attempt safely.",
+			"--request-id is required for every non-interactive deploy before any change is made. Reuse the same UUID to recover an ambiguous attempt safely.",
 		);
 	}
 	const requestId = parsed.requestId ?? randomUUID();
@@ -621,7 +640,7 @@ export async function runDeployFlow(
 			if (!(error instanceof HostedDeployApiError && error.status === 404)) throw error;
 		}
 	}
-	onEvent({ stage: "loading", message: "Loading Hosted plans and agent availability…" });
+	onEvent({ stage: "loading", message: "Loading plans and agent availability…" });
 	const needsManagedModels =
 		interactive || parsed.aiMode === undefined || parsed.aiMode === "managed";
 	const needsSavedProviders = interactive || parsed.aiMode === "saved";
@@ -630,7 +649,7 @@ export async function runDeployFlow(
 				if (!interactive || parsed.aiMode === "saved") {
 					throw new DeployInputError(
 						"provider_metadata_unavailable",
-						"Saved AI provider metadata could not be loaded. Retry before deploying with an exact saved provider id.",
+						"Saved AI provider metadata could not be loaded. Retry before deploying with an exact saved provider ID.",
 					);
 				}
 				prompts.note(
@@ -687,7 +706,7 @@ export async function runDeployFlow(
 						const label = savedProviderLabel(provider);
 						const identity =
 							label === provider.provider_id ? label : `${label} (${provider.provider_id})`;
-						return `${identity}\n  ${issue?.message ?? "Unavailable for Hosted deployment."}`;
+						return `${identity}\n  ${issue?.message ?? "Unavailable for Cloud Agents."}`;
 					})
 					.join("\n"),
 				"Saved providers needing setup",
@@ -728,7 +747,7 @@ export async function runDeployFlow(
 	if (aiMode === "saved" && !selectedSavedProvider) {
 		throw new DeployInputError(
 			"provider_missing",
-			`Saved AI provider ${providerId ?? ""} was not found. Pass its exact provider id from Cloud AI Providers.`,
+			`Saved AI provider ${providerId ?? ""} was not found. Pass its exact provider ID from the AI Providers page.`,
 		);
 	}
 	const selectedProviderIssue = selectedSavedProvider
@@ -749,7 +768,7 @@ export async function runDeployFlow(
 		selectedSavedProvider?.configuration_mode === "custom";
 	if (nativeProvider && parsed.model) {
 		console.error(
-			"Warning: --model is ignored for agent-owned providers; choose models inside the Agent. Existing model choices are preserved.",
+			"Warning: --model is ignored for agent-owned providers; choose models inside the agent. Existing model choices are preserved.",
 		);
 	}
 	let model = nativeProvider
@@ -835,7 +854,7 @@ export async function runDeployFlow(
 		}
 		throw new PublicDeployFailure(
 			"compute_unavailable",
-			"No Hosted compute plan is currently available for deployment.",
+			"No Cloud Agent plan is available right now.",
 		);
 	}
 
@@ -929,11 +948,11 @@ export async function runDeployFlow(
 			const selected = await prompts.select(
 				"Payment",
 				[
-					{ value: "wallet", label: "iforge Wallet", hint: "Exact quote and confirmation next" },
+					{ value: "wallet", label: "iforge wallet", hint: "Exact quote and confirmation next" },
 					{
 						value: "card",
 						label: "Card",
-						hint: "Secure Hosted Checkout opens in your browser",
+						hint: "Secure checkout opens in your browser",
 					},
 				],
 				"wallet",
@@ -1023,7 +1042,7 @@ export async function runDeployFlow(
 		if (!isHostedDeployBillingTerm(billingTermMonths)) {
 			throw new Error("Wallet subscriptions support 1- or 12-month billing terms only.");
 		}
-		onEvent({ stage: "quote", message: "Getting an exact Wallet quote…" });
+		onEvent({ stage: "quote", message: "Getting an exact wallet quote…" });
 		walletQuote = await dependencies.client.quoteSubscription(
 			buildHostedDeploySubscriptionQuoteRequest({
 				planSlug: computePlanSlug,
@@ -1036,13 +1055,13 @@ export async function runDeployFlow(
 			walletQuote.billing_term_months !== billingTermMonths ||
 			walletQuote.funding_source !== "wallet"
 		) {
-			throw new Error("Hosted Wallet quote does not match the selected compute plan.");
+			throw new Error("The wallet quote doesn't match the selected plan.");
 		}
 		if (
 			!Number.isFinite(Date.parse(walletQuote.expires_at)) ||
 			Date.parse(walletQuote.expires_at) <= now()
 		) {
-			throw new Error("Hosted Wallet quote is already expired. Retry to get a fresh quote.");
+			throw new Error("The wallet quote expired. Retry to get a fresh quote.");
 		}
 		walletDebitUsd = exactUsd(walletQuote.debit_amount_usd, "the exact debit");
 		walletBalanceAfterUsd = exactUsd(walletQuote.balance_after_usd, "the balance after debit", {
@@ -1063,10 +1082,10 @@ export async function runDeployFlow(
 			aiMode === "managed"
 				? `iforge AI · ${model}`
 				: aiMode === "saved"
-					? `${selectedSavedProvider ? savedProviderLabel(selectedSavedProvider) : providerId}${model ? ` · ${model}` : " · choose models inside Agent"}`
+					? `${selectedSavedProvider ? savedProviderLabel(selectedSavedProvider) : providerId}${model ? ` · ${model}` : " · choose models inside agent"}`
 					: "Configure inside agent"
 		}`,
-		`Compute: ${planLabel(computePlanSlug)}${includedBasic ? " · included" : ` · ${paidSelection?.billingTermMonths} month term`}`,
+		`Plan: ${planLabel(computePlanSlug)}${includedBasic ? " · included" : ` · ${paidSelection?.billingTermMonths} month term`}`,
 		`Agent: ${agentName.trim()} · ${language || "default language"} · ${timezone.trim() || "default timezone"}`,
 		...(walletQuote && walletDebitUsd && walletBalanceAfterUsd
 			? [
@@ -1075,17 +1094,17 @@ export async function runDeployFlow(
 				]
 			: []),
 		...(payment === "card"
-			? ["Card: secure Hosted Checkout · no card details are handled by the CLI"]
+			? ["Card: secure checkout in your browser · the CLI never handles card details"]
 			: []),
 		`Request ID: ${requestId}`,
 	].join("\n");
 
 	if (interactive) {
-		prompts.note(summary, "Review deployment");
+		prompts.note(summary, "Review Cloud Agent");
 		const confirmationMessage = includedBasic
 			? "Deploy this agent?"
 			: payment === "wallet"
-				? "Debit this exact Wallet quote and deploy?"
+				? "Debit this exact wallet quote and deploy?"
 				: "Open secure card checkout for this agent?";
 		const confirmed = parsed.yes || (await prompts.confirm(confirmationMessage));
 		if (!confirmed) throw new DeployCancelledError();
@@ -1107,7 +1126,7 @@ export async function runDeployFlow(
 		const immediateFailure = operationFailure(operation);
 		if (immediateFailure) throw immediateFailure;
 		deploymentId = operation.metadata.deploymentId.trim() || null;
-		if (!deploymentId) throw new Error("Hosted deploy API accepted creation without an agent id.");
+		if (!deploymentId) throw new Error("The deploy API accepted creation without an agent ID.");
 		onEvent({ stage: "accepted", message: `Accepted ${deploymentId} (${operation.name}).` });
 		completed = operation.done;
 		if (parsed.wait) {
@@ -1123,10 +1142,10 @@ export async function runDeployFlow(
 			completed = waited.completed;
 		}
 	} else {
-		if (!paidSelection || !payment) throw new Error("Paid deployment selection is incomplete.");
+		if (!paidSelection || !payment) throw new Error("Paid plan selection is incomplete.");
 		const billingTermMonths = paidSelection.billingTermMonths;
 		if (!isHostedDeployBillingTerm(billingTermMonths)) {
-			throw new Error("Hosted subscriptions support 1- or 12-month billing terms only.");
+			throw new Error("Subscriptions support 1- or 12-month billing terms only.");
 		}
 		if (payment === "wallet" && (!walletQuote || !walletDebitUsd || !walletBalanceAfterUsd)) {
 			throw new Error("Wallet quote is unavailable at confirmation.");
@@ -1150,7 +1169,7 @@ export async function runDeployFlow(
 		if (checkout.funding_source !== fundingSource) {
 			throw new PublicDeployFailure(
 				"checkout_mismatch",
-				"Hosted checkout did not match the selected payment method.",
+				"Checkout didn't match the selected payment method.",
 			);
 		}
 		deployRequestId = requestId;
@@ -1159,7 +1178,7 @@ export async function runDeployFlow(
 			if (checkout.client_secret?.trim()) {
 				throw new PublicDeployFailure(
 					"invalid_checkout_response",
-					"Hosted returned a browser-only checkout secret that the CLI will not handle.",
+					"iforge returned a browser-only checkout secret that the CLI won't handle.",
 				);
 			}
 			if (payment !== "card") {
@@ -1183,14 +1202,14 @@ export async function runDeployFlow(
 			if (returnedRequestId && returnedRequestId !== requestId) {
 				throw new PublicDeployFailure(
 					"checkout_mismatch",
-					"Hosted checkout did not match the requested deployment intent.",
+					"Checkout didn't match the requested Cloud Agent.",
 				);
 			}
 			deploymentId = checkout.deployment_id?.trim() || null;
 			if (!deploymentId) {
 				throw new PublicDeployFailure(
 					"invalid_deployment_result",
-					"Hosted accepted payment without returning the agent identifier. Do not start another payment; check Agents in the dashboard.",
+					"iforge accepted payment without returning the agent ID. Don't start another payment; check your agents in the dashboard.",
 				);
 			}
 			onEvent({
@@ -1256,7 +1275,7 @@ export async function runDeployFlow(
 					? "Complete secure card checkout in your browser. Re-run with the same request ID to recover this attempt."
 					: deploymentId
 						? `${chalk.green("✓")} Agent ${chalk.bold(deploymentId)} was accepted. Check the dashboard for progress.`
-						: `${chalk.green("✓")} Deployment request accepted. Check the dashboard for progress.`;
+						: `${chalk.green("✓")} Cloud Agent request accepted. Check the dashboard for progress.`;
 		prompts.outro(finalMessage);
 	}
 	return result;
@@ -1266,26 +1285,27 @@ export function safeDeployError(error: unknown): { code: string; message: string
 	if (error instanceof DeployInputError) return { code: error.code, message: error.message };
 	if (error instanceof PublicDeployFailure) return { code: error.code, message: error.message };
 	if (error instanceof DeployCancelledError) return { code: "cancelled", message: error.message };
-	if (error instanceof HostedDeployAuthorizationError || error instanceof ClerkOAuthError) {
+	if (error instanceof HostedDeployAuthorizationError) {
+		const mapped = mapHttpError({ status: 0, code: error.code }, "Hosted Deploy");
+		if (mapped) return { code: mapped.code, message: mapped.message };
 		return { code: error.code, message: error.message };
+	}
+	if (error instanceof ClerkOAuthError) {
+		return {
+			code: error.code,
+			message: "Your sign-in is unavailable. Run `iforge auth login` again.",
+		};
 	}
 	if (error instanceof HostedDeployApiError) {
 		if (error.status === 0) {
 			return {
 				code: "hosted_network_error",
 				message:
-					"Could not reach Hosted. The request may still have been accepted; retry with the same --request-id.",
+					"Could not reach iforge. The request may still have been accepted; retry with the same --request-id.",
 			};
 		}
-		if (error.status === 401) {
-			return {
-				code: "hosted_auth_required",
-				message: "Hosted CLI authorization was rejected. Re-authorize and try again.",
-			};
-		}
-		if (error.status === 403) {
-			return { code: "hosted_forbidden", message: "This account cannot use Hosted deployment." };
-		}
+		const mapped = mapHttpError(error, "Hosted Deploy");
+		if (mapped) return { code: mapped.code, message: mapped.message };
 		if (error.status === 402) {
 			return {
 				code: "insufficient_wallet_balance",
@@ -1294,38 +1314,68 @@ export function safeDeployError(error: unknown): { code: string; message: string
 			};
 		}
 		if (error.status === 404) {
-			return { code: "hosted_not_found", message: "The Hosted deployment request was not found." };
+			return { code: "hosted_not_found", message: "The deploy request was not found." };
 		}
 		if (error.status === 429) {
-			return { code: "hosted_rate_limited", message: "Hosted is busy. Wait a moment and retry." };
+			return { code: "hosted_rate_limited", message: "iforge is busy. Wait a moment and retry." };
 		}
 		if (error.status >= 500) {
 			return {
 				code: "hosted_unavailable",
-				message: "Hosted deployment is temporarily unavailable.",
+				message: "Cloud Agent deploys are temporarily unavailable.",
 			};
 		}
 		if (error.status === 400 || error.status === 422) {
 			return {
 				code: "hosted_invalid_request",
-				message: "Hosted rejected the deployment input. Review the selected options and retry.",
+				message: "iforge rejected the deploy options. Review them and retry.",
 			};
 		}
 		if (error.status === 409) {
 			return {
 				code: "hosted_conflict",
 				message:
-					"Hosted could not reuse this request ID for the selected options. Retry with the same options or choose a new request ID.",
+					"iforge couldn't reuse this request ID for the selected options. Retry with the same options or choose a new request ID.",
 			};
 		}
 		return {
 			code: "hosted_api_error",
-			message: "Hosted deploy API rejected the request.",
+			message: "The deploy API rejected the request.",
 		};
 	}
 	return {
 		code: "deploy_failed",
-		message: "Deployment could not be completed. Retry with the same --request-id.",
+		message: "The Cloud Agent couldn't be created. Retry with the same --request-id.",
+	};
+}
+
+function deployMachineResult(result: DeployAutomationResult): {
+	schemaVersion: string;
+	[key: string]: unknown;
+} {
+	const payment =
+		result.payment.kind === "wallet"
+			? {
+					kind: "wallet",
+					debitUsd: result.payment.debit_usd,
+					balanceAfterUsd: result.payment.balance_after_usd,
+					quoteExpiresAt: result.payment.quote_expires_at,
+				}
+			: result.payment.kind === "card"
+				? { kind: "card", checkoutUrl: result.payment.checkout_url }
+				: result.payment;
+	return {
+		schemaVersion: "clawdi.deploy.v2",
+		status: result.status,
+		requestId: result.request_id,
+		deploymentId: result.deployment_id,
+		operationName: result.operation_name,
+		deployRequestId: result.deploy_request_id,
+		runtime: result.runtime,
+		computePlanSlug: result.compute_plan_slug,
+		aiProvider: result.ai_provider,
+		primaryModel: result.primary_model,
+		payment,
 	};
 }
 
@@ -1335,15 +1385,17 @@ export async function deployCommand(
 ): Promise<void> {
 	let parsed: ParsedDeployOptions | null = null;
 	const terminalInteractive = dependencies.interactive ?? isInteractive();
-	let machineOutput = options.json === true || !terminalInteractive;
+	let machineOutput = options.json === true;
 	const writeStdout = dependencies.writeStdout ?? console.log;
 	const writeStderr = dependencies.writeStderr ?? console.error;
 	try {
 		parsed = parseDeployCommandOptions(options);
 		const interactive = terminalInteractive && !parsed.json;
-		machineOutput = parsed.json || !interactive;
+		machineOutput = parsed.json;
+		const client = dependencies.client ?? new HostedDeployClient();
+		if (client instanceof HostedDeployClient) await client.checkAuthorization();
 		const result = await runDeployFlow(parsed, {
-			client: dependencies.client ?? new HostedDeployClient(),
+			client,
 			interactive,
 			onEvent: parsed.json
 				? undefined
@@ -1351,32 +1403,36 @@ export async function deployCommand(
 						if (!interactive) writeStderr(chalk.gray(event.message));
 					},
 		});
-		if (machineOutput) writeStdout(JSON.stringify(result, null, 2));
+		if (machineOutput) emit(deployMachineResult(result), writeStdout);
+		else if (!interactive) {
+			writeStdout(
+				result.status === "succeeded"
+					? `Cloud Agent ${result.deployment_id ?? "request"} is ready.`
+					: `Cloud Agent request ${result.status}.`,
+			);
+		}
 	} catch (error) {
 		const safe = safeDeployError(error);
+		const authorizationRequired = isAuthorizationRequired(error);
 		if (machineOutput) {
-			const authorizationRequired =
-				safe.code === "hosted_oauth_login_required" || safe.code === "oauth_login_required";
-			writeStdout(
-				JSON.stringify(
-					authorizationRequired
-						? {
-								schema_version: "clawdi.deploy.v1",
-								status: "authorization_required",
-								authorization: { command: "iforge auth login" },
-							}
-						: {
-								schema_version: "clawdi.deploy.v1",
-								status: "error",
-								error: safe,
-							},
-					null,
-					2,
-				),
+			emit(
+				authorizationRequired
+					? {
+							schemaVersion: "clawdi.deploy.v2",
+							status: "authorization_required",
+							authorization: { command: "iforge auth login" },
+						}
+					: {
+							schemaVersion: "clawdi.deploy.v2",
+							status: "error",
+							error: safe,
+						},
+				writeStderr,
 			);
-			process.exitCode = 1;
+			process.exitCode = authorizationRequired ? 4 : 1;
 			return;
 		}
+		if (authorizationRequired) throw new AuthorizationRequiredError(safe.message);
 		throw new Error(safe.message);
 	}
 }

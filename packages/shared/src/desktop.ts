@@ -1,3 +1,6 @@
+/** OS protocol that iforge Desktop registers; `iforge-desktop://connect` opens Connect. */
+export const DESKTOP_DEEP_LINK_SCHEME = "iforge-desktop";
+
 export const DESKTOP_AGENT_TYPES = [
 	"claude_code",
 	"codex",
@@ -5,6 +8,7 @@ export const DESKTOP_AGENT_TYPES = [
 	"hermes",
 	"pi",
 	"opencode",
+	"dsh",
 ] as const;
 
 export type DesktopAgentType = (typeof DESKTOP_AGENT_TYPES)[number];
@@ -71,19 +75,44 @@ export interface DesktopAuthenticationCancellationResult {
 	status: "cancelled" | "not-active";
 }
 
-export interface DesktopShellAuthenticationResult {
-	status: "authenticated" | "cancelled";
+export interface DesktopAuthenticationProgress {
+	verificationUri: string;
+	userCode: string;
+	expiresAt: string;
 }
 
 export interface DesktopMoveToApplicationsResult {
 	status: "cancelled" | "not-required" | "relaunching";
 }
 
+export interface DesktopVerificationReopenResult {
+	status: "opened" | "not-active";
+}
+
+/** Views the tray or app menu can ask the Connect window to show. */
+export type DesktopConnectView = "connect" | "fix-sync" | "exclude-projects";
+
+export interface DesktopExcludedProjectAddResult {
+	status: "added" | "cancelled" | "exists";
+	projects: string[];
+}
+
 export interface ClawdiDesktopConnectBridge {
 	getBootstrapState(): Promise<DesktopBootstrapState>;
 	getInstallationState(): Promise<DesktopInstallationState>;
 	authenticate(): Promise<DesktopAuthenticationResult>;
+	onAuthenticationProgress(listener: (progress: DesktopAuthenticationProgress) => void): () => void;
 	cancelAuthentication(): Promise<DesktopAuthenticationCancellationResult>;
+	/** Opens the verification page of the active sign-in again. */
+	reopenVerificationPage(): Promise<DesktopVerificationReopenResult>;
+	/** Returns and clears the pending tray or app menu request, if any. */
+	takeRequestedView(): Promise<DesktopConnectView | null>;
+	/** Signals that a request is pending; take it with takeRequestedView. */
+	onViewRequested(listener: () => void): () => void;
+	listExcludedProjects(): Promise<string[]>;
+	/** Lets the user choose a folder in a native dialog, then excludes it. */
+	addExcludedProject(): Promise<DesktopExcludedProjectAddResult>;
+	removeExcludedProject(path: string): Promise<string[]>;
 	detectAgents(): Promise<DesktopDetectedAgent[]>;
 	listReconnectableAgents(): Promise<DesktopReconnectCandidate[]>;
 	connectAgents(connections: DesktopAgentConnection[]): Promise<DesktopConnectResult>;
@@ -91,15 +120,40 @@ export interface ClawdiDesktopConnectBridge {
 	openDashboard(): Promise<void>;
 }
 
-export interface ClawdiDesktopShellBridge {
-	/** Absent on the first beta; existing methods form protocol version 1. */
-	readonly apiVersion?: 1;
-	signIn(): Promise<DesktopShellAuthenticationResult>;
+export interface DesktopWebSession {
+	userId: string;
+	sessionId: string;
+}
+
+/** accountId is the verified Clerk subject, not the local iforge account UUID. */
+export type DesktopDashboardSession =
+	| { status: "ticket"; ticket: string; accountId: string }
+	| { status: "signed-in" | "sign-out"; accountId: string };
+
+/** Minimal capability contract exposed only to the dashboard's main frame. */
+export interface ClawdiDesktopBridge {
+	readonly version: 1;
+	openConnector(): void;
+	/** Available only on /desktop-auth; never accepts or reads a URL ticket. */
+	createDashboardSession(session?: DesktopWebSession | null): Promise<DesktopDashboardSession>;
 	signOut(): Promise<void>;
-	openFilesWindow(url: string): Promise<boolean>;
-	openRuntimeWindow(url: string): Promise<boolean>;
-	openTerminalWindow(url: string): Promise<boolean>;
-	openConnectWizard(): Promise<void>;
-	retryDashboard(): Promise<void>;
-	createDashboardSession(): Promise<string>;
+}
+
+/** Capability detection for window.clawdiDesktop; browsers have no bridge. */
+export function isClawdiDesktopBridge(value: unknown): value is ClawdiDesktopBridge {
+	return (
+		typeof value === "object" &&
+		value !== null &&
+		Reflect.get(value, "version") === 1 &&
+		typeof Reflect.get(value, "openConnector") === "function" &&
+		typeof Reflect.get(value, "createDashboardSession") === "function" &&
+		typeof Reflect.get(value, "signOut") === "function"
+	);
+}
+
+/** Returns the dashboard bridge in Desktop, or null in browsers and during SSR. */
+export function clawdiDesktopBridge(): ClawdiDesktopBridge | null {
+	if (typeof window === "undefined") return null;
+	const candidate: unknown = Reflect.get(window, "clawdiDesktop");
+	return isClawdiDesktopBridge(candidate) ? candidate : null;
 }

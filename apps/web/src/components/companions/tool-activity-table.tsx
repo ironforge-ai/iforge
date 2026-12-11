@@ -1,10 +1,10 @@
 "use client";
 
+import { agentDisplayName, formatAbsoluteTooltip, relativeTime } from "@iforge/shared/view";
 import { Link } from "@tanstack/react-router";
 import { ListChecks, PlusCircleIcon } from "lucide-react";
 import { useMemo, useState } from "react";
 import { ApiErrorPanel } from "@/components/api-error-panel";
-import { agentDisplayName } from "@/components/dashboard/agent-label";
 import { EmptyState } from "@/components/empty-state";
 import { ListToolbar } from "@/components/list-toolbar";
 import { PageHeader, PageHeaderSkeleton } from "@/components/page-header";
@@ -25,7 +25,7 @@ import {
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useOpenApi } from "@/lib/api";
 import { shouldBlockQueryError } from "@/lib/query-state";
-import { cn, formatAbsoluteTooltip, relativeTime } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import { CallDetailSheet } from "./call-detail-sheet";
 import { COMPANION_SECTION_TABS, type CompanionSectionTab } from "./companions-overview.logic";
 import {
@@ -52,9 +52,6 @@ import {
 	visibleActivityRows,
 } from "./tool-activity.logic";
 import { TOOL_CLASSES, toolClassTone } from "./tool-policy.logic";
-
-/** openapi-react-query cache key for the activity listing. */
-export const COMPANION_ACTIVITY_QUERY_KEY = ["get", "/v1/companions/activity"] as const;
 
 const SURFACE_CLASS = cn(CENTERED_PAGE_WIDTH_CLASS.page, "space-y-6 px-4 lg:px-6");
 

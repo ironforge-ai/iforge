@@ -4,6 +4,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { DESTINATIONS } from "@iforge/shared";
+import { CLAWDI_HELP_MENU } from "@iforge/shared/view";
 
 import { uiSpecCopyRow } from "./ui-spec-contract";
 
@@ -49,11 +50,14 @@ const SPEC_PATH = join(
 );
 
 const SIDEBAR = "apps/web/src/components/app-sidebar.tsx";
+/** Upstream moved the Help menu's entries (labels, hrefs, aria-labels) into the shared view module. */
+const HELP_MENU_SOURCE = "packages/shared/src/view/add-agent-setup.ts";
 const NOT_FOUND = "apps/web/src/components/app-not-found.tsx";
 const NOT_FOUND_TEST = "apps/web/src/components/app-not-found.test.tsx";
 const ADD_AGENT_SETUP = "apps/web/src/components/dashboard/add-agent-setup.tsx";
 const ENTITY_ICON = "apps/web/src/components/entity-icon.tsx";
 const DUNNING = "apps/web/src/hosted/billing/components/compute-dunning-banner.tsx";
+const DUNNING_COPY = "packages/shared/src/view/compute-dunning.ts";
 const ACCESS_UNAVAILABLE = "apps/web/src/pages/gate/access-unavailable-page.tsx";
 const ACCESS_UNAVAILABLE_TEST = "apps/web/src/pages/gate/access-unavailable-page.test.tsx";
 const DEACTIVATED = "apps/web/src/pages/gate/deactivated-page.tsx";
@@ -150,50 +154,6 @@ function restatedDestinations(repoRelative: string): string[] {
 	return AUTHORITY_HOST_MARKERS.filter((marker) => code.includes(marker));
 }
 
-/** The `HelpMenuItems` function body — the menu group S5 governs. */
-function helpMenuSource(): string {
-	const source = readSource(SIDEBAR);
-	const start = source.indexOf("function HelpMenuItems()");
-	expect(start).toBeGreaterThan(-1);
-	const end = source.indexOf("\n}", start);
-	expect(end).toBeGreaterThan(start);
-	return source.slice(start, end);
-}
-
-/**
- * Every `href` value in a JSX block, in source order, as written.
- *
- * A regex cannot do this: `href={`mailto:${DESTINATIONS.supportEmail}`}` closes an inner
- * brace before the attribute's own, and `[^}]*` stops at the wrong one. Counting braces is
- * the difference between reading the whole expression and reading half of it.
- */
-function hrefValues(block: string): string[] {
-	const values: string[] = [];
-	const attribute = "href=";
-	let index = block.indexOf(attribute);
-	while (index !== -1) {
-		const valueStart = index + attribute.length;
-		const opener = block[valueStart];
-		if (opener === '"' || opener === "'") {
-			const close = block.indexOf(opener, valueStart + 1);
-			values.push(block.slice(valueStart + 1, close));
-		} else if (opener === "{") {
-			let depth = 0;
-			let cursor = valueStart;
-			for (; cursor < block.length; cursor += 1) {
-				if (block[cursor] === "{") depth += 1;
-				else if (block[cursor] === "}") {
-					depth -= 1;
-					if (depth === 0) break;
-				}
-			}
-			values.push(block.slice(valueStart + 1, cursor));
-		}
-		index = block.indexOf(attribute, valueStart);
-	}
-	return values;
-}
-
 interface LabelRow {
 	/** The Element-column key in the spec's Copywriting Contract, verbatim. */
 	element: string;
@@ -215,11 +175,12 @@ interface LabelRow {
  * component renders it as an expression.
  */
 const UNCHANGED_LABELS: LabelRow[] = [
-	{ element: "help menu — docs label", source: SIDEBAR },
-	{ element: "help menu — github label", source: SIDEBAR },
-	{ element: "help menu — support aria-label", source: SIDEBAR },
+	{ element: "help menu — docs label", source: HELP_MENU_SOURCE },
+	{ element: "help menu — github label", source: HELP_MENU_SOURCE },
+	{ element: "help menu — support aria-label", source: HELP_MENU_SOURCE },
 	{ element: "sidebar logo — aria-label", source: SIDEBAR },
-	{ element: "dunning — support cta", source: DUNNING },
+	// Upstream moved the banner's copy into the shared view module (computeDunningCopy.support).
+	{ element: "dunning — support cta", source: DUNNING_COPY },
 	{ element: "access unavailable — support cta", source: ACCESS_UNAVAILABLE },
 	{ element: "deactivated — support cta", source: DEACTIVATED },
 	{ element: "deactivated — body", source: DEACTIVATED },
@@ -265,8 +226,7 @@ describe("phase 03.3 web destinations contract", () => {
 		// still names the destination at all — a deleted href passes it too. Pairing the two
 		// is what makes "reads the authority" the only way to stay green.
 		for (const site of [
-			SIDEBAR,
-			NOT_FOUND,
+			HELP_MENU_SOURCE,
 			NOT_FOUND_TEST,
 			ADD_AGENT_SETUP,
 			DUNNING,
@@ -276,6 +236,15 @@ describe("phase 03.3 web destinations contract", () => {
 		]) {
 			expect(`${site}:${readSource(site).includes("DESTINATIONS")}`).toBe(`${site}:true`);
 		}
+	});
+
+	test("the 404 website link reads the configurable marketing URL, whose default is the authority", () => {
+		// Upstream made the marketing link configurable (VITE_IFORGE_MARKETING_URL). The 404 page
+		// no longer names the destination itself; the env default is where the authority is read.
+		expect(readSource(NOT_FOUND)).toContain("env.VITE_IFORGE_MARKETING_URL");
+		expect(readSource("apps/web/src/lib/env.ts")).toMatch(
+			/VITE_IFORGE_MARKETING_URL:\s*httpsOrHttp\(\)\.default\(DESTINATIONS\.webOrigin\)/,
+		);
 	});
 
 	test("the labels the UI-SPEC declares unchanged are still shipped verbatim", () => {
@@ -295,48 +264,49 @@ describe("phase 03.3 web destinations contract", () => {
 		expect(uiSpecCopyRow("help menu — support label", SPEC_PATH).copy).toBe(
 			DESTINATIONS.supportEmail,
 		);
-		expect(helpMenuSource()).toContain("{DESTINATIONS.supportEmail}");
+		const email = CLAWDI_HELP_MENU.find((item) => item.id === "email");
+		expect(email?.label).toBe(DESTINATIONS.supportEmail);
+		expect(readSource(HELP_MENU_SOURCE)).toContain("label: SUPPORT_EMAIL");
+	});
+
+	test("the sidebar renders the shared Help menu rather than its own list", () => {
+		// Upstream's `HelpMenuItems` maps `CLAWDI_HELP_MENU`; the destinations live in the shared
+		// module, which reads the authority, so the sidebar names none itself.
+		expect(readSource(SIDEBAR)).toContain("CLAWDI_HELP_MENU.map(");
 	});
 
 	test("the Help menu's items appear in the declared order", () => {
-		const block = helpMenuSource();
-		const ariaLabels = [...block.matchAll(/aria-label="([^"]*)"/g)].map((match) => match[1]);
+		const ariaLabels = CLAWDI_HELP_MENU.flatMap((item) =>
+			"accessibilityLabel" in item ? [item.accessibilityLabel] : [],
+		);
 		expect(ariaLabels).toEqual([...HELP_MENU_ARIA_LABELS]);
 	});
 
-	test("every anchor in the Help menu carries a non-empty href", () => {
-		const hrefs = hrefValues(helpMenuSource());
-		expect(hrefs.length).toBe(HELP_MENU_ARIA_LABELS.length);
-		for (const href of hrefs) {
-			expect(href.trim().length).toBeGreaterThan(0);
-			// Non-empty is not enough on its own: a literal is non-empty too, and the point of
-			// this file is that the destination comes from one place.
-			expect(`${href} reads the authority: ${href.includes("DESTINATIONS")}`).toBe(
-				`${href} reads the authority: true`,
-			);
-		}
+	test("every anchor in the Help menu carries a non-empty href read from the authority", () => {
+		const hrefs = CLAWDI_HELP_MENU.flatMap((item) => ("href" in item ? [item.href] : []));
+		expect(hrefs).toEqual([
+			DESTINATIONS.docsUrl,
+			DESTINATIONS.githubUrl,
+			`mailto:${DESTINATIONS.supportEmail}`,
+		]);
+		for (const href of hrefs) expect(href.trim().length).toBeGreaterThan(0);
 	});
 
 	test("the Telegram destination is intentionally absent, in the authority and in the menu", () => {
 		// Explicit null, not an omitted key: an omitted key is indistinguishable from an
-		// oversight, and this is a decision. Restoring it is one constant and one menu item.
+		// oversight, and this is a decision. Restoring it is one constant and the shared entry,
+		// which exists only while the authority names a URL.
 		expect("telegramUrl" in DESTINATIONS).toBe(true);
 		expect(DESTINATIONS.telegramUrl).toBeNull();
+		expect(CLAWDI_HELP_MENU.some((item) => item.id === "telegram")).toBe(false);
 
-		// No component names a Telegram destination, and the menu's icon import went with the
-		// item — an unused import is a lint failure, and a used one would mean a live row.
-		//
-		// `t.me/` carries its slash on purpose: bare `t.me` also matches `import.meta.env`,
-		// which appears in this file for an unrelated reason and would fail this assertion
-		// while proving nothing about Telegram.
-		//
-		// Both are reported as a computed marker rather than through `not.toContain`, which
-		// prints the whole 1400-line component as its received value on failure.
+		// No component names a Telegram destination. `t.me/` carries its slash on purpose: bare
+		// `t.me` also matches `import.meta.env`, which would fail this while proving nothing.
+		// Reported as a computed marker rather than `not.toContain`, which prints the whole
+		// component as its received value on failure.
 		const sidebar = strippedSource(SIDEBAR);
-		for (const absent of ["t.me/", "MessageCircle"]) {
-			const state = sidebar.includes(absent) ? `${SIDEBAR} still names ${absent}` : "absent";
-			expect(state).toBe("absent");
-		}
+		const state = sidebar.includes("t.me/") ? `${SIDEBAR} still names t.me/` : "absent";
+		expect(state).toBe("absent");
 	});
 
 	test("the UI-SPEC's Telegram row records an absence rather than a placeholder copy", () => {

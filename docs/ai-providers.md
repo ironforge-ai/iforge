@@ -156,7 +156,7 @@ Other current catalog commands are:
 ```bash
 iforge ai-provider list
 iforge ai-provider edit openai-main --default-model gpt-5.3
-iforge ai-provider remove openai-main
+iforge ai-provider rm openai-main
 ```
 
 The local CLI does not activate or materialize provider configuration into a
@@ -586,6 +586,11 @@ projection client. This changes neither its keys nor its other scopes, and does 
 invalidate unrelated tokens. Configure only the reviewed hosting verifier; a worker
 that accepts caller-supplied native proof must never hold this scope.
 
+Removing the repair scope immediately rejects already-issued tokens carrying it
+at their next authentication, even for a runtime-state call that remains granted.
+Generic scope updates cannot add or remove repair authority; see
+[workload scope operations](backend-development.md#workload-scope-operations).
+
 `POST /v1/admin/platform/workload-clients` registers a public assertion JWK with
 only `platform:runtime-state:write`. It requires admin authentication,
 `Idempotency-Key`, and a body containing `client_id`, `assertion_kid`,
@@ -630,8 +635,11 @@ for newly created rows; reactivation or explicit handoff enables it permanently.
 Healthy legacy bindings retain their old projection even with a newer reader:
 upgrading software alone never infers or writes a Cloud tuple by provider name.
 Identified new providers and explicitly handed-off providers bind
-`(providerUuid, incarnationId)` into their transfer entries. Reactivated providers
-cannot inherit an old or missing tuple merely because their name matches.
+`(providerUuid, incarnationId)` into their transfer entries. iforge-owned entries
+without a handoff adopt a new incarnation of the same provider UUID while Cloud
+still holds the credential. An unmarked legacy entry adopts its first tuple in
+the same credential environment. A matching name never authorizes replacing a
+different provider UUID or a handed-off/native credential identity.
 The `provider-identity-v1` capability gates the additive manifest fields. Existing
 legacy readers remain available for unchanged legacy projections; they cannot
 process a pending handoff or native credential authority.

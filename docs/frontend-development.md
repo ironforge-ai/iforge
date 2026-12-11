@@ -65,13 +65,69 @@ bun run --cwd apps/web test
 validated env module. If you bypass that Bun config, seed
 `VITE_CLERK_PUBLISHABLE_KEY` yourself.
 
+## Deployment change detection
+
+`apps/web/vercel.json` uses Vercel's documented
+[custom Ignored Build Step](https://vercel.com/docs/monorepos/turborepo#custom-ignored-build-step)
+to skip preview and production builds when the `web` workspace and its
+dependencies are unaffected since `VERCEL_GIT_PREVIOUS_SHA`. A production
+deployment without a previous SHA always builds. For other deployments, when
+that SHA is empty, it fetches up to 50 commits from `origin main`
+and compares against `FETCH_HEAD` instead. Turbo compares from the merge base,
+so the shallow clone must contain a common ancestor. A previous SHA outside the
+clone's history, a fork outside the fetched depth, a fetch failure, or a query
+error allows the build. Dependabot previews follow the same check.
+Changes to shared inputs in Turbo's `globalDependencies` also trigger builds.
+Turbo checks resolved dependency changes in `bun.lock`.
+
+After installing dependencies, check changes against the parent commit:
+
+```bash
+cd apps/web
+bunx turbo query affected --base=HEAD^ --packages web --exit-code
+```
+
+Done: the query exits `0` when unaffected (skip) or `1` when affected (build),
+and reports the `web` package at `apps/web` when affected. Exit `2` indicates a
+query error and also allows a Vercel build.
+
 ## Route admission
 
 Protected routes use Clerk request middleware and a Start server function calling
-`auth()` for both SSR and SPA admission, with `cache-control: no-store`. This adds
-a server round trip to protected navigation. Clerk's default SPA navigation is
-unchanged: its session cookie is updated before navigation, while its client
-session resource is published after navigation completes.
+`auth()` for both SSR and SPA admission, with `cache-control: private, no-store`.
+This adds a server round trip to protected navigation. Clerk's default SPA
+navigation is unchanged: its session cookie is updated before navigation, while
+its client session resource is published after navigation completes.
+
+In hosted browser builds, signed-out visits to the bare `/` entry redirect to
+the root of `VITE_IFORGE_MARKETING_URL` (`https://iforge.dev/` by default). The
+shell's public website links use the full configured URL (default
+`https://iforge.dev/home`) so marketing stays reachable while signed in.
+Signed-in visitors keep the dashboard.
+Query/hash destinations and protected paths retain the
+sign-in redirect with their original return URL, including CLI authorization
+and OAuth callbacks. OSS and desktop admission stay unchanged.
+
+Marketing `/` redirects signed-in visitors through its same-origin
+`/api/cloud-handoff?target=dashboard`, so newly captured channel/trial cookies
+are available to the handoff request. Cloud `/dashboard` uses the protected
+parent's admission before redirecting to overview `/`, retaining query and hash.
+If Cloud does not recognize the marketing session, it sends the visitor to native
+sign-in with `/dashboard` as the return destination; the flow cannot bounce between
+public roots. Marketing `/home` stays public in both auth states. The paired Docker
+browser harness exercises independent site session states and cookie transfer with
+isolated SDK fixtures; live Clerk configuration still needs deployment verification.
+
+Interactive web sign-in actions use
+[`AuthActionLink`](../apps/web/src/components/auth-action-link.tsx): guests get
+Clerk's `openSignIn` modal with `forceRedirectUrl` and `signUpForceRedirectUrl`
+set to the same sanitized same-origin path, query and hash. Signed-in, modified
+and no-JS clicks follow the link, and protected admission still applies. API
+reauthentication (`AccountAccessDeniedState`, `ApiErrorPanel`) keeps the dedicated
+sign-in route via `signInActionHref`.
+
+Done: `bun run --cwd apps/web test src/lib/route-auth.test.ts` passes the
+admission tests and production SSR checks in the Docker clean runner.
 
 `ProtectedAuthBoundary` supplies account-data readiness without replacing the
 layout. The actual dashboard frame and navigation remain visible; private page
@@ -176,3 +232,67 @@ The web app imports API types from `@iforge/shared/api`, which re-exports
 `packages/shared/src/api/api.generated.ts`. Do not edit the generated file by
 hand. Backend schema changes must follow the workflow in
 [`backend-development.md`](backend-development.md#generated-api-client).
+
+## Desktop download handoff
+
+Owner: the iforge Web maintainers. `DESKTOP_DOWNLOAD_URL` in
+`packages/shared/src/view/add-agent-setup.ts` points to the GitHub Desktop release
+search until `https://iforge.dev/download` exists with maintained platform assets.
+Replace the shared URL when that page is available. The hosted marketing owner
+is responsible for adding the Desktop CTA and moving install-script delivery
+from `main` to release artifacts in the hosted repository.
+
+Done: `rg -n 'DESKTOP_DOWNLOAD_URL' packages/shared/src/view/add-agent-setup.ts`
+locates the shared handoff used by the dashboard.
+
+## Unused-code gate
+
+```bash
+bun run check:unused
+```
+
+Done: the command exits 0 and reports `Unused-code gate passed`. Client CI routes
+monorepo source, manifests, scripts, and Knip config changes through `unused-code`.
+
+`knip.json` lists TanStack routes and custom client/server entries, Expo routes,
+Electron main/preload/renderers, build/release scripts, fixture bundles, and
+package entry points. It checks unused files, exports, dependencies and unresolved
+imports. Generated clients/routes and vendored UI sub-exports are excluded.
+Exports used in their own file are implementation details. CSS imports and
+script-invoked binaries have explicit dependency exceptions: Web/Desktop fonts,
+Tailwind, animation styles, shadcn, Electron Builder and the Tailwind CLI.
+The unused Mobile font packages are temporarily excluded because concurrent
+Mobile work owns that manifest; owner: root, remove them in that cleanup.
+
+`knip-baseline.json` names each existing unused export and its owner/reason.
+These are deferred CLI/Web export cleanup findings, not file-wide exclusions.
+The checker fails on any new symbol, unused file or dependency, including new
+exports in a baseline file. Remove baseline entries when their exports are
+removed; additions require a concrete owner and retention reason.
+
+`@vercel/nft` is not used by the installed Nitro `3.0.260610-beta` builder: its
+`dist/_build/common.mjs` calls `nf3.traceNodeModules`. The Web direct dependency
+and its unused lock entries were removed along with redundant `remark-breaks`
+and `remark-gfm` declarations; Shared still owns the Markdown plugins.
+
+## CI packaging and deploy contract
+
+Desktop Platform Packages builds pull requests that change packaging inputs.
+Desktop Release builds the channel artifacts after merge.
+The Windows platform legs install only Desktop, CLI and Shared dependencies
+with Bun's documented workspace filters and the frozen lockfile.
+
+macOS preview packaging creates the app and ZIP once, then builds the DMG from
+the packaged app. `scripts/build-desktop-dmg.sh` retries that DMG command once
+only when hdiutil reports `Resource busy`, detaching newly mounted temporary
+images first. Other packaging failures fail immediately.
+
+The PR deploy contract drift job stays visible but is informational: it compares
+against a live Hosted deployment outside the PR. `Client CI OK` does not depend
+on it; the daily drift job still fails on drift or fetch errors.
+
+```bash
+bun test packages/cli/tests/ci-workflows.test.ts
+```
+
+Done: the workflow routing and required-check contracts pass.

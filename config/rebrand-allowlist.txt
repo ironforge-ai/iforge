@@ -1082,8 +1082,7 @@ path:apps/desktop/src/iforge-brand-env.ts
 #   CLAWDI_DESKTOP_RUNTIME              -- AppImage runtime root handed to the CLI, read by
 #                                          packages/cli/src/serve/installer.ts under its own name
 #   CLAWDI_DESKTOP_SMOKE_LOG_FILE,
-#   CLAWDI_DESKTOP_SMOKE_SURFACE,
-#   CLAWDI_DESKTOP_SMOKE_LOCAL_APP_DATA -- the packaged smoke harness and its fake CLI
+#   CLAWDI_DESKTOP_SMOKE_SURFACE        -- the packaged smoke harness and its fake CLI
 #   CLAWDI_NATIVE_TARGET                -- target handed to packages/cli/scripts/build-native.mjs
 #   CLAWDI_VERIFY_FILE,
 #   CLAWDI_VERIFY_PUBLISHER             -- package-release.ts's own PowerShell child
@@ -1094,7 +1093,6 @@ CLAWDI_DESKTOP_CLI
 CLAWDI_DESKTOP_RUNTIME
 CLAWDI_DESKTOP_SMOKE_LOG_FILE
 CLAWDI_DESKTOP_SMOKE_SURFACE
-CLAWDI_DESKTOP_SMOKE_LOCAL_APP_DATA
 CLAWDI_NATIVE_TARGET
 CLAWDI_VERIFY_FILE
 CLAWDI_VERIFY_PUBLISHER
@@ -1105,6 +1103,135 @@ ClawdiEnvironmentBroadcast
 # identity those tests assert live in apps/desktop/src and scripts, which are scanned.
 # CLASS: PERMANENT
 path:apps/desktop/src/*.test.ts
+
+# ---------------------------------------------------------------------------
+# D-01 / C-13 / D-02 / D-07 -- mobile build-time and config keys (apps/mobile arrived in upstream sync step 1).
+# ---------------------------------------------------------------------------
+# The Expo config key `extra.clawdi` and the build-time keys `EXPO_PUBLIC_CLAWDI_*` are written by
+# apps/mobile/app.config.js, read by apps/mobile/src/lib/config/runtime.tsx and the mobile test
+# bootstrap, and described in docs/workspace-dependencies.md and docs/mobile-development.md. 06.5-24
+# gave the app its iforge identity (app id, name, slug, scheme, store product ids, copy, hosts) and
+# deliberately did NOT rename these keys: they are internal names no user sets by hand in a shipped
+# build, and renaming only the new ones would leave mixed naming (D-02). Phase 06.6 renames the whole
+# internal CLAWDI_* surface together with every reader and removes these entries (D-03).
+# CLASS: DEFERRED -> 06.6
+extra.clawdi
+EXPO_PUBLIC_CLAWDI_API_URL
+re:^apps/mobile/app\.config\.js:\d+:\s*clawdi: \{
+re:^apps/mobile/src/lib/config/runtime\.tsx:\d+:.*\bclawdi\b
+
+# ---------------------------------------------------------------------------
+# Upstream sync step 2 (06.5-10) -- shared view copy keys, app links, mobile docs, wire shape.
+# ---------------------------------------------------------------------------
+# D-01 class -- copy-table KEYS in packages/shared/src/view that upstream's step 2 moved the
+# dashboard copy into. The keys are source symbols read by apps/web and apps/mobile; the strings
+# they return were rebranded in 06.5-09. Renaming a key renames a shared export, which stays
+# upstream-aligned (C-13).
+# CLASS: PERMANENT
+askYourAgentToSetUpClawdi
+stopThisInstallationWhileKeepingItsClawdi
+agentSurfaceCopy.clawdi
+agentChannelSectionCopy.clawdi
+
+# R15 (06.5-04), D-02 -- the build-time key the mobile app reads its link host list from. The server
+# side (the Apple team id and Android certificate variables) was renamed with its readers in
+# 06.5-12 (D-08) and its entries removed. This key is read only by apps/mobile/app.config.js and
+# is inlined by the bundler (no runtime alias is possible). 06.5-24 kept it with the other
+# EXPO_PUBLIC_CLAWDI_* build keys, so the family is renamed once, with its readers, in 06.6 (D-03).
+# CLASS: DEFERRED -> 06.6
+EXPO_PUBLIC_CLAWDI_LINK_HOSTS
+
+# D-08, D-01 -- the app-link route test names the two retired variables to prove that a value
+# set under either name alone serves nothing (no alias), and asserts no served body says the
+# word. The names and the word are test inputs and assertions, not reads.
+# CLASS: PERMANENT
+re:^apps/web/src/routes/-app-links-routes\.test\.ts:\d+:.*(?i:clawdi)
+
+# R13 (06.5-04), D-02, D-07 -- the mobile app's internal names as its docs and the UI-parity
+# tooling spell them: the build-environment and compute-API keys, the Android SDK cache directory
+# and the parity output directory that scripts/mobile-e2e.sh and scripts/ui-parity read. The app's
+# identity (`dev.iforge.app`, `iforge`, the `iforge://` scheme, the fixture account, the iOS project
+# directory) was converted in 06.5-24 and its entries removed; these names are internal tooling
+# and move with the rest of the CLAWDI_* surface in 06.6.
+# CLASS: DEFERRED -> 06.6
+EXPO_PUBLIC_CLAWDI_ENV
+EXPO_PUBLIC_CLAWDI_COMPUTE_API_URL
+clawdi-ui-parity
+.cache/clawdi/android-preview
+
+# C-4 class -- the wire schema id written as a shape in the `--json` contract prose of
+# docs/cli-development.md (`clawdi.<name>.v1`). The literal ids it describes are covered by the
+# C-4 entry above; the metavariable form is not a rewritable name.
+# CLASS: PERMANENT
+clawdi.<name>.v1
+
+# ---------------------------------------------------------------------------
+# Upstream sync step 3 (06.5-16) -- desktop identity, contributor knobs, shared symbols.
+# ---------------------------------------------------------------------------
+# C-13 (upstream-aligned identifiers) applies to every block below; each block names its own rule.
+# R10 (06.5-04), D-03 -- contributor and test knobs no user sets: the desktop update e2e harness
+# (apps/desktop/scripts/update-e2e*.ts and its fixtures, run only by the dispatch-only
+# desktop-update-e2e workflow) and the Android dev APK path read by scripts/mobile-e2e.sh.
+# Renaming only the new internal names would split them from their readers (D-02); Phase 06.6
+# renames the internal CLAWDI_* surface together.
+# CLASS: DEFERRED -> 06.6
+re:CLAWDI_DESKTOP_UPDATE_E2E_[A-Z0-9_]+
+CLAWDI_ANDROID_DEV_APK
+
+# D-01, C-13 -- exported symbols and module paths of the shared logo component and the shared
+# legal-URL table. Upstream imports them by these names (`@/components/clawdi-logo`); the copy and
+# the `src` they render are iforge (06.5-15). Renaming an exported symbol moves it away from
+# upstream's source and re-conflicts every later sync.
+# CLASS: PERMANENT
+ClawdiLogo
+components/clawdi-logo
+CLAWDI_LEGAL_URLS
+
+# D-01, C-13 -- mobile wire literals and copy-table keys. The `"clawdi"` skill key is the bundled
+# skill's key on the hosted wire (packages/shared/src/api/workspace-skill-client.ts compares the
+# same literal); the channels page keys its bot groups by the wire's `"clawdi"` kind and reads the
+# shared copy table's `clawdiDescription` and `clawdiEmpty` keys. The strings they render are
+# iforge; renaming a literal the hosted service sends would break the match.
+# CLASS: PERMANENT
+re:^apps/mobile/src/hosted/agents/library-skill-picker(\.test)?\.tsx:\d+:.*"clawdi"
+re:^apps/mobile/src/platform/skill-attempt(\.test)?\.ts:\d+:.*"clawdi"
+re:^apps/mobile/src/hosted/v2/channels/channels-page\.tsx:\d+:.*(?:"clawdi"|clawdiDescription|clawdiEmpty)
+
+# ---------------------------------------------------------------------------
+# Upstream sync step 5 (06.5-22) -- shared Help menu, Desktop session bridge, contributor knobs.
+# ---------------------------------------------------------------------------
+# D-01, C-13 -- exported symbols step 5 introduced. `CLAWDI_HELP_MENU` and `CLAWDI_HELP_COPY` are the
+# shared Help menu and its copy table (packages/shared/src/view), read by apps/web and apps/mobile;
+# `ClawdiDesktopBridge` and `isClawdiDesktopBridge` are the Desktop bridge type and guard that
+# `@iforge/shared/desktop` exports (the web route reads them, the Desktop preload implements them);
+# `uninstallClawdi` is the Desktop main process's own function. The strings these symbols return
+# were rebranded (06.5-21, 06.5-20); renaming an exported symbol moves it away from upstream's
+# source and re-conflicts every later sync.
+# CLASS: PERMANENT
+CLAWDI_HELP_MENU
+CLAWDI_HELP_COPY
+ClawdiDesktopBridge
+isClawdiDesktopBridge
+uninstallClawdi
+
+# R10 (06.5-04), D-03 -- contributor, test and internal-handshake knobs that no user sets: the
+# Desktop-to-CLI uninstall handshake (`CLAWDI_UNINSTALL_KEEP_CLI`, read by the CLI and the NSIS
+# uninstaller), the Desktop native-CLI e2e root and smoke target, the CLI test job count and the
+# OpenClaw qualification version documented in docs/cli-development.md, the runtime install
+# timeout and the Files unit digest line documented in docs/managed-runtime.md (both read by the
+# CLI under these names), and the temporary-directory prefixes of the Desktop e2e scripts.
+# Renaming only the new names would split them from their readers (D-02); Phase 06.6 renames the
+# internal CLAWDI_* surface together.
+# CLASS: DEFERRED -> 06.6
+CLAWDI_UNINSTALL_KEEP_CLI
+CLAWDI_NATIVE_E2E_ROOT
+CLAWDI_DESKTOP_SMOKE_TARGET
+CLAWDI_CLI_TEST_JOBS
+CLAWDI_QUALIFICATION_OPENCLAW_VERSION
+CLAWDI_RUNTIME_INSTALL_TIMEOUT
+CLAWDI_MANAGED_CONTENT_DIGEST
+clawdi-shared-login-
+clawdi-shared-native-
 
 # ===========================================================================
 # RETIREMENT RECORD -- closed by plan 08. This section holds no entries and

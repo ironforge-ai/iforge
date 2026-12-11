@@ -3,7 +3,7 @@
 Two tables, one file, because they are one contract: ``CompanionCapPolicy`` is the number an agent
 must not be able to raise, and ``CompanionSessionBudget`` is what has been spent against it. Column
 style, CHECK-constraint discriminators and unique-index conventions are carried across verbatim from
-``app/models/companion_tool_policy.py``, which took them from ``app/models/session_permission.py``.
+``app/models/companion_tool_policy.py``.
 
 **Why the ceiling is a ROW rather than a constant.** ``app/core/companion_caps.DEFAULT_CAPS`` is
 research assumption A5, and the honest thing to do with an unmeasured number is to make it cheap to

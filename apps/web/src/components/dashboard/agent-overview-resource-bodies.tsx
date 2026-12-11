@@ -1,4 +1,5 @@
 "use client";
+import { agentOverviewSummary } from "@iforge/shared/view";
 
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
@@ -23,7 +24,7 @@ export function overviewWorkspaceSkillsModule(
 ): AgentOverviewModuleContent {
 	const total = new Set(skillKeys).size;
 	return {
-		description: total ? `${total} ${total === 1 ? "skill" : "skills"}` : "No skills installed",
+		description: agentOverviewSummary("skills", total),
 	};
 }
 
@@ -37,9 +38,7 @@ export function overviewProjectsModule({
 	if (shouldBlockQueryError(bindings.error, bindings.count))
 		return { description: "Unavailable right now" };
 	const count = bindings.count ?? 0;
-	const primary = count
-		? `${count} linked ${count === 1 ? "project" : "projects"}`
-		: "No projects linked";
+	const primary = agentOverviewSummary("projects", count);
 	return { description: primary };
 }
 
@@ -86,8 +85,11 @@ export function useOverviewWorkspaceSkillsModule({
 
 export function useOverviewMemoriesModule({
 	enabled = true,
+	staticWhileLoading = false,
 }: {
 	enabled?: boolean;
+	/** Show the empty summary instead of a skeleton until the count arrives. */
+	staticWhileLoading?: boolean;
 } = {}): AgentOverviewModuleContent {
 	const api = useApi();
 	const query = useQuery({
@@ -96,14 +98,14 @@ export function useOverviewMemoriesModule({
 			unwrap(await api.GET("/v1/memories", { params: { query: { page: 1, page_size: 1 } } })),
 		enabled,
 	});
+	if (staticWhileLoading && !query.data)
+		return { description: agentOverviewSummary("memories", 0) };
 	if (query.isLoading) return { description: <OverviewDescriptionSkeleton label="memories" /> };
 	if (shouldBlockQueryError(query.error, query.data))
 		return { description: "Unavailable right now" };
 	const total = query.data?.total ?? 0;
 	return {
-		description: total
-			? `${total} ${total === 1 ? "memory" : "memories"} · all agents`
-			: "No memories yet · all agents",
+		description: agentOverviewSummary("memories", total),
 	};
 }
 
@@ -124,16 +126,17 @@ export function useOverviewVaultsModule({
 		return { description: "Unavailable right now" };
 	const vaults = query.data ?? [];
 	return {
-		description: vaults.length
-			? `${vaults.length} ${vaults.length === 1 ? "vault" : "vaults"}`
-			: "No vaults available",
+		description: agentOverviewSummary("vaults", vaults.length),
 	};
 }
 
 export function useOverviewConnectorsModule({
 	enabled = true,
+	staticWhileLoading = false,
 }: {
 	enabled?: boolean;
+	/** Show the empty summary instead of a skeleton until connections arrive. */
+	staticWhileLoading?: boolean;
 } = {}): AgentOverviewModuleContent {
 	const connections = useConnections({ enabled });
 	const connectedAppCount = useMemo(
@@ -145,14 +148,15 @@ export function useOverviewConnectorsModule({
 			).size,
 		[connections.data],
 	);
-	const description = connections.isLoading ? (
-		<OverviewDescriptionSkeleton label="apps" />
-	) : shouldBlockQueryError(connections.error, connections.data) ? (
-		"Unavailable right now"
-	) : connectedAppCount ? (
-		`${connectedAppCount} ${connectedAppCount === 1 ? "app" : "apps"} · all agents`
-	) : (
-		"No apps available"
-	);
+	const description =
+		staticWhileLoading && !connections.data ? (
+			agentOverviewSummary("connectors", 0)
+		) : connections.isLoading ? (
+			<OverviewDescriptionSkeleton label="apps" />
+		) : shouldBlockQueryError(connections.error, connections.data) ? (
+			"Unavailable right now"
+		) : (
+			agentOverviewSummary("connectors", connectedAppCount)
+		);
 	return { description };
 }

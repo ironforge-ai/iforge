@@ -1,5 +1,6 @@
 "use client";
 
+import { relativeTime } from "@iforge/shared/view";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Check, ChevronRight, Copy, ExternalLink, MoreHorizontal } from "lucide-react";
@@ -35,7 +36,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { useCopyToClipboard } from "@/hooks/use-copy-to-clipboard";
 import { useApi, useOpenApi } from "@/lib/api";
 import { useIsomorphicLayoutEffect } from "@/lib/use-isomorphic-layout-effect";
-import { cn, relativeTime } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import {
 	ACCESS_COPY,
 	type CompanionLogLine,

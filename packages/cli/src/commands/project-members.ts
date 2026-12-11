@@ -1,30 +1,23 @@
 import chalk from "chalk";
-
-import { authedJson, projectAuthOrExit } from "../lib/project-command-utils";
+import { ApiClient, unwrap } from "../lib/api-client";
+import { requireUuid } from "../lib/cli-options";
+import { emit } from "../lib/command-output";
+import { projectAuthOrExit } from "../lib/project-command-utils";
 import { resolveProjectId } from "../lib/project-resolver";
+import { confirmOrRequireYes } from "../lib/prompts";
 
-interface MemberRow {
-	id: string;
-	user_id: string;
-	user_email: string | null;
-	user_display: string | null;
-	role: string;
-	joined_via: string;
-	joined_at: string;
-	resolved_owner_handle: string;
-}
-
-async function fetchMembers(
-	apiUrl: string,
-	apiKey: string,
-	projectId: string,
-): Promise<MemberRow[]> {
-	return authedJson<MemberRow[]>(apiUrl, apiKey, `/v1/projects/${projectId}/members`);
+async function fetchMembers(apiUrl: string, apiKey: string, projectId: string) {
+	return unwrap(
+		await new ApiClient({ baseUrl: apiUrl, authToken: apiKey }).GET(
+			"/v1/projects/{project_id}/members",
+			{ params: { path: { project_id: projectId } } },
+		),
+	);
 }
 
 export async function projectMembersCommand(
 	projectArg: string,
-	opts: { json?: boolean; remove?: string },
+	opts: { json?: boolean; remove?: string; yes?: boolean },
 ): Promise<void> {
 	const ctx = await projectAuthOrExit();
 	if (!ctx) return;
@@ -49,24 +42,30 @@ export async function projectMembersCommand(
 			process.exitCode = 1;
 			return;
 		}
-		const removed = await authedJson<{ status: string }>(
-			ctx.apiUrl,
-			ctx.apiKey,
-			`/v1/projects/${projectId}/members/${matches[0].user_id}`,
-			{ method: "DELETE" },
+		if (
+			!(await confirmOrRequireYes(
+				`Remove ${matches[0].user_email ?? matches[0].user_id} from ${projectArg}?`,
+				{ yes: opts.yes, action: "remove this project member" },
+			))
+		) {
+			return;
+		}
+		const memberUserId = requireUuid(matches[0].user_id, "Member user ID");
+		const removed = unwrap(
+			await new ApiClient({ baseUrl: ctx.apiUrl, authToken: ctx.apiKey }).DELETE(
+				"/v1/projects/{project_id}/members/{member_user_id}",
+				{
+					params: { path: { project_id: projectId, member_user_id: memberUserId } },
+				},
+			),
 		);
 		if (opts.json) {
-			console.log(
-				JSON.stringify(
-					{
-						project_id: projectId,
-						removed_user_id: matches[0].user_id,
-						...removed,
-					},
-					null,
-					2,
-				),
-			);
+			emit({
+				schemaVersion: "clawdi.projectMembers.v1",
+				project_id: projectId,
+				removed_user_id: memberUserId,
+				...removed,
+			});
 			return;
 		}
 		console.log(`${chalk.green("✓")} Removed ${matches[0].user_email ?? matches[0].user_id}.`);
@@ -76,7 +75,7 @@ export async function projectMembersCommand(
 
 	const members = await fetchMembers(ctx.apiUrl, ctx.apiKey, projectId);
 	if (opts.json) {
-		console.log(JSON.stringify({ project_id: projectId, members }, null, 2));
+		emit({ schemaVersion: "clawdi.projectMembers.v1", project_id: projectId, members });
 		return;
 	}
 	if (members.length === 0) {
@@ -100,26 +99,34 @@ export async function projectMembersCommand(
 	console.log();
 	console.log(
 		chalk.gray("Remove access: ") +
-			chalk.cyan(`iforge project members ${projectArg} --remove <email|user_id>`),
+			chalk.cyan(`iforge project members ${projectArg} --remove <email|user_id> --yes`),
 	);
 }
 
 export async function projectLeaveCommand(
 	projectArg: string,
-	opts: { json?: boolean },
+	opts: { json?: boolean; yes?: boolean },
 ): Promise<void> {
 	const ctx = await projectAuthOrExit();
 	if (!ctx) return;
 
 	const projectId = await resolveProjectId(ctx.apiUrl, ctx.apiKey, projectArg);
-	const result = await authedJson<{ status: string }>(
-		ctx.apiUrl,
-		ctx.apiKey,
-		`/v1/projects/${projectId}/leave`,
-		{ method: "POST" },
+	if (
+		!(await confirmOrRequireYes(`Leave project ${projectArg}?`, {
+			yes: opts.yes,
+			action: "leave this project",
+		}))
+	) {
+		return;
+	}
+	const result = unwrap(
+		await new ApiClient({ baseUrl: ctx.apiUrl, authToken: ctx.apiKey }).POST(
+			"/v1/projects/{project_id}/leave",
+			{ params: { path: { project_id: projectId } } },
+		),
 	);
 	if (opts.json) {
-		console.log(JSON.stringify({ project_id: projectId, ...result }, null, 2));
+		emit({ schemaVersion: "clawdi.projectLeave.v1", project_id: projectId, ...result });
 		return;
 	}
 	console.log(`${chalk.green("✓")} Left ${projectArg}.`);
@@ -130,26 +137,35 @@ export async function projectLeaveCommand(
 
 export async function projectUnshareCommand(
 	projectArg: string,
-	opts: { json?: boolean },
+	opts: { json?: boolean; yes?: boolean },
 ): Promise<void> {
 	const ctx = await projectAuthOrExit();
 	if (!ctx) return;
 
 	const projectId = await resolveProjectId(ctx.apiUrl, ctx.apiKey, projectArg);
-	const result = await authedJson<{
-		links_revoked: number;
-		members_removed: number;
-		invitations_cancelled: number;
-	}>(ctx.apiUrl, ctx.apiKey, `/v1/projects/${projectId}/unshare`, { method: "POST" });
+	if (
+		!(await confirmOrRequireYes(
+			`Revoke all links, cancel all invites, and remove all viewers from ${projectArg}?`,
+			{ yes: opts.yes, action: "stop sharing this project" },
+		))
+	) {
+		return;
+	}
+	const result = unwrap(
+		await new ApiClient({ baseUrl: ctx.apiUrl, authToken: ctx.apiKey }).POST(
+			"/v1/projects/{project_id}/unshare",
+			{ params: { path: { project_id: projectId } } },
+		),
+	);
 	if (opts.json) {
-		console.log(JSON.stringify({ project_id: projectId, ...result }, null, 2));
+		emit({ schemaVersion: "clawdi.projectUnshare.v1", project_id: projectId, ...result });
 		return;
 	}
 	console.log(`${chalk.green("✓")} Stopped project sharing for ${projectArg}.`);
 	console.log(
 		chalk.gray(
 			`  Revoked ${result.links_revoked} link(s), removed ${result.members_removed} member(s), ` +
-				`cancelled ${result.invitations_cancelled} invitation(s).`,
+				`canceled ${result.invitations_cancelled} invitation(s).`,
 		),
 	);
 	console.log(chalk.gray("  Owned project content remains in place."));

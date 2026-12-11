@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+	desktopShellEnv,
 	IFORGE_DESKTOP_ENV_ALIASES,
+	IFORGE_DESKTOP_SHELL_ENV_ALIASES,
 	publicDesktopEnvText,
 	withDesktopBrandEnv,
 } from "./iforge-brand-env";
@@ -130,5 +132,50 @@ describe("desktop IFORGE_* boundary", () => {
 		expect(publicDesktopEnvText("CLAWDI_DESKTOP_UPDATE_CHANNEL_X")).toBe(
 			"CLAWDI_DESKTOP_UPDATE_CHANNEL_X",
 		);
+	});
+});
+
+// iforge (06.5-25, D-16, D-02): the two dev-shell overrides. They are not members of
+// config/rebrand-env-contract.txt (a packaged app ignores both, so no user or CI sets them); the
+// six release names above stay the contract-backed set.
+describe("desktop shell overrides", () => {
+	test("names exactly the two public shell overrides", () => {
+		expect(IFORGE_DESKTOP_SHELL_ENV_ALIASES).toEqual({
+			IFORGE_DESKTOP_CLERK_ORIGINS: "CLAWDI_DESKTOP_CLERK_ORIGINS",
+			IFORGE_DESKTOP_WEB_URL: "CLAWDI_DESKTOP_WEB_URL",
+		});
+	});
+
+	test("copies each public value into its internal name", () => {
+		const env = withDesktopBrandEnv({
+			IFORGE_DESKTOP_WEB_URL: "http://localhost:3000",
+			IFORGE_DESKTOP_CLERK_ORIGINS: "https://clerk.example.test",
+		});
+		expect(env.CLAWDI_DESKTOP_WEB_URL).toBe("http://localhost:3000");
+		expect(env.CLAWDI_DESKTOP_CLERK_ORIGINS).toBe("https://clerk.example.test");
+	});
+
+	test("a bare internal value is ignored for both", () => {
+		const env = withDesktopBrandEnv({
+			CLAWDI_DESKTOP_WEB_URL: "http://localhost:3000",
+			CLAWDI_DESKTOP_CLERK_ORIGINS: "https://clerk.example.test",
+		});
+		expect("CLAWDI_DESKTOP_WEB_URL" in env).toBe(false);
+		expect("CLAWDI_DESKTOP_CLERK_ORIGINS" in env).toBe(false);
+		expect(
+			desktopShellEnv({
+				CLAWDI_DESKTOP_WEB_URL: "http://localhost:3000",
+				CLAWDI_DESKTOP_CLERK_ORIGINS: "https://clerk.example.test",
+			}),
+		).toEqual({ webUrl: undefined, clerkOrigins: undefined });
+	});
+
+	test("desktopShellEnv returns the public values and treats empty as unset", () => {
+		expect(
+			desktopShellEnv({
+				IFORGE_DESKTOP_WEB_URL: "http://localhost:3000",
+				IFORGE_DESKTOP_CLERK_ORIGINS: "",
+			}),
+		).toEqual({ webUrl: "http://localhost:3000", clerkOrigins: undefined });
 	});
 });

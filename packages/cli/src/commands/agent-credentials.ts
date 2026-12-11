@@ -6,11 +6,14 @@ import { promisify } from "node:util";
 import * as p from "@clack/prompts";
 import chalk from "chalk";
 import { getClaudeHome, getCodexHome, getGhConfigHome } from "../adapters/paths";
-import { ApiClient } from "../lib/api-client";
+import { ApiClient, unwrap } from "../lib/api-client";
 import { getClawdiAccessToken } from "../lib/clerk-oauth";
-import { getConfig, isLoggedIn } from "../lib/config";
+import { emit } from "../lib/command-output";
+import { getConfig } from "../lib/config";
 import { writePrivateFileAtomic } from "../lib/private-file";
 import { resolveProjectId } from "../lib/project-resolver";
+import { confirmOrRequireYes } from "../lib/prompts";
+import { requireAuth } from "../lib/require-auth";
 
 const MAX_PROFILE_FILE_BYTES = 1024 * 1024;
 const CREDENTIAL_FILE_MODE = 0o600;
@@ -68,18 +71,6 @@ export interface CredentialProfileEnvelope {
 	files: CredentialFileSnapshot[];
 }
 
-interface CredentialProfileResponse {
-	id: string;
-	project_id: string;
-	tool: string;
-	profile: string;
-	updated_at: string;
-}
-
-interface CredentialProfileResolveResponse extends CredentialProfileResponse {
-	payload: string;
-}
-
 export interface AgentCredentialProfilePayloadResult {
 	tool: string;
 	profile: string;
@@ -129,13 +120,6 @@ interface FilePlan {
 	keychainAccount?: string;
 	mode: number;
 	size?: number;
-}
-
-function requireAuth() {
-	if (!isLoggedIn()) {
-		console.log(chalk.red("Not logged in. Run `iforge auth login` first."));
-		process.exit(1);
-	}
 }
 
 function expandHome(input: string): string {
@@ -506,26 +490,21 @@ export async function collectAgentCredentialProfilePayload(
 	if (opts.quiet) {
 		// Used by higher-level commands that need one machine-readable JSON envelope.
 	} else if (opts.json) {
-		console.log(
-			JSON.stringify(
-				{
-					tool,
-					profile,
-					source: opts.source ?? "file",
-					dry_run: Boolean(opts.dryRun),
-					files: previewPlans.map((file) => ({
-						logical_name: file.logicalName,
-						source_path: file.sourcePath,
-						target_path: file.targetPath ?? adapterTargetPath(tool, file.logicalName),
-						size: file.size ?? 0,
-					})),
-				},
-				null,
-				2,
-			),
-		);
+		emit({
+			schemaVersion: "clawdi.agentCredentialsImport.v1",
+			tool,
+			profile,
+			source: opts.source ?? "file",
+			dry_run: Boolean(opts.dryRun),
+			files: previewPlans.map((file) => ({
+				logical_name: file.logicalName,
+				source_path: file.sourcePath,
+				target_path: file.targetPath ?? adapterTargetPath(tool, file.logicalName),
+				size: file.size ?? 0,
+			})),
+		});
 	} else {
-		p.note(preview, `Credential profile ${tool}/${profile}`);
+		p.note(preview, `Credential profile ${tool}/${profile}`, { output: process.stderr });
 	}
 
 	if (opts.dryRun) return null;
@@ -542,17 +521,19 @@ export async function collectAgentCredentialProfilePayload(
 			p.note(
 				"macOS may show a system authorization prompt. iforge will read only the explicit Keychain service/account shown above.",
 				"Keychain source",
+				{ output: process.stderr },
 			);
 		}
 	}
 
-	if (!opts.yes) {
-		const destination = opts.destinationLabel ?? "iforge Vault";
-		const ok = await p.confirm({ message: `Import this credential profile into ${destination}?` });
-		if (p.isCancel(ok) || !ok) {
-			p.cancel("Cancelled.");
-			return null;
-		}
+	const destination = opts.destinationLabel ?? "iforge vault";
+	if (
+		!(await confirmOrRequireYes(`Import this credential profile into ${destination}?`, {
+			yes: opts.yes,
+			action: `import this credential profile into ${destination}`,
+		}))
+	) {
+		return null;
 	}
 
 	const files = await Promise.all(previewPlans.map(snapshotFile));
@@ -573,10 +554,11 @@ export async function agentCredentialsImportCommand(
 	if (!collected) return;
 	const projectId = await resolveProjectOption(opts.project);
 	const api = new ApiClient();
-	const response = await api.postJsonBody<CredentialProfileResponse>(
-		"/v1/vault/credential-profiles",
-		{ tool: collected.tool, profile: collected.profile, payload: collected.payload },
-		projectId ? { project_id: projectId } : undefined,
+	const response = unwrap(
+		await api.POST("/v1/vault/credential-profiles", {
+			body: { tool: collected.tool, profile: collected.profile, payload: collected.payload },
+			params: { query: projectId ? { project_id: projectId } : {} },
+		}),
 	);
 
 	if (!opts.json && !opts.quiet) {
@@ -597,13 +579,10 @@ export async function agentCredentialsMaterializeCommand(
 	const profile = normalizeName(opts.profile ?? "default", "profile", 120);
 	const projectId = await resolveProjectOption(opts.project);
 	const api = new ApiClient();
-	const resolved = await api.postJsonBody<CredentialProfileResolveResponse>(
-		"/v1/vault/credential-profiles/resolve",
-		{
-			tool,
-			profile,
-			project_id: projectId,
-		},
+	const resolved = unwrap(
+		await api.POST("/v1/vault/credential-profiles/resolve", {
+			body: { tool, profile, project_id: projectId },
+		}),
 	);
 	await materializeAgentCredentialProfilePayload(tool, profile, resolved.payload, opts);
 }
@@ -636,34 +615,32 @@ export async function materializeAgentCredentialProfilePayload(
 	if (opts.quiet) {
 		// Used by provider-bound wrappers that print their own result.
 	} else if (opts.json) {
-		console.log(
-			JSON.stringify(
-				{
-					tool,
-					profile,
-					dry_run: Boolean(opts.dryRun),
-					files: targets.map(({ file, targetPath }) => ({
-						logical_name: file.logicalName,
-						target_path: targetPath,
-						size: file.size,
-					})),
-				},
-				null,
-				2,
-			),
-		);
+		emit({
+			schemaVersion: "clawdi.agentCredentialsMaterialize.v1",
+			tool,
+			profile,
+			dry_run: Boolean(opts.dryRun),
+			files: targets.map(({ file, targetPath }) => ({
+				logical_name: file.logicalName,
+				target_path: targetPath,
+				size: file.size,
+			})),
+		});
 	} else {
-		p.note(preview, `Materialize credential profile ${tool}/${profile}`);
+		p.note(preview, `Materialize credential profile ${tool}/${profile}`, {
+			output: process.stderr,
+		});
 	}
 
 	if (opts.dryRun) return null;
 
-	if (!opts.yes) {
-		const ok = await p.confirm({ message: "Write these local credential files?" });
-		if (p.isCancel(ok) || !ok) {
-			p.cancel("Cancelled.");
-			return null;
-		}
+	if (
+		!(await confirmOrRequireYes("Write these local credential files?", {
+			yes: opts.yes,
+			action: "write these local credential files",
+		}))
+	) {
+		return null;
 	}
 
 	for (const { file, targetPath } of targets) {

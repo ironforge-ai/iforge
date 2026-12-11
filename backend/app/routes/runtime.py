@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Res
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, JsonValue
-from sqlalchemy import exists, select
+from sqlalchemy import Nullable, exists, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.auth import (
@@ -24,7 +24,9 @@ from app.core.auth import (
     bearer_scheme,
     get_auth,
     is_connected_agent_principal,
+    is_env_bound_api_key,
     is_runtime_deployment_principal,
+    is_scoped_api_key,
     require_auth_scopes,
     require_cli_auth,
     verify_clerk_jwt,
@@ -72,6 +74,7 @@ from app.services.connected_agent_fence import (
 )
 from app.services.file_store import get_file_store
 from app.services.http_cache import if_none_match_contains
+from app.services.metrics import record_authenticated_request
 from app.services.project_runtime_skills import (
     MAX_AGENT_PROJECT_SKILLS,
     agent_project_skill_sources,
@@ -189,6 +192,19 @@ async def _get_runtime_manifest_auth(
     auth = await auth_via_verified_clerk_jwt(credential, sessions.auth)
     if auth is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid credentials")
+    record_authenticated_request("clerk_oauth_cli" if auth.oauth_cli else "clerk_session", "user")
+    return auth
+
+
+async def _require_runtime_manifest_auth(
+    auth: AuthContext = Depends(_get_runtime_manifest_auth),
+) -> AuthContext:
+    await require_cli_auth(auth)
+    if is_scoped_api_key(auth) and not is_env_bound_api_key(auth):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Unbound scoped api keys cannot read runtime manifests",
+        )
     return auth
 
 
@@ -196,10 +212,9 @@ async def _get_runtime_manifest_auth(
 async def get_runtime_manifest(
     request: Request,
     requested_environment_id: UUID | None = Query(default=None, alias="environment_id"),
-    auth: AuthContext = Depends(_get_runtime_manifest_auth),
+    auth: AuthContext = Depends(_require_runtime_manifest_auth),
     sessions: RuntimeManifestSessions = Depends(get_runtime_manifest_sessions),
 ) -> Response:
-    await require_cli_auth(auth)
     # The manifest renders decrypted secretValues, the same material
     # /runtime/vaults gates on vault:read.
     require_auth_scopes(auth, "vault:read")
@@ -309,7 +324,7 @@ async def _render_legacy_bootstrap_manifest_snapshot(
     async with runtime_snapshot_session(session_factory=snapshot_sessions) as source_db:
         row = (
             await source_db.execute(
-                select(AgentEnvironment, HostedRuntimeState)
+                select(AgentEnvironment, Nullable(HostedRuntimeState))
                 .outerjoin(
                     HostedRuntimeState,
                     HostedRuntimeState.environment_id == AgentEnvironment.id,
@@ -735,7 +750,7 @@ async def _connected_agent(
     )
     row = (
         await db.execute(
-            select(AgentEnvironment, HostedRuntimeState, has_environment_bound_key)
+            select(AgentEnvironment, Nullable(HostedRuntimeState), has_environment_bound_key)
             .outerjoin(
                 HostedRuntimeState,
                 HostedRuntimeState.environment_id == AgentEnvironment.id,

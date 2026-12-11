@@ -1,4 +1,4 @@
-ARG BUN_VERSION=1.4.0
+ARG BUN_VERSION=1.4.2
 ARG NODE_VERSION=24.19.0
 ARG UV_VERSION=0.12.5
 
@@ -26,7 +26,7 @@ RUN apt-get update \
 
 RUN groupadd --gid 1000 iforge-test \
 	&& useradd --uid 1000 --gid 1000 --home-dir /tmp/iforge-home --no-create-home iforge-test \
-	&& install -d -m 0755 -o iforge-test -g iforge-test /etc/clawdi
+	&& install -d -m 0755 -o iforge-test -g iforge-test /etc/clawdi /var/cache/bun
 
 # The update suppression is set under BOTH spellings on purpose (WR-03).
 #

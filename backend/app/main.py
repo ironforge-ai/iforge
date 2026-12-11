@@ -19,16 +19,17 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.requests import ClientDisconnect
 
 from app.core.auth import AccountSuspendedHTTPException, warm_clerk_jwks
+from app.core.cleanup import finish_cleanup
 from app.core.config import settings
 from app.core.database import (
     ControlLockTimeoutError,
     control_engine,
     control_snapshot_engine,
     engine,
-    finish_cleanup,
     get_session,
 )
 from app.core.logging_config import configure_application_logging
+from app.core.posthog import shutdown_posthog
 from app.core.sentry import init_sentry
 from app.middleware.body_size_limit import BodySizeLimitMiddleware
 from app.middleware.request_id import RequestIDMiddleware
@@ -38,6 +39,7 @@ from app.middleware.skill_upload_preflight import SkillUploadPreflightMiddleware
 from app.routes.access import router as access_router
 from app.routes.admin import router as admin_router
 from app.routes.admin import whatsapp_pairing_router as admin_whatsapp_pairing_router
+from app.routes.agent_profiles import router as agent_profiles_router
 from app.routes.agent_project_bindings import router as agent_project_bindings_router
 from app.routes.agent_skills import router as agent_skills_router
 from app.routes.ai_providers import router as ai_providers_router
@@ -57,18 +59,13 @@ from app.routes.metrics import router as metrics_router
 from app.routes.platform import router as platform_router
 from app.routes.plugin_catalog import router as plugin_catalog_router
 from app.routes.projects import router as projects_router
-from app.routes.public_sessions import (
-    PUBLIC_SESSION_EXPORT_CACHE_CONTROL,
-    is_public_session_export_path,
-)
-from app.routes.public_sessions import (
-    router as public_sessions_router,
-)
 from app.routes.runtime import router as runtime_router
 from app.routes.runtime_observation_v2 import router as runtime_observation_v2_router
 from app.routes.search import router as search_router
 from app.routes.session_content_events import router as session_content_events_router
 from app.routes.session_events import router as session_events_router
+from app.routes.session_shares import NO_STORE as PUBLIC_SESSION_EXPORT_CACHE_CONTROL
+from app.routes.session_shares import is_public_session_export_path
 from app.routes.session_shares import router as session_shares_router
 from app.routes.sessions import router as sessions_router
 from app.routes.settings import router as settings_router
@@ -85,9 +82,11 @@ from app.routes.vault import router as vault_router
 from app.routes.vault_requests import router as vault_requests_router
 from app.services.ai_provider_auth_transition import OAuthCredentialPayloadCorruptError
 from app.services.channels import close_channel_provider_http_client
+from app.services.clerk_backend import close_clerk_backend_client, start_clerk_backend_client
 from app.services.composio import close_composio_client, run_tool_router_mcp_session_reaper
 from app.services.discord_advisory_session import DiscordAdvisorySession
 from app.services.embedding import LocalEmbedder, LocalServiceEmbedder
+from app.services.file_store_s3 import S3ObjectStoreError
 from app.services.memory_types import MemoryProviderUnavailableError, MemoryProviderUpstreamError
 from app.services.metrics import db_control_lock_timeouts, db_pool_timeouts, observe_event_loop_lag
 from app.services.sync_events import start_postgres_listener, stop_postgres_listener
@@ -136,6 +135,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     await start_postgres_listener()
     try:
         await whatsapp_sidecars.start()
+        await start_clerk_backend_client()
     except Exception:
         await whatsapp_sidecars.stop()
         await stop_postgres_listener()
@@ -175,6 +175,7 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         yield
     finally:
+        await asyncio.to_thread(shutdown_posthog)
         try:
             await finish_cleanup(discord_locks.close)
         finally:
@@ -195,15 +196,18 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
                         await close_channel_provider_http_client()
                     finally:
                         try:
-                            await close_composio_client()
+                            await close_clerk_backend_client()
                         finally:
                             try:
-                                await LocalServiceEmbedder.close_shared()
+                                await close_composio_client()
                             finally:
                                 try:
-                                    await control_engine.dispose()
+                                    await LocalServiceEmbedder.close_shared()
                                 finally:
-                                    await control_snapshot_engine.dispose()
+                                    try:
+                                        await control_engine.dispose()
+                                    finally:
+                                        await control_snapshot_engine.dispose()
 
 
 app = FastAPI(
@@ -388,10 +392,6 @@ async def request_validation_exception_handler(
 # versioning sits at the root). Older APIs also retain the legacy /api alias;
 # unlaunched runtime and platform contracts are canonical-only.
 #
-# Note for public_sessions_router: share routes live at
-# /v1/public/sessions/{id}/..., auth is optional (signed-in owners +
-# active link permissions get served; anon hits 401, signed-in
-# non-grantees hit 403). See routes/public_sessions.py.
 _VERSIONED_ROUTERS = (
     auth_router,
     admin_router,
@@ -404,7 +404,7 @@ _VERSIONED_ROUTERS = (
     session_events_router,
     session_shares_router,
     sessions_router,
-    public_sessions_router,
+    agent_profiles_router,
     dashboard_router,
     access_router,
     projects_router,
@@ -518,6 +518,16 @@ async def control_lock_timeout_exception_handler(
     return JSONResponse(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         content={"detail": "Deployment control temporarily unavailable"},
+        headers={"Retry-After": "1", "Cache-Control": "no-store"},
+    )
+
+
+@app.exception_handler(S3ObjectStoreError)
+async def object_storage_exception_handler(_request: Request, _exc: S3ObjectStoreError) -> Response:
+    log.warning("object_storage_unavailable")
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content={"detail": "Object storage temporarily unavailable"},
         headers={"Retry-After": "1", "Cache-Control": "no-store"},
     )
 

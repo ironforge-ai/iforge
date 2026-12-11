@@ -10,6 +10,7 @@ beforeEach(() => {
 	origHome = process.env.HOME;
 	tmpHome = copyFixtureToTmp("hermes");
 	process.env.HOME = tmpHome;
+	process.exitCode = 0;
 });
 
 afterEach(() => {
@@ -36,7 +37,9 @@ describe("doctor --json", () => {
 			restore();
 		}
 
-		const checks = JSON.parse(captured) as Array<{ name: string; ok: boolean; hint?: string }>;
+		const checks = (
+			JSON.parse(captured) as { checks: Array<{ name: string; ok: boolean; hint?: string }> }
+		).checks;
 		const auth = checks.find((c) => c.name === "Auth");
 		expect(auth?.ok).toBe(false);
 		expect(auth?.hint).toContain("iforge auth login");
@@ -89,7 +92,16 @@ describe("doctor --json", () => {
 			restore();
 		}
 
-		const checks = JSON.parse(captured) as Array<{ name: string; ok: boolean; detail?: string }>;
+		const checks = (
+			JSON.parse(captured) as {
+				checks: Array<{
+					name: string;
+					ok: boolean;
+					skipped?: boolean;
+					detail?: string;
+				}>;
+			}
+		).checks;
 		expect(checks.find((c) => c.name === "Auth")?.ok).toBe(true);
 		expect(checks.find((c) => c.name === "API reachability")?.ok).toBe(true);
 		expect(checks.find((c) => c.name === "Environments")?.ok).toBe(true);
@@ -105,9 +117,18 @@ describe("doctor --json", () => {
 			params: {},
 		});
 
-		// Hermes fixture present → that agent shows ✓, others show ✗ (not installed)
+		// Hermes fixture present → that agent passes; absent agents are skipped.
 		const hermesCheck = checks.find((c) => c.name === "Agent: Hermes");
 		expect(hermesCheck?.ok).toBe(true);
+		expect(hermesCheck?.skipped).toBeUndefined();
+		expect(checks.find((c) => c.name === "Agent: Codex")).toEqual({
+			name: "Agent: Codex",
+			ok: true,
+			skipped: true,
+			detail: "not installed",
+		});
+		expect(checks.every((c) => c.ok)).toBe(true);
+		expect(process.exitCode).toBe(0);
 	});
 
 	it("reports API unreachable when /v1/auth/me fails", async () => {
@@ -143,7 +164,9 @@ describe("doctor --json", () => {
 			restore();
 		}
 
-		const checks = JSON.parse(captured) as Array<{ name: string; ok: boolean; hint?: string }>;
+		const checks = (
+			JSON.parse(captured) as { checks: Array<{ name: string; ok: boolean; hint?: string }> }
+		).checks;
 		const api = checks.find((c) => c.name === "API reachability");
 		expect(api?.ok).toBe(false);
 		expect(api?.hint).toContain("retry");
@@ -182,7 +205,9 @@ describe("doctor --json", () => {
 			restore();
 		}
 
-		const checks = JSON.parse(captured) as Array<{ name: string; ok: boolean; detail?: string }>;
+		const checks = (
+			JSON.parse(captured) as { checks: Array<{ name: string; ok: boolean; detail?: string }> }
+		).checks;
 		const mcp = checks.find((check) => check.name === "Clawdi MCP");
 		expect(mcp?.ok).toBe(false);
 		expect(mcp?.detail).toBe("Error: invalid JSON-RPC response");

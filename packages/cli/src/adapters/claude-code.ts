@@ -1,32 +1,26 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import { basename, join, relative, resolve } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { safeTruncate } from "../lib/sanitize";
 import { durationSecondsBetween } from "../lib/session-duration";
+import { type SessionEventDraft, sequenceSessionEvents } from "../lib/session-events";
+import { log } from "../serve/log";
 import {
-	projectEventsToMessages,
-	type SessionEventDraft,
-	sequenceSessionEvents,
-} from "../lib/session-events";
-import { replaceSkillArchiveTarGz } from "../lib/tar";
-import { managedSkillDirectoryDigest } from "../runtime/hosted-bundled-skill";
-import {
-	migrateLegacyLocalSetupSkill,
-	mutateUserSkillTarget,
-	shouldIgnoreUserSkill,
-} from "../runtime/managed-skill-reservation";
-import type {
-	AgentAdapterCore,
-	RawSession,
-	RawSkill,
-	SessionScanRequest,
-	SessionScanResult,
-	SyncReadContext,
+	type AgentAdapterCore,
+	collectFromScan,
+	type RawSession,
+	type SessionEventSemantics,
+	type SessionScanBatch,
+	type SessionScanIssue,
+	type SessionScanRequest,
+	type SessionScanResult,
+	type SyncReadContext,
+	scanFromCollect,
 } from "./base";
-import { getClaudeHome, isPathWithinRoots, SKIP_DIRS, safeSkillDirectoryPath } from "./paths";
+import { getClaudeHome, matchesProjectFilter } from "./paths";
 import {
 	canonicalStructuredString,
-	completeJsonlRecords,
 	type JsonObject,
 	jsonObject,
 	jsonString,
@@ -35,7 +29,20 @@ import {
 	toolResultContent,
 	visibleContentParts,
 } from "./rich-event-mapping";
+import { jsonlPathsWithin } from "./session-files";
+import {
+	addSessionModel,
+	describeSessionContent,
+	JsonlSessionSource,
+	jsonlStatRevision,
+	SessionSourceBlockedError,
+} from "./session-source";
+import { flatSkillModule } from "./skill-dir";
+import { withSessionIndex } from "./sqlite";
 import { readCommandVersion } from "./version";
+
+// bump when this adapter's identity/metadata parsing changes
+const CLAUDE_PARSER_VERSION = "claude-v1";
 
 function claudeDir() {
 	return getClaudeHome();
@@ -44,9 +51,45 @@ function projectsDir() {
 	return join(claudeDir(), "projects");
 }
 
+interface ClaudeSessionFile {
+	filePath: string;
+	localSessionId: string;
+	isSubagent: boolean;
+}
+
+// Matches Cloud's local_session_id boundary without accepting a trailing newline.
+function validLocalSessionId(id: string): boolean {
+	return /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.exec(id)?.[0] === id;
+}
+
+function* projectSessionFiles(projectPath: string): Iterable<ClaudeSessionFile> {
+	for (const entry of readdirSync(projectPath, { withFileTypes: true })) {
+		if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+			yield {
+				filePath: join(projectPath, entry.name),
+				localSessionId: basename(entry.name, ".jsonl"),
+				isSubagent: false,
+			};
+		} else if (entry.isDirectory()) {
+			const subagentsPath = join(projectPath, entry.name, "subagents");
+			if (!existsSync(subagentsPath)) continue;
+			for (const agent of readdirSync(subagentsPath, { withFileTypes: true })) {
+				if (!agent.isFile() || !agent.name.startsWith("agent-") || !agent.name.endsWith(".jsonl"))
+					continue;
+				yield {
+					filePath: join(subagentsPath, agent.name),
+					localSessionId: `${entry.name}.${basename(agent.name, ".jsonl")}`,
+					isSubagent: true,
+				};
+			}
+		}
+	}
+}
+
 interface SessionJsonlEntry {
 	type?: string;
 	message?: {
+		id?: string;
 		role?: string;
 		model?: string;
 		content?: string | Array<{ type: string; text?: string }>;
@@ -82,6 +125,19 @@ function claudeEventDrafts(
 		...(partIndex === undefined ? {} : { part_index: partIndex }),
 	});
 	const drafts: SessionEventDraft[] = [];
+	const semantics: SessionEventSemantics | undefined =
+		role !== "user"
+			? undefined
+			: raw.isMeta === true
+				? {
+						lifecycle: "active",
+						display: "hidden",
+						display_kind: "meta",
+						compressed_summary: false,
+					}
+				: raw.isCompactSummary === true
+					? { lifecycle: "active", display: "event", compressed_summary: true }
+					: undefined;
 	if (role === "user" || role === "assistant" || role === "system" || role === "developer") {
 		const parts = visibleContentParts(message.content);
 		if (parts.length > 0) {
@@ -137,43 +193,35 @@ function claudeEventDrafts(
 			});
 		}
 	}
-	return drafts;
+	return semantics ? drafts.map((draft) => ({ ...draft, semantics })) : drafts;
 }
 
-/**
- * Internal-only intermediate shape produced by `parseSessionJsonl`. The
- * `uuidSet` lives in a sibling `Map<RawSession, Set<string>>` for the dedupe
- * pass and never leaves this module — it does NOT become part of `RawSession`.
- */
-type ParsedSession = Omit<RawSession, "localSessionId" | "rawFilePath"> & {
-	uuidSet: Set<string>;
-};
+type ParsedSession = Omit<RawSession, "localSessionId" | "rawFilePath">;
 
 export class ClaudeCodeAdapter implements AgentAdapterCore {
 	readonly agentType = "claude_code" as const;
+	private projectScans = new Map<
+		string,
+		{ signature: string; emitted: Array<[localSessionId: string, revision: string]> }
+	>();
 	readonly sessions = {
 		contentProtocol: async (context?: SyncReadContext) => {
 			context?.signal.throwIfAborted();
 			return "events-v1" as const;
 		},
-		collect: (request: SessionScanRequest, context?: SyncReadContext) =>
-			this.collectSessions(request, context),
+		collect: collectFromScan((request, revisions, context) =>
+			this.scanSessions(request, revisions, context),
+		),
+		scan: (
+			request: SessionScanRequest,
+			knownSourceRevisions: ReadonlyMap<string, string>,
+			context?: SyncReadContext,
+		) => this.scanSessions(request, knownSourceRevisions, context),
 		resolve: (localSessionId: string, context?: SyncReadContext) =>
 			this.resolveSession(localSessionId, context),
 		watchPaths: () => this.getSessionsWatchPaths(),
 	};
-	readonly skills = {
-		collect: (context?: SyncReadContext) => this.collectSkills(context),
-		listKeys: (context?: SyncReadContext) => this.listSkillKeys(context),
-		path: (key: string) => this.getSkillPath(key),
-		rootDir: () => this.getSkillsRootDir(),
-		sharedPath: (skillKey: string, ownerHandle: string) =>
-			this.getSharedSkillPath(skillKey, ownerHandle),
-		writeArchive: (key: string, tarGzBytes: Buffer) => this.writeSkillArchive(key, tarGzBytes),
-		writeSharedArchive: (key: string, ownerHandle: string, tarGzBytes: Buffer) =>
-			this.writeSharedSkillArchive(key, ownerHandle, tarGzBytes),
-		remove: (key: string) => this.removeLocalSkill(key),
-	};
+	readonly skills = flatSkillModule({ root: () => join(claudeDir(), "skills") });
 
 	async detect(): Promise<boolean> {
 		// Bare `~/.claude/` may exist from gstack/other tools or be a stale
@@ -206,35 +254,53 @@ export class ClaudeCodeAdapter implements AgentAdapterCore {
 		return absPath.replace(/\//g, "-");
 	}
 
+	private readonly scanSessions = scanFromCollect((request, revisions, context) =>
+		this.collectSessions(request, revisions, context),
+	);
+
 	private async collectSessions(
 		request: SessionScanRequest,
+		knownSourceRevisions: ReadonlyMap<string, string>,
 		context?: SyncReadContext,
-	): Promise<SessionScanResult> {
+	): Promise<SessionScanResult & Pick<SessionScanBatch, "observedLocalSessionIds">> {
 		context?.signal.throwIfAborted();
 		if (!existsSync(projectsDir())) {
-			return { sessions: [], dedupedCount: 0, coverage: "complete" };
+			this.projectScans.clear();
+			return { sessions: [], observedLocalSessionIds: [], dedupedCount: 0, coverage: "complete" };
 		}
 
 		const { projectFilter } = request;
 		const absFilter = projectFilter ? resolve(projectFilter) : null;
 		if (request.kind === "paths") {
 			const root = resolve(projectsDir());
+			const paths = jsonlPathsWithin(request, [root]);
+			if (!paths)
+				return this.collectSessions(
+					{ kind: "complete", projectFilter },
+					knownSourceRevisions,
+					context,
+				);
 			const projectDirNames = new Set<string>();
-			for (const candidate of request.paths) {
-				const path = resolve(candidate);
+			for (const path of paths) {
 				const parts = relative(root, path).split(/[\\/]/);
 				if (
-					!isPathWithinRoots(path, [root]) ||
-					parts.length !== 2 ||
-					!parts[1].endsWith(".jsonl")
-				) {
-					return this.collectSessions({ kind: "complete", projectFilter }, context);
-				}
+					parts.length !== 2 &&
+					!(parts.length === 4 && parts[2] === "subagents" && parts[3].startsWith("agent-"))
+				)
+					return this.collectSessions(
+						{ kind: "complete", projectFilter },
+						knownSourceRevisions,
+						context,
+					);
 				projectDirNames.add(parts[0]);
 			}
-			if (projectDirNames.size > 0) {
-				return this.collectProjectSessions([...projectDirNames], absFilter, "partial", context);
-			}
+			return this.collectProjectScan(
+				[...projectDirNames],
+				absFilter,
+				"partial",
+				knownSourceRevisions,
+				context,
+			);
 		}
 
 		let projectDirs = readdirSync(projectsDir(), { withFileTypes: true }).filter((d) =>
@@ -253,12 +319,103 @@ export class ClaudeCodeAdapter implements AgentAdapterCore {
 			);
 		}
 
-		return this.collectProjectSessions(
+		if (!absFilter) {
+			const present = new Set(projectDirs.map((dir) => dir.name));
+			for (const name of this.projectScans.keys()) {
+				if (!present.has(name)) this.projectScans.delete(name);
+			}
+		}
+		return this.collectProjectScan(
 			projectDirs.map((projectDir) => projectDir.name),
 			absFilter,
 			"complete",
+			knownSourceRevisions,
 			context,
 		);
+	}
+
+	private async projectSignature(
+		projectDirName: string,
+		context?: SyncReadContext,
+	): Promise<string | undefined> {
+		const projectPath = join(projectsDir(), projectDirName);
+		const entries: string[] = [];
+		try {
+			for (const { filePath } of projectSessionFiles(projectPath)) {
+				context?.signal.throwIfAborted();
+				const revision = jsonlStatRevision(
+					await stat(filePath, { bigint: true }),
+					CLAUDE_PARSER_VERSION,
+				);
+				if (revision === undefined) return undefined;
+				entries.push(`${relative(projectPath, filePath)}\0${revision}`);
+			}
+			return JSON.stringify(entries.sort());
+		} catch {
+			context?.signal.throwIfAborted();
+			// An incomplete inventory cannot confirm an unchanged directory.
+			return undefined;
+		}
+	}
+
+	private async collectProjectScan(
+		projectDirNames: readonly string[],
+		absFilter: string | null,
+		coverage: SessionScanResult["coverage"],
+		knownSourceRevisions: ReadonlyMap<string, string>,
+		context?: SyncReadContext,
+	): Promise<SessionScanResult & Pick<SessionScanBatch, "observedLocalSessionIds">> {
+		const signatures = new Map<string, string>();
+		const toParse: string[] = [];
+		const observed: string[] = [];
+		for (const name of projectDirNames) {
+			context?.signal.throwIfAborted();
+			const signature = absFilter ? undefined : await this.projectSignature(name, context);
+			const previous = this.projectScans.get(name);
+			if (
+				signature !== undefined &&
+				previous?.signature === signature &&
+				previous.emitted.every(([id, revision]) => knownSourceRevisions.get(id) === revision)
+			) {
+				observed.push(...previous.emitted.map(([id]) => id));
+				continue;
+			}
+			toParse.push(name);
+			if (signature !== undefined) signatures.set(name, signature);
+			if (!absFilter) this.projectScans.delete(name);
+		}
+		const result = toParse.length
+			? await this.collectProjectSessions(toParse, absFilter, coverage, context)
+			: { sessions: [], dedupedCount: 0, coverage, scanIssues: [] };
+		if (!absFilter) {
+			const projectName = (path: string) => relative(projectsDir(), path).split(/[\\/]/)[0];
+			const emitted = new Map<string, RawSession[]>();
+			for (const session of result.sessions) {
+				const name = projectName(session.rawFilePath);
+				const group = emitted.get(name) ?? [];
+				group.push(session);
+				emitted.set(name, group);
+			}
+			const issueDirs = new Set((result.scanIssues ?? []).map((issue) => projectName(issue.path)));
+			for (const [name, signature] of signatures) {
+				if (issueDirs.has(name)) continue;
+				const confirmed: Array<[string, string]> = [];
+				const sessions = emitted.get(name) ?? [];
+				for (const session of sessions) {
+					if (session.sourceRevision !== undefined)
+						confirmed.push([session.localSessionId, session.sourceRevision]);
+				}
+				if (confirmed.length === sessions.length)
+					this.projectScans.set(name, { signature, emitted: confirmed });
+			}
+		}
+		return {
+			...result,
+			observedLocalSessionIds: [
+				...observed,
+				...result.sessions.map((session) => session.localSessionId),
+			],
+		};
 	}
 
 	private async resolveSession(
@@ -266,17 +423,26 @@ export class ClaudeCodeAdapter implements AgentAdapterCore {
 		context?: SyncReadContext,
 	): Promise<RawSession | null> {
 		context?.signal.throwIfAborted();
-		if (!existsSync(projectsDir()) || basename(localSessionId) !== localSessionId) return null;
+		if (!existsSync(projectsDir()) || !validLocalSessionId(localSessionId)) return null;
+		const subagentMarker = localSessionId.indexOf(".agent-");
+		const transcriptPath =
+			subagentMarker === -1
+				? `${localSessionId}.jsonl`
+				: join(
+						localSessionId.slice(0, subagentMarker),
+						"subagents",
+						`${localSessionId.slice(subagentMarker + 1)}.jsonl`,
+					);
 		const matches: Array<{ filePath: string; projectDirName: string }> = [];
 		for (const projectDir of readdirSync(projectsDir(), { withFileTypes: true })) {
 			if (!projectDir.isDirectory()) continue;
-			const filePath = join(projectsDir(), projectDir.name, `${localSessionId}.jsonl`);
+			const filePath = join(projectsDir(), projectDir.name, transcriptPath);
 			if (existsSync(filePath)) matches.push({ filePath, projectDirName: projectDir.name });
 		}
 		if (matches.length !== 1) {
 			if (matches.length === 0) return null;
 			return (
-				(await this.collectSessions({ kind: "complete" }, context)).sessions.find(
+				(await this.sessions.collect({ kind: "complete" }, context)).sessions.find(
 					(session) => session.localSessionId === localSessionId,
 				) ?? null
 			);
@@ -294,118 +460,187 @@ export class ClaudeCodeAdapter implements AgentAdapterCore {
 		coverage: SessionScanResult["coverage"],
 		context?: SyncReadContext,
 	): Promise<SessionScanResult> {
-		const sessions: RawSession[] = [];
-		const uuidsBySession = new Map<RawSession, Set<string>>();
-		for (const projectDirName of projectDirNames) {
-			const projectPath = join(projectsDir(), projectDirName);
-			if (!existsSync(projectPath)) continue;
-			for (const file of readdirSync(projectPath).filter((name) => name.endsWith(".jsonl"))) {
-				if (context) await setImmediate(undefined, { signal: context.signal });
-				try {
-					const parsed = this.parseRawSession(join(projectPath, file), projectDirName);
-					if (!parsed) continue;
-					const cwd = parsed.session.projectPath;
-					if (absFilter && (!cwd || (cwd !== absFilter && !cwd.startsWith(`${absFilter}/`)))) {
+		return withSessionIndex(async (index) => {
+			index.exec(`
+				CREATE TABLE uuids (source_key INTEGER, uuid TEXT, PRIMARY KEY (source_key, uuid)) WITHOUT ROWID;
+				CREATE TABLE inventory (source_key INTEGER PRIMARY KEY, project TEXT, uuid_count INTEGER);
+				BEGIN;
+			`);
+			const insertUuid = index.prepare("INSERT OR IGNORE INTO uuids VALUES (?, ?)");
+			const insertSource = index.prepare(
+				"INSERT INTO inventory VALUES (?, ?, (SELECT count(*) FROM uuids WHERE source_key=?))",
+			);
+			const sources: Array<{ session: RawSession; sourceKey: number; isSubagent: boolean }> = [];
+			const scanIssues: SessionScanIssue[] = [];
+			let sourceKey = 0;
+			for (const projectDirName of projectDirNames) {
+				const projectPath = join(projectsDir(), projectDirName);
+				if (!existsSync(projectPath)) continue;
+				for (const file of projectSessionFiles(projectPath)) {
+					if (context) await setImmediate(undefined, { signal: context.signal });
+					if (!validLocalSessionId(file.localSessionId)) {
+						log.warn("claude_code.invalid_session_id_skipped", {
+							reason: "invalid_local_session_id",
+							id_length: file.localSessionId.length,
+						});
 						continue;
 					}
-					sessions.push(parsed.session);
-					uuidsBySession.set(parsed.session, parsed.uuidSet);
-				} catch {
-					// Skip files that disappear or become unreadable during collection.
+					const key = sourceKey++;
+					try {
+						const session = await this.parseRawSession(file, context, (uuid) => {
+							if (!file.isSubagent) insertUuid.run(key, uuid);
+						});
+						if (!session) continue;
+						const cwd = session.projectPath;
+						if (!matchesProjectFilter(cwd, absFilter)) {
+							continue;
+						}
+						if (!file.isSubagent) insertSource.run(key, cwd, key);
+						sources.push({ session, sourceKey: key, isSubagent: file.isSubagent });
+					} catch (error) {
+						context?.signal.throwIfAborted();
+						if (error instanceof SessionSourceBlockedError) {
+							scanIssues.push(error.toScanIssue());
+							continue;
+						}
+						if (!(error instanceof Error && "code" in error && error.code === "ENOENT"))
+							throw error;
+					}
 				}
 			}
-		}
-		return dedupeResumeChains(sessions, uuidsBySession, coverage);
+			index.exec("COMMIT");
+			const subset = index.prepare(`
+				SELECT 1 FROM inventory b
+				WHERE b.project IS ? AND b.uuid_count > (SELECT uuid_count FROM inventory WHERE source_key=?)
+				AND NOT EXISTS (
+					SELECT 1 FROM uuids a WHERE a.source_key=? AND NOT EXISTS (
+						SELECT 1 FROM uuids bu WHERE bu.source_key=b.source_key AND bu.uuid=a.uuid
+					)
+				) LIMIT 1
+			`);
+			const dedupedIds = new Set<string>();
+			for (const { session, sourceKey: key, isSubagent } of sources) {
+				context?.signal.throwIfAborted();
+				if (!isSubagent && subset.get(session.projectPath, key, key))
+					dedupedIds.add(session.localSessionId);
+			}
+			return {
+				sessions: sources
+					.map(({ session }) => session)
+					.filter((session) => !dedupedIds.has(session.localSessionId)),
+				dedupedCount: dedupedIds.size,
+				coverage,
+				scanIssues,
+			};
+		});
 	}
 
-	private parseRawSession(
-		filePath: string,
-		projectDirName: string,
-	): { session: RawSession; uuidSet: Set<string> } | null {
-		const parsed = this.parseSessionJsonl(filePath, projectDirName);
+	private async parseRawSession(
+		file: ClaudeSessionFile,
+		context: SyncReadContext | undefined,
+		observeUuid: (uuid: string) => void,
+	): Promise<RawSession | null> {
+		const parsed = await this.parseSessionJsonl(
+			file.filePath,
+			file.localSessionId,
+			context,
+			observeUuid,
+		);
 		if (!parsed) return null;
-		const { uuidSet, ...sessionFields } = parsed;
 		return {
-			session: {
-				...sessionFields,
-				localSessionId: basename(filePath, ".jsonl"),
-				rawFilePath: filePath,
-			},
-			uuidSet,
+			...parsed,
+			localSessionId: file.localSessionId,
+			rawFilePath: file.filePath,
 		};
 	}
 
-	private parseSessionJsonl(filePath: string, _projectDirName: string): ParsedSession | null {
-		const content = readFileSync(filePath, "utf-8");
-		const records = completeJsonlRecords(content);
-		if (records.length < 3) return null;
+	private async parseSessionJsonl(
+		filePath: string,
+		sourceSessionKey: string,
+		context: SyncReadContext | undefined,
+		observeUuid: (uuid: string) => void,
+	): Promise<ParsedSession | null> {
+		const source = await JsonlSessionSource.open(filePath, context);
 
 		let inputTokens = 0;
 		let outputTokens = 0;
 		let cacheReadTokens = 0;
+		const countedUsageIds = new Set<string>();
 		let startedAt: Date | null = null;
 		let endedAt: Date | null = null;
 		let model: string | null = null;
 		const modelsUsed = new Set<string>();
 		let projectPath: string | null = null;
-		let firstUserMessage: string | null = null;
-		const rawEntries: Array<{ raw: JsonObject; recordSeq: number }> = [];
-		const uuidSet = new Set<string>();
+		let firstUserPrompt: string | null = null;
+		let customTitle: string | null = null;
+		let aiTitle: string | null = null;
 
-		for (const { data: raw, recordSeq } of records) {
-			try {
-				const entry = raw as SessionJsonlEntry;
-				rawEntries.push({ raw, recordSeq });
-				const msg = entry.message;
-				const role = msg?.role;
+		for await (const { data: raw } of source.records()) {
+			if (raw.type === "custom-title") customTitle = jsonString(raw.customTitle) ?? customTitle;
+			if (raw.type === "ai-title") aiTitle = jsonString(raw.aiTitle) ?? aiTitle;
+			const entry = raw as SessionJsonlEntry;
+			const msg = entry.message;
+			const role = msg?.role;
+			if (
+				firstUserPrompt === null &&
+				role === "user" &&
+				raw.isMeta !== true &&
+				raw.isCompactSummary !== true &&
+				!(Array.isArray(msg?.content) && msg.content.some((part) => part.type === "tool_result"))
+			) {
+				const text = visibleContentParts(msg?.content)
+					.filter((part) => part.type === "text")
+					.map((part) => part.text)
+					.join("\n");
+				if (text) firstUserPrompt = safeTruncate(text, 200);
+			}
 
-				if (entry.uuid) uuidSet.add(entry.uuid);
+			const uuid = jsonString(raw.uuid);
+			if (uuid) observeUuid(uuid);
 
-				if (entry.timestamp) {
-					const ts = new Date(entry.timestamp);
-					if (!startedAt) startedAt = ts;
+			if (entry.timestamp) {
+				const ts = new Date(entry.timestamp);
+				if (!Number.isNaN(ts.getTime())) {
+					startedAt ??= ts;
 					endedAt = ts;
 				}
+			}
 
-				if (entry.cwd && !projectPath) {
-					projectPath = entry.cwd;
-				}
+			if (entry.cwd && !projectPath) {
+				projectPath = entry.cwd;
+			}
 
-				if (role === "user" && !firstUserMessage) {
-					const c = msg?.content;
-					if (typeof c === "string") {
-						firstUserMessage = safeTruncate(c, 200);
-					} else if (Array.isArray(c)) {
-						const textBlock = c.find((b) => b.type === "text" && b.text);
-						if (textBlock?.text) {
-							firstUserMessage = safeTruncate(textBlock.text, 200);
-						}
-					}
-				}
+			if (role === "assistant" && msg?.model) {
+				addSessionModel(modelsUsed, msg.model);
+				model = msg.model;
+			}
 
-				if (role === "assistant" && msg?.model) {
-					modelsUsed.add(msg.model);
-					model = msg.model;
+			if (msg?.usage) {
+				// Multi-block turns share an id and usage: https://code.claude.com/docs/en/agent-sdk/cost-tracking
+				if (typeof msg.id === "string") {
+					if (countedUsageIds.has(msg.id)) continue;
+					countedUsageIds.add(msg.id);
 				}
-
-				if (msg?.usage) {
-					inputTokens += msg.usage.input_tokens ?? 0;
-					outputTokens += msg.usage.output_tokens ?? 0;
-					cacheReadTokens += msg.usage.cache_read_input_tokens ?? 0;
-				}
-			} catch {
-				// Skip unparseable lines
+				inputTokens += msg.usage.input_tokens ?? 0;
+				outputTokens += msg.usage.output_tokens ?? 0;
+				cacheReadTokens += msg.usage.cache_read_input_tokens ?? 0;
 			}
 		}
-		const sourceSessionKey = basename(filePath, ".jsonl");
-		const events = sequenceSessionEvents(
-			rawEntries.flatMap(({ raw, recordSeq }) =>
-				claudeEventDrafts(raw, sourceSessionKey, recordSeq),
-			),
-		);
-		const messages = projectEventsToMessages(events);
+		if (source.blockedReason) throw new SessionSourceBlockedError(source.path);
+		const readEvents = async function* () {
+			let seq = 0;
+			for await (const { data: raw, recordSeq } of source.records()) {
+				const events = sequenceSessionEvents(
+					claudeEventDrafts(raw, sourceSessionKey, recordSeq),
+					seq,
+				);
+				seq += events.length;
+				yield* events;
+			}
+		};
+		const description = await describeSessionContent(readEvents, source.eager);
 
-		if (!startedAt || messages.length === 0) return null;
+		if (!startedAt || description.messageCount === 0) return null;
 
 		const durationSeconds = durationSecondsBetween(startedAt, endedAt);
 
@@ -413,201 +648,25 @@ export class ClaudeCodeAdapter implements AgentAdapterCore {
 			projectPath,
 			startedAt,
 			endedAt,
-			messageCount: messages.length,
+			messageCount: description.messageCount,
 			inputTokens,
 			outputTokens,
 			cacheReadTokens,
 			model,
 			modelsUsed: [...modelsUsed],
-			summary: firstUserMessage,
-			messages,
-			events,
+			summary: customTitle ?? aiTitle ?? firstUserPrompt,
+			localHashMetadata: customTitle ?? aiTitle ?? firstUserPrompt ?? "",
+			...description.content,
+			sourceRevision: source.revision(CLAUDE_PARSER_VERSION),
 			durationSeconds,
-			uuidSet,
 		};
-	}
-
-	private async collectSkills(context?: SyncReadContext): Promise<RawSkill[]> {
-		context?.signal.throwIfAborted();
-		const skillsDir = join(claudeDir(), "skills");
-		// Upstream's own local-setup-skill migration: `migrateLegacyLocalSetupSkill` pins the
-		// `clawdi` directory and id (not this product's current skill id, `iforge`).
-		migrateLegacyLocalSetupSkill({
-			targetDir: join(skillsDir, "clawdi"),
-			id: "clawdi",
-			version: 1,
-			digest: managedSkillDirectoryDigest,
-		});
-		if (!existsSync(skillsDir)) return [];
-
-		const skills: RawSkill[] = [];
-
-		for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
-			if (entry.name.startsWith(".")) continue;
-			if (SKIP_DIRS.has(entry.name)) continue;
-			const dirPath = safeSkillDirectoryPath(skillsDir, entry);
-			if (!dirPath) continue;
-			try {
-				if (shouldIgnoreUserSkill(dirPath, entry.name)) continue;
-				const skillMd = join(dirPath, "SKILL.md");
-				if (!existsSync(skillMd)) continue;
-				const content = readFileSync(skillMd, "utf-8");
-				const fileCount = readdirSync(dirPath, { recursive: true }).length;
-				skills.push({
-					skillKey: entry.name,
-					name: entry.name,
-					content,
-					filePath: skillMd,
-					directoryPath: dirPath,
-					isDirectory: fileCount > 1,
-				});
-			} catch {}
-		}
-
-		return skills;
-	}
-
-	private getSkillPath(key: string): string {
-		return join(claudeDir(), "skills", key, "SKILL.md");
-	}
-
-	private getSkillsRootDir(): string {
-		return join(claudeDir(), "skills");
-	}
-
-	private getSharedSkillPath(skillKey: string, ownerHandle: string): string {
-		return join(claudeDir(), "skills", `${skillKey}__${ownerHandle}`);
-	}
-
-	private async listSkillKeys(context?: SyncReadContext): Promise<string[]> {
-		context?.signal.throwIfAborted();
-		// Flat layout: top-level dirs under skills/. Mirrors the
-		// filtering of `collectSkills` so the daemon's hot-path
-		// rescan returns the same set the bulk push would consider
-		// — otherwise nested or skip-listed dirs would diverge.
-		const skillsDir = join(claudeDir(), "skills");
-		migrateLegacyLocalSetupSkill({
-			targetDir: join(skillsDir, "clawdi"),
-			id: "clawdi",
-			version: 1,
-			digest: managedSkillDirectoryDigest,
-		});
-		if (!existsSync(skillsDir)) return [];
-		const out: string[] = [];
-		for (const entry of readdirSync(skillsDir, { withFileTypes: true })) {
-			if (entry.name.startsWith(".")) continue;
-			if (SKIP_DIRS.has(entry.name)) continue;
-			const dirPath = safeSkillDirectoryPath(skillsDir, entry);
-			if (!dirPath) continue;
-			try {
-				if (shouldIgnoreUserSkill(dirPath, entry.name)) continue;
-				if (!existsSync(join(dirPath, "SKILL.md"))) continue;
-				out.push(entry.name);
-			} catch {}
-		}
-		return out;
 	}
 
 	private getSessionsWatchPaths(): string[] {
 		// Claude Code dumps each conversation as a JSONL file under
-		// `~/.claude/projects/<encoded-cwd>/<session-id>.jsonl`. New
-		// projects appear as new subdirs; the watcher attaches
-		// recursively from the projects root.
+		// `projects/<encoded-cwd>/<session-id>.jsonl` and documented subagent
+		// transcripts at `<session-id>/subagents/agent-*.jsonl`. The projects
+		// root covers both recursively, including newly created subagents.
 		return [projectsDir()];
 	}
-
-	private async removeLocalSkill(key: string): Promise<void> {
-		const dir = join(claudeDir(), "skills", key);
-		mutateUserSkillTarget(dir, key, () => {
-			if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
-		});
-	}
-
-	private async writeSkillArchive(key: string, tarGzBytes: Buffer): Promise<void> {
-		const skillsDir = join(claudeDir(), "skills");
-		const targetDir = join(skillsDir, key);
-		await replaceSkillArchiveTarGz(key, skillsDir, targetDir, tarGzBytes, undefined, (mutation) =>
-			mutateUserSkillTarget(targetDir, key, mutation),
-		);
-	}
-
-	private async writeSharedSkillArchive(
-		key: string,
-		ownerHandle: string,
-		tarGzBytes: Buffer,
-	): Promise<void> {
-		await replaceSkillArchiveTarGz(
-			key,
-			this.getSkillsRootDir(),
-			this.getSharedSkillPath(key, ownerHandle),
-			tarGzBytes,
-		);
-	}
-}
-
-/**
- * Dedupe resume chains: when `claude --resume` produces a new sessionId file
- * whose message-uuid set strictly contains an older file's, the older one is
- * a redundant predecessor (its content is fully embedded in the newer file
- * via Claude Code's file-history-snapshot replay). We drop the predecessor
- * from the upload set and keep the longest leaf.
- *
- * Multi-link chains (A ⊂ B ⊂ C) collapse in a single pass: each predecessor
- * is dropped as soon as any proper superset is found in its project group.
- *
- * Sessions with fewer than 10 uuids are excluded from the predecessor side
- * of the comparison — too short to reliably tell "real subset" from
- * "happens to share a few system uuids".
- */
-function dedupeResumeChains(
-	sessions: RawSession[],
-	uuids: Map<RawSession, Set<string>>,
-	coverage: SessionScanResult["coverage"],
-): SessionScanResult {
-	// Group by projectPath — resume chains are always within a single cwd.
-	const byProject = new Map<string, RawSession[]>();
-	for (const s of sessions) {
-		const key = s.projectPath ?? "<no-project>";
-		const arr = byProject.get(key);
-		if (arr) arr.push(s);
-		else byProject.set(key, [s]);
-	}
-
-	const dedupedIds = new Set<string>();
-
-	for (const group of byProject.values()) {
-		if (group.length < 2) continue;
-		// Sort by uuid count ascending so we scan smaller candidates first.
-		const candidates = group
-			.filter((s) => (uuids.get(s)?.size ?? 0) >= 10)
-			.sort((a, b) => (uuids.get(a)?.size ?? 0) - (uuids.get(b)?.size ?? 0));
-
-		for (let i = 0; i < candidates.length; i++) {
-			const a = candidates[i];
-			const aSet = uuids.get(a);
-			if (!aSet) continue;
-			for (let j = i + 1; j < candidates.length; j++) {
-				const b = candidates[j];
-				const bSet = uuids.get(b);
-				if (!bSet || bSet.size <= aSet.size) continue;
-				let isSubset = true;
-				for (const u of aSet) {
-					if (!bSet.has(u)) {
-						isSubset = false;
-						break;
-					}
-				}
-				if (isSubset) {
-					dedupedIds.add(a.localSessionId);
-					break;
-				}
-			}
-		}
-	}
-
-	return {
-		sessions: sessions.filter((s) => !dedupedIds.has(s.localSessionId)),
-		dedupedCount: dedupedIds.size,
-		coverage,
-	};
 }

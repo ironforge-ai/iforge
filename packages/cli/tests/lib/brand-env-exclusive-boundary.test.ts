@@ -102,15 +102,13 @@ describe("the CLI refuses a user-supplied internal register name", () => {
 		expect(stdout).not.toContain("internal-accepted.example");
 	});
 
-	it("honors the public spelling and names it in the override note the user reads", async () => {
+	it("honors the public spelling and names it as the source the user reads", async () => {
 		const { exitCode, stdout } = await runCli(["config", "list"], {
 			IFORGE_API_URL: "http://public.example",
 		});
 		expect(exitCode).toBe(0);
-		expect(stdout).toContain("overrides apiUrl");
-		expect(stdout).toContain("IFORGE_API_URL");
-		expect(stdout).toContain("http://public.example");
-		// The note must not quote the private register the user never typed.
+		expect(stdout).toContain("apiUrl = http://public.example (IFORGE_API_URL)");
+		// The source column must not quote the private register the user never typed.
 		expect(stdout).not.toContain("CLAWDI_API_URL");
 	});
 });

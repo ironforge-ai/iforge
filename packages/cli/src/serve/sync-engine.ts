@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { detectRuntimeMode } from "../runtime/paths";
 import { clearConnectedVaultFiles, connectedVaultFilesSupported } from "../runtime/vault-files";
 import { type ConnectedVaultSync, prepareConnectedVaultSync } from "./vault-sync";
 /**
@@ -39,29 +40,35 @@ import { type ConnectedVaultSync, prepareConnectedVaultSync } from "./vault-sync
 
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { components } from "@iforge/shared/api";
 import type {
 	AgentAdapter,
 	RawSession,
 	SessionModule,
+	SessionScanIssue,
 	SessionScanRequest,
 	SkillModule,
 } from "../adapters/base";
-import { scanSessionModule } from "../adapters/base";
+import { type SyncReadContext, scanSessionModule } from "../adapters/base";
+import { profileSessionKey } from "../adapters/profiles";
+import { SessionSourceBlockedError } from "../adapters/session-source";
 import { AgentSkillSyncNotFoundError, ApiClient, ApiError, unwrap } from "../lib/api-client";
 import { canonicalApiOrigin } from "../lib/api-origin";
-import { getAuth } from "../lib/config";
+import { getAuth, getConfig } from "../lib/config";
 import {
 	bindEnvironmentRegistrationUser,
 	readEnvironmentRegistration,
 } from "../lib/environment-registration";
-import { computeLastActivityIso } from "../lib/session-activity";
+import { createProfileSync } from "../lib/profile-sessions";
+import { normalizeProject } from "../lib/project-path";
+import { computeLastActivityIso, openClawUserActivityRefresh } from "../lib/session-activity";
 import {
 	negotiateSessionProtocol,
 	persistSuppressedSession,
-	planSessionUpload,
+	prepareSessionUpload,
 	type SelectedSessionProtocol,
+	type SessionUploadPlan,
 	sessionFence,
 	sessionPlanIsDurablyBlocked,
 	syncSessionContent,
@@ -69,11 +76,12 @@ import {
 import {
 	type FencedSessionLockEntry,
 	type FencedSessionSourceRevisionUpdate,
+	isSessionBlockCurrent,
 	persistFencedSessionSourceRevisions,
 	readSessionsLock,
 	type SessionFence,
 } from "../lib/sessions-lock";
-import { isValidSkillKey, SkillKeyValidationError } from "../lib/skill-key";
+import { describeSkillKey, isValidSkillKey, SkillKeyValidationError } from "../lib/skill-key";
 import {
 	computeSkillFolderHash,
 	readProjectSkillMaterialization,
@@ -98,7 +106,7 @@ import { LAUNCHD_DAEMON_LABEL as INSTALLER_LAUNCHD_DAEMON_LABEL } from "./instal
 import { log, toErrorMessage } from "./log";
 import { getServeStateDir } from "./paths";
 import { reconcileConnectedProjectSkills } from "./project-skill-reconcile";
-import { hasSessionFence, type QueueItem, RetryQueue } from "./queue";
+import { hasSessionFence, QUEUE_DROP_REASONS, type QueueItem, RetryQueue } from "./queue";
 import { type SessionWatchEvent, watchSessions } from "./sessions-watcher";
 import {
 	consumeSse,
@@ -241,12 +249,12 @@ export class SyncHealth {
 	};
 
 	set(area: SyncHealthArea, resource: string, message: string, transient = false): void {
-		this.errors[area].set(resource, { message, transient });
+		this.errors[area].set(resource, { message: message.slice(0, 500), transient });
 	}
 
 	setIfAbsent(area: SyncHealthArea, resource: string, message: string, transient = false): void {
 		if (!this.errors[area].has(resource)) {
-			this.errors[area].set(resource, { message, transient });
+			this.errors[area].set(resource, { message: message.slice(0, 500), transient });
 		}
 	}
 
@@ -284,12 +292,14 @@ export class SyncHealth {
 interface StableSessionEnqueueOptions {
 	abort: AbortSignal;
 	sessions: readonly RawSession[];
+	excluded: ReadonlySet<string>;
 	queue: Pick<RetryQueue, "enqueueWhenAvailable">;
 	lastPushedHash: ReadonlyMap<string, string>;
 	inFlightHash: Map<string, string>;
 	protocol: SelectedSessionProtocol;
 	fenceFor(session: RawSession): SessionFence;
-	onBlocked?(session: RawSession, message: string): void;
+	onBlocked?(session: RawSession, message: string, hash: string): void;
+	onScanIssue?(issue: SessionScanIssue): void;
 }
 
 interface StableSessionEnqueueResult {
@@ -305,7 +315,20 @@ export async function enqueueChangedSessionsAfterStability(
 	let enqueued = 0;
 	for (const session of opts.sessions) {
 		if (opts.abort.aborted) return { enqueued, confirmedSourceRevisions };
-		const plan = planSessionUpload(session, opts.protocol);
+		if (session.projectPath && opts.excluded.has(normalizeProject(session.projectPath))) continue;
+		let plan: SessionUploadPlan;
+		try {
+			plan = await prepareSessionUpload(session, opts.protocol);
+		} catch (error) {
+			if (opts.abort.aborted) return { enqueued, confirmedSourceRevisions };
+			if (!opts.onScanIssue) throw error;
+			opts.onScanIssue(
+				error instanceof SessionSourceBlockedError
+					? error.toScanIssue()
+					: { path: session.rawFilePath, reason: toErrorMessage(error) },
+			);
+			continue;
+		}
 		const hash = plan.localHash;
 		const fence = opts.fenceFor(session);
 		const sourceRevisionUpdate = session.sourceRevision
@@ -319,19 +342,20 @@ export async function enqueueChangedSessionsAfterStability(
 		const blocked = sessionPlanIsDurablyBlocked(fence, plan);
 		if (blocked) {
 			if (sourceRevisionUpdate) confirmedSourceRevisions.push(sourceRevisionUpdate);
-			opts.onBlocked?.(session, blocked);
+			opts.onBlocked?.(session, blocked, hash);
 			continue;
 		}
-		if (opts.lastPushedHash.get(session.localSessionId) === hash) {
+		if (opts.lastPushedHash.get(fence.sourceSessionKey) === hash) {
 			if (sourceRevisionUpdate) confirmedSourceRevisions.push(sourceRevisionUpdate);
 			continue;
 		}
-		if (opts.inFlightHash.get(session.localSessionId) === hash) continue;
+		if (opts.inFlightHash.get(fence.sourceSessionKey) === hash) continue;
 		if (opts.abort.aborted) return { enqueued, confirmedSourceRevisions };
 		const version = await opts.queue.enqueueWhenAvailable(
 			{
 				kind: "session_push",
 				local_session_id: session.localSessionId,
+				...(fence.profileKey !== undefined ? { profile_key: fence.profileKey } : {}),
 				content_hash: hash,
 				api_origin: fence.apiOrigin,
 				environment_id: fence.environmentId,
@@ -343,7 +367,7 @@ export async function enqueueChangedSessionsAfterStability(
 			opts.abort,
 		);
 		if (version === null) return { enqueued, confirmedSourceRevisions };
-		opts.inFlightHash.set(session.localSessionId, hash);
+		opts.inFlightHash.set(fence.sourceSessionKey, hash);
 		enqueued += 1;
 	}
 	return { enqueued, confirmedSourceRevisions };
@@ -377,7 +401,7 @@ export function stopForDisconnectedAgent(opts: EngineOpts, hint: string): void {
 
 export async function runSyncEngine(opts: EngineOpts): Promise<void> {
 	const skills = opts.adapter.skills;
-	const sessions = opts.adapter.sessions;
+	let sessions = opts.adapter.sessions;
 	if (!sessions && !skills) throw new Error(`${opts.adapter.agentType} has no sync modules`);
 
 	if (
@@ -398,14 +422,22 @@ export async function runSyncEngine(opts: EngineOpts): Promise<void> {
 	}
 	const api = new ApiClient({ abortSignal: opts.abort });
 	const shutdownApi = new ApiClient();
+	const runtimeMode = detectRuntimeMode();
+	const profileSync = createProfileSync(opts.adapter, api, opts.environmentId, {
+		manageLocalMcp: runtimeMode !== "hosted",
+	});
+	sessions = profileSync.sessions;
 	const health = new SyncHealth();
 	const inFlightSessionHash = new Map<string, string>();
 	const queue = new RetryQueue({
 		agentType: opts.adapter.agentType,
 		onEvict: (item) => {
 			if (item.kind !== "session_push") return;
-			if (inFlightSessionHash.get(item.local_session_id) === item.content_hash) {
-				inFlightSessionHash.delete(item.local_session_id);
+			if (
+				inFlightSessionHash.get(item.source_session_key ?? item.local_session_id) ===
+				item.content_hash
+			) {
+				inFlightSessionHash.delete(item.source_session_key ?? item.local_session_id);
 			}
 		},
 	});
@@ -524,6 +556,7 @@ export async function runSyncEngine(opts: EngineOpts): Promise<void> {
 			}
 		}
 		if (opts.abort.aborted) return;
+		await profileSync.refresh({ signal: opts.abort });
 
 		const common: Omit<CommonSyncRuntime, "scope"> = {
 			api,
@@ -561,7 +594,13 @@ export async function runSyncEngine(opts: EngineOpts): Promise<void> {
 			...moduleOptions("sessions"),
 			prepare: sessions
 				? (scope) =>
-						prepareSessionSync({ ...opts, abort: scope.signal }, sessions, attemptCommon(scope))
+						prepareSessionSync(
+							{ ...opts, abort: scope.signal },
+							sessions,
+							attemptCommon(scope),
+							profileSync.refresh,
+							runtimeMode === "hosted",
+						)
 				: null,
 		});
 		const skillSlot = new SyncModule<PreparedSkillSync>({
@@ -575,6 +614,22 @@ export async function runSyncEngine(opts: EngineOpts): Promise<void> {
 
 		const tasks = [
 			...moduleTasks,
+			...(!sessions
+				? [
+						watchSessions({
+							paths: profileSync.watchPaths(),
+							abort: opts.abort,
+							forcePoll: opts.forcePollWatcher,
+							onPathStable: () => profileSync.refreshIfChanged({ signal: opts.abort }),
+						}),
+						(async () => {
+							while (!opts.abort.aborted) {
+								await sleep(RECONCILE_INTERVAL_MS, opts.abort);
+								if (!opts.abort.aborted) await profileSync.refresh({ signal: opts.abort });
+							}
+						})(),
+					]
+				: []),
 			...(skills || vaultSync.enabled
 				? [
 						consumeSse({
@@ -638,7 +693,9 @@ export async function runSyncEngine(opts: EngineOpts): Promise<void> {
 					last_sync_error: health.project(),
 				}),
 				stopDisconnectedAgent,
-				reconcileVaultFiles,
+				async () => {
+					await reconcileVaultFiles();
+				},
 				triggerAuthFailureAbort,
 			),
 		];
@@ -701,6 +758,8 @@ async function prepareSkillSync(
 
 	const rootDir = skills.rootDir();
 	log.info("engine.skills_start", { root_dir: rootDir });
+	let skillPollCycle = {};
+	const listPolledSkillKeys = () => skills.listKeys({ signal: opts.abort, skillPollCycle });
 
 	// Fetch this Agent's default_project_id at boot. Projection requests are
 	// Agent-scoped, while the durable claim and absence report are additionally
@@ -740,24 +799,39 @@ async function prepareSkillSync(
 
 	let projectSkillReconcileRunning: Promise<void> | null = null;
 	let projectSkillReconcileRequested = false;
-	const reconcileProjectSkills = (): Promise<void> => {
+	const runProjectSkillReconcile = async (operationSkills: SkillModule): Promise<void> => {
+		const resolved =
+			(await operationSkills.forOperation?.({ signal: opts.abort })) ?? operationSkills;
+		await reconcileConnectedProjectSkills({
+			api,
+			agentId: opts.environmentId,
+			agentType: opts.adapter.agentType,
+			skills: resolved,
+		});
+	};
+	const reconcileProjectSkills = (operationSkills?: SkillModule): Promise<void> => {
 		if (!connectedProjectSkillDelivery) return Promise.resolve();
-		projectSkillReconcileRequested = true;
-		if (projectSkillReconcileRunning) return projectSkillReconcileRunning;
-		projectSkillReconcileRunning = (async () => {
+		if (!operationSkills) {
+			projectSkillReconcileRequested = true;
+			if (projectSkillReconcileRunning) return projectSkillReconcileRunning;
+		}
+		const previous = projectSkillReconcileRunning;
+		const running = (async () => {
+			// A periodic binding waits its turn; event requests retain their own fresh binding.
+			// The previous caller reports its failure; this operation still gets its own attempt.
+			if (previous) await previous.catch(() => {});
+			if (operationSkills && !opts.abort.aborted) {
+				await runProjectSkillReconcile(operationSkills);
+			}
 			while (projectSkillReconcileRequested && !opts.abort.aborted) {
 				projectSkillReconcileRequested = false;
-				await reconcileConnectedProjectSkills({
-					api,
-					agentId: opts.environmentId,
-					agentType: opts.adapter.agentType,
-					skills,
-				});
+				await runProjectSkillReconcile(skills);
 			}
 		})().finally(() => {
-			projectSkillReconcileRunning = null;
+			if (projectSkillReconcileRunning === running) projectSkillReconcileRunning = null;
 		});
-		return projectSkillReconcileRunning;
+		projectSkillReconcileRunning = running;
+		return running;
 	};
 	if (connectedProjectSkillDelivery) {
 		try {
@@ -898,6 +972,7 @@ async function prepareSkillSync(
 					});
 				}
 				syncHealth.clear("push", "skills_scan");
+				syncHealth.clearAbsent("push", "skill_scan:", new Set());
 			} catch (error) {
 				if (isAuthFailure(error)) {
 					triggerAuthFailureAbort("skill_sync");
@@ -961,6 +1036,7 @@ async function prepareSkillSync(
 				trustedLegacyRemoteKeys: new Set([invalidatedSkillKey]),
 			});
 			syncHealth.clear("push", scanResource);
+			syncHealth.clearAbsent("push", "skill_scan:", new Set());
 		} catch (error) {
 			if (isAuthFailure(error)) {
 				triggerAuthFailureAbort("skill_sync");
@@ -1010,7 +1086,7 @@ async function prepareSkillSync(
 					// without its own SKILL.md) and any nested edit
 					// either reports the wrong key OR is missed entirely
 					// because the dir's own mtime didn't change.
-					listSkillKeys: () => skills.listKeys({ signal: opts.abort }),
+					listSkillKeys: listPolledSkillKeys,
 					onInventoryChanged: onSkillInventoryChanged,
 				}),
 
@@ -1025,20 +1101,24 @@ async function prepareSkillSync(
 					while (!opts.abort.aborted) {
 						await sleep(reconcileDelayMs(), opts.abort);
 						if (opts.abort.aborted) return;
+						skillPollCycle = {};
 						try {
-							await reconcileProjectSkills();
+							const operationSkills =
+								(await skills.forOperation?.({ signal: opts.abort, skillPollCycle })) ?? skills;
+							await reconcileProjectSkills(operationSkills);
 							syncHealth.clear("projection", "project_skills");
 							await reconcileAgentSkillProjection({
 								opts,
-								skills,
+								skills: operationSkills,
 								queue,
 								claims: lastPushedHash,
 								projectId: defaultProjectId,
 							});
+							syncHealth.clearAbsent("push", "skill_scan:", new Set());
 							const catchUp = await reconcileAgentSkillProjectionListing({
 								api,
 								opts,
-								skills,
+								skills: operationSkills,
 								queue,
 								claims: lastPushedHash,
 								projectId: defaultProjectId,
@@ -1078,44 +1158,74 @@ async function prepareSessionSync(
 	opts: EngineOpts,
 	sessions: SessionModule,
 	common: CommonSyncRuntime,
+	refreshProfiles: (context?: SyncReadContext) => Promise<void>,
+	refreshHostedActivity: boolean,
 ): Promise<PreparedSessionSync> {
 	const { api, queue, health, inFlightSessionHash } = common;
 	const protocol = await negotiateSessionProtocol(api, sessions, { signal: opts.abort });
 	const lastPushedSessionHash = loadFencedSessionHashes(api, opts);
 	for (const entry of currentFencedSessionEntries(api, opts)) {
-		if (entry.blocked) {
+		if (entry.blocked && isSessionBlockCurrent(entry.blocked)) {
 			health.set(
 				"push",
 				`session:${entry.source_session_key}`,
-				`blocked: ${entry.blocked.message}`,
+				`permanent: ${entry.blocked.message}`,
 			);
 		}
 	}
 	let pendingScan: SessionScanRequest | null = null;
 	let activeScan: Promise<void> | null = null;
+	const sessionScanIssues = new Map<string, string>();
+	const skippedSessionSources = new Map<string, string>();
 
-	const executeScan = async (request: SessionScanRequest): Promise<void> => {
+	const executeScan = async (
+		request: SessionScanRequest,
+		refreshActivity: boolean,
+	): Promise<void> => {
 		if (opts.abort.aborted) return;
+		const needsBaseline =
+			request.kind === "complete" &&
+			runtimeUserActivityNeedsMaterialization(opts.adapter.agentType);
+		const refreshRecentActivity =
+			refreshActivity && opts.adapter.agentType === "openclaw" && !needsBaseline;
+		const materializeActivity = needsBaseline || refreshRecentActivity;
 		try {
-			const materializeActivity =
-				request.kind === "complete" &&
-				runtimeUserActivityNeedsMaterialization(opts.adapter.agentType);
+			const excluded = new Set(getConfig().excludeProjects ?? []);
+			lastPushedSessionHash.clear();
+			for (const [key, hash] of loadFencedSessionHashes(api, opts)) {
+				lastPushedSessionHash.set(key, hash);
+			}
+			const observedAt = new Date();
 			const scan = await scanSessionModule(
 				sessions,
 				request,
-				materializeActivity ? new Map() : loadFencedSessionSourceRevisions(api, opts, protocol),
-				{ signal: opts.abort },
+				loadFencedSessionSourceRevisions(api, opts, protocol),
+				{
+					signal: opts.abort,
+					userActivityObservedAt: observedAt.getTime(),
+					materializeUserActivity: materializeActivity,
+					userActivityRefresh: refreshRecentActivity
+						? openClawUserActivityRefresh(opts.abort)
+						: undefined,
+				},
 			);
 			const observedResources = new Set<string>();
 			const confirmedSourceRevisions: FencedSessionSourceRevisionUpdate[] = [];
+			const scanIssues: SessionScanIssue[] = [];
 			let enqueued = 0;
 			for await (const batch of scan.batches) {
+				// Profile rename/attribution may have moved receipts during this scan.
+				lastPushedSessionHash.clear();
+				for (const [key, hash] of loadFencedSessionHashes(api, opts))
+					lastPushedSessionHash.set(key, hash);
+				scanIssues.push(...(batch.scanIssues ?? []));
 				for (const localSessionId of batch.observedLocalSessionIds) {
 					observedResources.add(`session:${localSessionId}`);
 				}
 				const result = await enqueueChangedSessionsAfterStability({
 					abort: opts.abort,
 					sessions: batch.sessions,
+					excluded,
 					queue,
 					lastPushedHash: lastPushedSessionHash,
 					inFlightHash: inFlightSessionHash,
@@ -1124,13 +1234,15 @@ async function prepareSessionSync(
 						sessionFence(api, {
 							environmentId: opts.environmentId,
 							adapter: opts.adapter.agentType,
-							sourceSessionKey: session.localSessionId,
+							sourceSessionKey: profileSessionKey(session.profileKey, session.localSessionId),
+							profileKey: session.profileKey,
 						}),
+					onScanIssue: (issue) => scanIssues.push(issue),
 					onBlocked: (session, message) => {
-						health.set("push", `session:${session.localSessionId}`, `blocked: ${message}`);
-						lastPushedSessionHash.set(
-							session.localSessionId,
-							planSessionUpload(session, protocol).localHash,
+						health.set(
+							"push",
+							`session:${profileSessionKey(session.profileKey, session.localSessionId)}`,
+							`permanent: ${message}`,
 						);
 					},
 				});
@@ -1141,18 +1253,62 @@ async function prepareSessionSync(
 			opts.abort.throwIfAborted();
 			recordRuntimeUserActivityScan({
 				agentType: opts.adapter.agentType,
-				userActivity: scan.userActivity ?? { lastUserInputAt: null, complete: false },
+				userActivity: scan.userActivity ?? {
+					lastUserInputAt: null,
+					recentUserInputCount: null,
+					complete: false,
+				},
 				complete: scan.coverage === "complete",
+				materialize: materializeActivity,
+				refresh: refreshRecentActivity,
+				observedAt,
 			});
 			persistFencedSessionSourceRevisions(confirmedSourceRevisions);
 			if (scan.coverage === "complete") {
 				health.clearAbsent("push", "session:", observedResources);
 			}
-			health.clear("push", "session_scan");
+			const coveredPath = (issuePath: string) =>
+				scan.coverage === "complete" ||
+				(request.kind === "paths" &&
+					request.paths.some((path) => {
+						const scannedPath = resolve(path);
+						return issuePath === scannedPath || issuePath.startsWith(`${scannedPath}/`);
+					}));
+			for (const path of sessionScanIssues.keys()) {
+				if (coveredPath(path)) sessionScanIssues.delete(path);
+			}
+			const skippedPaths = new Set<string>();
+			for (const issue of scanIssues) {
+				if (issue.kind !== "permanent_skip") {
+					sessionScanIssues.set(issue.path, issue.reason);
+					continue;
+				}
+				skippedPaths.add(issue.path);
+				if (skippedSessionSources.get(issue.path) === issue.reason) continue;
+				skippedSessionSources.set(issue.path, issue.reason);
+				log.warn("engine.session_source_skipped", {
+					file: basename(issue.path),
+					reason: issue.reason,
+				});
+			}
+			for (const path of skippedSessionSources.keys()) {
+				if (!skippedPaths.has(path) && coveredPath(path)) skippedSessionSources.delete(path);
+			}
+			if (sessionScanIssues.size === 0) {
+				health.clear("push", "session_scan");
+			} else {
+				health.set(
+					"push",
+					"session_scan",
+					[...sessionScanIssues]
+						.map(([path, reason]) => `${opts.adapter.agentType} ${basename(path)}: ${reason}`)
+						.join("; "),
+				);
+			}
 			if (enqueued > 0) log.info("engine.sessions_enqueued", { count: enqueued });
 		} catch (error) {
 			if (opts.abort.aborted) return;
-			markRuntimeUserActivityUnknown(opts.adapter.agentType);
+			markRuntimeUserActivityUnknown(opts.adapter.agentType, undefined, refreshRecentActivity);
 			health.set("push", "session_scan", `session scan: ${toErrorMessage(error)}`);
 			log.warn("engine.sessions_enumerate_failed", { error: toErrorMessage(error) });
 		}
@@ -1167,15 +1323,19 @@ async function prepareSessionSync(
 		}
 		return { kind: "paths", paths: [...new Set([...current.paths, ...next.paths])] };
 	};
+	let pendingActivityRefresh = false;
 	const requestScan = (event?: SessionWatchEvent): Promise<void> => {
 		const request: SessionScanRequest = event?.kind === "paths" ? event : { kind: "complete" };
 		pendingScan = mergeScanRequest(pendingScan, request);
+		pendingActivityRefresh ||= refreshHostedActivity && event === undefined;
 		if (!activeScan) {
 			activeScan = (async () => {
 				while (pendingScan && !opts.abort.aborted) {
 					const next = pendingScan;
+					const refreshActivity = pendingActivityRefresh;
 					pendingScan = null;
-					await executeScan(next);
+					pendingActivityRefresh = false;
+					await executeScan(next, refreshActivity);
 				}
 			})().finally(() => {
 				activeScan = null;
@@ -1201,7 +1361,10 @@ async function prepareSessionSync(
 				(async () => {
 					while (!opts.abort.aborted) {
 						await sleep(RECONCILE_INTERVAL_MS, opts.abort);
-						if (!opts.abort.aborted) await requestScan();
+						if (!opts.abort.aborted) {
+							await refreshProfiles({ signal: opts.abort });
+							await requestScan();
+						}
 					}
 				})(),
 			]);
@@ -1212,7 +1375,7 @@ async function prepareSessionSync(
 function loadFencedSessionHashes(api: ApiClient, opts: EngineOpts): Map<string, string> {
 	const hashes = new Map<string, string>();
 	for (const value of currentFencedSessionEntries(api, opts)) {
-		if (value.pending === undefined) {
+		if (value.pending === undefined && (!value.blocked || isSessionBlockCurrent(value.blocked))) {
 			hashes.set(value.source_session_key, value.local_hash);
 		}
 	}
@@ -1226,7 +1389,12 @@ function loadFencedSessionSourceRevisions(
 ): Map<string, string> {
 	const revisions = new Map<string, string>();
 	for (const value of currentFencedSessionEntries(api, opts)) {
-		if (value.protocol === protocol && value.pending === undefined && value.source_revision) {
+		if (
+			value.protocol === protocol &&
+			value.pending === undefined &&
+			value.source_revision &&
+			(!value.blocked || isSessionBlockCurrent(value.blocked))
+		) {
 			revisions.set(value.source_session_key, value.source_revision);
 		}
 	}
@@ -1290,7 +1458,7 @@ async function enqueueIfChanged(
 	getProjectId: () => string,
 ): Promise<void> {
 	if (!isValidSkillKey(skillKey)) {
-		log.warn("engine.invalid_skill_key_skipped", { skill_key: skillKey });
+		log.warn("engine.invalid_skill_key_skipped", { key_shape: describeSkillKey(skillKey) });
 		return;
 	}
 	if (
@@ -1466,7 +1634,9 @@ async function drainQueueLoop(
 	onAuthFailure: (origin: string) => void,
 ): Promise<void> {
 	const healthResource = (item: QueueItem): string =>
-		item.kind === "session_push" ? `session:${item.local_session_id}` : `skill:${item.skill_key}`;
+		item.kind === "session_push"
+			? `session:${item.source_session_key ?? item.local_session_id}`
+			: `skill:${item.skill_key}`;
 	// Clear the in-flight stamp for a session_push item so the
 	// next watcher tick will re-enqueue if the local content
 	// hasn't already been confirmed shipped. Skill_push items have
@@ -1475,9 +1645,9 @@ async function drainQueueLoop(
 	// after a 200, no separate in-flight map.
 	const clearInFlight = (item: QueueItem) => {
 		if (item.kind === "session_push") {
-			const cur = inFlightSessionHash.get(item.local_session_id);
+			const cur = inFlightSessionHash.get(item.source_session_key ?? item.local_session_id);
 			if (cur === item.content_hash) {
-				inFlightSessionHash.delete(item.local_session_id);
+				inFlightSessionHash.delete(item.source_session_key ?? item.local_session_id);
 			}
 		}
 	};
@@ -1487,8 +1657,8 @@ async function drainQueueLoop(
 	// oversized clears only a same-resource transient, while permanent
 	// and retry-exhausted failures remain unresolved until that exact
 	// resource is later applied or disappears.
-	const dropItem = (item: QueueItem) => {
-		queue.recordPermanentDrop();
+	const dropItem = (item: QueueItem, reason: "permanent" | "retry_exhausted" | "oversized") => {
+		queue.recordPermanentDrop(reason);
 		clearInFlight(item);
 		queue.markDoneIfVersion(item);
 	};
@@ -1524,7 +1694,7 @@ async function drainQueueLoop(
 				health.set(
 					"push",
 					healthResource(item),
-					`blocked: ${item.kind === "session_push" ? `session ${item.local_session_id}` : `skill ${item.skill_key}`} exceeds an upload limit`,
+					`permanent: ${item.kind === "session_push" ? `session ${item.local_session_id}` : `skill ${item.skill_key}`} upload requires a source or client fix`,
 				);
 			} else {
 				health.setIfAbsent(
@@ -1592,7 +1762,7 @@ async function drainQueueLoop(
 				// only its prior transient push failure; the dropped
 				// counter remains the user-visible oversized signal.
 				health.clearTransient("push", resource);
-				dropItem(item);
+				dropItem(item, "oversized");
 			} else if (isPermanentUploadError(e)) {
 				// 4xx that won't change on retry — malformed body,
 				// schema validation, etc. Retrying 30 times costs the
@@ -1619,7 +1789,7 @@ async function drainQueueLoop(
 				// too. Pre-fix only FIFO eviction ticked the counter
 				// and a 4xx-rejected session vanished without any UI
 				// signal.
-				dropItem(item);
+				dropItem(item, "permanent");
 			} else if (newAttempts >= MAX_QUEUE_ATTEMPTS) {
 				log.error("engine.queue_drop_max_attempts", {
 					item: redactItem(item),
@@ -1639,7 +1809,7 @@ async function drainQueueLoop(
 				// will pick this up automatically once connectivity
 				// is back."
 				health.set("push", resource, `retry_exhausted: ${msg}`);
-				dropItem(item);
+				dropItem(item, "retry_exhausted");
 			} else {
 				log.warn("engine.queue_retry", {
 					item: redactItem(item),
@@ -1681,6 +1851,16 @@ export async function processQueueItem(
 			log.warn("engine.queue_module_missing_dropped", { kind: item.kind, module: "skills" });
 			queue.markDoneIfVersion(item);
 			return "not_applied";
+		}
+		// Old queues can contain scanner names outside the storage contract.
+		// Retire only that task, preserving local files and projection claims.
+		if (!isValidSkillKey(item.skill_key)) {
+			log.warn("engine.invalid_skill_key_skipped", {
+				key_shape: describeSkillKey(item.skill_key),
+				origin: "queue",
+			});
+			queue.markDoneIfVersion(item);
+			return "absent";
 		}
 		const projectId = modules.skills.getProjectId();
 		const materialization = readProjectSkillMaterialization({
@@ -1856,6 +2036,7 @@ export async function processQueueItem(
 			environmentId: opts.environmentId,
 			adapter: opts.adapter.agentType,
 			sourceSessionKey: item.source_session_key ?? item.local_session_id,
+			profileKey: item.profile_key,
 		});
 		if (
 			!hasSessionFence(item) ||
@@ -1898,12 +2079,15 @@ export async function processQueueItem(
 		// Leave the in-memory state untouched so the next watcher
 		// tick can decide.
 		opts.abort.throwIfAborted();
-		if (result.outcome === "applied" || result.outcome === "blocked") {
-			lastPushedSessionHash.set(item.local_session_id, result.actualHash);
+		if (result.outcome === "applied") {
+			lastPushedSessionHash.set(
+				item.source_session_key ?? item.local_session_id,
+				result.actualHash,
+			);
 		}
-		const cur = inFlightSessionHash.get(item.local_session_id);
+		const cur = inFlightSessionHash.get(item.source_session_key ?? item.local_session_id);
 		if (cur === item.content_hash) {
-			inFlightSessionHash.delete(item.local_session_id);
+			inFlightSessionHash.delete(item.source_session_key ?? item.local_session_id);
 		}
 		opts.abort.throwIfAborted();
 		const removed = queue.markDoneIfVersion(item);
@@ -1944,13 +2128,16 @@ async function uploadSessionFromQueue(
 	| { outcome: "not_applied" }
 > {
 	if (!hasSessionFence(item)) return { outcome: "not_applied" };
-	const session = await sessions.resolve(item.source_session_key, { signal: opts.abort });
+	const session = await sessions.resolve(item.source_session_key, {
+		signal: opts.abort,
+		streaming: true,
+	});
 	opts.abort.throwIfAborted();
 	if (!session) {
 		log.info("engine.session_gone", { local_session_id: item.local_session_id });
 		return { outcome: "absent" };
 	}
-	if (session.messages.length === 0) {
+	if (session.messages.length === 0 && !session.readEvents && !session.readMessages) {
 		// Session file exists but parsed empty — push the metadata
 		// row anyway so the dashboard knows the session existed,
 		// but skip the content blob.
@@ -1959,12 +2146,13 @@ async function uploadSessionFromQueue(
 
 	// Resolve the current backing store and derive a fresh canonical plan. The
 	// queued hash/cursor is only a wake-up hint and never an append fence.
-	const plan = planSessionUpload(session, protocol);
+	const plan = await prepareSessionUpload(session, protocol);
 	const actualHash = plan.localHash;
 
 	const result = unwrap(
 		await api.POST("/v1/sessions/batch", {
 			body: {
+				...(fence.profileKey !== undefined ? { profile_key: fence.profileKey } : {}),
 				sessions: [
 					{
 						environment_id: opts.environmentId,
@@ -2019,6 +2207,17 @@ async function uploadSessionFromQueue(
 			session,
 			plan,
 			needsSnapshotContent: result.needs_content.includes(session.localSessionId),
+			confirmPlanCurrent: async () => {
+				const current = await sessions.resolve(item.source_session_key, {
+					signal: opts.abort,
+					streaming: true,
+				});
+				opts.abort.throwIfAborted();
+				return (
+					current !== null &&
+					(await prepareSessionUpload(current, protocol)).localHash === plan.localHash
+				);
+			},
 		});
 		if (content.status === "blocked") {
 			log.warn("engine.session_sync_blocked", {
@@ -2316,7 +2515,10 @@ export async function reconcileAgentSkillProjection(input: {
 	 * migration evidence for removing unclaimed legacy Agent-Project rows. */
 	trustedLegacyRemoteKeys?: ReadonlySet<string>;
 }): Promise<void> {
-	const { opts, skills, queue, claims, projectId } = input;
+	const { opts, queue, claims, projectId } = input;
+	const skills =
+		(await input.skills.forOperation?.(opts.abort ? { signal: opts.abort } : undefined)) ??
+		input.skills;
 	const rootDir = skills.rootDir();
 	const localKeys = new Set(
 		filterValidSkillKeysForSync(
@@ -2340,8 +2542,30 @@ export async function reconcileAgentSkillProjection(input: {
 		...exactClaimKeys,
 		...(input.trustedLegacyRemoteKeys ?? []),
 	]);
+	const absentSkills: string[] = [];
+	const materializedClaimCleanups: string[] = [];
+	const collectAbsentSkill = (skillKey: string): void => {
+		if (
+			claims.has(skillKey) ||
+			exactClaimKeys.has(skillKey) ||
+			input.trustedLegacyRemoteKeys?.has(skillKey)
+		) {
+			const pendingDelete = queue
+				.all()
+				.some(
+					(item) =>
+						item.kind === "skill_delete" &&
+						item.skill_key === skillKey &&
+						item.agent_id === opts.environmentId &&
+						item.project_id === projectId,
+				);
+			if (!pendingDelete) {
+				absentSkills.push(skillKey);
+			}
+		}
+	};
 
-	for (const skillKey of [...allKeys].sort()) {
+	for (const skillKey of filterValidSkillKeysForSync(allKeys).sort()) {
 		opts.abort?.throwIfAborted();
 		if (
 			readProjectSkillMaterialization({
@@ -2349,40 +2573,37 @@ export async function reconcileAgentSkillProjection(input: {
 				localSkillKey: skillKey,
 			})
 		) {
-			enqueueMaterializedSkillClaimCleanup(opts, queue, skillKey);
-			continue;
-		}
-		const reserved = shouldIgnoreUserSkill(join(rootDir, skillKey), skillKey);
-		if (reserved || !localKeys.has(skillKey)) {
 			if (
-				claims.has(skillKey) ||
-				exactClaimKeys.has(skillKey) ||
-				input.trustedLegacyRemoteKeys?.has(skillKey)
-			) {
-				const pendingDelete = queue
+				exactClaimKeys.has(skillKey) &&
+				!queue
 					.all()
 					.some(
 						(item) =>
 							item.kind === "skill_delete" &&
 							item.skill_key === skillKey &&
-							item.agent_id === opts.environmentId &&
-							item.project_id === projectId,
-					);
-				if (!pendingDelete) {
-					queue.enqueue({
-						kind: "skill_delete",
-						skill_key: skillKey,
-						agent_id: opts.environmentId,
-						project_id: projectId,
-						enqueued_at: new Date().toISOString(),
-						attempts: 0,
-					});
-				}
+							item.agent_id === opts.environmentId,
+					)
+			) {
+				materializedClaimCleanups.push(skillKey);
 			}
 			continue;
 		}
+		const reserved = shouldIgnoreUserSkill(join(rootDir, skillKey), skillKey);
+		if (reserved || !localKeys.has(skillKey)) {
+			collectAbsentSkill(skillKey);
+			continue;
+		}
 
-		const hash = await computeSkillFolderHash(join(rootDir, skillKey), undefined, skillKey);
+		let hash: string;
+		try {
+			hash = await computeSkillFolderHash(join(rootDir, skillKey), undefined, skillKey);
+		} catch (error) {
+			if (!existsSync(join(rootDir, skillKey))) {
+				collectAbsentSkill(skillKey);
+				continue;
+			}
+			throw error;
+		}
 		const pendingOperation = queue
 			.all()
 			.find(
@@ -2412,6 +2633,25 @@ export async function reconcileAgentSkillProjection(input: {
 			enqueued_at: new Date().toISOString(),
 			attempts: 0,
 		});
+	}
+	if (absentSkills.length > 0 || materializedClaimCleanups.length > 0) {
+		// A tick may have awaited network work since binding. Never let that old
+		// inventory authorize absence unless the official target still agrees.
+		await skills.confirmCurrent?.();
+		opts.abort?.throwIfAborted();
+		for (const skillKey of materializedClaimCleanups) {
+			enqueueMaterializedSkillClaimCleanup(opts, queue, skillKey);
+		}
+		for (const skillKey of absentSkills) {
+			queue.enqueue({
+				kind: "skill_delete",
+				skill_key: skillKey,
+				agent_id: opts.environmentId,
+				project_id: projectId,
+				enqueued_at: new Date().toISOString(),
+				attempts: 0,
+			});
+		}
 	}
 }
 
@@ -2467,7 +2707,10 @@ export function filterValidSkillKeysForSync(
 		if (isValidSkillKey(key)) {
 			validKeys.push(key);
 		} else if (logSkipped) {
-			log.warn("engine.invalid_skill_key_skipped", { skill_key: key, origin: "adapter_list" });
+			log.warn("engine.invalid_skill_key_skipped", {
+				key_shape: describeSkillKey(key),
+				origin: "inventory",
+			});
 		}
 	}
 	return validKeys;
@@ -2542,6 +2785,15 @@ export async function heartbeatLoop(
 	const send = async () => {
 		const fields = snapshot();
 		const dropped = queue.drainDroppedDelta();
+		const droppedCount = Object.values(dropped).reduce((total, delta) => total + delta, 0);
+		const dropMessage = QUEUE_DROP_REASONS.filter((reason) => dropped[reason])
+			.map((reason) => `${reason}=${dropped[reason]}`)
+			.join(", ");
+		const syncError = dropMessage
+			? [fields.last_sync_error?.slice(0, 500), `queue_dropped: ${dropMessage}`.slice(0, 500)]
+					.filter(Boolean)
+					.join("; ")
+			: fields.last_sync_error;
 		try {
 			const runtimeObserved = await readHostedRuntimeObserved();
 			unwrap(
@@ -2556,14 +2808,17 @@ export async function heartbeatLoop(
 						// dashboard's `queue_depth_high_water_since_start`
 						// converge to the actual peak.
 						queue_depth: queue.highWaterMark,
-						dropped_count_delta: dropped,
+						dropped_count_delta: droppedCount,
 						last_revision_seen: fields.last_revision_seen,
-						last_sync_error: fields.last_sync_error,
+						last_sync_error: syncError?.slice(0, 1000) ?? null,
 						...(runtimeObserved ? { runtime_observed: runtimeObserved } : {}),
 					},
 				}),
 			);
 			heartbeatFailureStreak = 0;
+			if (droppedCount > 0) {
+				log.warn("engine.queue_dropped", { dropped_count_delta: droppedCount, reasons: dropped });
+			}
 			await touchHealthFile(opts.adapter.agentType);
 		} catch (e) {
 			// POST failed — restore the unsent dropped delta so the

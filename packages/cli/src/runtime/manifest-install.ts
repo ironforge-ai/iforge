@@ -17,6 +17,7 @@ import { SYSTEM_CA_BUNDLE } from "./egress-env";
 import { hermesManagedPython } from "./hermes-python";
 import type { RuntimeInstall, RuntimeManifest } from "./manifest-contract";
 import type { RuntimePaths } from "./paths";
+import { preinstalledRuntimeVersion } from "./preinstalled-probes";
 import { isSupportedRuntimeName } from "./run-config";
 import {
 	buildRuntimeUserCommand,
@@ -80,7 +81,7 @@ const runtimeCommandRevisions = new Map<
 	string,
 	{ executableRevision: string; commandRevision: string; version: string }
 >();
-function runtimeInstallTimeoutMs(): number {
+export function runtimeInstallTimeoutMs(): number {
 	const raw = process.env.CLAWDI_RUNTIME_INSTALL_TIMEOUT;
 	if (raw === undefined) return DEFAULT_RUNTIME_INSTALL_TIMEOUT_MS;
 	const timeout = Number(raw);
@@ -177,6 +178,10 @@ function runtimeInstallerEnv(runtime: string, install: RuntimeInstall): NodeJS.P
 	env.REQUESTS_CA_BUNDLE = SYSTEM_CA_BUNDLE;
 	env.CURL_CA_BUNDLE = SYSTEM_CA_BUNDLE;
 	env.GIT_SSL_CAINFO = SYSTEM_CA_BUNDLE;
+	// Upstream installers lack Git stall detection; abort GitHub transfers below 100 KiB/s
+	// for 60 seconds so the installer's own retry opens a fresh connection.
+	env.GIT_HTTP_LOW_SPEED_LIMIT ??= "102400";
+	env.GIT_HTTP_LOW_SPEED_TIME ??= "60";
 	env.NPM_CONFIG_CAFILE = SYSTEM_CA_BUNDLE;
 	env.npm_config_cafile = SYSTEM_CA_BUNDLE;
 	return env;
@@ -470,15 +475,28 @@ export function runtimeCommandCurrentRevision(
 	if (!runtimeCommandVersion(command, home, cwd)) return null;
 	return runtimeCommandRevisions.get(cacheKey)?.commandRevision ?? null;
 }
+export function runtimeCommandVersionRevision(executableRevision: string, version: string): string {
+	return runtimeContentSha256({ executableRevision, version });
+}
 export function runtimeCommandVersion(command: string, home: string, cwd: string): string | null {
 	const executableRevision = runtimeFileCurrentRevision(command);
 	if (!executableRevision) return null;
 	const cacheKey = `${command}\0${home}\0${cwd}`;
 	const cached = runtimeCommandRevisions.get(cacheKey);
 	if (cached?.executableRevision === executableRevision) return cached.version;
-	// Hermes --version synchronously checks updates: git fetch and the compare API
-	// each allow 10 seconds upstream. Leave room for both plus native startup.
-	const timeoutMs = command === runtimeCommandPath("hermes", home) ? 30_000 : 10_000;
+	const preinstalled = preinstalledRuntimeVersion(command, home, executableRevision);
+	if (preinstalled) {
+		runtimeCommandRevisions.set(cacheKey, {
+			executableRevision,
+			commandRevision: runtimeCommandVersionRevision(executableRevision, preinstalled),
+			version: preinstalled,
+		});
+		return preinstalled;
+	}
+	// Hermes --version skips update completion but still pays first-launch maintenance
+	// after a code change: bytecode sweep and the state.db integrity check.
+	const timeoutMs =
+		command === runtimeCommandPath("hermes", home) ? runtimeInstallTimeoutMs() : 10_000;
 	try {
 		const versionResult = spawnRuntimeUserCommand(command, ["--version"], home, cwd, {
 			timeoutMs,
@@ -499,10 +517,7 @@ export function runtimeCommandVersion(command: string, home: string, cwd: string
 			: versionResult.stderr;
 		const version = [stdout, stderr].filter(Boolean).join("\n").trim();
 		if (!version) return null;
-		const commandRevision = runtimeContentSha256({
-			executableRevision,
-			version,
-		});
+		const commandRevision = runtimeCommandVersionRevision(executableRevision, version);
 		runtimeCommandRevisions.set(cacheKey, { executableRevision, commandRevision, version });
 		return version;
 	} catch (error) {

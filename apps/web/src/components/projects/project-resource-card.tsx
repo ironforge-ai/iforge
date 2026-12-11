@@ -1,18 +1,19 @@
+import { projectResourceCardClasses } from "@iforge/shared/ui";
+import {
+	displayProjectName,
+	identityFor,
+	isProjectOwner,
+	type ProjectMetadata,
+	projectSearchSupportingText,
+	projectSupportingText,
+} from "@iforge/shared/view";
 import { FolderKanban } from "lucide-react";
 import type { ReactNode } from "react";
 import { type EntityCardLinkOptions, HeroCard, HeroCardSkeleton } from "@/components/entity-card";
 import { IconChip } from "@/components/icon-chip";
-import {
-	displayProjectName,
-	isProjectOwner,
-	ProjectKindBadge,
-	type ProjectMetadata,
-	projectSearchSupportingText,
-	projectSupportingText,
-} from "@/components/projects/project-metadata";
+import { ProjectKindBadge } from "@/components/projects/project-metadata";
 import { SearchHighlightedText } from "@/components/search-highlighted-text";
 import { Badge } from "@/components/ui/badge";
-import { identityFor } from "@/lib/identity";
 import {
 	LIBRARY_RESOURCE_SCOPE,
 	projectDetailLink,
@@ -55,7 +56,7 @@ export function ProjectResourceCard({
 	return (
 		<HeroCard
 			icon={
-				<IconChip tint={identity.colorClasses} className="text-xl">
+				<IconChip tint={identity.colorClasses} className={projectResourceCardClasses.emoji}>
 					{identity.emoji}
 				</IconChip>
 			}
@@ -105,7 +106,7 @@ export function UnavailableProjectResourceCard({
 					<FolderKanban />
 				</IconChip>
 			}
-			title="Unavailable Project"
+			title="Unavailable project"
 			badges={<Badge variant="outline">Access unavailable</Badge>}
 			footer={footer}
 			actions={actions}

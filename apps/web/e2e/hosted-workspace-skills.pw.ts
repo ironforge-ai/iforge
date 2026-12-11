@@ -137,7 +137,7 @@ test("Hosted Skills install, open pinned content, and uninstall without a Cloud 
 	await page.getByRole("button", { name: "Install skill", exact: true }).click();
 	const dialog = page.getByRole("dialog");
 	await dialog.getByRole("tab", { name: "GitHub", exact: true }).click();
-	await dialog.getByLabel("GitHub Skill repository").fill("example/skills/review-pr");
+	await dialog.getByLabel("GitHub skill repository").fill("example/skills/review-pr");
 	await dialog.getByRole("button", { name: "Install skill", exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await page.getByRole("link", { name: /review-pr/ }).click();
@@ -148,12 +148,12 @@ test("Hosted Skills install, open pinned content, and uninstall without a Cloud 
 	);
 	await expect(page.getByRole("button", { name: "Copy skill" })).toBeVisible();
 	await page.getByRole("link", { name: "Skills", exact: true }).last().click();
-	await page.getByRole("button", { name: "Uninstall review-pr from Agent" }).click();
+	await page.getByRole("button", { name: "Uninstall review-pr from agent" }).click();
 	await page
 		.getByRole("alertdialog")
 		.getByRole("button", { name: "Uninstall skill", exact: true })
 		.click();
-	await expect(page.getByText("No Skills are available in this Agent's Workspace.")).toBeVisible();
+	await expect(page.getByText("No skills are available in this agent's workspace.")).toBeVisible();
 });
 
 test("Hosted Skills explain unavailable installation and retain discovered Skill details", async ({
@@ -187,7 +187,7 @@ test("Hosted Skills explain unavailable installation and retain discovered Skill
 	await page.goto(listPath);
 	await expect(page.getByRole("button", { name: "Install skill", exact: true })).toBeEnabled();
 	await expect(
-		page.getByText("Installation will be available when your Agent is ready."),
+		page.getByText("Installation will be available when your agent is ready."),
 	).toBeVisible();
 	await expect(page.getByRole("link", { name: /Local Guide/ })).toBeVisible();
 	await expect(page.getByRole("button", { name: /Uninstall Local Guide/ })).toHaveCount(0);
@@ -219,14 +219,14 @@ test("Hosted Skills keep errors actionable and allow retry without losing the fo
 	await page.getByRole("button", { name: "Install skill", exact: true }).click();
 	const dialog = page.getByRole("dialog");
 	await dialog.getByRole("tab", { name: "GitHub", exact: true }).click();
-	await dialog.getByLabel("GitHub Skill repository").fill("example/skills/review-pr");
+	await dialog.getByLabel("GitHub skill repository").fill("example/skills/review-pr");
 	await dialog.getByRole("button", { name: "Install skill", exact: true }).click();
 	await expect(
 		dialog.getByText(
-			"Couldn't find a valid Skill at this GitHub path. Check the repository and try again.",
+			"Couldn't find a valid skill at this GitHub path. Check the repository and try again.",
 		),
 	).toBeVisible();
-	await expect(dialog.getByLabel("GitHub Skill repository")).toHaveValue(
+	await expect(dialog.getByLabel("GitHub skill repository")).toHaveValue(
 		"example/skills/review-pr",
 	);
 	await dialog.getByRole("button", { name: "Install skill", exact: true }).click();
@@ -234,10 +234,10 @@ test("Hosted Skills keep errors actionable and allow retry without losing the fo
 	await dialog.getByRole("button", { name: "Install skill", exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await expect(page.getByRole("link", { name: /review-pr/ })).toBeVisible();
-	await expect(page.getByText("Couldn't update Skills", { exact: true })).toHaveCount(0);
+	await expect(page.getByText("Couldn't update skills", { exact: true })).toHaveCount(0);
 });
 
-test("Library Skills use references from both entry points, show source content, and uninstall", async ({
+test("Library skills use references from both entry points, show source content, and uninstall", async ({
 	page,
 }) => {
 	await workspace(page);
@@ -346,22 +346,33 @@ test("Library Skills use references from both entry points, show source content,
 	await page.goto(listPath);
 	await page.getByRole("button", { name: "Install skill", exact: true }).click();
 	const dialog = page.getByRole("dialog");
-	await dialog.getByRole("combobox", { name: "Library Project" }).click();
+	await dialog.getByRole("combobox", { name: "Library project" }).click();
 	await page.getByRole("option", { name: /Team Skills/ }).click();
-	await dialog.getByRole("combobox", { name: "Library Skill" }).click();
+	await dialog.getByRole("combobox", { name: "Library skill" }).click();
 	await page.getByRole("option", { name: "review-pr", exact: true }).click();
 	await dialog.getByRole("button", { name: "Install skill", exact: true }).click();
+	await expect(dialog).toBeHidden();
+	// The agent already wants this Cloud Skill, so the picker shows its observed state and won't select it.
+	await page.getByRole("button", { name: "Install skill", exact: true }).click();
+	await dialog.getByRole("combobox", { name: "Library project" }).click();
+	await page.getByRole("option", { name: /Team Skills/ }).click();
+	await dialog.getByRole("combobox", { name: "Library skill" }).click();
+	await expect(
+		page.getByRole("option", { name: "review-pr · Installing…", exact: true }),
+	).toHaveAttribute("aria-disabled", "true");
+	await page.keyboard.press("Escape");
+	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(dialog).toBeHidden();
 	await page.getByRole("link", { name: /review-pr/ }).click();
 	await expect(page.getByText("Skill instructions aren't available right now.")).toBeVisible();
 	await expect(page.getByRole("button", { name: "Copy skill" })).toBeDisabled();
 	await page.getByRole("button", { name: "Retry", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Team review", exact: true })).toBeVisible();
-	await expect(page.getByRole("link", { name: "View source Skill" })).toHaveAttribute(
+	await expect(page.getByRole("link", { name: "View source skill" })).toHaveAttribute(
 		"href",
 		/\/agents\/[^/]+\/skills\/[^?]+\?project=project-library/,
 	);
-	await page.getByRole("link", { name: "View source Skill" }).click();
+	await page.getByRole("link", { name: "View source skill" }).click();
 	await expect(page).toHaveURL(
 		(url) =>
 			url.pathname === `/agents/${agentId}/skills/team/review-pr` &&
@@ -372,7 +383,7 @@ test("Library Skills use references from both entry points, show source content,
 	).toBeVisible();
 	await page.goBack();
 	await page.getByRole("link", { name: "Skills", exact: true }).last().click();
-	await page.getByRole("button", { name: "Uninstall review-pr from Agent" }).click();
+	await page.getByRole("button", { name: "Uninstall review-pr from agent" }).click();
 	await page
 		.getByRole("alertdialog")
 		.getByRole("button", { name: "Uninstall skill", exact: true })
@@ -395,10 +406,112 @@ test("Library Skills use references from both entry points, show source content,
 		}),
 	);
 	await page.goto(`/skills?project=${libraryProjectId}`);
-	await page.getByRole("button", { name: "Install review-pr on an Agent" }).click();
-	await dialog.getByRole("combobox", { name: "Target Agent" }).click();
+	await page.getByRole("button", { name: "Install review-pr on an agent" }).click();
+	await dialog.getByRole("combobox", { name: "Target agent" }).click();
 	await page.getByRole("option", { name: /Reviewer/ }).click();
 	await dialog.getByRole("button", { name: "Install skill", exact: true }).click();
 	await expect(dialog).toBeHidden();
 	expect(installs).toBe(2);
+});
+
+test("the Library picker labels each desired skill by its observation and keeps it disabled", async ({
+	page,
+}) => {
+	await workspace(page);
+	const libraryProjectId = "project-library";
+	const project: components["schemas"]["ProjectResponse"] = {
+		id: libraryProjectId,
+		name: "Team Skills",
+		slug: "team-skills",
+		kind: "workspace",
+		description: null,
+		origin_environment_id: null,
+		archived_at: null,
+		created_at: "2026-07-15T00:00:00Z",
+		is_owner: true,
+		skill_count: 4,
+		vault_count: 0,
+		agent_count: 0,
+		member_count: 1,
+	};
+	const names = ["skill-creator", "smoke-qa-checklist", "review-pr", "fresh-skill"];
+	const librarySkill = (name: string) => ({
+		id: `skill-${name}`,
+		skill_key: name,
+		name,
+		description: null,
+		authority: "cloud",
+		project_id: libraryProjectId,
+		project_kind: "workspace",
+		source: "cloud",
+		version: 1,
+		file_count: 1,
+		content_hash: "b".repeat(64),
+		created_at: project.created_at,
+		updated_at: project.created_at,
+	});
+	const desired = (
+		name: string,
+		source: "project" | "library",
+		convergence: "installed" | "not_observed" | "failed",
+		observation_error_code: "guard_blocked" | null = null,
+	): ManagedSkillList["skills"][number] => ({
+		skill_key: name,
+		name,
+		description: null,
+		source,
+		authority: "cloud",
+		read_only: source === "project",
+		skill_id: `skill-${name}`,
+		project_id: libraryProjectId,
+		source_skill_key: name,
+		content_hash: "b".repeat(64),
+		source_identity: "c".repeat(64),
+		desired_state: "present",
+		convergence,
+		observation_error_code,
+	});
+	await page.route(apiPath, (route) => route.fulfill({ json: inventory() }));
+	await page.route("http://127.0.0.1:8000/v1/projects", (route) =>
+		route.fulfill({ json: [project] }),
+	);
+	await page.route("http://127.0.0.1:8000/v1/skills?**", (route) => {
+		const library =
+			new URL(route.request().url()).searchParams.get("project_id") === libraryProjectId;
+		const items = library ? names.map(librarySkill) : [];
+		return route.fulfill({ json: { items, total: items.length, page: 1, page_size: 200 } });
+	});
+	await page.route(`http://127.0.0.1:8000/v1/agents/${agentId}/skills`, (route) =>
+		route.fulfill({
+			json: {
+				agent_id: agentId,
+				removal_failures: [],
+				skills: [
+					desired("skill-creator", "project", "failed", "guard_blocked"),
+					desired("smoke-qa-checklist", "project", "installed"),
+					desired("review-pr", "library", "not_observed"),
+				],
+			} satisfies ManagedSkillList,
+		}),
+	);
+	await page.goto(listPath);
+	await page.getByRole("button", { name: "Install skill", exact: true }).click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByRole("combobox", { name: "Library project" }).click();
+	await page.getByRole("option", { name: /Team Skills/ }).click();
+	await dialog.getByRole("combobox", { name: "Library skill" }).click();
+	for (const label of [
+		"skill-creator · Blocked by Hermes Skills Guard",
+		"smoke-qa-checklist · Installed",
+		"review-pr · Installing…",
+	]) {
+		await expect(page.getByRole("option", { name: label, exact: true })).toHaveAttribute(
+			"aria-disabled",
+			"true",
+		);
+	}
+	await expect(page.getByRole("option", { name: "fresh-skill", exact: true })).not.toHaveAttribute(
+		"aria-disabled",
+		"true",
+	);
 });

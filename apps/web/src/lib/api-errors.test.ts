@@ -118,7 +118,7 @@ describe("normalizeApiError", () => {
 	});
 
 	test("401 → session expired prompt", () => {
-		expect(normalizeApiError(new ApiError(401, "jwt expired"))).toMatch(/session has expired/i);
+		expect(normalizeApiError(new ApiError(401, "jwt expired"))).toMatch(/session expired/i);
 	});
 
 	test("suspension 401 uses deactivation copy without exposing detail", () => {
@@ -137,7 +137,7 @@ describe("normalizeApiError", () => {
 
 	test("snake_case codes stay internal while user-facing sentences pass through", () => {
 		expect(normalizeApiError(new ApiError(400, "provider_not_found"))).toBe(
-			"The request could not be completed. Review the details and try again.",
+			"The request couldn't be completed. Review the details and try again.",
 		);
 		expect(normalizeApiError(new ApiError(409, "That name is already in use."))).toBe(
 			"That name is already in use.",
@@ -152,7 +152,7 @@ describe("normalizeApiError", () => {
 	});
 
 	test("unknown shapes get a safe fallback", () => {
-		expect(normalizeApiError(null)).toMatch(/something went wrong/i);
+		expect(normalizeApiError(null)).toBe("Couldn't complete the request. Try again.");
 		expect(normalizeApiError(new Error("internal request detail"))).not.toContain(
 			"internal request detail",
 		);
@@ -183,13 +183,12 @@ describe("normalizeApiError", () => {
 /** The single "we do not know what happened" sentence in the app — pinned here
  * so `formatApiError`'s terminal fallback and `normalizeApiError`'s unknown-
  * error arm cannot drift into two different house sentences. */
-const GENERIC_COPY = "Something went wrong. Please try again.";
+const GENERIC_COPY = "Couldn't complete the request. Try again.";
 
 /** Upstream's copy for a bare snake_case code (sync step 3): an internal code is never
  * product copy, so `normalizeApiError` answers with one fixed sentence instead of
  * title-casing the token. Stricter than this suite's rule, never looser. */
-const UNREADABLE_CODE_COPY =
-	"The request could not be completed. Review the details and try again.";
+const UNREADABLE_CODE_COPY = "The request couldn't be completed. Review the details and try again.";
 
 const PAYLOAD_CASES: ReadonlyArray<{
 	name: string;
@@ -309,7 +308,7 @@ describe("no API payload shape becomes customer copy (W-04 / WR-05)", () => {
 
 	test("the status branches still run AHEAD of the formatter", () => {
 		const payload = JSON.stringify({ detail: { code: "billing_required" } });
-		expect(normalizeApiError(new ApiError(401, payload))).toMatch(/session has expired/i);
+		expect(normalizeApiError(new ApiError(401, payload))).toMatch(/session expired/i);
 		expect(normalizeApiError(new ApiError(500, payload))).toMatch(/having trouble/i);
 		expect(normalizeApiError(new ApiError(429, payload))).toMatch(/having trouble/i);
 	});

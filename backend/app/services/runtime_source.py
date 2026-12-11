@@ -13,7 +13,7 @@ from uuid import UUID
 
 from cryptography.exceptions import InvalidTag
 from pydantic import JsonValue, TypeAdapter, ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import Nullable, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -461,9 +461,9 @@ async def load_runtime_source_batch(
         await db.execute(
             select(
                 AgentEnvironment,
-                HostedRuntimeState,
-                HostedRuntimeConfigObservation,
-                AgentPluginInstallation,
+                Nullable(HostedRuntimeState),
+                Nullable(HostedRuntimeConfigObservation),
+                Nullable(AgentPluginInstallation),
             )
             .outerjoin(HostedRuntimeState, HostedRuntimeState.environment_id == AgentEnvironment.id)
             .outerjoin(
@@ -732,7 +732,7 @@ async def _load_companion_installations(
     """
     joined_rows = (
         await db.execute(
-            select(CompanionInstallation, CompanionInstallationSecret)
+            select(CompanionInstallation, Nullable(CompanionInstallationSecret))
             .outerjoin(
                 CompanionInstallationSecret,
                 CompanionInstallationSecret.installation_id == CompanionInstallation.id,

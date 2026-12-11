@@ -87,7 +87,7 @@ describe("ApiClient error classification", () => {
 	// but the path literal must type-check against the generated OpenAPI
 	// `paths` map. Pick any real endpoint for the method under test.
 
-	it("throws ApiError with status + hint on 401", async () => {
+	it("throws ApiError with status and login guidance on 401", async () => {
 		fakeLogin("http://127.0.0.1:0");
 		const origFetch = globalThis.fetch;
 		globalThis.fetch = async () => new Response("unauthorized", { status: 401 });
@@ -102,7 +102,47 @@ describe("ApiClient error classification", () => {
 			}
 			expect(caught).toBeInstanceOf(ApiError);
 			expect((caught as ApiError).status).toBe(401);
-			expect((caught as ApiError).hint).toContain("iforge auth login");
+			expect((caught as ApiError).message).toContain("iforge auth login");
+		} finally {
+			globalThis.fetch = origFetch;
+		}
+	});
+
+	it("maps an empty unauthorized response through the central HTTP error mapper", async () => {
+		fakeLogin("http://127.0.0.1:0");
+		const origFetch = globalThis.fetch;
+		globalThis.fetch = async () =>
+			new Response(null, { status: 401, headers: { "Content-Length": "0" } });
+		try {
+			const { ApiClient, unwrap } = await import("../src/lib/api-client");
+			const { mapHttpError } = await import("../src/lib/errors");
+			let caught: unknown;
+			try {
+				unwrap(await new ApiClient().GET("/v1/projects"));
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeInstanceOf(ApiError);
+			if (!(caught instanceof ApiError)) throw new Error("Expected ApiError");
+			expect(mapHttpError(caught)?.exitCode).toBe(4);
+		} finally {
+			globalThis.fetch = origFetch;
+		}
+	});
+
+	it("uses the supplied bearer for generated calls", async () => {
+		fakeLogin("http://127.0.0.1:0");
+		const origFetch = globalThis.fetch;
+		let bearer: string | null = null;
+		globalThis.fetch = async (input) => {
+			const request = input instanceof Request ? input : new Request(input);
+			bearer = request.headers.get("Authorization");
+			return Response.json([]);
+		};
+		try {
+			const { ApiClient, unwrap } = await import("../src/lib/api-client");
+			unwrap(await new ApiClient({ authToken: "supplied-token" }).GET("/v1/projects"));
+			expect(bearer).toBe("Bearer supplied-token");
 		} finally {
 			globalThis.fetch = origFetch;
 		}
@@ -134,6 +174,68 @@ describe("ApiClient error classification", () => {
 			expect(caught).toBeInstanceOf(ApiError);
 			expect((caught as ApiError).status).toBe(401);
 			expect((caught as ApiError).body).toBe("Account is suspended");
+		} finally {
+			globalThis.fetch = origFetch;
+		}
+	});
+
+	it("gives expired-key recovery guidance for typed and raw API requests", async () => {
+		fakeLogin("http://127.0.0.1:0");
+		const origFetch = globalThis.fetch;
+		globalThis.fetch = async () =>
+			Response.json({ detail: "API key has expired" }, { status: 401 });
+		try {
+			const { ApiClient, unwrap } = await import("../src/lib/api-client");
+			const api = new ApiClient();
+			for (const request of [
+				async () => unwrap(await api.GET("/v1/auth/me")),
+				async () => api.getBytes("/v1/auth/me"),
+			]) {
+				let caught: unknown;
+				try {
+					await request();
+				} catch (error) {
+					caught = error;
+				}
+				expect(caught).toBeInstanceOf(ApiError);
+				if (!(caught instanceof ApiError)) throw new Error("Expected API error");
+				expect(caught.status).toBe(401);
+				expect(caught.hint).toContain("API key has expired");
+				expect(caught.hint).toContain("API keys can no longer be created");
+				expect(caught.hint).toContain("--no-open");
+				expect(caught.hint).toContain("iforge auth login");
+			}
+		} finally {
+			globalThis.fetch = origFetch;
+		}
+	});
+
+	it("uses safe recovery guidance for retired endpoints in typed and raw requests", async () => {
+		fakeLogin("http://127.0.0.1:0");
+		const origFetch = globalThis.fetch;
+		const detail =
+			"API keys can no longer be created. Run `iforge auth login` (use `--no-open` on a server). Existing keys keep working until revoked.";
+		globalThis.fetch = async () => Response.json({ detail }, { status: 410 });
+		try {
+			const { ApiClient, unwrap } = await import("../src/lib/api-client");
+			const api = new ApiClient();
+			for (const request of [
+				async () => unwrap(await api.POST("/v1/auth/keys")),
+				async () => api.getBytes("/v1/auth/me"),
+			]) {
+				let caught: unknown;
+				try {
+					await request();
+				} catch (error) {
+					caught = error;
+				}
+				expect(caught).toBeInstanceOf(ApiError);
+				if (!(caught instanceof ApiError)) throw new Error("Expected API error");
+				expect(caught.status).toBe(410);
+				expect(caught.hint).toContain("This endpoint is no longer available.");
+				expect(caught.message).toContain("iforge auth login");
+				expect(caught.message).not.toContain(detail);
+			}
 		} finally {
 			globalThis.fetch = origFetch;
 		}

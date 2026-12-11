@@ -116,7 +116,7 @@ from app.models.companion_tool_policy import (
 from app.models.hosted_runtime import HostedRuntimeConfigObservation, HostedRuntimeState
 from app.models.memory import Memory
 from app.models.project import Project
-from app.models.session import AgentEnvironment, Session
+from app.models.session import AgentEnvironment, AgentProfile, Session
 from app.models.skill import AgentSkillReference, Skill
 from app.models.tenant_export import (
     TENANT_EXPORT_STATUS_QUEUED,
@@ -170,6 +170,9 @@ EXPORT_COVERAGE: dict[str, str] = {
     "users": "domain:users",
     "projects": "domain:projects",
     "agent_environments": "domain:agents",
+    # The agent's profile inventory (upstream #1683), nested under its agent record. No tenant
+    # column; the row carries identifiers and display state only, so every column exports.
+    "agent_profiles": "domain:agents",
     "sessions": "domain:sessions",
     "skills": "domain:skills",
     "memories": "domain:memories",  # embeddings are derived and not exported
@@ -205,7 +208,6 @@ EXPORT_COVERAGE: dict[str, str] = {
     "ai_provider_oauth_attempts": "excluded:secretish",
     "ai_provider_oauth_revoke_tombstones": "excluded:secretish",
     "companion_installation_secrets": "excluded:secretish",
-    "device_authorizations": "excluded:secretish",
     "vault_credential_profiles": "excluded:secretish",
     # --- bookkeeping, counters and derived state -------------------------------
     "companion_dispatch_calls": (
@@ -219,6 +221,7 @@ EXPORT_COVERAGE: dict[str, str] = {
     ),
     "session_message_search": "excluded:derived search index of the exported session bodies",
     "session_sync_suppressions": "excluded:sync bookkeeping for cloud-deleted sessions",
+    "session_snapshot_gc_candidates": "excluded:system snapshot GC queue (no tenant column)",
     "sync_subscription_leases": "excluded:ephemeral sync subscription leases",
     "platform_mutation_idempotency": "excluded:idempotency bookkeeping (encrypted responses)",
     "share_redeem_attempts": "excluded:share-link redeem telemetry",
@@ -238,7 +241,6 @@ EXPORT_COVERAGE: dict[str, str] = {
     "project_invitations": "excluded:not yet exported (project sharing)",
     "project_memberships": "excluded:not yet exported (project sharing)",
     "project_share_links": "excluded:not yet exported (project sharing)",
-    "session_permissions": "excluded:not yet exported (session sharing)",
     "session_shares": "excluded:not yet exported (session sharing)",
     "vault_project_attachments": "excluded:not yet exported (vault-to-project attachments)",
     "vault_project_slug_aliases": "excluded:not yet exported (vault slug aliases)",
@@ -993,6 +995,30 @@ async def _serialize_agents(db: AsyncSession, user_id: UUID) -> list[dict[str, A
             .order_by(AgentEnvironment.id)
         )
     ).all()
+    profiles_by_agent: dict[UUID, list[dict[str, Any]]] = {}
+    if rows:
+        profiles = (
+            await db.scalars(
+                select(AgentProfile)
+                .where(AgentProfile.environment_id.in_([row.id for row in rows]))
+                .order_by(AgentProfile.environment_id, AgentProfile.id)
+            )
+        ).all()
+        for profile in profiles:
+            profiles_by_agent.setdefault(profile.environment_id, []).append(
+                {
+                    "id": str(profile.id),
+                    "profile_key": profile.profile_key,
+                    "upstream_key": profile.upstream_key,
+                    "is_default": profile.is_default,
+                    "display_name": profile.display_name,
+                    "state": profile.state,
+                    "first_seen_at": _iso(profile.first_seen_at),
+                    "last_seen_at": _iso(profile.last_seen_at),
+                    "removed_at": _iso(profile.removed_at),
+                    "project_id": _sid(profile.project_id),
+                }
+            )
     return [
         {
             "id": str(row.id),
@@ -1008,6 +1034,7 @@ async def _serialize_agents(db: AsyncSession, user_id: UUID) -> list[dict[str, A
             "last_seen_at": _iso(row.last_seen_at),
             "last_sync_at": _iso(row.last_sync_at),
             "created_at": _iso(row.created_at),
+            "profiles": profiles_by_agent.get(row.id, []),
         }
         for row in rows
     ]

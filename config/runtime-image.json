@@ -1,0 +1,6 @@
+{
+	"runtime": "openclaw",
+	"version": "2026.11.3",
+	"base_image": "ghcr.io/openclaw/openclaw@sha256:e73f689d663567f0fe3c5a85c54beb3e102dc21f0814bf375e9039ee2d2df51b",
+	"repository": "ghcr.io/ironforge-ai/iforge-runtime-openclaw"
+}

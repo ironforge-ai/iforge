@@ -52,6 +52,82 @@ GitHub release bodies are the published release notes. `CHANGELOG.md` is the
 curated user-facing history in the repository. Keep them aligned for notable
 releases.
 
+## Desktop Releases
+
+The Desktop Release workflow builds macOS, Windows and Linux x64/arm64 packages.
+macOS requires Developer ID/notarization. Windows signing is optional: configure
+`WIN_CSC_LINK`, `WIN_CSC_KEY_PASSWORD` and the `IFORGE_WINDOWS_PUBLISHER`
+repository variable together, or leave all three unset. Partial configuration
+fails closed. Without them, the workflow produces explicitly named `-unsigned`
+NSIS installers with auto-update metadata and `.exe.blockmap` assets. Windows
+now auto-updates without signing using HTTPS + electron-updater's SHA-512 checks.
+SmartScreen can warn about an unknown publisher; Defender may block or quarantine
+unsigned binaries. Desktop does not bypass either protection. TODO (2026-10-08):
+add signing and validate a signed beta-to-beta update; complete signing settings
+enable publisher verification through the standard builder config.
+Merge to `main` before dispatching a beta. All release jobs are guarded
+to `refs/heads/main`; feature refs use the unsigned Desktop Platform Packages
+workflow and cannot enter this workflow's signing jobs.
+Linux produces AppImage updates plus DEB/RPM packages.
+Its publish input defaults to false. Explicit publication creates an immutable
+`desktop-v<version>` GitHub Release, marks beta versions as prereleases, and never
+changes the monorepo's Latest release. Desktop Update Site then deploys standard
+electron-updater metadata to GitHub Pages, pointing to the platform's ZIP,
+NSIS (including `-unsigned.exe`) or AppImage assets. Windows metadata references
+the exact installer filename, with its blockmap published beside it. DEB/RPM are
+manual package-manager downloads only;
+their target-specific `publish: null` excludes them from updater metadata.
+The GitHub Release contains one `SHA256SUMS` file covering every published asset.
+See [Desktop packaging](../../apps/desktop/README.md) for inputs and recovery.
+
+Desktop Update Site holds stable releases for 24 hours from GitHub `published_at`,
+then emits the standard `stagingPercentage: 25` until 48 hours and `100` afterward.
+Beta is immediate. Hourly regeneration advances these stages; upload/deployment
+is skipped when all generated site files and removed feeds match live Pages.
+Owner pause/resume control uses the comma-separated repository variable
+`DESKTOP_PAUSED_VERSIONS`;
+set it to bare versions and dispatch `desktop-update-site.yml` on `main`.
+Remove a version and dispatch again to resume. See the
+[pause procedure](../../apps/desktop/README.md#rollout-and-pause-control).
+Installed clients never downgrade; fix an installed bad release with a higher
+version. Pauses do not revoke downloads already cached on a client.
+
+Update-ready notifications and the menu use the documented default restart.
+Quitting uses `autoInstallOnAppQuit` without relaunching Desktop. macOS/Linux keep
+the daemon running; the next Desktop launch reconciles differing CLI versions or
+executable paths. Windows stops services before installation for file locks and
+preserves the Task Scheduler registration. Notification/menu updates use the
+default Desktop restart and startup reconciliation resumes Sync after account/Agent
+verification. Known limitation: install-on-quit does not relaunch; Windows Sync
+remains stopped until the next Desktop launch or task logon trigger. See
+[background services during updates](../../apps/desktop/README.md#background-services-during-updates).
+The first stable release and signing credentials remain owner gates. Linux
+AppImage and Windows NSIS update e2e jobs use trusted local HTTPS feeds and
+publish no releases or Pages. Windows also verifies real Task Scheduler recovery.
+
+The release application embeds its feed URL and stable or beta channel. Stable
+reads `latest*` metadata; beta reads `beta*` metadata in isolated platform and
+architecture feeds (see the Desktop packaging matrix). Channels remain independent:
+publishing stable does not promote beta users. To leave beta, install the
+stable installer manually. Automatic downgrades are disabled. For macOS, no Team
+ID secret or
+metadata pin is required; codesign, notarization, and Gatekeeper validate the
+build, and Squirrel.Mac verifies update signatures against the installed app.
+
+Disabled preview builds do not self-update. Before broad distribution, verify
+real-account cold restart without repeated login notifications and one signed
+beta-to-beta upgrade preserving the session. CI with fake tickets does not prove
+these two behaviors. The bundled CLI remains ineligible for self-update.
+
+Linux uninstall is per-user: disable Sync in the tray or run the installed
+`iforge daemon uninstall` before removing a DEB/RPM/AppImage. Root package scripts
+must not enumerate home directories or stop/delete other users' systemd units;
+user managers may be offline, remote or using a different CLI installation.
+Removing an AppImage alone intentionally leaves its durable runtime and Sync
+intent. Once Sync is disabled, its owned `runtimes` directory may be removed.
+Done: `iforge daemon doctor --json` reports `singleton_unit_installed: false`
+before the executable is removed. No root cleanup script is installed.
+
 ## Pre-Merge Checklist
 
 1. Rebase the PR onto `origin/main`.
@@ -112,12 +188,13 @@ releases.
    unserved — is WINDOWS #88, and it stays open until every origin serves.
 
    For the managed agent-v2 release line, this repository's release workflow must
-   build, typecheck, run the full CLI suite, pack one immutable npm tarball, and
+   build, typecheck, check the native lifecycle, pack one immutable npm tarball, and
    build the native matrix once. It installs the npm tarball and exercises the
    compiled Linux artifact through the native installer/daemon lifecycle. The
    exact-version release manifest is the sole checksum contract for native
    archives. The workflow transfers the same artifacts to the protected npm
-   job, verifies them again, and publishes the npm package once
+   job, verifies them again, completes the matching GitHub Release with native
+   assets, and then publishes the npm package once
    to `beta` for a prerelease or `latest` for a stable version with
    trusted-publisher OIDC. Package-level tag overrides are rejected. The build
    job may use the configured fast runner; the protected publish job must use
@@ -129,16 +206,16 @@ releases.
    republished and must have the same `dist.integrity` as this run's artifact.
    Fresh publish completion does not wait for the eventually consistent
    attestation read API. The GitHub Release may be created or a draft may be
-   completed only for the same `GITHUB_SHA`; another target fails closed. After
-   npm succeeds, rerun the original
-   workflow run to complete GitHub assets. A different commit whose artifact
-   differs must bump the package version instead of recovering across commits.
+   completed only for the same `GITHUB_SHA`; another target fails closed. If
+   release completion or npm publication fails, rerun the original workflow run.
+   A different commit whose artifact differs must bump the package version
+   instead of recovering across commits.
    Native ownership is separate: installed native executables update only from
    the exact `iforge-cli-v<version>` manifest and assets. npm/Bun installs use
    exact npm versions. Hosted remains a separate exact-version npm authority and
-   never invokes native self-update. Bun's macOS artifacts are linker ad-hoc
-   signed; this release line does not claim Developer ID signing, notarization,
-   or browser-download Gatekeeper behavior.
+   never invokes native self-update. macOS CLI archives use Developer ID and
+   notarization by default. See the [CLI release instructions](../cli-development.md#to-ship-a-new-version-after-bootstrap)
+   for the temporary manual ad-hoc signing option during an Apple agreement block.
 7. Decide whether `CHANGELOG.md` needs a curated entry. Add one for notable
    user-facing releases, especially when GitHub generated notes would be too
    noisy or too terse.
@@ -349,6 +426,11 @@ and `TS_OAUTH_SECRET`, whose scope is `auth_keys` and whose tag is
 server's tailnet address. The tailnet policy must admit `tag:iforge-ci` to the
 server on port 22. The server needs no public SSH, and
 `DEPLOY_SSH_PROXY_COMMAND` stays optional.
+
+`METRICS_BEARER_TOKEN` is required in the app's Kamal secrets. CI validates the
+dedicated GitHub Actions secret and replaces any older value in `KAMAL_SECRETS`;
+operator deploys must supply it in their local `.kamal/secrets`. Metrics readers
+send it in the `Authorization: Bearer` header, including inside containers.
 
 The GitHub Actions deploy step rewrites the two Cloudflare certificate entries
 in `.kamal/secrets` to literal `$CLOUDFLARE_ORIGIN_CERT` and

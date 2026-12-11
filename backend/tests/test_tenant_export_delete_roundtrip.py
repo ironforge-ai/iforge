@@ -66,7 +66,6 @@ from app.models.companion_tool_policy import (
     CompanionGroupBlock,
     CompanionToolPolicy,
 )
-from app.models.device_authorization import DeviceAuthorization
 from app.models.distributed_state import SyncSubscriptionLease
 from app.models.hosted_runtime import HostedRuntimeConfigObservation, HostedRuntimeState
 from app.models.memory import Memory
@@ -76,8 +75,12 @@ from app.models.project import PROJECT_KIND_PERSONAL, Project
 from app.models.project_invitation import ProjectInvitation
 from app.models.project_membership import ProjectMembership
 from app.models.project_share_link import ProjectShareLink
-from app.models.session import Session, SessionMessageSearch, SessionSyncSuppression
-from app.models.session_permission import PERMISSION_KIND_USER, SessionPermission
+from app.models.session import (
+    AgentProfile,
+    Session,
+    SessionMessageSearch,
+    SessionSyncSuppression,
+)
 from app.models.skill import Skill
 from app.models.tenant_export import TenantExportJob
 from app.models.tenant_purge import TenantPurge
@@ -297,6 +300,21 @@ async def _seed_full_tenant(
         agent_type="hermes",
     )
     seeded.add("agent_environments")  # (and a second projects row)
+
+    # One non-default profile on the agent (upstream #1683). The table has no tenant column and
+    # hangs off `agent_environments`, so the purge reaches it only through its via-parent
+    # disposition; seeded here so that erasure (and the export's agents domain) is proven.
+    profile_key = f"work-{marker}"
+    profile = AgentProfile(
+        environment_id=env.id,
+        profile_key=profile_key,
+        upstream_key=profile_key,
+        is_default=False,
+        display_name=f"Work {marker}",
+    )
+    db.add(profile)
+    await db.flush()
+    seeded.add("agent_profiles")
 
     runtime_state = await _seed_hosted_runtime_state(db, env)
 
@@ -542,17 +560,6 @@ async def _seed_full_tenant(
         )
     )
 
-    db.add(
-        SessionPermission(
-            session_id=session.id,
-            kind=PERMISSION_KIND_USER,
-            user_id=user.id,
-            invited_by=user.id,
-            accepted_at=now,
-        )
-    )
-    seeded.add("session_permissions")
-
     # A cloud-deleted Session the tenant's agents must not re-sync (upstream, sync step 2).
     db.add(
         SessionSyncSuppression(
@@ -700,16 +707,6 @@ async def _seed_full_tenant(
     )
     seeded.add("project_share_links")
 
-    db.add(
-        DeviceAuthorization(
-            device_code=uuid.uuid4().hex + uuid.uuid4().hex,
-            user_code=uuid.uuid4().hex[:12],
-            user_id=user.id,
-            expires_at=now + timedelta(hours=1),
-        )
-    )
-    seeded.add("device_authorizations")
-
     provider_id = f"rt-provider-{uuid.uuid4().hex[:8]}"
     ai_provider = AiProvider(
         owner_user_id=user.id,
@@ -773,6 +770,7 @@ async def _seed_full_tenant(
             response_status=200,
             encrypted_response=b"opaque-response",
             response_nonce=b"n" * 12,
+            expires_at=datetime.now(UTC) + timedelta(days=1),
         )
     )
     seeded.add("platform_mutation_idempotency")
@@ -780,6 +778,15 @@ async def _seed_full_tenant(
     # Pre-existing object under the exports/ prefix so the purge's
     # third prefix sweep has seeded content beyond the stage-2 artifact.
     await store.put(f"exports/{user.id}/seed-{uuid.uuid4().hex[:8]}.tar.gz", marker.encode())
+
+    # #1910: a snapshot upload writes a per-attempt immutable object under
+    # `session-snapshots/v1/<user id>/<session id>/<hash>-<attempt>.json` (routes/sessions.py).
+    # Seed one in that shape so the purge proves it erases user-scoped snapshots.
+    snapshot_key = (
+        f"session-snapshots/v1/{user.id}/{session.id}/"
+        f"{hashlib.sha256(session_body).hexdigest()}-{uuid.uuid4()}.json"
+    )
+    await store.put(snapshot_key, session_body)
 
     await db.commit()
 
@@ -799,6 +806,8 @@ async def _seed_full_tenant(
     return {
         "tables": seeded,
         "env": env,
+        "profile_id": profile.id,
+        "profile_key": profile_key,
         "deployment_id": runtime_state.deployment_id,
         "local_session_id": local_session_id,
         "session_body": session_body,
@@ -1277,6 +1286,50 @@ async def test_stage2_export_manifest_counts_match_stage1_seeds(roundtrip) -> No
 
     assert roundtrip.export_artifact_key == (
         f"exports/{roundtrip.user_a_id}/{roundtrip.export_job_id}.tar.gz"
+    )
+
+
+async def test_agent_profile_is_exported_and_purged(roundtrip) -> None:
+    """An agent profile leaves with the tenant's export and is gone after the purge (#1683).
+
+    `agent_profiles` has no tenant column; it is exported in the agents domain (nested under its
+    agent, non-secret columns only) and purged through its via-parent disposition. The control
+    tenant's profile is untouched."""
+    seeded = roundtrip.seeded_a
+    (agent_record,) = [
+        record
+        for record in _jsonl_records(roundtrip.archive_members["agents.jsonl"])
+        if record["id"] == str(seeded["env"].id)
+    ]
+    (profile_record,) = [
+        profile
+        for profile in agent_record["profiles"]
+        if profile["profile_key"] == seeded["profile_key"]
+    ]
+    assert profile_record["id"] == str(seeded["profile_id"])
+    assert profile_record["upstream_key"] == seeded["profile_key"]
+    assert profile_record["is_default"] is False
+    assert profile_record["state"] == "active"
+    assert profile_record["display_name"].startswith("Work ")
+    assert set(profile_record) == {
+        "id",
+        "profile_key",
+        "upstream_key",
+        "is_default",
+        "display_name",
+        "state",
+        "first_seen_at",
+        "last_seen_at",
+        "removed_at",
+        "project_id",
+    }
+
+    assert roundtrip.counts_a_before_purge["agent_profiles"] > 0
+    assert roundtrip.counts_a_after_purge["agent_profiles"] == 0
+    assert roundtrip.counts_b_after_seed["agent_profiles"] > 0
+    assert (
+        roundtrip.counts_b_after_purge["agent_profiles"]
+        == (roundtrip.counts_b_after_seed["agent_profiles"])
     )
 
 

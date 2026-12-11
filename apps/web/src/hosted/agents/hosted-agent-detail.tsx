@@ -2,6 +2,53 @@
 
 import { DESTINATIONS } from "@iforge/shared";
 import type { components, RuntimeUiCredentials } from "@iforge/shared/api";
+import {
+	agentChannelSectionClasses,
+	computeStatusDetailsClasses,
+	hostedAgentOverviewClasses,
+	hostedAgentSettingsClasses as settingsClasses,
+} from "@iforge/shared/ui";
+import {
+	AGENT_PROFILES_COPY,
+	agentChannelLinkUnavailableReason,
+	agentChannelSectionCopy,
+	agentChannelUnlinkCopy,
+	agentDisplayName,
+	agentFilesPresentation,
+	agentOverviewCopy,
+	agentOverviewSummary,
+	agentSectionAvailableDuringSetup,
+	agentSettingsCopy,
+	agentSurfaceCopy,
+	agentTerminalPresentation,
+	aiBindingCopy,
+	browserHandoffFailureMessage,
+	canRetryInitialDeployment,
+	computeStatusDetailsCopy,
+	computeSubscriptionCancelTitle,
+	type DeploymentStatus,
+	deploymentAwaitingRuntimeUi,
+	deploymentLifecycleConfirmCopy,
+	deploymentPrimaryLifecycleAction,
+	deploymentProvisioningPath,
+	formatShortDate,
+	hostedDeploymentSetupInProgress,
+	INITIAL_DEPLOYMENT_COMPLETE_PAUSE_MS,
+	INITIAL_DEPLOYMENT_REVEAL_MS,
+	INITIAL_DEPLOYMENT_SUPPORT_LABEL,
+	type InitialDeploymentSupportState,
+	initialDeploymentCopy,
+	initialDeploymentPresentation,
+	initialDeploymentStartedAtMs,
+	initialDeploymentSupportContext,
+	RUNTIME_UI_WITHDRAWN_DESCRIPTION,
+	runtimeConsoleCopy,
+	shouldShowInitialDeploymentProgress,
+	startComputeActionPresentation,
+	stoppedAgentDescription,
+	storeSubscriptionCardView,
+	terminalCopy,
+} from "@iforge/shared/view";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
 import {
@@ -40,7 +87,7 @@ import { toast } from "sonner";
 import { ApiErrorPanel } from "@/components/api-error-panel";
 import { useSetBreadcrumbTitle } from "@/components/breadcrumb-title";
 import { ConnectorsSurface } from "@/components/connectors/connectors-surface";
-import { AgentSourceBadge, agentDisplayName } from "@/components/dashboard/agent-label";
+import { AgentSourceBadge } from "@/components/dashboard/agent-label";
 import {
 	AgentOverviewCapabilities,
 	AgentOverviewStatusCard,
@@ -60,6 +107,11 @@ import {
 	useOverviewMemoriesModule,
 	useOverviewVaultsModule,
 } from "@/components/dashboard/agent-overview-resource-bodies";
+import {
+	AgentProfilesOverview,
+	useAgentProfiles,
+	useAgentSessionProfileFilter,
+} from "@/components/dashboard/agent-profiles";
 import { useAgentProjectBindings } from "@/components/dashboard/agent-project-bindings-query";
 import {
 	effectiveAgentProjectIds,
@@ -70,7 +122,6 @@ import { AgentProjectsTab } from "@/components/dashboard/agent-projects-tab";
 import { AgentSettingsPanel } from "@/components/dashboard/agent-settings-panel";
 import { OverviewComputeBody } from "@/components/dashboard/overview-compute-body";
 import { useWorkspaceSkills } from "@/components/dashboard/workspace-skills-query";
-import { DetailPanel } from "@/components/detail/layout";
 import { EmptyState } from "@/components/empty-state";
 import {
 	ENTITY_CHOICE_GRID_CLASS,
@@ -79,6 +130,7 @@ import {
 	EntityChoiceCard,
 } from "@/components/entity-card";
 import { IconChip } from "@/components/icon-chip";
+import { ListToolbar } from "@/components/list-toolbar";
 import { MemoriesPageActions, MemoriesSurface } from "@/components/memories/memories-surface";
 import { PageHeader } from "@/components/page-header";
 import { CENTERED_PAGE_WIDTH_CLASS } from "@/components/page-width";
@@ -118,6 +170,10 @@ import {
 	HostedTerminalPanel,
 	type HostedTerminalStatus,
 } from "@/hosted/agents/hosted-terminal-panel";
+import {
+	InitialDeploymentLaunch,
+	InitialDeploymentStage,
+} from "@/hosted/agents/initial-deployment-launch";
 import { overviewComputePresentation } from "@/hosted/agents/overview-compute-presentation";
 import {
 	openClawRuntimeUiWindowTarget,
@@ -138,6 +194,7 @@ import {
 import {
 	computeDunningState,
 	computeSubscriptionRequiredToStart,
+	detachedStoreRecoveryTarget,
 } from "@/hosted/billing/components/compute-dunning.logic";
 import { ComputeDunningBanner } from "@/hosted/billing/components/compute-dunning-banner";
 import type { DeploymentUpdateRequest, HostedDeployment } from "@/hosted/billing/contracts";
@@ -161,6 +218,7 @@ import {
 import {
 	ComputeSubscriptionCard,
 	computeSubscriptionCardView,
+	StoreSubscriptionNotice,
 } from "@/hosted/billing/subscription/compute-subscription-card";
 import {
 	type ComputeSubscriptionManagementResult,
@@ -197,13 +255,11 @@ import {
 	canRestart as canRestartDeployment,
 	canStart as canStartDeployment,
 	canStop as canStopDeployment,
-	type DeploymentStatus,
 	deploymentRuntimeStatusPresentation,
 	deploymentRuntimeUiIsReady,
 	deploymentRuntimeUiWithdrawn,
 	deploymentStatusFromResource,
 	deploymentStatusLabel,
-	deploymentTerminalIsAvailable,
 	isRunningStatus,
 } from "@/hosted/deployment-status";
 import { DeploymentStatusUnavailableState } from "@/hosted/deployment-status-unavailable";
@@ -267,18 +323,20 @@ import {
 	buildAgentChannelCardGroups,
 	canonicalAgentChannelLinks,
 } from "@/hosted/v2/channels/agent-channel-cards.logic";
-import { CHANNEL_CARD_GRID_CLASS, ChannelCard } from "@/hosted/v2/channels/channel-card";
+import {
+	CHANNEL_CARD_GRID_CLASS,
+	ChannelCard,
+	ChannelCardSkeleton,
+} from "@/hosted/v2/channels/channel-card";
 import { pairCodeExpiryLabel } from "@/hosted/v2/channels/channel-detail-page.logic";
 import type { AgentChannelLink } from "@/hosted/v2/channels/channel-edit-client.logic";
-import {
-	agentProviderLinkReplacementRequired,
-	agentProviderLinkStatusUnknown,
-} from "@/hosted/v2/channels/channel-linking.logic";
+import { agentProviderLinkReplacementRequired } from "@/hosted/v2/channels/channel-linking.logic";
 import { channelKeys } from "@/hosted/v2/channels/channel-query-cache";
 import {
 	CHANNEL_DESTRUCTIVE_ACTION_CLASS,
 	ChannelStatusBadge,
 	CopyInline,
+	DiscordConnectionIssueAlert,
 	isNormalChannelStatus,
 } from "@/hosted/v2/channels/channel-ui";
 import {
@@ -313,9 +371,8 @@ import {
 } from "@/lib/agent-routes";
 import { ApiError, toastApiError, unwrap, useApi, useOpenApi } from "@/lib/api";
 import type { SessionListItem } from "@/lib/api-schemas";
-import { useDesktopBridge } from "@/lib/desktop";
+import { CHATWOOT_LIVE_CHAT_AVAILABLE, openChatwootWithContext } from "@/lib/chatwoot";
 import { eventStreamFallbackInterval } from "@/lib/event-stream-refresh";
-import { formatShortDate } from "@/lib/format";
 import {
 	AGENT_SECTION_NAVIGATION_ITEMS,
 	agentSectionNavigationItem,
@@ -357,26 +414,20 @@ export function shouldShowHostedProjectionNotice(section: AgentSectionId): boole
 
 function LiveNote({ children }: { children: React.ReactNode }) {
 	return (
-		<p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-			<Info className="size-3.5 shrink-0" />
+		<p className={settingsClasses.liveNote}>
+			<Info className={settingsClasses.liveNoteIcon} />
 			{children}
 		</p>
 	);
 }
 
+export {
+	canRetryInitialDeployment,
+	shouldShowInitialDeploymentProgress,
+} from "@iforge/shared/view";
+
 function isStartingStatus(status: DeploymentStatus): boolean {
 	return status.kind === "creating" || status.kind === "starting";
-}
-
-export function shouldShowInitialDeploymentProgress(
-	status: DeploymentStatus,
-	failure: DeploymentFailurePresentation | null,
-): boolean {
-	return (isStartingStatus(status) && failure === null) || failure?.failedVerb === "create";
-}
-
-export function canRetryInitialDeployment(failure: DeploymentFailurePresentation): boolean {
-	return failure.retryable !== false && failure.remediation.kind === "restart";
 }
 
 function startingTitle(): string {
@@ -388,7 +439,7 @@ function DeleteComputeAction({
 	onDeleteAccepted,
 	variant = "destructive",
 	className,
-	label = "Delete",
+	label = agentSettingsCopy.dangerZone.delete,
 }: {
 	deployment: HostedDeployment;
 	onDeleteAccepted: (deploymentId: string) => Promise<void> | void;
@@ -426,11 +477,13 @@ function StartComputeAction({
 }) {
 	const lifecycle = useDeploymentLifecycle();
 	const runAction = useActionLock();
-	const status = deploymentStatusFromResource(deployment.resource.status);
-	const canStart = canStartDeployment(status);
-	const startAction = deployment.start_action;
-	const needsSubscription = computeSubscriptionRequiredToStart(deployment);
-	if (needsSubscription || startAction === "fix_payment" || startAction === "top_up") {
+	const action = startComputeActionPresentation(deployment, label);
+	if (
+		action.target === "subscribe" ||
+		action.target === "fix_payment" ||
+		action.target === "top_up"
+	) {
+		const needsSubscription = action.target === "subscribe";
 		const subscribe = needsSubscription ? onSubscribe : undefined;
 		const Icon = needsSubscription ? Plus : CreditCard;
 		return (
@@ -438,7 +491,7 @@ function StartComputeAction({
 				type="button"
 				size="sm"
 				variant={variant}
-				disabled={disabled || !canStart || (needsSubscription && lifecycle.isPending)}
+				disabled={disabled || !action.enabled || (needsSubscription && lifecycle.isPending)}
 				onClick={subscribe}
 				render={
 					subscribe ? undefined : (
@@ -453,15 +506,11 @@ function StartComputeAction({
 				nativeButton={Boolean(subscribe)}
 			>
 				<Icon className="size-3.5" />
-				{needsSubscription
-					? "Subscribe to start"
-					: startAction === "top_up"
-						? "Top up to start"
-						: "Pay to start"}
+				{action.label}
 			</Button>
 		);
 	}
-	if (startAction === "contact_support") {
+	if (action.target === "contact_support") {
 		return (
 			<Button
 				size="sm"
@@ -471,14 +520,14 @@ function StartComputeAction({
 				nativeButton={false}
 			>
 				<LifeBuoy className="size-3.5" />
-				Contact support
+				{action.label}
 			</Button>
 		);
 	}
-	if (startAction !== "start") {
+	if (action.target !== "start") {
 		return (
 			<Button size="sm" variant={variant} disabled>
-				{startAction === "unavailable" ? "Start unavailable" : "Updating subscription"}
+				{action.label}
 			</Button>
 		);
 	}
@@ -487,7 +536,7 @@ function StartComputeAction({
 			type="button"
 			size="sm"
 			variant={variant}
-			disabled={disabled || lifecycle.isPending || !canStart}
+			disabled={disabled || lifecycle.isPending || !action.enabled}
 			onClick={() =>
 				void runAction(async () => {
 					await lifecycle.mutateAsync({ id: deployment.resource.id, action: "start" });
@@ -499,7 +548,7 @@ function StartComputeAction({
 			) : (
 				<RefreshCw className="size-3.5" />
 			)}
-			{label}
+			{action.label}
 		</Button>
 	);
 }
@@ -580,7 +629,13 @@ export function HostedAgentDetail({
 	const parsedTab = parseHostedAgentTab(section) ?? "overview";
 	const filesUrl = deploymentFilesUrl(deployment);
 	const visibleSectionIds = hostedAgentVisibleSectionIds(filesUrl !== null);
-	const activeTab = visibleSectionIds.includes(parsedTab) ? parsedTab : "overview";
+	// Sections that need the runtime fall back to the setup screen until it is ready.
+	const setupInProgress = hostedDeploymentSetupInProgress(deployment);
+	const activeTab =
+		visibleSectionIds.includes(parsedTab) &&
+		(!setupInProgress || agentSectionAvailableDuringSetup(parsedTab))
+			? parsedTab
+			: "overview";
 	useSetBreadcrumbTitle(
 		activeTab === "overview" ? availableAgentTitle : agentSectionLabel(activeTab, runtime),
 	);
@@ -591,24 +646,183 @@ export function HostedAgentDetail({
 		...agentSessionDetailLink(environmentId, sessionId),
 	});
 
-	const sessions = useQuery({
-		...sessionListQueryOptions($api, { environment_id: environmentId, page_size: 3 }),
-		enabled: activeTab === "overview" && sessionsQueryable,
-	});
-
 	const activeNavItem = agentSectionNavigationItem(activeTab, runtime);
 	const activeTabLabel = activeNavItem.label;
 	const ActiveTabIcon = activeNavItem.icon;
 	const resourceScope = agentResourceScope(environmentId);
+	// Setup is done only when the agent runs and its web chat surface is published.
 	const showInitialDeploymentPage =
 		activeTab === "overview" &&
-		shouldShowInitialDeploymentProgress(deploymentStatus, deploymentFailure);
+		(shouldShowInitialDeploymentProgress(deploymentStatus, deploymentFailure) || setupInProgress);
+	// Runtime-backed overview data loads once the runtime runs, while chat is still opening.
+	const setupPreviewData = showInitialDeploymentPage && deploymentStatus.kind !== "running";
+	const initialDeploymentReady = useInitialDeploymentExit(
+		showInitialDeploymentPage,
+		deploymentStatus.kind === "running",
+	);
+	const initialDeploymentExit = activeTab === "overview" ? initialDeploymentReady.exit : "idle";
+	const staticOverview = showInitialDeploymentPage || initialDeploymentExit !== "idle";
+	const showInitialDeploymentLaunch = showInitialDeploymentPage || initialDeploymentExit !== "idle";
+	const sessions = useQuery({
+		...sessionListQueryOptions($api, { environment_id: environmentId, page_size: 3 }),
+		enabled: activeTab === "overview" && sessionsQueryable && !setupPreviewData,
+	});
 	const isLiveToolTab =
 		activeTab === "console" || activeTab === "files" || activeTab === "terminal";
 	// The persistent agent layout owns the ready OpenClaw surface and heading. Keep this
 	// route mounted for its breadcrumb and canonical Outlet lifecycle.
 	if (activeTab === "console" && runtime === "openclaw" && deploymentRuntimeUiIsReady(deployment))
 		return null;
+	const sectionContent = (
+		<section className={isLiveToolTab ? "flex min-h-0 flex-1 flex-col" : "flex flex-col gap-6"}>
+			{isLiveToolTab ||
+			activeTab === "plugins" ||
+			(activeTab === "projects" && projection.status === "resolved") ? null : (
+				<PageHeader
+					title={activeTab === "overview" ? availableAgentTitle : activeTabLabel}
+					titleAdornment={
+						activeTab === "overview" ? <AgentSourceBadge source="hosted" compact /> : null
+					}
+					description={activeNavItem.description}
+					icon={ActiveTabIcon ? <ActiveTabIcon className="size-4 text-muted-foreground" /> : null}
+					actions={activeTab === "memories" ? <MemoriesPageActions scope={resourceScope} /> : null}
+				/>
+			)}
+			{isLiveToolTab || activeTab === "settings" || activeTab === "overview" ? null : (
+				<ComputeDunningBanner deployment={deployment} />
+			)}
+			{!deploymentStatus.known && activeTab !== "overview" ? (
+				<DeploymentStatusUnavailableState
+					deployment={deployment}
+					isRetrying={isCheckingDeployment}
+					onRetry={onCheckDeploymentAgain}
+				/>
+			) : null}
+			{deploymentStatus.known &&
+			deploymentProjectionQueryable &&
+			!(activeTab === "overview" && isStartingStatus(deploymentStatus)) &&
+			shouldShowHostedProjectionNotice(activeTab) ? (
+				<HostedProjectionNotice
+					projection={projection}
+					isChecking={isCheckingProjection}
+					onRetry={() => {
+						void checkProjectionAgain();
+					}}
+				/>
+			) : null}
+			<div className={isLiveToolTab ? "flex min-h-0 flex-1 flex-col" : "w-full"}>
+				{activeTab === "overview" ? (
+					<OverviewTab
+						agentId={environmentId}
+						deployment={deployment}
+						agent={isAgentRouteId(environmentId) ? agent : null}
+						agentName={availableAgentTitle}
+						projectionStatus={projection.status}
+						sessions={sessions.data?.items ?? []}
+						// Behind the overlay the session list shows its empty state, not a skeleton.
+						sessionsLoading={!staticOverview && sessions.isLoading}
+						sessionsError={
+							shouldBlockQueryError(sessions.error, sessions.data) ? sessions.error : null
+						}
+						onRetrySessions={() => sessions.refetch()}
+						sessionLink={(session) => scopedSessionLink(session.id)}
+						eventStreamActive={eventStreamActive}
+						setupPreview={setupPreviewData}
+						staticPresentation={staticOverview}
+					/>
+				) : null}
+				{deploymentStatus.known && activeTab === "console" ? (
+					<ConsoleTab
+						key={JSON.stringify([
+							deployment.resource.id,
+							deployment.resource.metadata.generation,
+							runtimeConsoleUrl(deployment),
+							deploymentRuntimeUiIsReady(deployment),
+						])}
+						deployment={deployment}
+						runtime={runtime}
+						terminalHref={terminalHref}
+						channelsHref={agentSectionHref(environmentId, "channels")}
+						deploymentTransitionTimedOut={deploymentTransitionTimedOut}
+						deploymentTransitionEscalated={deploymentTransitionEscalated}
+						isCheckingDeployment={isCheckingDeployment}
+						onCheckDeploymentAgain={onCheckDeploymentAgain}
+					/>
+				) : null}
+				{deploymentStatus.known && activeTab === "terminal" ? (
+					<TerminalTab
+						key={deployment.resource.id}
+						deployment={deployment}
+						agentName={availableAgentTitle}
+						terminalWindowHref={terminalWindowHref}
+						standalone={standalone}
+					/>
+				) : null}
+				{deploymentStatus.known && activeTab === "files" && filesUrl ? (
+					<FilesTab deployment={deployment} url={filesUrl} />
+				) : null}
+				{activeTab === "sessions" ? (
+					<HostedAgentSessionsTab environmentId={environmentId} agentName={availableAgentTitle} />
+				) : null}
+				{activeTab === "memories" ? <MemoriesSurface scope={resourceScope} /> : null}
+				{activeTab === "connectors" ? <ConnectorsSurface embedded scope={resourceScope} /> : null}
+				{activeTab === "projects" ? (
+					projection.status === "resolved" ? (
+						<AgentProjectsTab
+							key={environmentId}
+							agentId={environmentId}
+							headerAdornment={<AgentSourceBadge source="hosted" compact />}
+							headerIcon={
+								ActiveTabIcon ? <ActiveTabIcon className="size-4 text-muted-foreground" /> : null
+							}
+						/>
+					) : (
+						<ProjectionDependentUnavailable label="Projects" />
+					)
+				) : null}
+				{activeTab === "plugins" ? (
+					<AgentPluginsSurface
+						agentId={environmentId}
+						runtime={runtime}
+						eventStreamActive={eventStreamActive}
+					/>
+				) : null}
+				{deploymentStatus.known && activeTab === "ai" ? (
+					<AiProviderTab deployment={deployment} runtime={runtime} environmentId={environmentId} />
+				) : null}
+				{deploymentStatus.known && activeTab === "channels" ? (
+					!deploymentProjectionQueryable ? (
+						<StoppedAgentState deployment={deployment} />
+					) : projection.status === "resolved" ? (
+						<ChannelsTab
+							environmentId={environmentId}
+							agentType={runtime}
+							agentName={availableAgentTitle}
+						/>
+					) : (
+						<ChannelsSyncState
+							isChecking={isCheckingDeployment || isCheckingProjection}
+							onCheckAgain={() => {
+								onCheckDeploymentAgain();
+								if (cloudAgentId) void checkProjectionAgain();
+							}}
+						/>
+					)
+				) : null}
+				{deploymentStatus.known && activeTab === "settings" ? (
+					<HostedAgentSettingsTab
+						environmentId={environmentId}
+						deployment={deployment}
+						agent={agent}
+						routeSearch={routeSearch}
+						onDeleteAccepted={onDeleteAccepted}
+						deploymentTransitionTimedOut={deploymentTransitionTimedOut}
+						deploymentTransitionEscalated={deploymentTransitionEscalated}
+					/>
+				) : null}
+			</div>
+		</section>
+	);
 	return (
 		<div
 			data-hosted="true"
@@ -623,167 +837,31 @@ export function HostedAgentDetail({
 			)}
 		>
 			{isLiveToolTab ? <h1 className="sr-only">{availableAgentTitle}</h1> : null}
-			<section className={isLiveToolTab ? "flex min-h-0 flex-1 flex-col" : "flex flex-col gap-6"}>
-				{isLiveToolTab ||
-				activeTab === "plugins" ||
-				(activeTab === "projects" && projection.status === "resolved") ? null : (
-					<PageHeader
-						title={activeTab === "overview" ? availableAgentTitle : activeTabLabel}
-						titleAdornment={
-							activeTab === "overview" ? <AgentSourceBadge source="hosted" compact /> : null
-						}
-						description={activeNavItem.description}
-						icon={ActiveTabIcon ? <ActiveTabIcon className="size-4 text-muted-foreground" /> : null}
-						actions={
-							activeTab === "memories" ? <MemoriesPageActions scope={resourceScope} /> : null
-						}
-					/>
-				)}
-				{isLiveToolTab ||
-				activeTab === "settings" ||
-				(activeTab === "overview" && !showInitialDeploymentPage) ? null : (
-					<ComputeDunningBanner deployment={deployment} />
-				)}
-				{!deploymentStatus.known && activeTab !== "overview" ? (
-					<DeploymentStatusUnavailableState
-						deployment={deployment}
-						isRetrying={isCheckingDeployment}
-						onRetry={onCheckDeploymentAgain}
-					/>
-				) : null}
-				{deploymentStatus.known &&
-				deploymentProjectionQueryable &&
-				!(activeTab === "overview" && isStartingStatus(deploymentStatus)) &&
-				shouldShowHostedProjectionNotice(activeTab) ? (
-					<HostedProjectionNotice
-						projection={projection}
-						isChecking={isCheckingProjection}
-						onRetry={() => {
-							void checkProjectionAgain();
-						}}
-					/>
-				) : null}
-				<div className={isLiveToolTab ? "flex min-h-0 flex-1 flex-col" : "w-full"}>
-					{showInitialDeploymentPage ? (
-						<InitialDeploymentPage
-							deployment={deployment}
-							failure={deploymentFailure}
-							deploymentTransitionTimedOut={deploymentTransitionTimedOut}
-							deploymentTransitionEscalated={deploymentTransitionEscalated}
-							isCheckingDeployment={isCheckingDeployment}
-							onCheckDeploymentAgain={onCheckDeploymentAgain}
-						/>
-					) : activeTab === "overview" ? (
-						<OverviewTab
-							agentId={environmentId}
-							deployment={deployment}
-							agent={isAgentRouteId(environmentId) ? agent : null}
-							projectionStatus={projection.status}
-							sessions={sessions.data?.items ?? []}
-							sessionsLoading={sessions.isLoading}
-							sessionsError={
-								shouldBlockQueryError(sessions.error, sessions.data) ? sessions.error : null
-							}
-							onRetrySessions={() => sessions.refetch()}
-							sessionLink={(session) => scopedSessionLink(session.id)}
-							eventStreamActive={eventStreamActive}
-						/>
-					) : null}
-					{deploymentStatus.known && activeTab === "console" ? (
-						<ConsoleTab
-							key={JSON.stringify([
-								deployment.resource.id,
-								deployment.resource.metadata.generation,
-								runtimeConsoleUrl(deployment),
-								deploymentRuntimeUiIsReady(deployment),
-							])}
-							deployment={deployment}
-							runtime={runtime}
-							terminalHref={terminalHref}
-							channelsHref={agentSectionHref(environmentId, "channels")}
-							deploymentTransitionTimedOut={deploymentTransitionTimedOut}
-							deploymentTransitionEscalated={deploymentTransitionEscalated}
-							isCheckingDeployment={isCheckingDeployment}
-							onCheckDeploymentAgain={onCheckDeploymentAgain}
-						/>
-					) : null}
-					{deploymentStatus.known && activeTab === "terminal" ? (
-						<TerminalTab
-							key={deployment.resource.id}
-							deployment={deployment}
-							agentName={availableAgentTitle}
-							terminalWindowHref={terminalWindowHref}
-							standalone={standalone}
-						/>
-					) : null}
-					{deploymentStatus.known && activeTab === "files" && filesUrl ? (
-						<FilesTab deployment={deployment} url={filesUrl} />
-					) : null}
-					{activeTab === "sessions" ? (
-						<HostedAgentSessionsTab environmentId={environmentId} />
-					) : null}
-					{activeTab === "memories" ? <MemoriesSurface scope={resourceScope} /> : null}
-					{activeTab === "connectors" ? <ConnectorsSurface embedded scope={resourceScope} /> : null}
-					{activeTab === "projects" ? (
-						projection.status === "resolved" ? (
-							<AgentProjectsTab
-								key={environmentId}
-								agentId={environmentId}
-								headerAdornment={<AgentSourceBadge source="hosted" compact />}
-								headerIcon={
-									ActiveTabIcon ? <ActiveTabIcon className="size-4 text-muted-foreground" /> : null
-								}
-							/>
-						) : (
-							<ProjectionDependentUnavailable label="Projects" />
-						)
-					) : null}
-					{activeTab === "plugins" ? (
-						<AgentPluginsSurface
-							agentId={environmentId}
-							runtime={runtime}
-							eventStreamActive={eventStreamActive}
-						/>
-					) : null}
-					{deploymentStatus.known && activeTab === "ai" ? (
-						<AiProviderTab
-							deployment={deployment}
-							runtime={runtime}
-							environmentId={environmentId}
-						/>
-					) : null}
-					{deploymentStatus.known && activeTab === "channels" ? (
-						!deploymentProjectionQueryable ? (
-							<StoppedAgentState deployment={deployment} />
-						) : projection.status === "resolved" ? (
-							<ChannelsTab
-								environmentId={environmentId}
-								agentType={runtime}
+			<p className="sr-only" role="status" aria-live="polite">
+				{initialDeploymentReady.announcement}
+			</p>
+			{activeTab === "overview" ? (
+				<InitialDeploymentStage
+					preview={showInitialDeploymentPage || initialDeploymentExit === "complete"}
+					leaving={initialDeploymentExit === "revealing"}
+					overlay={
+						showInitialDeploymentLaunch ? (
+							<InitialDeploymentPage
+								deployment={deployment}
 								agentName={availableAgentTitle}
+								avatarUrl={agent?.avatar_url}
+								failure={deploymentFailure}
+								deploymentTransitionTimedOut={deploymentTransitionTimedOut}
+								deploymentTransitionEscalated={deploymentTransitionEscalated}
 							/>
-						) : (
-							<ChannelsSyncState
-								isChecking={isCheckingDeployment || isCheckingProjection}
-								onCheckAgain={() => {
-									onCheckDeploymentAgain();
-									if (cloudAgentId) void checkProjectionAgain();
-								}}
-							/>
-						)
-					) : null}
-					{deploymentStatus.known && activeTab === "settings" ? (
-						<HostedAgentSettingsTab
-							environmentId={environmentId}
-							deployment={deployment}
-							agent={agent}
-							routeSearch={routeSearch}
-							onDeleteAccepted={onDeleteAccepted}
-							deploymentTransitionTimedOut={deploymentTransitionTimedOut}
-							deploymentTransitionEscalated={deploymentTransitionEscalated}
-						/>
-					) : null}
-				</div>
-			</section>
+						) : null
+					}
+				>
+					{sectionContent}
+				</InitialDeploymentStage>
+			) : (
+				sectionContent
+			)}
 		</div>
 	);
 }
@@ -814,7 +892,7 @@ function HostedProjectionNotice({
 				<AlertTitle>Some agent details are not ready</AlertTitle>
 				<AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
 					<span>
-						Projects, Skills, Vaults, and Channels will appear when this agent is ready. Available
+						Projects, skills, vaults, and channels will appear when this agent is ready. Available
 						actions and tools still work.
 					</span>
 					<Button type="button" variant="outline" size="sm" disabled={isChecking} onClick={onRetry}>
@@ -867,31 +945,44 @@ function StoppedAgentState({
 		<EmptyState
 			variant={variant}
 			title="Stopped"
-			description={
-				computeSubscriptionRequiredToStart(deployment)
-					? "This agent is stopped. Choose a subscription to start it. Your saved data is kept."
-					: deployment.start_action === "start"
-						? "This agent is stopped. Start it to use its tools again."
-						: "This agent is stopped. Your saved data is kept."
-			}
+			description={stoppedAgentDescription(deployment)}
 			action={<StartComputeAction deployment={deployment} label="Start" />}
 		/>
 	);
 }
 
-function HostedAgentSessionsTab({ environmentId }: { environmentId: string }) {
+function HostedAgentSessionsTab({
+	environmentId,
+	agentName,
+}: {
+	environmentId: string;
+	agentName: string;
+}) {
 	const $api = useOpenApi();
 	const [page, setPage] = useState(1);
 	const [pageSize, setPageSize] = useState(20);
 	const sessionsQueryable = canQueryHostedAgentSessions(environmentId);
+	const profiles = useAgentProfiles(environmentId, { enabled: sessionsQueryable });
+	const profileFilter = useAgentSessionProfileFilter({
+		agentName,
+		profiles: profiles.data,
+		profilesLoading: profiles.isLoading,
+		onProfileChange: () => setPage(1),
+	});
+	const profileKey = profileFilter.profileKey;
 
 	useEffect(() => {
 		setPage(1);
 	}, [environmentId]);
 
 	const sessions = useQuery({
-		...sessionListQueryOptions($api, { environment_id: environmentId, page, page_size: pageSize }),
-		enabled: sessionsQueryable,
+		...sessionListQueryOptions($api, {
+			environment_id: environmentId,
+			profile_key: profileKey,
+			page,
+			page_size: pageSize,
+		}),
+		enabled: sessionsQueryable && !profileFilter.pending,
 		placeholderData: keepPreviousData,
 		// staleTime only controls freshness; this mounted-tab observer owns visibility refreshes.
 		...HOSTED_AGENT_SESSIONS_REFRESH_POLICY,
@@ -924,10 +1015,15 @@ function HostedAgentSessionsTab({ environmentId }: { environmentId: string }) {
 
 	return (
 		<div className="space-y-4">
+			{profileFilter.filter ? <ListToolbar filters={profileFilter.filter} /> : null}
 			<SessionFeed
 				sessions={sessions.data?.items ?? []}
-				isLoading={sessions.isLoading && !sessions.data}
-				emptyMessage={HOSTED_AGENT_SESSIONS_EMPTY_MESSAGE}
+				isLoading={(sessions.isLoading && !sessions.data) || profileFilter.pending}
+				emptyMessage={
+					profileKey === undefined
+						? HOSTED_AGENT_SESSIONS_EMPTY_MESSAGE
+						: AGENT_PROFILES_COPY.profileSessionsEmpty
+				}
 				showAgent={false}
 				sessionLink={(session) => agentSessionDetailLink(environmentId, session.id)}
 			/>
@@ -963,70 +1059,67 @@ export function ComputeStatusDetails({
 }) {
 	const status = deploymentStatusFromResource(deployment.resource.status);
 	return (
-		<div className="space-y-3 text-xs">
+		<div className={computeStatusDetailsClasses.root}>
 			{failure?.status.kind === "runtime_unavailable" && failure.code !== "storage_full" ? (
-				<p className="text-warning-muted-foreground" role="status">
-					iforge is checking this agent.
+				<p className={computeStatusDetailsClasses.warning} role="status">
+					{computeStatusDetailsCopy.checking}
 				</p>
 			) : failure ? (
 				<div
 					className={
 						failure.status.tone === "warning"
-							? "space-y-1 text-warning-muted-foreground"
-							: "space-y-1 text-destructive-muted-foreground"
+							? cn("space-y-1", computeStatusDetailsClasses.warning)
+							: computeStatusDetailsClasses.failure
 					}
 					role="status"
 				>
-					<p className="font-medium">{failure.title}</p>
-					<p className="line-clamp-2">{failure.reason}</p>
+					<p className={computeStatusDetailsClasses.failureTitle}>{failure.title}</p>
+					<p className={computeStatusDetailsClasses.failureReason}>{failure.reason}</p>
 				</div>
 			) : status.kind === "failed" ? (
-				<p className="text-destructive-muted-foreground" role="status">
-					The last compute change did not complete.
+				<p className={computeStatusDetailsClasses.destructive} role="status">
+					{computeStatusDetailsCopy.failed}
 				</p>
 			) : deploymentTransitionEscalated ? (
 				<div className="flex flex-wrap items-center justify-between gap-2" role="status">
-					<p className="text-warning-muted-foreground">
-						This change appears to be stuck. You can cancel it and try again.
-					</p>
+					<p className={computeStatusDetailsClasses.warning}>{computeStatusDetailsCopy.stuck}</p>
 					<DeploymentCancelAction deployment={deployment} />
 				</div>
 			) : status.kind === "restarting" ? (
 				<p className="inline-flex items-center gap-2 text-muted-foreground" role="status">
-					<Spinner className="size-3.5" /> Restarting
+					<Spinner className="size-3.5" /> {computeStatusDetailsCopy.restarting}
 				</p>
 			) : deploymentTransitionTimedOut ? (
-				<p className="text-warning-muted-foreground" role="status">
-					This compute change is taking longer than expected.
+				<p className={computeStatusDetailsClasses.warning} role="status">
+					{computeStatusDetailsCopy.slow}
 				</p>
 			) : status.kind === "updating" ? (
 				<p className="inline-flex items-center gap-2 text-muted-foreground" role="status">
-					<Spinner className="size-3.5" /> Updating compute settings.
+					<Spinner className="size-3.5" /> {computeStatusDetailsCopy.updating}
 				</p>
 			) : isStartingStatus(status) ? (
 				<p className="inline-flex items-center gap-2 text-muted-foreground" role="status">
-					<Spinner className="size-3.5" /> Startup is still in progress.
+					<Spinner className="size-3.5" /> {computeStatusDetailsCopy.starting}
 				</p>
 			) : status.kind === "stopping" ? (
-				<p className="text-muted-foreground" role="status">
-					Compute is stopping.
+				<p className={computeStatusDetailsClasses.neutral} role="status">
+					{computeStatusDetailsCopy.stopping}
 				</p>
 			) : status.kind === "stopped" ? (
-				<p className="text-muted-foreground" role="status">
-					Compute is stopped. Channels and {runtimeBrowserUiLabel(deployment.resource.spec.runtime)}{" "}
-					are unavailable.
+				<p className={computeStatusDetailsClasses.neutral} role="status">
+					{computeStatusDetailsCopy.stopped(deployment.resource.spec.runtime)}
 				</p>
 			) : status.kind === "deleting" ? (
-				<p className="text-muted-foreground" role="status">
-					Compute is being removed.
+				<p className={computeStatusDetailsClasses.neutral} role="status">
+					{computeStatusDetailsCopy.deleting}
 				</p>
 			) : status.kind === "deleted" ? (
-				<p className="text-muted-foreground" role="status">
-					Compute is no longer available.
+				<p className={computeStatusDetailsClasses.neutral} role="status">
+					{computeStatusDetailsCopy.deleted}
 				</p>
 			) : status.kind === "unknown" ? (
-				<p className="text-warning-muted-foreground" role="status">
-					iforge cannot confirm the current compute status.
+				<p className={computeStatusDetailsClasses.warning} role="status">
+					{computeStatusDetailsCopy.unknown}
 				</p>
 			) : null}
 		</div>
@@ -1061,187 +1154,115 @@ export function OverviewComputeSummary({
 	);
 }
 
+function prefersReducedMotion(): boolean {
+	return (
+		typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+	);
+}
+
+type InitialDeploymentExit = "idle" | "complete" | "revealing";
+
+/**
+ * When setup completes while its screen is open, the completed state stays readable
+ * for a moment, then the overlay fades into the agent overview on one reveal timeline.
+ * Reduced motion keeps the pause, which is information, and makes the reveal instant.
+ * Readiness is announced once, from a page-level region that outlives the screen.
+ */
+function useInitialDeploymentExit(showingProgress: boolean, running: boolean) {
+	const [wasShowingProgress, setWasShowingProgress] = useState(showingProgress);
+	const [exit, setExit] = useState<InitialDeploymentExit>("idle");
+	const [announcement, setAnnouncement] = useState<string | null>(null);
+	// Adjust during render so the screen never unmounts for a frame before the pause.
+	if (wasShowingProgress !== showingProgress) {
+		setWasShowingProgress(showingProgress);
+		if (wasShowingProgress && running) {
+			setAnnouncement(initialDeploymentCopy.ready);
+			setExit("complete");
+		}
+	}
+	useEffect(() => {
+		if (exit === "idle") return;
+		const timeout = window.setTimeout(
+			() => setExit(exit === "complete" && !prefersReducedMotion() ? "revealing" : "idle"),
+			exit === "complete" ? INITIAL_DEPLOYMENT_COMPLETE_PAUSE_MS : INITIAL_DEPLOYMENT_REVEAL_MS,
+		);
+		return () => window.clearTimeout(timeout);
+	}, [exit]);
+	return { exit: running ? exit : "idle", announcement };
+}
+
 export function InitialDeploymentPage({
 	deployment,
+	agentName,
+	avatarUrl = null,
 	failure = null,
 	deploymentTransitionTimedOut,
 	deploymentTransitionEscalated,
-	isCheckingDeployment,
-	onCheckDeploymentAgain,
 }: {
 	deployment: HostedDeployment;
+	agentName: string;
+	avatarUrl?: string | null;
 	failure?: DeploymentFailurePresentation | null;
 	deploymentTransitionTimedOut: boolean;
 	deploymentTransitionEscalated: boolean;
-	isCheckingDeployment: boolean;
-	onCheckDeploymentAgain: () => void;
 }) {
-	const status = deploymentStatusFromResource(deployment.resource.status);
-	const runtimeLabel = runtimeDisplayName(deployment.resource.spec.runtime);
+	const runtime = deployment.resource.spec.runtime;
+	// Polling and the automatic open continue while the visitor talks to support.
+	const contactSupport = (state: InitialDeploymentSupportState) =>
+		CHATWOOT_LIVE_CHAT_AVAILABLE ? (
+			<Button
+				type="button"
+				variant="outline"
+				size="sm"
+				onClick={() =>
+					openChatwootWithContext({
+						conversationAttributes: initialDeploymentSupportContext(deployment, state, Date.now()),
+						label: INITIAL_DEPLOYMENT_SUPPORT_LABEL,
+					})
+				}
+			>
+				<LifeBuoy />
+				{initialDeploymentCopy.contactSupport}
+			</Button>
+		) : null;
 	if (failure?.failedVerb === "create") {
-		const canRetry = canRetryInitialDeployment(failure);
 		return (
-			<DetailPanel className="border-destructive/30 bg-destructive-muted p-6 md:p-8">
-				<div data-testid="hosted-initial-deployment-panel" role="alert" className="space-y-5">
-					<div>
-						<h2 className="flex items-center gap-2 text-lg font-semibold">
-							<AlertCircle className="size-5 text-destructive" />
-							Agent setup failed
-						</h2>
-						<p className="mt-1 text-sm text-muted-foreground">
-							Setup stopped before this agent became ready.
-						</p>
-					</div>
-					<Alert variant="destructive">
-						<AlertCircle />
-						<AlertTitle>{failure.title}</AlertTitle>
-						<AlertDescription className="space-y-1">
-							<p>{failure.reason}</p>
-							<p>{failure.description}</p>
-						</AlertDescription>
-					</Alert>
-					{canRetry ? <StartComputeAction deployment={deployment} label="Retry startup" /> : null}
-				</div>
-			</DetailPanel>
+			<InitialDeploymentLaunch
+				agentName={agentName}
+				runtime={runtime}
+				avatarUrl={avatarUrl}
+				tone="failed"
+				title={initialDeploymentCopy.failureTitle}
+				detail={failure.reason}
+				actions={
+					<>
+						{canRetryInitialDeployment(failure) ? (
+							<StartComputeAction deployment={deployment} label={initialDeploymentCopy.retry} />
+						) : null}
+						{contactSupport("failed")}
+					</>
+				}
+			/>
 		);
 	}
-	const stages = [
-		{ status: "creating", label: "Cloud resources" },
-		{ status: "starting", label: "Agent software" },
-		{ status: "running", label: "Ready" },
-	] as const;
-	const activeStageIndex = status.kind === "starting" ? 1 : status.kind === "running" ? 2 : 0;
-	const activeStage =
-		activeStageIndex === 0
-			? {
-					label: "Preparing cloud resources",
-					description: "Creating a private environment and connecting your AI provider.",
-				}
-			: activeStageIndex === 1
-				? {
-						label: `Installing and starting ${runtimeLabel}`,
-						description:
-							"Provisioning a private workspace, installing the Agent, and confirming readiness.",
-					}
-				: {
-						label: "Ready",
-						description: "Setup is complete.",
-					};
+	const view = initialDeploymentPresentation(
+		deploymentStatusFromResource(deployment.resource.status),
+		deploymentTransitionTimedOut,
+		deploymentTransitionEscalated,
+		deploymentProvisioningPath(deployment),
+		deploymentAwaitingRuntimeUi(deployment),
+	);
 	return (
-		<DetailPanel
-			className={cn(
-				"p-6 md:p-8",
-				(deploymentTransitionTimedOut || deploymentTransitionEscalated) &&
-					"border-warning/30 bg-warning-muted",
-			)}
-		>
-			<div
-				data-testid="hosted-initial-deployment-panel"
-				role={deploymentTransitionTimedOut || deploymentTransitionEscalated ? "alert" : undefined}
-				className="space-y-6"
-			>
-				<div>
-					<h2 className="flex items-center gap-2 text-lg font-semibold">
-						{deploymentTransitionTimedOut || deploymentTransitionEscalated ? (
-							<AlertCircle className="size-5" />
-						) : null}
-						{deploymentTransitionEscalated
-							? "Setup appears to be stuck"
-							: deploymentTransitionTimedOut
-								? "Setup is taking longer than expected"
-								: `Setting up ${runtimeLabel}`}
-					</h2>
-					<p className="mt-1 text-sm text-muted-foreground">
-						{deploymentTransitionEscalated
-							? "We’ll keep checking automatically. If you want, cancel this setup and try again."
-							: deploymentTransitionTimedOut
-								? "Your agent may still be starting. We’ll keep checking automatically."
-								: "Setup usually takes about 7–10 minutes. It continues if you leave, and this page updates automatically while open."}
-					</p>
-				</div>
-				<div>
-					<div className="flex items-baseline justify-between gap-4">
-						<p
-							className="inline-flex items-center gap-2 text-base font-semibold"
-							role="status"
-							aria-live="polite"
-							aria-atomic="true"
-						>
-							{!deploymentTransitionTimedOut &&
-							!deploymentTransitionEscalated &&
-							status.kind !== "running" ? (
-								<span className="inline-flex" aria-hidden="true">
-									<Spinner className="size-3.5 shrink-0 text-primary" />
-								</span>
-							) : null}
-							{activeStage.label}
-						</p>
-						<p className="shrink-0 text-xs font-medium text-muted-foreground">
-							Step {activeStageIndex + 1} of {stages.length}
-						</p>
-					</div>
-					<p className="mt-2 text-sm text-muted-foreground">{activeStage.description}</p>
-					<ol aria-label="Deployment progress" className="mt-4 grid w-full grid-cols-3 gap-2">
-						{stages.map((stage, index) => {
-							const stageState =
-								status.kind === "running" || index < activeStageIndex
-									? "completed"
-									: index === activeStageIndex
-										? "active"
-										: "pending";
-							return (
-								<li
-									key={stage.status}
-									data-deployment-stage={stage.status}
-									data-stage-state={stageState}
-									aria-current={index === activeStageIndex ? "step" : undefined}
-									aria-label={`${stage.label}, ${stageState}`}
-								>
-									<div
-										aria-hidden="true"
-										className={cn(
-											"h-2 rounded-full",
-											stageState === "active"
-												? "bg-primary"
-												: stageState === "completed"
-													? "bg-primary/50"
-													: "bg-muted",
-										)}
-									/>
-									<p
-										aria-hidden="true"
-										className={cn(
-											"mt-2 text-xs",
-											stageState === "pending"
-												? "text-muted-foreground"
-												: "font-medium text-foreground",
-										)}
-									>
-										{stage.label}
-									</p>
-								</li>
-							);
-						})}
-					</ol>
-				</div>
-				{deploymentTransitionTimedOut || deploymentTransitionEscalated ? (
-					<div className="flex flex-wrap gap-2">
-						<Button
-							type="button"
-							variant="outline"
-							size="sm"
-							disabled={isCheckingDeployment}
-							onClick={onCheckDeploymentAgain}
-						>
-							{isCheckingDeployment ? <Spinner className="size-3.5" /> : <RefreshCw />}Check again
-						</Button>
-						{deploymentTransitionEscalated ? (
-							<DeploymentCancelAction deployment={deployment} />
-						) : null}
-					</div>
-				) : null}
-			</div>
-		</DetailPanel>
+		<InitialDeploymentLaunch
+			agentName={agentName}
+			runtime={runtime}
+			avatarUrl={avatarUrl}
+			tone={view.tone}
+			title={view.title}
+			expectation={view.expectation}
+			startedAtMs={initialDeploymentStartedAtMs(deployment.accepted_operation)}
+			actions={view.tone === "delayed" || view.tone === "stuck" ? contactSupport(view.tone) : null}
+		/>
 	);
 }
 
@@ -1249,6 +1270,7 @@ function OverviewTab({
 	agentId,
 	deployment,
 	agent,
+	agentName,
 	projectionStatus,
 	sessions,
 	sessionsLoading,
@@ -1256,10 +1278,13 @@ function OverviewTab({
 	onRetrySessions,
 	sessionLink,
 	eventStreamActive,
+	setupPreview = false,
+	staticPresentation = false,
 }: {
 	agentId: string;
 	deployment: HostedDeployment;
 	agent: components["schemas"]["AgentResponse"] | null | undefined;
+	agentName: string;
 	projectionStatus: HostedProjectionResolution<unknown>["status"];
 	sessions: SessionListItem[];
 	sessionsLoading: boolean;
@@ -1270,6 +1295,16 @@ function OverviewTab({
 		params: { id: string; sessionId: string };
 	};
 	eventStreamActive: boolean;
+	/**
+	 * Rendered behind the first-start card: runtime-backed modules stay in their
+	 * loading state, so they resolve in place once the agent is ready.
+	 */
+	setupPreview?: boolean;
+	/**
+	 * Behind the setup overlay: anything not known yet shows its empty presentation
+	 * rather than a skeleton, so the background is the static overview it becomes.
+	 */
+	staticPresentation?: boolean;
 }) {
 	const spec = deployment.resource.spec;
 	const primaryModel = spec.runtime_configuration.primary_model;
@@ -1326,6 +1361,7 @@ function OverviewTab({
 					: Settings;
 	const billingClient = useBillingClient();
 	const projectBindings = useAgentProjectBindings(agentId, { enabled: Boolean(agent) });
+	const profiles = useAgentProfiles(agentId, { enabled: Boolean(agent) });
 	const projectionLoading = projectionStatus === "loading";
 	const projectionUnavailable = projectionStatus !== "resolved" && !projectionLoading;
 	const workspaceProjectId = agent
@@ -1342,6 +1378,7 @@ function OverviewTab({
 	const runtimeSkills = useQuery({
 		queryKey: billingKeys.workspaceSkills(deployment.resource.id),
 		queryFn: () => billingClient.listWorkspaceSkills(deployment.resource.id),
+		enabled: !setupPreview,
 		retry: billingQueryRetry,
 		refetchInterval: eventStreamFallbackInterval(10_000, eventStreamActive),
 	});
@@ -1351,19 +1388,23 @@ function OverviewTab({
 		workspaceProjectId,
 		workspaceResolution === "ready",
 	);
-	const pluginDesiredState = useQuery(
-		agentPluginDesiredStateQueryOptions(useOpenApi(), agentId, eventStreamActive),
-	);
+	const pluginDesiredState = useQuery({
+		...agentPluginDesiredStateQueryOptions(useOpenApi(), agentId, eventStreamActive),
+		enabled: !setupPreview,
+	});
 	const pluginOverview = agentPluginOverviewState({
 		plugins: pluginDesiredState.data?.plugins,
-		isLoading: pluginDesiredState.isLoading,
+		isLoading: setupPreview || pluginDesiredState.isLoading,
 		error: shouldBlockQueryError(pluginDesiredState.error, pluginDesiredState.data)
 			? pluginDesiredState.error
 			: null,
 	});
+	const noPlugins = agentPluginOverviewState({ plugins: [], isLoading: false, error: null });
 	const pluginsModule = {
 		description:
-			pluginOverview.kind === "loading" ? (
+			staticPresentation && pluginOverview.kind !== "ready" && noPlugins.kind === "ready" ? (
+				noPlugins.description
+			) : pluginOverview.kind === "loading" ? (
 				<OverviewDescriptionSkeleton label="plugins" />
 			) : pluginOverview.kind === "error" ? (
 				"Unavailable right now"
@@ -1371,38 +1412,58 @@ function OverviewTab({
 				pluginOverview.description
 			),
 	};
+	const skillsKnown =
+		!setupPreview &&
+		!runtimeSkills.isLoading &&
+		!managedSkills.isLoading &&
+		!workspaceSkills.isLoading &&
+		workspaceResolution === "ready";
 	const skillsModule =
-		runtimeSkills.isLoading ||
-		managedSkills.isLoading ||
-		workspaceSkills.isLoading ||
-		workspaceResolution === "loading"
-			? { description: <OverviewDescriptionSkeleton label="skills" /> }
-			: shouldBlockQueryError(runtimeSkills.error, runtimeSkills.data) ||
-					shouldBlockQueryError(managedSkills.error, managedSkills.data) ||
-					shouldBlockQueryError(workspaceSkills.error, workspaceSkills.data) ||
-					workspaceResolution === "unavailable"
-				? { description: "Unavailable right now" }
-				: overviewWorkspaceSkillsModule(
-						[
-							...(runtimeSkills.data?.items ?? []),
-							...(managedSkills.data?.skills ?? []),
-							...(workspaceSkills.data ?? []),
-						].map((skill) => skill.skill_key),
-					);
-	const vaultsModule = useOverviewVaultsModule({
+		staticPresentation && !skillsKnown
+			? overviewWorkspaceSkillsModule([])
+			: setupPreview ||
+					runtimeSkills.isLoading ||
+					managedSkills.isLoading ||
+					workspaceSkills.isLoading ||
+					workspaceResolution === "loading"
+				? { description: <OverviewDescriptionSkeleton label="skills" /> }
+				: shouldBlockQueryError(runtimeSkills.error, runtimeSkills.data) ||
+						shouldBlockQueryError(managedSkills.error, managedSkills.data) ||
+						shouldBlockQueryError(workspaceSkills.error, workspaceSkills.data) ||
+						workspaceResolution === "unavailable"
+					? { description: "Unavailable right now" }
+					: overviewWorkspaceSkillsModule(
+							[
+								...(runtimeSkills.data?.items ?? []),
+								...(managedSkills.data?.skills ?? []),
+								...(workspaceSkills.data ?? []),
+							].map((skill) => skill.skill_key),
+						);
+	const projectVaults = useOverviewVaultsModule({
 		projectIds: workspaceProjectId ? effectiveAgentProjectIds(projectBindings.data ?? []) : [],
 		resolution: workspaceResolution,
 	});
-	const memoriesModule = useOverviewMemoriesModule();
-	const connectorsModule = useOverviewConnectorsModule();
+	const vaultsModule =
+		staticPresentation && workspaceResolution !== "ready"
+			? { description: agentOverviewSummary("vaults", 0) }
+			: projectVaults;
+	const memoriesModule = useOverviewMemoriesModule({ staticWhileLoading: staticPresentation });
+	const connectorsModule = useOverviewConnectorsModule({ staticWhileLoading: staticPresentation });
+	const projectsKnown = Boolean(agent && projectBindings.data);
 	const overviewContent = {
 		projects: overviewProjectsModule({
-			bindings: {
-				count: agent && projectBindings.data ? linkedAgentProjectCount(projectBindings.data) : null,
-				isLoading: projectionLoading || projectBindings.isLoading,
-				isUnavailable: projectionUnavailable,
-				error: projectBindings.error,
-			},
+			bindings:
+				staticPresentation && !projectsKnown
+					? { count: 0, isLoading: false, isUnavailable: false, error: null }
+					: {
+							count:
+								agent && projectBindings.data
+									? linkedAgentProjectCount(projectBindings.data)
+									: null,
+							isLoading: projectionLoading || projectBindings.isLoading,
+							isUnavailable: projectionUnavailable,
+							error: projectBindings.error,
+						},
 		}),
 		skills: {
 			...skillsModule,
@@ -1419,7 +1480,7 @@ function OverviewTab({
 		connectors: connectorsModule,
 	};
 	const overview = (
-		<div className="flex flex-col gap-8">
+		<div className={hostedAgentOverviewClasses.root}>
 			<AgentOverviewTools>
 				<AgentDashboardOverview agentId={agentId} deployment={deployment} />
 				<OverviewNavigationCard
@@ -1429,6 +1490,7 @@ function OverviewTab({
 					icon={AGENT_SECTION_NAVIGATION_ITEMS.channels.icon}
 					tint={AGENT_SECTION_NAVIGATION_ITEMS.channels.tint}
 					link={agentSectionLink(agentId, "channels")}
+					prominent
 				/>
 				<OverviewNavigationCard
 					id="model-provider"
@@ -1436,7 +1498,9 @@ function OverviewTab({
 					icon={AGENT_SECTION_NAVIGATION_ITEMS.ai.icon}
 					tint={AGENT_SECTION_NAVIGATION_ITEMS.ai.tint}
 					description={
-						providers.isLoading || managedModelCatalog.isLoading ? (
+						staticPresentation && (providers.isLoading || managedModelCatalog.isLoading) ? (
+							model
+						) : providers.isLoading || managedModelCatalog.isLoading ? (
 							<OverviewDescriptionSkeleton label="model and provider" />
 						) : shouldBlockQueryError(providers.error, providers.data) ||
 							shouldBlockQueryError(managedModelCatalog.error, managedModelCatalog.data) ? (
@@ -1484,13 +1548,13 @@ function OverviewTab({
 				<AgentOverviewStatusCard
 					agentId={agentId}
 					section="settings"
-					title="Compute"
+					title={agentOverviewCopy.compute}
 					icon={Cpu}
-					tint="bg-identity-4-bg text-identity-4-fg"
+					tint={hostedAgentOverviewClasses.computeTint}
 					description={
 						<span
 							data-overview-compute-status
-							className="flex items-center gap-2"
+							className={hostedAgentOverviewClasses.computeStatus}
 							title={`Agent status: ${computeStatusPresentation.label}`}
 						>
 							<StatusDot status={computeStatusPresentation.tone} />
@@ -1520,6 +1584,13 @@ function OverviewTab({
 					/>
 				</AgentOverviewStatusCard>
 			</AgentOverviewActivity>
+			<AgentProfilesOverview
+				agentId={agentId}
+				agentName={agentName}
+				agentType={agent?.agent_type ?? deployment.resource.spec.runtime}
+				profiles={profiles.data}
+				linkSessions
+			/>
 			<AgentOverviewCapabilities agentId={agentId} variant="hosted" content={overviewContent} />
 		</div>
 	);
@@ -1534,8 +1605,6 @@ function OverviewTab({
 // ── Runtime UI ───────────────────────────────────────────────────────────────
 
 const RUNTIME_UI_LAUNCH_TOAST_ID = "runtime-ui-launch";
-const RUNTIME_UI_WITHDRAWN_DESCRIPTION =
-	"Your agent keeps running. Chat with it through channels, or use Terminal.";
 export function ConsoleTab({
 	deployment,
 	runtime,
@@ -1744,8 +1813,8 @@ export function ConsoleTab({
 				credentialError !== null ? (
 					<EmptyState
 						icon={AlertCircle}
-						title={`${browserUiLabel} could not be opened`}
-						description="iforge couldn't establish this browser session."
+						title={runtimeConsoleCopy.openFailed(browserUiLabel)}
+						description={browserHandoffFailureMessage("failed", browserUiLabel)}
 						action={
 							<Button
 								type="button"
@@ -1796,25 +1865,23 @@ export function ConsoleTab({
 }
 
 function FilesTab({ deployment, url }: { deployment: HostedDeployment; url: string }) {
-	const status = deploymentStatusFromResource(deployment.resource.status);
-	const isRunning = isRunningStatus(status);
-	const isStarting = isStartingStatus(status);
+	const view = agentFilesPresentation(deployment);
 
-	if (status.kind === "stopped") {
+	if (view.state === "stopped") {
 		return <StoppedAgentState deployment={deployment} />;
 	}
 
-	if (!isRunning) {
+	if (view.state !== "running") {
 		return (
 			<EmptyState
 				icon={FolderOpen}
-				title={isStarting ? startingTitle() : "Agent is not running"}
-				description={
-					isStarting
-						? "Files opens once your agent and its private Workspace service are ready. This page updates automatically."
-						: `Start the agent to browse its Workspace. Current status: ${deploymentStatusLabel(status).toLowerCase()}.`
+				title={view.title}
+				description={view.description}
+				action={
+					canStartDeployment(deploymentStatusFromResource(deployment.resource.status)) ? (
+						<StartComputeAction deployment={deployment} />
+					) : null
 				}
-				action={canStartDeployment(status) ? <StartComputeAction deployment={deployment} /> : null}
 			/>
 		);
 	}
@@ -1849,14 +1916,14 @@ function FilesFrame({
 			{bootstrap === "error" ? (
 				<EmptyState
 					icon={FolderOpen}
-					title="Files could not be opened"
-					description="We could not authenticate your Files session. Refresh the page and try again."
+					title={agentSurfaceCopy.filesCouldnTBeOpened}
+					description="We couldn't authenticate your Files session. Refresh the page and try again."
 				/>
 			) : bootstrap === "pending" ? (
 				<EmptyState
 					icon={FolderOpen}
 					title="Opening Files…"
-					description="Authenticating your private Workspace session."
+					description="Authenticating your private workspace session."
 				/>
 			) : (
 				<iframe
@@ -1908,22 +1975,9 @@ function RuntimeUiAccessDialog({
 	onRetryRuntimeAccess: () => Promise<RuntimeUiCredentials | null>;
 }) {
 	const label = runtimeBrowserUiLabel(runtime);
-	const desktopBridge = useDesktopBridge();
 
-	const openRuntime = useCallback(async () => {
+	const openRuntime = useCallback(() => {
 		if (!windowTarget) return;
-		if (desktopBridge) {
-			try {
-				if (await desktopBridge.openRuntimeWindow(windowTarget)) return;
-			} catch {
-				// Fall through to the existing user-facing launch error.
-			}
-			toast.error(`Couldn't open ${label}`, {
-				id: RUNTIME_UI_LAUNCH_TOAST_ID,
-				description: "iforge couldn't create the runtime window.",
-			});
-			return;
-		}
 		const popup = openSecureRuntimeWindow(window.open.bind(window), windowTarget);
 		if (!popup) {
 			toast.error(`Couldn't open ${label}`, {
@@ -1933,7 +1987,7 @@ function RuntimeUiAccessDialog({
 			return;
 		}
 		trackRuntimeWindow(deployment.resource.id, popup);
-	}, [deployment.resource.id, desktopBridge, label, windowTarget]);
+	}, [deployment.resource.id, label, windowTarget]);
 
 	return (
 		<div className="flex items-center gap-1.5">
@@ -1992,13 +2046,6 @@ function LiveToolFrame({
 	);
 }
 
-const TERMINAL_STATUS_LABELS: Record<HostedTerminalStatus, string> = {
-	connecting: "Connecting",
-	connected: "Connected",
-	reconnecting: "Reconnecting",
-	disconnected: "Disconnected",
-};
-
 const TERMINAL_STATUS_TONES: Record<HostedTerminalStatus, StatusTone> = {
 	connecting: "warning",
 	connected: "success",
@@ -2012,7 +2059,7 @@ function TerminalStatusIndicator({ status }: { status: HostedTerminalStatus }) {
 	return (
 		<div className="flex items-center gap-2 text-xs text-muted-foreground">
 			<StatusDot status={TERMINAL_STATUS_TONES[status]} className="size-2" />
-			<span>{TERMINAL_STATUS_LABELS[status]}</span>
+			<span>{terminalCopy.status[status]}</span>
 		</div>
 	);
 }
@@ -2029,33 +2076,14 @@ function TerminalTab({
 	standalone: boolean;
 }) {
 	const status = deploymentStatusFromResource(deployment.resource.status);
-	const terminalAvailable = deploymentTerminalIsAvailable(deployment);
-	const isStarting = isStartingStatus(status);
+	const view = agentTerminalPresentation(deployment);
 	const label = agentName;
 	const client = useBillingClient();
-	const desktopBridge = useDesktopBridge();
 	const terminal = useSensitiveAction(({ id }: { id: string }) => client.createTerminalSession(id));
 	const { isPending: isOpeningTerminal, execute: createTerminalSession } = terminal;
 	const [terminalStatus, setTerminalStatus] = useState<HostedTerminalStatus>("connecting");
 	const [reconnectRequest, setReconnectRequest] = useState(0);
-	const openTerminalWindow = useCallback(async () => {
-		if (desktopBridge) {
-			try {
-				if (
-					await desktopBridge.openTerminalWindow(
-						new URL(terminalWindowHref, window.location.href).href,
-					)
-				)
-					return;
-			} catch {
-				// Fall through to the existing user-facing launch error.
-			}
-			toast.error("Couldn't open Terminal", {
-				id: TERMINAL_WINDOW_LAUNCH_TOAST_ID,
-				description: "iforge couldn't create the terminal window.",
-			});
-			return;
-		}
+	const openTerminalWindow = useCallback(() => {
 		const popup = openSecureRuntimeWindow(window.open.bind(window), terminalWindowHref);
 		if (!popup) {
 			toast.error("Couldn't open Terminal", {
@@ -2065,26 +2093,22 @@ function TerminalTab({
 			return;
 		}
 		trackRuntimeWindow(deployment.resource.id, popup);
-	}, [deployment.resource.id, desktopBridge, terminalWindowHref]);
+	}, [deployment.resource.id, terminalWindowHref]);
 	const requestWebsocketUrl = useCallback(async () => {
 		const session = await createTerminalSession({ id: deployment.resource.id });
 		return session.websocket_url ?? "";
 	}, [createTerminalSession, deployment.resource.id]);
 
-	if (status.kind === "stopped") {
+	if (view.state === "stopped") {
 		return <StoppedAgentState deployment={deployment} />;
 	}
 
-	if (!terminalAvailable) {
+	if (view.state !== "available") {
 		return (
 			<EmptyState
 				icon={TerminalSquare}
-				title={isStarting ? startingTitle() : "Agent is not running"}
-				description={
-					isStarting
-						? "The browser terminal opens once your agent is running. This page updates automatically."
-						: `Start the agent to open a terminal. Current status: ${deploymentStatusLabel(status).toLowerCase()}.`
-				}
+				title={view.title}
+				description={view.description}
 				action={canStartDeployment(status) ? <StartComputeAction deployment={deployment} /> : null}
 			/>
 		);
@@ -2097,7 +2121,9 @@ function TerminalTab({
 				type="button"
 				variant="outline"
 				size="sm"
-				aria-label={terminalStatus === "disconnected" ? "Retry terminal" : "Reconnect terminal"}
+				aria-label={
+					terminalStatus === "disconnected" ? terminalCopy.retryLabel : terminalCopy.reconnectLabel
+				}
 				disabled={
 					isOpeningTerminal || terminalStatus === "connecting" || terminalStatus === "reconnecting"
 				}
@@ -2105,7 +2131,7 @@ function TerminalTab({
 			>
 				{isOpeningTerminal ? <Spinner className="size-3.5" /> : <RefreshCw className="size-3.5" />}
 				<span className="hidden sm:inline">
-					{terminalStatus === "disconnected" ? "Retry" : "Reconnect"}
+					{terminalStatus === "disconnected" ? terminalCopy.retry : terminalCopy.reconnect}
 				</span>
 			</Button>
 			{standalone ? null : <OpenInNewWindowButton label="Terminal" onClick={openTerminalWindow} />}
@@ -2113,7 +2139,12 @@ function TerminalTab({
 	);
 
 	return (
-		<LiveToolFrame icon={TerminalSquare} title="Terminal" detail={label} action={terminalAction}>
+		<LiveToolFrame
+			icon={TerminalSquare}
+			title={terminalCopy.title}
+			detail={label}
+			action={terminalAction}
+		>
 			<HostedTerminalPanel
 				requestWebsocketUrl={requestWebsocketUrl}
 				reconnectRequest={reconnectRequest}
@@ -2264,7 +2295,7 @@ function AiProviderTab({
 					selected={bindingMode === "configured" && primaryProviderChoice === MANAGED_AI_CHOICE}
 					icon={<ProviderIcon provider={MANAGED_PROVIDER_ID} />}
 					title={MANAGED_PROVIDER_LABEL}
-					description="No setup required. Usage draws from your Wallet."
+					description={aiBindingCopy.managedDescription}
 				/>
 				<EntityChoiceCard
 					onClick={() => setBindingMode("unmanaged")}
@@ -2275,9 +2306,9 @@ function AiProviderTab({
 						</IconChip>
 					}
 					title={authCardLabel("unmanaged")}
-					description="Configure model access inside the agent."
+					description={aiBindingCopy.unmanagedDescription}
 				/>
-				{providers.isLoading ? <EntityCardSkeleton titleBadge trailingBadge /> : null}
+				{providers.isLoading ? <EntityCardSkeleton align="start" titleBadge trailingBadge /> : null}
 				{shouldBlockQueryError(providers.error, providers.data) ? (
 					<div className="@2xl/main:col-span-2">
 						<ApiErrorPanel
@@ -2317,8 +2348,8 @@ function AiProviderTab({
 					);
 				})}
 				<EntityAddCard
-					title="Add a provider"
-					description="Connect OpenAI, Anthropic, or another endpoint."
+					title={aiBindingCopy.addProvider}
+					description={aiBindingCopy.addProviderDescription}
 					onClick={() => setAddProviderOpen(true)}
 				/>
 			</div>
@@ -2357,7 +2388,7 @@ function AiProviderTab({
 				</p>
 			) : null}
 
-			<div className="flex items-center gap-2">
+			<div className={hostedAgentOverviewClasses.computeStatus}>
 				<Button
 					disabled={
 						!dirty || !managedPrimaryModelReady || updateDeployment.isPending || updateInProgress
@@ -2391,7 +2422,7 @@ function ChannelsSyncState({
 		<EmptyState
 			icon={isChecking ? <Spinner className="size-5" /> : Link2}
 			title="Getting channels ready"
-			description="Your agent is finishing setup. This usually takes a few minutes, and this page checks automatically."
+			description="Your agent is finishing setup. This page checks automatically and updates when channels are ready."
 			action={
 				<div className="flex flex-wrap justify-center gap-2">
 					<Button
@@ -2427,24 +2458,6 @@ function AgentChannelCard({ headerClassName, ...props }: AgentChannelCardProps) 
 			headerClassName={cn(AGENT_CHANNEL_CARD_HEADER_CLASS, headerClassName)}
 		/>
 	);
-}
-
-function agentChannelLinkUnavailableReason({
-	bot,
-	agentType,
-	linkedProviders,
-}: {
-	bot: AgentChannelCardItem;
-	agentType: HostedRuntime;
-	linkedProviders: ReadonlySet<string> | undefined;
-}): string | null {
-	if (!bot.available || !bot.canLink || bot.status.toLowerCase() !== "active") {
-		return bot.maxLinks !== null ? "At capacity" : "Unavailable";
-	}
-	if (agentProviderLinkStatusUnknown(agentType, bot.provider, linkedProviders)) {
-		return "Agent link status unavailable";
-	}
-	return null;
 }
 
 function ChannelsTab({
@@ -2655,7 +2668,7 @@ function ChannelsTab({
 					link.reset();
 					acceptLinkedChannel(existing);
 					toast.info("Bot already linked", {
-						description: "Using the existing link for this Agent.",
+						description: "Using the existing link for this agent.",
 					});
 					return;
 				}
@@ -2741,28 +2754,28 @@ function ChannelsTab({
 		);
 	}
 	return (
-		<div data-agent-channels className="flex flex-col gap-8">
+		<div data-agent-channels className={hostedAgentOverviewClasses.root}>
 			<AgentChannelBotsSection
 				kind="clawdi"
 				title="iforge bots"
-				description="iforge-managed bots available to your account."
+				description={agentChannelSectionCopy.clawdiDescription}
 				bots={cardGroups.clawdiBots}
 				isLoading={botPool.isLoading}
 				error={shouldBlockQueryError(botPool.error, botPool.data) ? botPool.error : null}
 				onRetry={() => void botPool.refetch()}
-				emptyTitle="No iforge bots available"
+				emptyTitle={agentChannelSectionCopy.clawdiEmpty}
 				renderBot={renderBot}
 			/>
 
 			<AgentChannelBotsSection
 				kind="custom"
 				title="Custom bots"
-				description="Bots and WhatsApp accounts whose connection you manage."
+				description={agentChannelSectionCopy.customDescription}
 				bots={cardGroups.customBots}
 				isLoading={channels.isLoading}
 				error={shouldBlockQueryError(channels.error, channels.data) ? channels.error : null}
 				onRetry={() => void channels.refetch()}
-				emptyTitle="No custom bots yet"
+				emptyTitle={agentChannelSectionCopy.customEmpty}
 				action={
 					<Button
 						data-agent-add-custom-bot
@@ -2928,38 +2941,34 @@ function AgentChannelBotsSection({
 		<section
 			data-agent-channel-section={kind}
 			tabIndex={-1}
-			className="flex min-w-0 scroll-mt-6 flex-col gap-3 outline-none"
+			className={agentChannelSectionClasses.section}
 		>
-			<div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-				<div className="min-w-0 flex-1">
+			<div className={agentChannelSectionClasses.header}>
+				<div className={agentChannelSectionClasses.copy}>
 					<SectionLabel count={bots.length}>{title}</SectionLabel>
-					<p className="mt-1 min-w-0 break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">
-						{description}
-					</p>
+					<p className={agentChannelSectionClasses.description}>{description}</p>
 				</div>
-				{action ? <div className="flex min-w-0 flex-wrap">{action}</div> : null}
+				{action ? <div className={agentChannelSectionClasses.actions}>{action}</div> : null}
 			</div>
 			{error ? (
 				<ApiErrorPanel error={error} title={`Couldn't load ${title}`} onRetry={onRetry} />
 			) : null}
 			{isLoading && bots.length === 0 ? (
 				<div role="status" className={CHANNEL_CARD_GRID_CLASS}>
-					<span className="sr-only">Loading {title}</span>
-					<EntityCardSkeleton actions />
-					<EntityCardSkeleton actions />
+					<span className={agentChannelSectionClasses.loadingLabel}>Loading {title}</span>
+					<ChannelCardSkeleton headerClassName={AGENT_CHANNEL_CARD_HEADER_CLASS} />
+					<ChannelCardSkeleton headerClassName={AGENT_CHANNEL_CARD_HEADER_CLASS} />
 				</div>
 			) : bots.length > 0 ? (
 				<div className={CHANNEL_CARD_GRID_CLASS}>
 					{bots.map((bot) => (
-						<div key={bot.id} className="h-full min-w-0">
+						<div key={bot.id} className={agentChannelSectionClasses.item}>
 							{renderBot(bot)}
 						</div>
 					))}
 				</div>
 			) : !isLoading && !error ? (
-				<div className="min-w-0 rounded-lg border border-dashed px-4 py-5 text-sm text-muted-foreground">
-					{emptyTitle}
-				</div>
+				<div className={agentChannelSectionClasses.empty}>{emptyTitle}</div>
 			) : null}
 		</section>
 	);
@@ -3005,14 +3014,14 @@ function AgentChannelBotCard({
 			onClick={replacementRequired ? undefined : () => void onLink(false).catch(() => undefined)}
 		>
 			{linking ? <Spinner className="size-3.5" /> : <Link2 className="size-3.5" />}
-			{linking ? "Linking…" : "Link"}
+			{linking ? agentChannelSectionCopy.linking : agentChannelSectionCopy.link}
 		</Button>
 	);
 	const deleteAction =
 		bot.visibility === "private" && !bot.link ? (
 			<ConfirmAction
 				title={`Delete ${bot.name}?`}
-				description="This deletes the Custom bot, its Agent links, and its paired chats. This can't be undone."
+				description="This deletes the custom bot, its agent links, and its paired chats. This can't be undone."
 				confirmLabel="Delete custom bot"
 				destructive
 				onConfirm={onDelete}
@@ -3031,7 +3040,10 @@ function AgentChannelBotCard({
 			</ConfirmAction>
 		) : null;
 	return (
-		<div data-agent-channel-account-id={bot.id} className="h-full min-w-0">
+		<div data-agent-channel-account-id={bot.id} className="flex h-full min-w-0 flex-col gap-2">
+			{bot.provider === "discord" ? (
+				<DiscordConnectionIssueAlert issue={bot.connection_issue} />
+			) : null}
 			{bot.link ? (
 				<ConnectedChannelGroup
 					link={bot.link}
@@ -3049,7 +3061,7 @@ function AgentChannelBotCard({
 				<AgentChannelCard
 					provider={bot.provider}
 					title={bot.name}
-					state={unavailableReason ?? "Available"}
+					state={unavailableReason ?? agentChannelSectionCopy.available}
 					actions={
 						<div className="flex min-w-0 items-center gap-2">
 							{deleteAction}
@@ -3222,12 +3234,14 @@ function LinkedChannelRow({
 								) : (
 									<QrCode className="size-3.5" />
 								)}
-								{creatingPairCode ? "Generating…" : "Pair"}
+								{creatingPairCode
+									? agentChannelSectionCopy.generating
+									: agentChannelSectionCopy.pair}
 							</Button>
 							<ConfirmAction
-								title={`Unlink ${name}?`}
-								description={<p>{agentName} will stop answering through this bot.</p>}
-								confirmLabel="Unlink"
+								title={agentChannelUnlinkCopy(name, agentName).title}
+								description={<p>{agentChannelUnlinkCopy(name, agentName).description}</p>}
+								confirmLabel={agentChannelSectionCopy.unlink}
 								destructive
 								onConfirm={onUnlink}
 							>
@@ -3241,12 +3255,12 @@ function LinkedChannelRow({
 									{unlinking ? (
 										<>
 											<Spinner className="size-3.5" />
-											Unlinking…
+											{agentChannelSectionCopy.unlinking}
 										</>
 									) : (
 										<>
 											<Link2Off className="size-3.5" />
-											<span>Unlink</span>
+											<span>{agentChannelSectionCopy.unlink}</span>
 										</>
 									)}
 								</Button>
@@ -3363,14 +3377,16 @@ function LanguageTimezoneSettingsSection({ deployment }: { deployment: HostedDep
 
 	return (
 		<SettingsSection
-			title="Language & timezone"
-			description="Language and time zone used by this agent."
+			title={agentSettingsCopy.languageTimezone.title}
+			description={agentSettingsCopy.languageTimezone.description}
 		>
-			<div className="flex w-full flex-col gap-4">
-				<LiveNote>Changes apply to this agent.</LiveNote>
-				<div className="grid gap-4 sm:grid-cols-2">
-					<div className="flex flex-col gap-1.5">
-						<Label htmlFor="hosted-agent-language">Language</Label>
+			<div className={settingsClasses.locale}>
+				<LiveNote>{agentSettingsCopy.languageTimezone.note}</LiveNote>
+				<div className={settingsClasses.localeFields}>
+					<div className={settingsClasses.field}>
+						<Label htmlFor="hosted-agent-language">
+							{agentSettingsCopy.languageTimezone.language}
+						</Label>
 						<Select
 							items={LANGUAGE_SELECT_ITEMS}
 							value={language || "default"}
@@ -3380,7 +3396,9 @@ function LanguageTimezoneSettingsSection({ deployment }: { deployment: HostedDep
 								<SelectValue />
 							</SelectTrigger>
 							<SelectContent>
-								<SelectItem value="default">Agent default</SelectItem>
+								<SelectItem value="default">
+									{agentSettingsCopy.languageTimezone.agentDefault}
+								</SelectItem>
 								{LANGUAGE_OPTIONS.map((option) => (
 									<SelectItem key={option.code} value={option.code}>
 										{option.label}
@@ -3389,8 +3407,10 @@ function LanguageTimezoneSettingsSection({ deployment }: { deployment: HostedDep
 							</SelectContent>
 						</Select>
 					</div>
-					<div className="flex flex-col gap-1.5">
-						<Label htmlFor="hosted-agent-timezone">Timezone</Label>
+					<div className={settingsClasses.field}>
+						<Label htmlFor="hosted-agent-timezone">
+							{agentSettingsCopy.languageTimezone.timezone}
+						</Label>
 						<TimezoneCombobox
 							id="hosted-agent-timezone"
 							value={timezone}
@@ -3413,7 +3433,7 @@ function LanguageTimezoneSettingsSection({ deployment }: { deployment: HostedDep
 						}
 					>
 						{updateDeployment.isPending ? <Spinner className="size-3.5" /> : null}
-						Save changes
+						{agentSettingsCopy.languageTimezone.save}
 					</Button>
 				</div>
 			</div>
@@ -3456,7 +3476,7 @@ function ComputeSettingsSections({
 				} catch {
 					toast.error("Agent deployed, but details couldn’t load", {
 						id: `checkout-deployment-${checkoutDeploymentId}`,
-						description: "Retrying loads the deployed Agent without repeating checkout.",
+						description: "Retrying loads the deployed agent without repeating checkout.",
 						duration: Number.POSITIVE_INFINITY,
 						action: {
 							label: "Retry",
@@ -3484,13 +3504,7 @@ function ComputeSettingsSections({
 	const canStop = canStopDeployment(deploymentStatus);
 	const canStart = canStartDeployment(deploymentStatus);
 	const canRestart = canRestartDeployment(deploymentStatus);
-	const primaryLifecycleAction: "stop" | "start" =
-		canStop ||
-		deploymentStatus.kind === "stopping" ||
-		deploymentStatus.kind === "restarting" ||
-		deploymentStatus.kind === "updating"
-			? "stop"
-			: "start";
+	const primaryLifecycleAction = deploymentPrimaryLifecycleAction(deploymentStatus);
 	const canRunPrimaryLifecycleAction = primaryLifecycleAction === "stop" ? canStop : canStart;
 	const rawComputePlanSlug = deployment.current_plan_slug;
 	const computePlanSlug =
@@ -3500,7 +3514,7 @@ function ComputeSettingsSections({
 	const currentSubscription = deployment.commercial_display?.compute_subscription;
 	const fundingSource = computeFundingSource(computePlanSlug, currentSubscription);
 	const dunningState = computeDunningState(deployment);
-	const terminalRecovery = dunningState?.recoveryTarget.kind === "start_new" ? dunningState : null;
+	const terminalRecovery = dunningState?.recoveryTarget?.kind === "start_new" ? dunningState : null;
 	const hasWalletFallback = terminalRecovery?.fundingSource === "wallet";
 	const pendingPlanSlug = pendingComputePlanSlug(currentSubscription);
 	const tierLabel = computeTierLabel(computePlanSlug);
@@ -3548,24 +3562,36 @@ function ComputeSettingsSections({
 			? { label: subscriptionLifecycle.badgeLabel, tone: subscriptionLifecycle.badgeTone }
 			: { label: "Unavailable", tone: "neutral" },
 	);
-	const actionRecoveryTarget = terminalRecovery?.recoveryTarget ?? computeRecovery.recoveryTarget;
+	const actionRecoveryTarget =
+		terminalRecovery?.recoveryTarget ??
+		computeRecovery.recoveryTarget ??
+		detachedStoreRecoveryTarget(deployment);
 	const canOfferStartNew = actionRecoveryTarget?.kind === "start_new";
-	const computeCardView = computeSubscriptionCardView({
-		status: computeRecovery.status,
-		planSlug: computePlanSlug ?? rawComputePlanSlug,
-		fundingSource:
-			fundingSource === "included_basic"
-				? "included"
-				: fundingSource === "stripe" || fundingSource === "wallet"
-					? fundingSource
-					: "unavailable",
-		priceCents: currentPriceCents,
-		currency: currentSubscription?.currency ?? "usd",
-		billingTermMonths: currentBillingTerm,
-		scheduleVerb: computeRecovery.schedule?.verb ?? subscriptionLifecycle?.dateVerb ?? null,
-		scheduleAt: computeRecovery.schedule?.at ?? subscriptionLifecycle?.dateAt,
-		scheduleFallback: computeRecovery.schedule?.fallback ?? undefined,
-	});
+	const storeManagement = fundingSource === "store" ? currentSubscription?.store_management : null;
+	const computeCardView =
+		fundingSource === "store"
+			? storeSubscriptionCardView({
+					planSlug: computePlanSlug ?? rawComputePlanSlug,
+					billingTermMonths: currentBillingTerm,
+					management: storeManagement,
+					fallbackStatus: computeRecovery.status,
+				})
+			: computeSubscriptionCardView({
+					status: computeRecovery.status,
+					planSlug: computePlanSlug ?? rawComputePlanSlug,
+					fundingSource:
+						fundingSource === "included_basic"
+							? "included"
+							: fundingSource === "stripe" || fundingSource === "wallet"
+								? fundingSource
+								: "unavailable",
+					priceCents: currentPriceCents,
+					currency: currentSubscription?.currency ?? "usd",
+					billingTermMonths: currentBillingTerm,
+					scheduleVerb: computeRecovery.schedule?.verb ?? subscriptionLifecycle?.dateVerb ?? null,
+					scheduleAt: computeRecovery.schedule?.at ?? subscriptionLifecycle?.dateAt,
+					scheduleFallback: computeRecovery.schedule?.fallback ?? undefined,
+				});
 	const pendingPlanCopy = pendingPlanSlug
 		? pendingPlanScheduleCopy(
 				pendingPlanSlug,
@@ -3646,7 +3672,7 @@ function ComputeSettingsSections({
 	}
 
 	return (
-		<div className="flex flex-col gap-8">
+		<div className={hostedAgentOverviewClasses.root}>
 			{computeManagement.target ? (
 				<PlanChangeController
 					open={planChangeOpen}
@@ -3657,7 +3683,10 @@ function ComputeSettingsSections({
 				/>
 			) : null}
 
-			<SettingsSection title="Compute plan" description="Compute resources for this hosted agent.">
+			<SettingsSection
+				title={agentSettingsCopy.computePlan.title}
+				description={agentSettingsCopy.computePlan.description}
+			>
 				<ComputeSubscriptionCard
 					headingLevel={3}
 					view={computeCardView}
@@ -3666,13 +3695,19 @@ function ComputeSettingsSections({
 					badges={
 						hasWalletFallback ? (
 							<Badge variant="outline" className="font-normal text-muted-foreground">
-								Wallet fallback
+								{agentSettingsCopy.computePlan.walletFallback}
 							</Badge>
 						) : null
 					}
 					notice={
-						pendingPlanCopy || computeManagementReason || createUnavailableMessage ? (
+						fundingSource === "store" ||
+						pendingPlanCopy ||
+						computeManagementReason ||
+						createUnavailableMessage ? (
 							<div className="flex flex-col gap-1 text-xs text-muted-foreground">
+								{fundingSource === "store" ? (
+									<StoreSubscriptionNotice management={storeManagement} />
+								) : null}
 								{pendingPlanCopy ? (
 									<p className="font-medium text-warning-muted-foreground">{pendingPlanCopy}</p>
 								) : null}
@@ -3688,7 +3723,7 @@ function ComputeSettingsSections({
 							onPlanChange={() => setPlanChangeOpen(true)}
 							onStartNew={null}
 							cancelCopy={{
-								title: `Cancel ${tierLabel} subscription?`,
+								title: computeSubscriptionCancelTitle(tierLabel),
 								description: <p>{subscriptionCancellationCopy.description}</p>,
 								confirmLabel: subscriptionCancellationCopy.confirmLabel,
 								successDescription: (result) =>
@@ -3706,18 +3741,21 @@ function ComputeSettingsSections({
 				/>
 			</SettingsSection>
 
-			<SettingsSection title="Agent controls" description="Restart, stop, or start this agent.">
+			<SettingsSection
+				title={agentSettingsCopy.controls.title}
+				description={agentSettingsCopy.controls.description}
+			>
 				<ComputeStatusDetails
 					deployment={deployment}
 					failure={deploymentFailurePresentation(deployment)}
 					deploymentTransitionTimedOut={deploymentTransitionTimedOut}
 					deploymentTransitionEscalated={deploymentTransitionEscalated}
 				/>
-				<div className="flex flex-wrap gap-2.5">
+				<div className={settingsClasses.controls}>
 					<ConfirmAction
-						title="Restart agent?"
-						description={<p>This restarts the whole agent.</p>}
-						confirmLabel="Restart agent"
+						title={deploymentLifecycleConfirmCopy.restart.title}
+						description={<p>{deploymentLifecycleConfirmCopy.restart.description}</p>}
+						confirmLabel={deploymentLifecycleConfirmCopy.restart.confirmLabel}
 						onConfirm={() => runAction(() => runLifecycleAction("restart"))}
 					>
 						<Button variant="outline" size="sm" disabled={lifecycle.isPending || !canRestart}>
@@ -3726,19 +3764,14 @@ function ComputeSettingsSections({
 							) : (
 								<RefreshCw className="size-3.5" />
 							)}
-							Restart
+							{agentSettingsCopy.controls.restart}
 						</Button>
 					</ConfirmAction>
 					{primaryLifecycleAction === "stop" ? (
 						<ConfirmAction
-							title="Stop agent?"
-							description={
-								<p>
-									This pauses its browser tools, terminal, sessions, and channels until you start it
-									again.
-								</p>
-							}
-							confirmLabel="Stop agent"
+							title={deploymentLifecycleConfirmCopy.stop.title}
+							description={<p>{deploymentLifecycleConfirmCopy.stop.description}</p>}
+							confirmLabel={deploymentLifecycleConfirmCopy.stop.confirmLabel}
 							onConfirm={() => runAction(() => runLifecycleAction("stop"))}
 						>
 							<Button
@@ -3749,13 +3782,13 @@ function ComputeSettingsSections({
 								{lifecycle.isPending && lifecycle.variables?.action === "stop" ? (
 									<Spinner className="size-3.5" />
 								) : null}
-								Stop
+								{agentSettingsCopy.controls.stop}
 							</Button>
 						</ConfirmAction>
 					) : (
 						<StartComputeAction
 							deployment={deployment}
-							label="Start"
+							label={agentSettingsCopy.controls.start}
 							variant="outline"
 							disabled={
 								lifecycle.isPending ||
@@ -3771,15 +3804,17 @@ function ComputeSettingsSections({
 			</SettingsSection>
 
 			<SettingsSection
-				title="Danger zone"
-				description="Permanently delete this agent."
+				title={agentSettingsCopy.dangerZone.title}
+				description={agentSettingsCopy.dangerZone.description}
 				variant="destructive"
 			>
-				<div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+				<div className={settingsClasses.deleteRow}>
 					<div>
-						<div className="text-sm font-medium">Delete this agent</div>
-						<p className="text-xs text-muted-foreground">
-							Deletes this agent and its saved data. This can’t be undone.
+						<div className={settingsClasses.deleteTitle}>
+							{agentSettingsCopy.dangerZone.deleteTitle}
+						</div>
+						<p className={settingsClasses.deleteDescription}>
+							{agentSettingsCopy.dangerZone.deleteDescription}
 						</p>
 					</div>
 					<DeleteComputeAction

@@ -81,6 +81,137 @@ uv run ruff format --check .
 uv run python -m compileall app scripts tests alembic
 ```
 
+## Object storage and upload capacity
+
+Snapshot, event-generation chunk, and event-append uploads release their
+request transaction before the object write. After writing, they reacquire
+current user/key authority, scope, Agent fencing, and row locks, then repeat
+identity, receipt, and content/head checks before publishing. A concurrent
+change returns a conflict; a revoked credential cannot publish a stored object.
+Batch sync can therefore update the same Session while its upload is waiting.
+This follows [SQLAlchemy's short-transaction guidance](https://docs.sqlalchemy.org/en/20/errors.html#queuepool-limit-of-size-x-overflow-y-reached-connection-timed-out-timeout-z).
+
+New snapshot keys are `session-snapshots/v1/<user>/<session>/<hash>-<uuid>.json`.
+Each attempt owns its object, so a late storage completion or failed database
+commit cannot overwrite committed bytes. Existing `Session.file_key` values,
+including legacy overwrite keys, remain readable. Failed publication leaves
+an unreferenced object for collection; retries write a fresh object. Snapshot
+publication has a two-minute deadline after storage completes. Owner content,
+message-page, and Markdown export reads load authorized metadata first and
+release their database transaction before fetching snapshot bytes or event
+chunks. Search navigation reacquires a short transaction after storage.
+
+Snapshot search documents use the stable `snapshot` revision and diff by
+message position, chunk index, role, and content checksum. Re-uploads preserve
+unchanged rows; the published search revision remains `snapshot:<content_hash>`
+and commits with the content metadata and projection. Readers accept both the
+stable document revision and legacy hash-qualified rows, which convert on the
+next upload. Navigation checks the live published revision against the loaded
+content in the same SQL statement. During a rolling deploy, older readers may
+temporarily miss converted snapshots; older writers remain readable by the new
+backend. No migration or client update is required.
+
+Done: `scripts/test.sh backend tests/test_session_search.py` exits 0 using
+throwaway PostgreSQL, including row preservation, legacy conversion, rollback,
+cancellation, and navigation fencing checks.
+
+All S3 operations, including body reads and sweep listings/deletes, have a
+30-second caller deadline including admission. Botocore uses a five-second
+connect timeout, ten-second read timeout, and standard retries with two total
+attempts. These are [per-attempt settings](https://botocore.amazonaws.com/v1/documentation/api/latest/reference/config.html),
+so the async facade also enforces the total deadline. Storage errors return a
+sanitized 503 with `Retry-After: 1`. Python cannot cancel a running boto3 thread:
+each process admits at most eight operations, and a timed-out operation retains
+its slot until the actual work finishes. Waiting callers do not enqueue more
+executor work. An upload timeout never publishes its eventual result.
+
+The channels worker runs `SessionSnapshotRetentionWorker` every five minutes
+for S3 stores. It lists at most 1,000 objects per run, advances its cursor
+across runs, and limits each run to 60 seconds. It collects only well-formed
+keys in the new snapshot prefix older than 24 hours. Unreferenced keys enter
+`session_snapshot_gc_candidates` and receive a further 24-hour reader grace
+from that observation, even if the object was published much earlier. The
+expand-only migration leaves existing rows and objects untouched; older code
+ignores the table, and a worker with no table skips collection. An empty table
+starts discovery and cannot delete anything until the grace expires. Downgrade
+only forgets candidates and never deletes stored objects.
+
+At most 1,000 due candidates are processed per run, independently of listing
+progress. A fresh database check immediately before each delete preserves all
+current Session keys through a primary-key lookup using the Session UUID in
+the object key. Malformed UUID keys are never deleted. Shares copy bytes into
+`session-share-sources/`, outside this sweep's prefix, so share inventory is
+never scanned. The publication deadline prevents old unreferenced attempts
+from becoming current again. Database sessions close before storage I/O. The
+separate reader grace protects requests that already loaded a key before it
+was superseded; S3 reads themselves have a 30-second deadline. Legacy keys are
+outside this sweep. Restarts restart the listing cursor safely while retaining
+candidate timestamps; repeated deletes are idempotent, including a delete that
+succeeded before a database failure. Never apply an expiry lifecycle rule to
+the live snapshot prefix. Local file stores are outside this S3 inventory sweep.
+
+Follow-up: inventory collection of event chunks whose object write succeeded
+but whose row/receipt publication failed. The existing event-retention worker
+collects recorded abandoned/superseded generations, while unrecorded chunk
+objects need a separate prefix inventory policy.
+
+Inspect one page without deleting anything, using the configured S3 store and
+database:
+
+```bash
+cd backend
+uv run python -m app.workers.session_snapshots --dry-run
+```
+
+Done: output is `snapshot_sweep candidates=<due-unreferenced-count> dry_run=True`;
+no candidates are recorded in dry-run mode and no object
+keys, credentials, or contents are printed. The existing channels-worker
+process installs the periodic sweep automatically; no separate cron is needed.
+
+Verify uploads, deadlines, and collection with disposable PostgreSQL and the
+local S3 HTTP fixture:
+
+```bash
+scripts/test.sh backend tests/test_session_upload_pool.py tests/test_file_store_s3.py tests/test_session_events.py tests/test_sessions.py
+```
+
+Done: blocked writes leave a two-slot pool available to same-Session batches,
+runtime manifests, and sync lease refresh; revoked keys and failed writes do
+not publish; trickling responses hit the caller deadline; collection preserves
+live references, grace periods, pagination limits, and dry runs.
+
+Telegram `getUpdates` already releases authentication before its bounded local
+wait, and its proxy releases before provider I/O. SSE authentication, lease,
+and visibility queries already own short sessions. Telegram binding-fenced
+webhook delivery and command/menu reconciliation still retain their existing
+transaction fences across HTTP; those paths need a separate deadline review
+without weakening retirement/ownership guarantees.
+
+## Channel provider URLs
+
+Operator-configured Discord and Telegram API base URLs must use HTTPS and a
+public hostname or address; the Discord Gateway setting requires WSS. They are
+checked without DNS pre-validation; the transport resolves the host when
+connecting. Account URL overrides, provider-supplied Gateway Resume URLs and
+agent webhook URLs still require DNS validation. URL-validation lookup timeouts
+and resolution failures return `503` with `Retry-After: 1`; unsafe URL shapes and
+private targets return `400`. Gateway worker failures use its existing reconnect
+boundary. See [URL validation](../backend/app/services/url_security.py).
+
+The Telegram `channel_url_validation_ms` request stage measures the synchronous
+URL parsing and public-host checks. DNS and connection setup are measured in
+`channel_provider_ms`.
+
+The public URL resolver uses `loop.getaddrinfo` with its existing three-second
+deadline. Uvicorn's uvloop resolver runs independently of application
+`asyncio.to_thread` work, such as S3 I/O and archive processing. The standard
+asyncio loop uses the default executor for DNS. Every returned address is
+checked before the dial cap, and safe webhook delivery still pins the validated
+addresses. See [public HTTP delivery](../backend/app/services/safe_public_http.py).
+
+Done: `scripts/test.sh backend tests/test_channel_provider_http.py tests/test_url_security.py tests/test_safe_public_http.py tests/test_discord_gateway_resource_boundary.py`
+exits 0 with passing tests (Docker required).
+
 ## Discord Gateway ownership
 
 [`DiscordAdvisorySession`](../backend/app/services/discord_advisory_session.py)
@@ -182,11 +313,12 @@ invariant. Every first-party production module is clean in its owned gate.
 The strict-equivalent production audit reports 38 diagnostics across one
 retained standard-mode adapter and one runtime-observation compatibility
 module with byte-frozen symbols; the other 207 production files are
-strict-clean. The five reviewed SDK boundary owners have these exact gates:
+strict-clean. The six reviewed SDK boundary owners have these exact gates:
 
 | SDK boundary | Gate / diagnostics | Locked upstream and first-party normalization |
 | --- | --- | --- |
 | `core/sentry.py` | strict / 0 | `sentry-sdk==2.68.0`; typed `Event`/`Hint` enter one recursive object boundary, credential-shaped keys are redacted, and no SDK response enters application state. |
+| `core/posthog.py` | strict / 0 | `posthog==7.39.2`; typed, content-free captures use deterministic UUIDs and a final property allowlist; SDK delivery never changes business state. |
 | `services/composio.py` | strict / 0 | `composio==0.21.1`, `composio-client==1.43.0`, `mcp==2.0.0`; generated request types and exact first-party Pydantic wire models cover every consumed SDK/MCP result, while SDK error families map to sanitized domain failures. |
 | `services/file_store_s3.py` | strict / 0 | `boto3==1.43.67`, `botocore==1.43.67`, `boto3-stubs==1.43.67`, `boto3-stubs-full==1.43.67`, and `botocore-stubs==1.43.67`; the all-in-one generated service bundle resolves the complete public `boto3.client` overload while the S3 literal overload returns the generated `S3Client`. The runtime construction call is unchanged, and the adapter validates operation metadata, error payloads, `StreamingBody`, and bytes before returning. |
 | `services/memory_provider_mem0.py` | standard / 23 | Optional `mem0ai==2.0.18` publishes no `py.typed`; strict-mode missing-stub and Unknown diagnostics stay localized to the two official lazy import blocks and the six public operation callables. Construction uses the public `MemoryClient` path, each consumed operation is checked for existence and callability, and strict Pydantic wire models validate add/search/list/count/get/update/delete results before domain conversion. The official backend image installs the extra, while source deployments may omit it and retain builtin memory. See the [official export](https://github.com/mem0ai/mem0/blob/v2.0.18/mem0/__init__.py) and [client source](https://github.com/mem0ai/mem0/blob/v2.0.18/mem0/client/main.py). |
@@ -254,7 +386,7 @@ strict debt above; `inventory` reports all four areas above.
 `scripts/outbound_api_governance.py` mechanically parses import statements in
 all 209 production modules. It requires exact equality for the 27 third-party
 import roots and 14 reviewed external/network import families, and confines
-SDKs with dynamic or incomplete upstream typing to five first-party boundary
+SDKs with dynamic or incomplete upstream typing to six first-party boundary
 owners. A new or stale root or owner fails until it is explicitly reviewed.
 Unreviewed stacks including `requests`, `aiohttp`, `urllib3`,
 `urllib.request`, `http.client`, `grpc`, `ftplib`, `imaplib`, `poplib`,
@@ -378,6 +510,79 @@ Conventions:
   `Operations(MigrationContext.configure(...))`, and isolate scratch tables in a
   temporary schema.
 
+## API key issuance
+
+Users cannot create personal API keys. `POST /v1/auth/keys` and its
+`/api/auth/keys` alias always return 410, with no request-body validation or
+key issuance:
+
+```json
+{"detail":"API keys can no longer be created. Run `iforge auth login` (use `--no-open` on a server). Existing keys keep working until revoked."}
+```
+
+CLI login uses Clerk OAuth Device Authorization Grant, including on servers
+with `iforge auth login --no-open`. `--manual` only pastes an existing key.
+Settings → API Keys lists and revokes existing keys; it has no creation UI.
+Existing keys retain their permissions and expiry behavior.
+
+Dashboard-authenticated `GET /v1/auth/keys` returns an array of metadata:
+`id`, `label`, `key_prefix`, `created_at`, nullable `last_used_at`, `expires_at`,
+`revoked_at`, and nullable `scopes`. It never returns `raw_key` or `key_hash`.
+`scopes: null` means full access for a legacy/internal key. Managed keys and
+revoked keys are hidden. `DELETE /v1/auth/keys/{key_id}` returns
+`{"status":"revoked"}`; it soft-revokes owned, unmanaged keys. List and revoke
+retain their `/api` aliases and dashboard authentication gate.
+
+Internal issuers use the admin route or the Hosted/platform contracts.
+`POST /v1/admin/auth/keys` permits optional `expires_in_days` from 1 through 365;
+omitted expiry/scopes retain non-expiring/full-access issuance, and audit
+details include `has_expiry`. Internal creation returns `ApiKeyCreated`, the
+same metadata as the list plus `raw_key` (once only).
+
+The retired CLI `/cli/auth/device`, `/poll`, `/lookup`, `/approve`, and `/deny`
+routes are not registered under either `/v1` or `/api`; requests return 404.
+CLI login uses Clerk OAuth device authorization. The backend exposes only
+`/v1/cli/auth/oauth/config` and `/oauth/revoke` for that flow.
+See [API compatibility](api-compatibility.md#personal-key-issuance-exception).
+
+Done: `scripts/test.sh backend tests/test_auth_keys.py tests/test_cli_oauth_auth.py tests/test_admin_endpoints.py`
+exits 0 against the runner's throwaway database.
+
+## Credential-kind request metrics
+
+`clawdi_backend_authenticated_requests_total` counts successful authentications
+once at the auth dependency boundary, including requests subsequently rejected
+by route authorization. Invalid/expired credentials are not counted. Its only
+labels are `kind` and `surface`; they never contain keys, IDs, or user data.
+
+- `kind`: `personal_api_key`, `env_api_key`, `managed_legacy_key`, `runtime_key`,
+  `clerk_oauth_cli`, `clerk_session`, `dev_bypass`, `mcp_bridge_token`,
+  `platform_workload`, `admin_key`.
+- `surface`: `user`, `mcp_bridge`, `admin`, `platform`, `v2_runtime`.
+
+Admin compatibility fallback is counted on its platform/runtime surface rather
+than as an admin-route request. OAuth token exchange and capability/share links
+are excluded. The existing Prometheus multiprocess registry aggregates workers.
+Counters reset with the multiprocess directory on deployment; compare readings
+from the same running instance for deltas.
+
+Session content SSE revalidation does not increment this request counter;
+the initial auth dependency records the request once. Counter failures are
+logged without rejecting authentication.
+
+Set `METRICS_BEARER_TOKEN` in deployment configuration before exposing these
+counts, and update any scrapers to send the token. The existing auth code rejects
+missing/incorrect tokens with 401 when configured. To inspect a local backend
+whose token is already available in the shell:
+
+```bash
+curl -fsS -H "Authorization: Bearer ${METRICS_BEARER_TOKEN}" http://localhost:8000/metrics \
+  | rg '^clawdi_backend_authenticated_requests_total'
+```
+
+Done: `scripts/test.sh backend tests/test_metrics.py` verifies bearer protection,
+fixed labels, and aggregation across processes.
+
 ## Generated API client
 
 `packages/shared/src/api/api.generated.ts` is generated from FastAPI OpenAPI.
@@ -473,6 +678,10 @@ checks remain mandatory; a URL prefix or client-supplied header never selects
 the pool for an ordinary route. Platform credentials must be read from this
 pool to authenticate even while ordinary traffic is saturated.
 
+Successful workload authentication rolls back its SELECT-only transaction before
+returning. This releases the single control connection before drift-summary or
+observation reads open their separate RR session on that same pool.
+
 Each API process reserves one control transaction connection and one separate
 control runtime-source snapshot connection, both without overflow. A source
 read holds its authorization transaction while opening a consistent snapshot;
@@ -486,13 +695,9 @@ pre-ping I/O. A bounded task group cancels and joins unfinished checkouts on
 failure or cancellation; existing cleanup returns all reserved connections.
 Renders run concurrently. Connections stay reserved across commits and repairs,
 so no manifest can hold auth while competing for a second checkout.
-The shared eight-slot web pool still supports four concurrent manifests and
-retains all eight connections after bursts (pool size 8, overflow 0), rather
-than discarding overflow connections and repeatedly initializing replacements.
-Connections remain lazy; this changes retention, not the maximum connection
-budget. The pool remains fully available to other traffic when manifests are
-idle. Neither
-control slot is borrowed. Signed Project Skill downloads retain only immutable
+The shared ten-slot web pool supports five concurrent manifests and retains
+connections after bursts (pool size 10, overflow 0). Connections remain lazy. The pool remains fully available to other traffic when manifests are
+idle. Neither control slot is borrowed. Signed Project Skill downloads retain only immutable
 file metadata and close their read-only lookup before object storage I/O.
 JWT signature/JWKS verification precedes pair acquisition; principal authority
 is still resolved under the original transaction locks afterwards.
@@ -580,6 +785,38 @@ Use `/v1/admin/agents` for new local debugging. `/v1/admin/environments`
 remains a compatibility alias, but admin routes are hidden from the public
 OpenAPI schema.
 
+### Workload scope operations
+
+Inspect `GET /v1/admin/platform/workload-clients/{client_id}/provider-environment-verifier`
+with `X-Admin-Key` to obtain the current authority revision. Generic scope updates
+use `PUT /v1/admin/platform/workload-clients/{client_id}/scopes` with the same
+header and `{expected_revision, scopes, reason}`. Send the complete nonempty,
+unique approved scope set. A real change requires the current revision and an
+active client; a stale revision returns 409. A retry with the current scope set
+returns 200 and its current revision even if the supplied revision is stale,
+without creating another scope-change audit event.
+
+Generic updates must preserve `platform:provider-environment:repair` exactly.
+Adding or removing it returns 409; use the dedicated verifier grant/revoke flow
+described in [AI Providers](ai-providers.md#restoring-a-corrupted-credential-environment).
+
+Revocation takes effect at the next request authentication, without waiting for
+the token's 300-second expiry. **Every already-issued token carrying a removed
+scope is rejected**, including when it requests a route that only requires
+another scope still granted to the client. Issue tokens with the remaining scopes
+for subsequent calls. Additive grants preserve existing tokens whose scopes
+remain authorized. This behavior comes from the per-request grant check in
+[`platform_workload_auth.py`](../backend/app/services/platform_workload_auth.py).
+
+With the Docker test runner available, verify these contracts:
+
+```bash
+scripts/test.sh backend tests/test_platform_workload_oauth.py -k 'scopes or scope_changes or single_control_slot'
+```
+
+Done: scope protection, retry, revocation, and real single-connection-pool reads
+pass, and the command exits 0.
+
 Global runtime configuration uses the registered `app_settings` surface. The
 first setting, `clerk_cli_oauth`, is one atomic JSON value; there are no
 per-user overrides or environment fallbacks. List/read/update it with the
@@ -589,11 +826,19 @@ existing admin key:
 curl -sS -X PUT http://localhost:8000/v1/admin/settings/clerk_cli_oauth \
   -H "X-Admin-Key: ${ADMIN_API_KEY}" \
   -H "Content-Type: application/json" \
-  -d '{"value":{"enabled":true,"schema_version":1,"issuer":"https://clerk.example","client_id":"client_cli","application_id":"oauthapp_cli","redirect_uri":"http://127.0.0.1:18473/oauth/callback","audience":"clawdi-cloud-api","authorized_parties":["https://accounts.example"]}}'
+  -d '{"value":{"enabled":true,"schema_version":1,"issuer":"https://clerk.example","client_id":"client_cli","application_id":"oauthapp_cli","audience":"clawdi-cloud-api","authorized_parties":["https://accounts.example"]}}'
 ```
 
 Done: the command returns HTTP 200 JSON containing
 `"key":"clerk_cli_oauth"` and the canonicalized whole value.
+
+The CLI OAuth `redirect_uri` retirement is complete: revision `c4a8e2d6f913`
+removed stored callbacks after the tolerant model shipped, and the current
+strict model rejects that field. The cleanup preserves other settings and is
+idempotent; downgrade cannot reconstruct the removed callback.
+
+Done: `scripts/test.sh backend tests/test_cli_oauth_redirect_uri_migration.py tests/test_cli_oauth_auth.py tests/test_app_settings.py`
+passes against the isolated PostgreSQL runner.
 
 The value is strictly validated and canonicalized before the setting and its
 control-plane audit event commit together. JWT signatures are verified against
@@ -678,7 +923,7 @@ Protocol references:
 The channels-worker role is non-proxied. Port 8000 is the worker process-local
 health/metrics listener, not an externally routed API endpoint. When running
 that process directly, or from inside its container/network namespace,
-`curl -fsS http://127.0.0.1:8000/metrics | rg 'msg_router_channel_(queue|retention)'`
+`curl -fsS -H "Authorization: Bearer $METRICS_BEARER_TOKEN" http://127.0.0.1:8000/metrics | rg 'msg_router_channel_(queue|retention)'`
 prints the queue and retention metric families.
 
 ## SSE cancellation ownership
@@ -896,3 +1141,195 @@ the timer, response serialization/sending and dependency cleanup are not all
 attributed. Existing slow/error-only logging, credential redaction and expected
 long-poll suppression remain in effect. Instrumentation establishes attribution,
 not a performance gain.
+
+## Product analytics and operational metrics
+
+Cloud, Hosted and web are producers for **one PostHog project**. Cloud follows
+Hosted's canonical `docs/v2/2026-08-29-posthog-event-registry.md`: snake_case
+`object_action` events, shared Clerk `distinct_id`, bounded properties and no
+PII, tokens, content, paths or free-text errors. Configure the same
+`POSTHOG_API_KEY` and `POSTHOG_HOST` as Hosted; an unset key is a no-op. Cloud
+uses the official Python SDK pinned in `backend/uv.lock` (`7.39.2`). The release
+workflow always writes `POSTHOG_API_KEY` to Kamal's backend secrets, including
+an empty value (capture disabled); a nonempty value must be a safe `phc_` project
+token. Use Hosted's project token, not a personal API key. No new
+analytics store, pipeline or Cloud admin analytics API is introduced.
+
+| Metric / prior gap | Existing component extended |
+| --- | --- |
+| Connected activation and successful feature mutations | Cloud `core/posthog.py`, committed route/service producers. |
+| Human activity, feature views and acquisition | Existing web `hosted/posthog.ts` SDK pageviews and identity bridge; no parallel view events. |
+| CLI traffic | Existing server `authenticated_requests_total{kind="clerk_oauth_cli"}` and HTTP RED; the CLI has no analytics producer. |
+| Request latency/errors and degraded connector authentication | Existing `services/metrics.py`, request timing middleware and connector failure mapping. |
+| Cohorts, funnels and product aggregates | Existing PostHog insights; Hosted owns deployment, provisioning and revenue reporting. |
+
+Cloud never labels lazy local user creation as signup: Hosted's verified Clerk
+creation time owns `signed_up_at`. Connected registration is distinct from
+Hosted deployment. Human engagement uses identified browser/desktop `$pageview`
+activity by bounded `feature`, not daemon polling or AI traffic. The web SDK
+owns history-change pageviews; pageleave is disabled because time-on-page is
+unused. It does not use DOM autocapture or session recording. A browser left
+open without navigation does not produce a
+new daily activity event.
+
+Cloud events have `source=cloud` and integer `schema_version=1`. Business
+mutations stage capture on their owning transaction: commit enqueues, rollback
+discards, and nested savepoint commits wait for their parent. Event UUIDs and
+`$insert_id` bind the event name, Clerk subject and stable business key/revision.
+Capture is best effort; a crash or full SDK queue can lose an event.
+
+[PostHog event deduplication](https://posthog.com/docs/data/events#event-deduplication)
+requires the same **UUID, event name, timestamp and distinct ID**, and occurs
+eventually during storage merges. A repeated `$insert_id` alone is insufficient.
+Connector credentials success normalizes the provider's timezone-aware
+`created_at` to UTC. List reads and polling never capture. Missing, invalid or
+timezone-less timestamps skip capture. With analytics enabled, credentials
+success reuses `get_owned_account`
+for this metadata; a read failure skips telemetry without changing the success
+response. Duplicate records can remain visible before PostHog merges them.
+
+| Event | Trigger | Properties (types) | Owner |
+| --- | --- | --- | --- |
+| `user_enrolled` | First committed Cloud user mirror, not Clerk signup | common properties only | Cloud auth |
+| `agent_connected` | First positive Connected registration evidence; excludes Hosted identities | common properties only | Cloud agents |
+| `session_synced` | First successful content sync per new Session, after commit | `protocol: snapshot-v1\|events-v1`, `session_id: opaque UUID`, optional `agent_id: opaque UUID`, `has_messages: bool\|null`, `message_count: int\|null` | Cloud sessions |
+| `project_created` | Committed user-created Project | `feature: projects` | Cloud projects |
+| `skill_saved` | Committed new/changed skill revision; unchanged replays skipped | `feature: skills` | Cloud skills |
+| `vault_created` | Committed new Vault | `feature: vault` | Cloud vault |
+| `channel_connected` | Committed new bot-agent link | `feature: channels` | Cloud channels |
+| `share_created` | Committed Project or Session share | `feature: sharing`, `resource_type: project\|session` | Cloud sharing |
+| `invitation_created`, `invitation_accepted` | Committed invitation creation / acceptance | `feature: sharing` | Cloud sharing |
+| `connector_connection_started` | Provider successfully creates an OAuth attempt | `feature: connectors` | Cloud connectors |
+| `connector_connected` | Successful credentials mutation with a stable provider creation timestamp | `feature: connectors` | Cloud connectors |
+| `$pageview` | Existing SDK initial/history-change view | `feature: bounded surface enum\|null`, `$host: hostname`, `source: web\|desktop`, `schema_version: int 1`; auth features also have bounded acquisition categories | Web/desktop |
+| `agent_setup_opened` | Add Agent dialog becomes visible | `source: web\|desktop`, `schema_version: int 1` | Web/desktop |
+
+Web requires the Hosted build gate, a nonempty token and the exact production
+HTTPS hostname `cloud.clawdi.ai`; localhost, previews and other hosts cannot
+initialize, identify or capture. Web honors DNT and SDK opt-out. Existing `identify`
+links anonymous history to the Clerk subject, and sign-out resets it. The Vault
+request page is excluded. Final SDK filtering removes URLs, pathnames, raw
+referrers, DOM text, IPs and arbitrary properties. `$host` is a hostname only;
+`feature` adds `sign_up`, `sign_in`, `deploy` to the existing product surfaces.
+Person identity retains only `clerk_id`; backend Hosted owns profile enrichment.
+The final property filter preserves the SDK's `$process_person_profile` boolean
+so `person_profiles: "identified_only"` also applies to anonymous pageviews.
+
+The three successful-sync callers hold the Session row lock and use durable
+`first_synced_at` evidence. Snapshot batch hash changes can clear
+`content_uploaded_at`, so that field cannot determine first sync. The durable
+marker is written even when capture is disabled and rolls back with content.
+Only the first emission runs the events-v1 message COUNT. Revisions, append
+retries, generation replacement and snapshot-to-events upgrades never recapture.
+The event key is the Session UUID and its timestamp is immutable `created_at`.
+The migration conservatively marks **all pre-existing Sessions** at rollout:
+their first-upload history cannot be recovered reliably, and replaying history
+could exhaust usage. Pending pre-rollout Sessions are consequently not counted.
+No migration-time events or backfill captures are sent.
+
+Other Cloud events are attached to committed creations or actual changed skill
+versions; unchanged writes return before capture. Agent registration records
+positive first-registration evidence; invitation acceptance removes its pending
+invitation. No read/poll path produces a Cloud event. OAuth connection attempts
+are observed, but OAuth completion has no mutation/webhook producer here; it is
+not inferred repeatedly from connection lists.
+
+Sign-up/sign-in pageviews receive bounded acquisition source and UTM/referrer
+categories. Source is `direct`, `google`, `bing`, `github`, `x`, `linkedin`,
+`newsletter`, `referral`, `other`; medium is `none`, `organic`, `cpc`, `social`,
+`email`, `referral`, `other`; campaign is `none`, `launch`, `onboarding`,
+`newsletter`, `other`. Unknown input becomes `other`. Marketing landing capture
+belongs to Hosted; Cloud auth-entry views do not count as marketing landing
+visits.
+
+The owner reports that the shared project has enabled **Discard client IP data**,
+the recommended GDPR privacy setting because IP addresses are personal data.
+Without it, ingestion may populate `$ip` from the HTTP request even when the SDK
+does not send `$ip`. No custom IP sentinel or stripping mechanism is used.
+Cloud retains `posthog_disable_geoip=True`: the SDK emits `$geoip_disable=True`,
+since a backend's location is not the user's location. In the installed Python
+SDK `7.39.2`, capture adds `$os`, `$os_version`, Linux `$os_distro`,
+`$python_runtime`, `$python_version`, `$lib`, `$lib_version`, and `$is_server`;
+it does not add `$ip` or a hostname. The documented `before_send` hook keeps only
+the content-free product properties, Clerk subject and SDK processing metadata,
+removing OS/runtime information. A real-SDK test checks the final outgoing
+payload without sending any network request.
+
+After enabling IP discard, the owner should verify whether web events still
+have `$geoip_country_code`. PostHog documents that GeoIP transformations can
+enrich before IP discard, but project configuration determines actual coverage.
+If country disappears, a follow-up can attach trusted Cloudflare `CF-IPCountry`
+as a bounded server-side `country` property; this change does not implement it.
+No project settings or live telemetry APIs were read or changed here.
+
+Official choices and references:
+
+| Choice | Official reference |
+| --- | --- |
+| Web `identify` with Clerk subject, `reset` on logout; server `distinct_id` uses the same subject | [Identifying users](https://posthog.com/docs/product-analytics/identify), [Python capture](https://posthog.com/docs/libraries/python) |
+| `person_profiles: "identified_only"`; preserve `$process_person_profile`; non-person server events must use `$process_person_profile: false` | [Person profiles](https://posthog.com/docs/product-analytics/person-profiles). All current Cloud events require a real user's Clerk subject; no machine/anonymous server events are emitted. |
+| Retry identity uses the documented `uuid`, event name, timestamp and distinct ID | [Event deduplication](https://posthog.com/docs/data/events#event-deduplication), [Python capture](https://posthog.com/docs/libraries/python) |
+| Server `disable_geoip=True` / `$geoip_disable=True` and minimal no-PII filtering with `before_send` | [Python GeoIP and event filtering](https://posthog.com/docs/libraries/python), [upstream capture source](https://github.com/PostHog/posthog-python/blob/main/posthog/client.py), [system context source](https://github.com/PostHog/posthog-python/blob/main/posthog/utils.py). The payload test exercises the installed lockfile version, not upstream HEAD. |
+| Project-level IP discard; no ineffective JS `ip` option | [Data storage privacy](https://posthog.com/docs/privacy/data-storage), [IP fallback](https://posthog.com/tutorials/web-redact-properties#hiding-customer-ip-address) |
+| SDK batching/queue/retry defaults, with `shutdown()` at API exit; no custom delivery queue or retry timer | [Python configuration and shutdown](https://posthog.com/docs/libraries/python). Locked SDK defaults are 100 events / 5 seconds, asynchronous capture, queue size 10,000, three retries, 15-second HTTP timeout. |
+| History-change pageviews, `capture_pageleave: false`, `autocapture: false`, `disable_session_recording: true` | [JavaScript configuration](https://posthog.com/docs/libraries/js/config), [Capture only what you need](https://posthog.com/docs/product-analytics/capture-events) |
+
+Monthly volume budget (30 days; ~113 weekly active users and ~1,300 new
+Sessions/day supplied by the owner). Only Session arrivals and WAU are observed
+inputs; per-user activity and mutation allowances below are planning assumptions,
+not measured traffic or application rate limits.
+
+| Event family | Expected events/month | Assumption / bound |
+| --- | ---: | --- |
+| Cloud `session_synced` | ~39,000 | At most one per newly synced Session; revisions add zero. |
+| Web `$pageview` | ~4,800–14,500 | 10–30 initial/history-change views per WAU/week. |
+| Web SDK identity (`$identify` / `$set`) | 0–1,000 | Allow up to two identity operations per WAU/week. |
+| Cloud `user_enrolled`, `agent_connected` | 0–500 | Planning allowance for new users/agents; no registration polling captures. |
+| Cloud Project/skill/Vault/channel mutations | 0–2,000 | New resources and actual skill revisions only. |
+| Cloud shares and invitations | 0–500 | Created shares/invitations and successful acceptance. |
+| Cloud connector attempts / credentials success | 0–500 | One per provider mutation; list polling adds zero. |
+| Web `agent_setup_opened` | 0–500 | User opens the Add Agent dialog. |
+| `$pageleave`, autocapture, session replay, read/poll events | 0 | Disabled or no producer. |
+
+Plan for **~44,000–59,000 Cloud + dashboard events/month**, with a ~60,000
+planning budget at this traffic level. This excludes Hosted marketing,
+deployment and revenue events: the shared project's actual billing limit must
+include those producers and headroom. SDK batching reduces requests, not
+billable event count; deduplication is replay protection, not a volume budget.
+Configure a [PostHog billing limit](https://posthog.com/docs/billing/limits-alerts)
+(a $0 limit when only the free allowance is desired) and ensure the organization
+owner receives the documented **80% and 100%** usage/free-allotment alerts.
+Use a [separate project for staging](https://posthog.com/docs/settings/projects)
+with its own token; production web capture remains restricted to its production
+hostname. Revisit assumptions using actual usage after rollout.
+
+Recommended PostHog insights (UTC, display observation coverage):
+
+| Insight / dashboard | Definition and query |
+| --- | --- |
+| New-session activity | Weekly distinct users with first-sync `session_synced,has_messages=true`; chart beside human WAU. Ongoing revisions of older Sessions are not measured. |
+| Acquisition | Hosted landing → `$pageview{feature=sign_up}`; use Hosted person `signed_up_at` for completed signup conversion and bounded UTM/referrer breakdown. A person timestamp is not a funnel event; local enrollment is not signup. |
+| Activation | HogQL joins `person.properties.signed_up_at` to earliest `agent_connected`, Hosted `v2_deployment_succeeded`, or nonempty `session_synced`. Show independent milestones, median/P95 elapsed time and mature 24h/7d cohorts only. Successful sync does not prove a successful AI response. |
+| Engagement | Distinct identified people with `$pageview` on product features in trailing 1/7/30 days; DAU/MAU stickiness. Exclude auth features and anonymous views. Browser sessions count distinct `$session_id`. Distinct synchronized `session_id`/`agent_id` per person separately measure agent usage. CLI traffic is operational request volume, not human DAU. |
+| Messages at first sync | `message_count` per newly synced Session only; no later inventory/message-volume estimate. Null means projection unavailable at first sync; an empty first upload remains empty in analytics. |
+| Feature adoption | Unique people with successful Cloud feature events; separately show `$pageview` by `feature` and `source=web\|desktop`. Files have view coverage. Dialog intent → successful agent connection is a funnel; a view does not prove use. |
+| Retention | Signup-week cohorts from `signed_up_at`; exact D1/D7/D30 activity retention using identified product pageviews, divided by mature cohort size. Suppress immature cells; also show first-human-activity cohorts. One completed inactive week marks churn; activity after an inactive week marks resurrection. |
+| Referral | Shares/invitations created → accepted invitations by person; share creation alone is not acquisition. |
+| Revenue | Hosted existing checkout/subscription/compute/revenue insights and admin analytics. |
+| Reliability | Prometheus request RED and connector auth failures; Sentry and sparse slow/error stage logs remain unchanged diagnostics. No ClickHouse telemetry exists in this repository. |
+
+Operational aggregates remain in authenticated Prometheus `/metrics`:
+
+- Rate: `sum by (route_group) (rate(clawdi_backend_http_requests_total[5m]))`.
+- Server error ratio: `sum by (route_group) (rate(clawdi_backend_http_requests_total{status_class="5xx"}[5m])) / sum by (route_group) (rate(clawdi_backend_http_requests_total[5m]))`; chart `4xx` separately.
+- P95 response-header latency: `histogram_quantile(0.95, sum by (le,route_group) (rate(clawdi_backend_http_request_duration_seconds_bucket[5m])))`. Streams exclude stream lifetime.
+- Session-route failure requests: `sum(rate(clawdi_backend_http_requests_total{route_group="sessions",status_class=~"4xx|5xx"}[5m]))`. This includes all session-route errors, not only sync writes.
+- Connector authentication failures, including degraded 200 reads: `rate(clawdi_backend_connector_auth_failures_total[5m])`.
+
+Labels use fixed route groups, HTTP method enums and status classes, without
+entity IDs or raw paths. Existing channel, database and embedding series keep
+their legacy names and semantics. The before/after inventory is recorded in the
+[unreleased analytics changelog](../CHANGELOG.md#analytics) so retired names have
+one migration reference.
+
+Done: `bash scripts/test.sh backend tests/test_posthog.py tests/test_session_events.py tests/test_session_first_sync_migration.py tests/test_connectors.py tests/test_request_timing.py tests/test_metrics.py` reports passing tests in isolated Docker without calling PostHog. Also run the full `backend`, `web`, `ci`, release-workflow `cli`, and `cli-lint .` suites. `backend-lint` runs Ruff and the owned type gate; backend-relative arguments can restrict the format check to changed files. No live verification or dashboard creation is implied.

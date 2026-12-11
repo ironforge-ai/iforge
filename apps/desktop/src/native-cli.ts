@@ -1,18 +1,42 @@
 import { existsSync, realpathSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type {
 	DesktopAgentConnection,
 	DesktopAgentType,
+	DesktopAuthenticationProgress,
 	DesktopBootstrapState,
 	DesktopConnectResult,
+	DesktopDashboardSession,
 	DesktopDetectedAgent,
 	DesktopReconnectCandidate,
+	DesktopWebSession,
 } from "@iforge/shared/desktop";
 import { isDesktopAgentType } from "@iforge/shared/desktop";
 import { DESTINATIONS } from "@iforge/shared/destinations";
 import type { App } from "electron";
+import {
+	detectNativeInstall,
+	type NativeCompiledIdentity,
+} from "../../../packages/cli/src/lib/native-distribution";
+import { isNativeBuildTarget } from "../../../packages/cli/src/lib/native-release-manifest";
 import { activateAppImageRuntime, pruneAppImageRuntimes } from "./appimage-runtime";
-import { managedAppImageCliCommandTarget } from "./cli-command";
+import {
+	managedAppImageCliCommandTarget,
+	removeDesktopCliSymlink,
+	removeWindowsDesktopCliCommand,
+} from "./cli-command";
+import {
+	assertCompatibleCliSchema,
+	DESKTOP_MIN_CLI_VERSION,
+	DesktopCliCompatibilityError,
+	DesktopCliError,
+	meetsDesktopCliMinimum,
+	nativeLauncherPath,
+} from "./cli-compat";
+
+export { DesktopCliError } from "./cli-compat";
+
 import {
 	CommandCancelledError,
 	type CommandOptions,
@@ -26,10 +50,25 @@ const OAUTH_TIMEOUT_MS = 11 * 60_000;
 const PRODUCTION_CLOUD_API_URL = DESTINATIONS.cloudApiOrigin;
 const PRODUCTION_DEPLOY_API_URL = DESTINATIONS.deployApiOrigin;
 
-interface NativeIdentity {
-	version: string;
-	target: string;
-}
+const LOGGED_CLI_COMMANDS = new Set([
+	"auth login",
+	"auth logout",
+	"uninstall",
+	"auth status",
+	"daemon install",
+	"daemon uninstall",
+	"daemon restart",
+	"daemon stop",
+	"daemon doctor",
+	"agent detect",
+	"agent reconnect",
+	"update --native-identity",
+	"setup",
+	"config get",
+	"config set",
+]);
+
+type NativeIdentity = NativeCompiledIdentity;
 
 type AuthenticationResult =
 	| { status: "authenticated"; user: { id: string; email?: string } }
@@ -45,21 +84,32 @@ export class DesktopCliService {
 		private readonly application: Pick<App, "isPackaged" | "getAppPath" | "getPath" | "getVersion">,
 		private readonly execute: typeof runCommand = runCommand,
 		private readonly resourcesPath = process.resourcesPath,
+		// Use the same home authority as the CLI bootstrap/installers. On
+		// Windows Electron's known-folder API may ignore USERPROFILE overrides.
+		private readonly home = homedir(),
 	) {}
 
 	private authentication: AuthenticationOperation | null = null;
 	private cliPath: string | null = null;
+	private cliSource: "native" | "bundled" | null = null;
+	private cliResolution: Promise<string> | null = null;
 	private runtimeRoot: string | null = null;
 	private runtimeReconciled = false;
 	private runtimeVersion: string | null = null;
 	private runtimeReconciliation: Promise<void> | null = null;
 	private nativeIdentity: Promise<NativeIdentity> | null = null;
 
+	/** NSIS cleanup uses the installed bundle without installing another CLI. */
+	useBundledCliForCleanup(): void {
+		this.cliPath = this.resolveBundledCli();
+		this.cliSource = "bundled";
+		this.cliResolution = Promise.resolve(this.cliPath);
+	}
+
 	async bootstrapState(): Promise<DesktopBootstrapState> {
-		const cli = this.cli();
-		const identity = await this.identity(cli);
+		const cli = await this.resolveCli();
+		const { identity, doctor } = await this.runtimeState(cli);
 		const auth = await this.authState(cli);
-		const doctor = await this.doctorState(cli, identity.version);
 		return {
 			platform: requireDesktopPlatform(),
 			cli: { status: "ready", version: identity.version },
@@ -70,8 +120,8 @@ export class DesktopCliService {
 
 	/** Called only after startup orchestration verifies this account's registrations. */
 	async reconcileDaemonRuntime(verifiedAccountId: string): Promise<boolean> {
-		const cli = this.cli();
-		const identity = await this.identity(cli);
+		const cli = await this.resolveCli();
+		const { identity, doctor } = await this.runtimeState(cli);
 		if (this.runtimeVersion !== null && this.runtimeVersion !== identity.version) {
 			this.runtimeReconciled = false;
 		}
@@ -80,7 +130,6 @@ export class DesktopCliService {
 		if (!auth.authenticated || auth.user?.id !== verifiedAccountId) {
 			throw new Error("Sign-in changed during runtime recovery.");
 		}
-		const doctor = await this.doctorState(cli, identity.version);
 		if (
 			desktopDaemonReconciliationAction({
 				installed: doctor.installed,
@@ -88,6 +137,7 @@ export class DesktopCliService {
 				authenticated: auth.authenticated,
 				alreadyReconciled: this.runtimeReconciled,
 				isAppImage: this.isAppImage(),
+				isNativeCli: this.cliSource === "native",
 				liveRuntimeMismatch: doctor.needsRuntimeRefresh,
 			}) === "install"
 		) {
@@ -102,17 +152,15 @@ export class DesktopCliService {
 		return false;
 	}
 
-	async getAuthState(): Promise<DesktopBootstrapState["auth"]> {
-		return this.authState(this.cli());
-	}
-
-	async authenticate(force = false): Promise<AuthenticationResult> {
+	async authenticate(
+		onProgress?: (progress: DesktopAuthenticationProgress) => void,
+	): Promise<AuthenticationResult> {
 		if (this.authentication) return this.authentication.completion;
 
 		const controller = new AbortController();
 		const operation: AuthenticationOperation = {
 			controller,
-			completion: this.performAuthentication(controller.signal, force),
+			completion: this.performAuthentication(controller.signal, onProgress),
 		};
 		this.authentication = operation;
 		try {
@@ -133,33 +181,129 @@ export class DesktopCliService {
 		}
 	}
 
-	async createDashboardSession(): Promise<string> {
-		const cli = this.cli();
-		const result = await this.runJson(cli, ["auth", "desktop-session", "--json"]);
-		const ticket = readString(result.ticket);
-		const expiresIn = typeof result.expiresIn === "number" ? result.expiresIn : 0;
-		if (!ticket || ticket.length > 8192 || expiresIn <= 0 || expiresIn > 120) {
-			throw new Error("iforge returned an invalid desktop sign-in session.");
+	async createDashboardSession(
+		session: DesktopWebSession | null = null,
+	): Promise<DesktopDashboardSession> {
+		try {
+			const result = await this.runJson(await this.resolveCli(), [
+				"auth",
+				"desktop-session",
+				"--json",
+				...(session ? ["--session-user", session.userId, "--session-id", session.sessionId] : []),
+			]);
+			if (
+				result.schemaVersion !== "clawdi.desktopSession.v1" ||
+				typeof result.accountId !== "string" ||
+				!result.accountId ||
+				result.accountId.length > 256
+			)
+				throw new Error("Invalid Desktop session.");
+			if (result.status === "signed-in" || result.status === "sign-out") {
+				if (result.ticket != null || result.expiresIn !== 0)
+					throw new Error("Invalid Desktop session.");
+				return { status: result.status, accountId: result.accountId };
+			}
+			if (
+				result.status !== "ticket" ||
+				typeof result.ticket !== "string" ||
+				!result.ticket ||
+				result.ticket.length > 8192 ||
+				typeof result.expiresIn !== "number" ||
+				!Number.isSafeInteger(result.expiresIn) ||
+				result.expiresIn <= 0 ||
+				result.expiresIn > 60
+			)
+				throw new Error("Invalid Desktop session.");
+			return { status: "ticket", ticket: result.ticket, accountId: result.accountId };
+		} catch (error) {
+			if (error instanceof DesktopCliCompatibilityError) throw error;
+			// Never propagate native stdout/stderr from credential-bearing commands.
+			throw new Error("Couldn't create a Desktop session. Sign in again from iforge.");
 		}
-		return ticket;
+	}
+
+	async revokeDashboardSession(sessionId: string): Promise<void> {
+		try {
+			const result = await this.runJson(await this.resolveCli(), [
+				"auth",
+				"desktop-sign-out",
+				"--session-id",
+				sessionId,
+				"--json",
+			]);
+			if (result.schemaVersion !== "clawdi.desktopSignOut.v1" || result.status !== "revoked")
+				throw new Error("Invalid Desktop sign-out response.");
+		} catch (error) {
+			if (error instanceof DesktopCliCompatibilityError) throw error;
+			throw new Error("Couldn't revoke the Desktop session. Try signing out again.");
+		}
 	}
 
 	async logout(): Promise<void> {
-		const cli = this.cli();
-		await this.run(cli, ["daemon", "uninstall"], { timeoutMs: 60_000 });
-		await this.run(cli, ["auth", "logout"], { timeoutMs: 30_000 });
+		const cli = await this.resolveCli();
+		try {
+			await this.run(cli, ["daemon", "uninstall"], { timeoutMs: 60_000 });
+		} finally {
+			await this.run(cli, ["auth", "logout"], { timeoutMs: 30_000 });
+		}
+	}
+
+	async installedByDesktop(): Promise<boolean> {
+		// Inspect the existing install without bootstrapping a CLI just to show the dialog.
+		const launcher = nativeLauncherPath(process.platform, this.home);
+		if (!existsSync(launcher)) return false;
+		try {
+			const identity = await this.readIdentity(launcher);
+			return detectNativeInstall(launcher, identity)?.installedBy === "desktop";
+		} catch {
+			return false;
+		}
+	}
+
+	async uninstall(removeCli: boolean): Promise<void> {
+		let cli = await this.resolveCli();
+		// Released native CLIs can predate uninstall. Use the bundled implementation
+		// when the supported capabilities surface does not advertise the command.
+		if (this.cliSource === "native") {
+			const capabilities = await this.runJson(cli, ["capabilities", "--json"]);
+			if (
+				!isRecord(capabilities.capabilities) ||
+				!Array.isArray(capabilities.capabilities.commands) ||
+				!capabilities.capabilities.commands.includes("uninstall")
+			)
+				cli = this.resolveBundledCli();
+		}
+		try {
+			const result = await this.runJson(
+				cli,
+				["uninstall", "--yes", ...(removeCli ? ["--remove-cli"] : []), "--json"],
+				{
+					timeoutMs: 3 * 60_000,
+					env: { CLAWDI_UNINSTALL_KEEP_CLI: removeCli ? "0" : "1" },
+				},
+			);
+			if (
+				result.schemaVersion !== "clawdi.uninstall.v1" ||
+				result.status !== "completed" ||
+				!Array.isArray(result.steps)
+			) {
+				throw new Error("Invalid uninstall response");
+			}
+		} catch {
+			throw new DesktopCliError("Some local cleanup failed. Run iforge uninstall --yes to retry.");
+		}
 	}
 
 	async detectAgents(): Promise<DesktopDetectedAgent[]> {
-		const cli = this.cli();
+		const cli = await this.resolveCli();
 		const result = await this.runJson(cli, ["agent", "detect", "--json"]);
-		if (!Array.isArray(result.agents))
+		if (result.schemaVersion !== "clawdi.agentDetection.v1" || !Array.isArray(result.agents))
 			throw new Error("iforge returned invalid agent detection data.");
 		return result.agents.map(parseDetectedAgent);
 	}
 
 	async listReconnectableAgents(): Promise<DesktopReconnectCandidate[]> {
-		const result = await this.runJson(this.cli(), ["agent", "reconnect", "--desktop-list"]);
+		const result = await this.runJson(await this.resolveCli(), ["agent", "reconnect", "--json"]);
 		if (
 			result.schemaVersion !== "clawdi.agentReconnectCandidates.v1" ||
 			!Array.isArray(result.agents)
@@ -179,7 +323,7 @@ export class DesktopCliService {
 			requestedTypes.size !== requested.length ||
 			requested.some((connection) => !isDesktopAgentType(connection.type))
 		) {
-			throw new Error("Choose at least one supported Agent.");
+			throw new Error("Choose at least one supported agent.");
 		}
 
 		const detected = await this.detectAgents();
@@ -221,7 +365,7 @@ export class DesktopCliService {
 	}
 
 	async restartDaemon(): Promise<void> {
-		await this.run(this.cli(), ["daemon", "restart"], { timeoutMs: 60_000 });
+		await this.run(await this.resolveCli(), ["daemon", "restart"], { timeoutMs: 60_000 });
 	}
 
 	async installDaemon(): Promise<void> {
@@ -231,13 +375,17 @@ export class DesktopCliService {
 			try {
 				const userData = this.application.getPath("userData");
 				const launcherTarget = managedAppImageCliCommandTarget({
-					home: this.application.getPath("home"),
+					home: this.home,
 					userData,
 				});
 				const protectedVersions = launcherTarget
 					? new Set([basename(dirname(launcherTarget))])
 					: undefined;
-				await pruneAppImageRuntimes(userData, this.application.getVersion(), protectedVersions);
+				await pruneAppImageRuntimes(
+					userData,
+					this.cliSource === "native" ? null : this.application.getVersion(),
+					protectedVersions,
+				);
 			} catch (error) {
 				console.warn("Could not remove an old Desktop runtime", error);
 			}
@@ -245,36 +393,136 @@ export class DesktopCliService {
 	}
 
 	async stopDaemon(): Promise<void> {
-		await this.run(this.cli(), ["daemon", "stop"], { timeoutMs: 60_000 });
+		await this.run(await this.resolveCli(), ["daemon", "stop"], { timeoutMs: 60_000 });
 	}
 
 	async uninstallDaemon(): Promise<void> {
-		await this.run(this.cli(), ["daemon", "uninstall"], { timeoutMs: 60_000 });
+		await this.run(await this.resolveCli(), ["daemon", "uninstall"], { timeoutMs: 60_000 });
+	}
+
+	/** Project folders excluded from sync (`iforge config get excludeProjects`). */
+	async listExcludedProjects(): Promise<string[]> {
+		const result = await this.runJson(await this.resolveCli(), ["config", "list", "--json"]);
+		const values = isRecord(result.values) ? result.values : null;
+		const entry = values && isRecord(values.excludeProjects) ? values.excludeProjects : null;
+		if (
+			result.schemaVersion !== "iforge.config.v1" ||
+			!entry ||
+			!Array.isArray(entry.value) ||
+			!entry.value.every((path) => typeof path === "string")
+		) {
+			throw new Error("iforge returned invalid config data.");
+		}
+		return entry.value;
+	}
+
+	/** Writes the list through `iforge config`, which owns path normalization. */
+	async setExcludedProjects(paths: readonly string[]): Promise<string[]> {
+		for (const path of paths) {
+			if (!isAbsolute(path) || path.length > 4_096) {
+				throw new DesktopCliError("Choose a project folder on this computer.");
+			}
+			// `config set excludeProjects` takes a comma-separated list.
+			if (path.includes(",")) {
+				throw new DesktopCliError("Folders with a comma in their path can't be excluded yet.");
+			}
+		}
+		const args =
+			paths.length > 0
+				? ["config", "set", "excludeProjects", paths.join(",")]
+				: ["config", "unset", "excludeProjects"];
+		await this.run(await this.resolveCli(), args, { timeoutMs: 20_000 });
+		return this.listExcludedProjects();
 	}
 
 	async shellCommandTarget(): Promise<string> {
-		return realpathSync(this.isAppImage() ? await this.prepareDaemonCli() : this.cli());
+		const cli = await this.prepareDaemonCli();
+		return this.cliSource === "native" ? cli : realpathSync(cli);
+	}
+
+	async removeDesktopCommand(removeCli: boolean): Promise<void> {
+		if (process.platform === "win32") {
+			const localAppData = process.env.LOCALAPPDATA;
+			if (!localAppData || !isAbsolute(localAppData))
+				throw new Error("The Windows user application directory is unavailable.");
+			let retainedNativeTarget: string | undefined;
+			if (!removeCli) {
+				const launcher = nativeLauncherPath(process.platform, this.home);
+				try {
+					const identity = await this.readIdentity(launcher);
+					if (detectNativeInstall(launcher, identity)) retainedNativeTarget = launcher;
+				} catch {
+					// A missing or unverified target cannot keep a working terminal entry.
+				}
+			}
+			await removeWindowsDesktopCliCommand({
+				localAppData,
+				windowsPathScript: join(this.resourcesPath, "support", "windows-cli-path.ps1"),
+				retainedNativeTarget,
+				execute: this.execute,
+			});
+			return;
+		}
+		removeDesktopCliSymlink({
+			home: this.home,
+			userData: this.application.getPath("userData"),
+			bundledCli: this.cliPath ?? this.resolveBundledCli(),
+		});
 	}
 
 	async pruneUnusedAppImageRuntimes(): Promise<void> {
 		if (!this.isAppImage()) return;
 		await pruneAppImageRuntimes(
 			this.application.getPath("userData"),
-			this.application.getVersion(),
+			this.cliSource === "native" ? null : this.application.getVersion(),
 		);
+	}
+
+	async usesNativeCli(): Promise<boolean> {
+		await this.resolveCli();
+		return this.cliSource === "native";
 	}
 
 	private async performAuthentication(
 		signal: AbortSignal,
-		force: boolean,
+		onProgress?: (progress: DesktopAuthenticationProgress) => void,
 	): Promise<AuthenticationResult> {
 		try {
 			const args = ["auth", "login", "--desktop"];
-			if (force) args.push("--force");
-			const result = await this.runJson(this.cli(), args, {
+			const result = await this.runJson(await this.resolveCli(), args, {
 				signal,
 				timeoutMs: OAUTH_TIMEOUT_MS,
+				onStderrLine: (line) => {
+					let value: unknown;
+					try {
+						value = JSON.parse(line);
+					} catch {
+						return;
+					}
+					if (!isRecord(value)) return;
+					assertCompatibleCliSchema(value.schemaVersion, "clawdi.desktopLogin.progress.v1");
+					if (value.schemaVersion !== "clawdi.desktopLogin.progress.v1") return;
+					const verificationUri = readString(value.verificationUri);
+					const userCode = readString(value.userCode);
+					const expiresAt = readString(value.expiresAt);
+					if (
+						!verificationUri ||
+						verificationUri.length > 2_048 ||
+						!userCode ||
+						userCode.length > 512 ||
+						!expiresAt ||
+						!Number.isFinite(Date.parse(expiresAt))
+					)
+						throw new Error("iforge returned invalid sign-in progress.");
+					const uri = new URL(verificationUri);
+					if (uri.protocol !== "https:" || uri.username || uri.password || uri.hash)
+						throw new Error("iforge returned an invalid verification page.");
+					onProgress?.({ verificationUri, userCode, expiresAt });
+				},
 			});
+			if (result.schemaVersion === "clawdi.desktopLogin.v1" && result.status === "cancelled") {
+				return { status: "cancelled" };
+			}
 			const user = isRecord(result.user) ? result.user : null;
 			const id = user ? readString(user.id) : null;
 			const email = user ? readString(user.email) : null;
@@ -292,9 +540,70 @@ export class DesktopCliService {
 		}
 	}
 
-	private cli(): string {
-		this.cliPath ??= this.resolveBundledCli();
-		return this.runtimeRoot ? join(this.runtimeRoot, "iforge") : this.cliPath;
+	private async resolveCli(): Promise<string> {
+		this.cliResolution ??= this.selectCli();
+		const cli = await this.cliResolution;
+		return this.runtimeRoot ? join(this.runtimeRoot, "iforge") : cli;
+	}
+
+	private async selectCli(): Promise<string> {
+		const platform = requireDesktopPlatform();
+		const home = this.home;
+		const launcher = nativeLauncherPath(platform, home);
+		if (await this.usableNativeCli(launcher)) {
+			this.cliSource = "native";
+			return launcher;
+		}
+		this.cliPath = this.resolveBundledCli();
+		try {
+			if (platform !== "win32") {
+				removeDesktopCliSymlink({
+					home,
+					userData: this.application.getPath("userData"),
+					bundledCli: this.cliPath,
+				});
+			}
+			const result = await this.runJson(
+				this.cliPath,
+				["update", "--native-bootstrap", "--min-version", DESKTOP_MIN_CLI_VERSION, "--json"],
+				{ timeoutMs: 3 * 60_000 },
+			);
+			if (
+				result.schemaVersion === "clawdi.nativeBootstrap.v1" &&
+				(result.status === "installed" ||
+					result.status === "already-current" ||
+					result.status === "upgraded") &&
+				(await this.usableNativeCli(launcher))
+			) {
+				this.cliSource = "native";
+				return launcher;
+			}
+		} catch (error) {
+			if (error instanceof DesktopCliCompatibilityError) throw error;
+			// Bootstrap returns nonzero for foreign-owner and failed. Neither
+			// changes the selected launcher; retry only on the next app launch.
+			console.warn("Native CLI bootstrap unavailable; using bundled runtime this session");
+		}
+		this.cliSource = "bundled";
+		return this.cliPath;
+	}
+
+	private async usableNativeCli(launcher: string): Promise<boolean> {
+		if (!existsSync(launcher)) return false;
+		try {
+			const identity = await this.readIdentity(launcher);
+			if (!meetsDesktopCliMinimum(identity.version)) return false;
+			if (!detectNativeInstall(launcher, identity)) return false;
+			const result = await this.runJson(launcher, ["capabilities", "--json"]);
+			return (
+				result.schemaVersion === "clawdi.capabilities.v1" &&
+				isRecord(result.capabilities) &&
+				result.capabilities.updateMode === "local-self-update"
+			);
+		} catch (error) {
+			if (error instanceof DesktopCliCompatibilityError) throw error;
+			return false;
+		}
 	}
 
 	private isAppImage(): boolean {
@@ -304,6 +613,8 @@ export class DesktopCliService {
 	}
 
 	private async prepareDaemonCli(): Promise<string> {
+		const cli = await this.resolveCli();
+		if (this.cliSource === "native") return cli;
 		if (this.isAppImage()) {
 			this.cliPath ??= this.resolveBundledCli();
 			this.runtimeRoot = await activateAppImageRuntime(
@@ -312,18 +623,19 @@ export class DesktopCliService {
 				this.application.getVersion(),
 			);
 		}
-		return this.cli();
+		return this.resolveCli();
 	}
 
-	private expectedDaemonCli(): string {
-		const path = this.isAppImage()
-			? join(
-					this.application.getPath("userData"),
-					"runtimes",
-					this.application.getVersion(),
-					"iforge",
-				)
-			: this.cli();
+	private expectedDaemonCli(cli: string): string {
+		const path =
+			this.isAppImage() && this.cliSource === "bundled"
+				? join(
+						this.application.getPath("userData"),
+						"runtimes",
+						this.application.getVersion(),
+						"iforge",
+					)
+				: cli;
 		return existsSync(path) ? realpathSync(path) : resolve(path);
 	}
 
@@ -367,6 +679,8 @@ export class DesktopCliService {
 		const [version, target, extra] = result.stdout.trim().split("\t");
 		if (
 			!version ||
+			!target ||
+			!isNativeBuildTarget(target) ||
 			target !== `${process.platform}-${process.arch}` ||
 			extra ||
 			!/^\d+\.\d+\.\d+(?:[-+].+)?$/.test(version)
@@ -381,8 +695,11 @@ export class DesktopCliService {
 		try {
 			result = await this.runJson(cli, ["auth", "status", "--json"]);
 		} catch (cause) {
-			throw new DesktopCliError("Could not read the local sign-in state.", { cause });
+			if (cause instanceof DesktopCliCompatibilityError) throw cause;
+			throw new DesktopCliError("Couldn't read the local sign-in state.", { cause });
 		}
+		if (result.schemaVersion !== "iforge.authStatus.v1")
+			throw new Error("iforge returned invalid authentication data.");
 		const authenticated =
 			result.authenticated === true && readString(result.credentialType) === "clerk-oauth";
 		const email = isRecord(result.user) ? readString(result.user.email) : null;
@@ -392,6 +709,20 @@ export class DesktopCliService {
 		return { authenticated, user: user?.id ? user : null };
 	}
 
+	private async runtimeState(cli: string) {
+		// The stable launcher may advance between identity and doctor. Retry
+		// that pair once, without bootstrapping or pinning the old executable.
+		for (let attempt = 0; attempt < 2; attempt++) {
+			const identity = await this.identity(cli);
+			try {
+				return { identity, doctor: await this.doctorState(cli, identity.version) };
+			} catch (error) {
+				if (!(error instanceof CliVersionChangedError) || attempt === 1) throw error;
+			}
+		}
+		throw new CliVersionChangedError("The iforge CLI changed during startup. Try again.");
+	}
+
 	private async doctorState(
 		cli: string,
 		version: string,
@@ -399,8 +730,10 @@ export class DesktopCliService {
 		DesktopBootstrapState["daemon"] & { needsRuntimeRefresh: boolean; supervisorRunning: boolean }
 	> {
 		const result = await this.runJson(cli, ["daemon", "doctor", "--json"]);
+		if (result.schemaVersion !== "clawdi.daemonDoctor.v2")
+			throw new Error("iforge returned invalid daemon data.");
 		if (result.cli_version !== version)
-			throw new Error("iforge doctor returned an unexpected CLI version.");
+			throw new CliVersionChangedError("iforge doctor returned an unexpected CLI version.");
 		const installed = result.singleton_unit_installed === true;
 		const agents = Array.isArray(result.agents) ? result.agents : [];
 		const running =
@@ -425,7 +758,7 @@ export class DesktopCliService {
 			installed,
 			running,
 			supervisorRunning: result.singleton_unit_running === true,
-			needsRuntimeRefresh: needsDaemonRuntimeRefresh(version, this.expectedDaemonCli(), daemons),
+			needsRuntimeRefresh: needsDaemonRuntimeRefresh(version, this.expectedDaemonCli(cli), daemons),
 		};
 	}
 
@@ -442,33 +775,88 @@ export class DesktopCliService {
 			throw new Error("iforge returned invalid structured output.");
 		}
 		if (!isRecord(value)) throw new Error("iforge returned invalid structured output.");
+		const schema = CLI_SCHEMAS[args.slice(0, 2).join(" ")];
+		if (schema) assertCompatibleCliSchema(value.schemaVersion, schema);
 		return value;
 	}
 
-	private run(cli: string, args: string[], opts: CommandOptions = {}): Promise<CommandResult> {
-		return this.execute(cli, args, {
-			...opts,
-			// iforge (06.1-14): the bundled `iforge` CLI takes only the public IFORGE_* spelling of
-			// a contract member and refuses the internal register spelling at its entrypoint
-			// (03.1 D-05a), so these four are written under their public names. The runtime-root
-			// name below is not a contract member; the CLI reads it under its own name.
-			env: {
-				...process.env,
-				IFORGE_NO_AUTO_UPDATE: "1",
-				...(this.runtimeRoot ? { CLAWDI_DESKTOP_RUNTIME: this.runtimeRoot } : {}),
-				IFORGE_NO_UPDATE_CHECK: "1",
-				...(this.application.isPackaged
-					? {
-							IFORGE_API_URL: PRODUCTION_CLOUD_API_URL,
-							IFORGE_DEPLOY_API_URL: PRODUCTION_DEPLOY_API_URL,
-						}
-					: {}),
-			},
-		});
+	private async run(
+		cli: string,
+		args: string[],
+		opts: CommandOptions = {},
+	): Promise<CommandResult> {
+		// Only fixed command names are diagnostic data; argv/stdin/output can contain secrets.
+		const name = args[0] === "setup" ? "setup" : args.slice(0, 2).join(" ");
+		const command = LOGGED_CLI_COMMANDS.has(name) ? name : "other";
+		const started = Date.now();
+		console.info("CLI invocation started", command);
+		try {
+			const result = await this.execute(cli, args, {
+				...opts,
+				// iforge (06.1-14): the bundled `iforge` CLI takes only the public IFORGE_* spelling of
+				// a contract member and refuses the internal register spelling at its entrypoint
+				// (03.1 D-05a), so these four are written under their public names. The runtime-root
+				// name below is not a contract member; the CLI reads it under its own name.
+				env: {
+					...cliEnvironment(
+						process.env,
+						cli === nativeLauncherPath(process.platform, this.home),
+						this.runtimeRoot,
+					),
+					...opts.env,
+					...(this.application.isPackaged
+						? {
+								IFORGE_API_URL: PRODUCTION_CLOUD_API_URL,
+								IFORGE_DEPLOY_API_URL: PRODUCTION_DEPLOY_API_URL,
+							}
+						: {}),
+				},
+			});
+			console.info("CLI invocation completed", { command, elapsedMs: Date.now() - started });
+			return result;
+		} catch (error) {
+			console.warn("CLI invocation failed", {
+				command,
+				elapsedMs: Date.now() - started,
+				cancelled: error instanceof CommandCancelledError,
+			});
+			throw error;
+		}
 	}
 }
 
-export class DesktopCliError extends Error {}
+class CliVersionChangedError extends DesktopCliError {}
+
+const CLI_SCHEMAS: Record<string, string> = {
+	"capabilities --json": "clawdi.capabilities.v1",
+	"update --native-bootstrap": "clawdi.nativeBootstrap.v1",
+	"auth status": "iforge.authStatus.v1",
+	"auth desktop-session": "clawdi.desktopSession.v1",
+	"auth desktop-sign-out": "clawdi.desktopSignOut.v1",
+	"auth login": "clawdi.desktopLogin.v1",
+	"agent detect": "clawdi.agentDetection.v1",
+	"agent reconnect": "clawdi.agentReconnectCandidates.v1",
+	"config list": "iforge.config.v1",
+	"daemon doctor": "clawdi.daemonDoctor.v2",
+};
+
+export function cliEnvironment(
+	inherited: NodeJS.ProcessEnv,
+	native: boolean,
+	runtimeRoot: string | null = null,
+): NodeJS.ProcessEnv {
+	const env = { ...inherited };
+	if (native) {
+		delete env.IFORGE_NO_AUTO_UPDATE;
+		delete env.IFORGE_NO_UPDATE_CHECK;
+		delete env.CLAWDI_DESKTOP_RUNTIME;
+	} else {
+		env.IFORGE_NO_AUTO_UPDATE = "1";
+		env.IFORGE_NO_UPDATE_CHECK = "1";
+		if (runtimeRoot) env.CLAWDI_DESKTOP_RUNTIME = runtimeRoot;
+	}
+	return env;
+}
 
 function runtimeStartError(cause: unknown): DesktopCliError {
 	const code = isRecord(cause) ? readString(cause.code) : null;
@@ -482,19 +870,19 @@ function runtimeStartError(cause: unknown): DesktopCliError {
 			cause,
 		});
 	}
-	return new DesktopCliError("The bundled iforge runtime could not start. Reinstall iforge.", {
+	return new DesktopCliError("The bundled iforge runtime couldn't start. Reinstall iforge.", {
 		cause,
 	});
 }
 
 function parseDetectedAgent(value: unknown): DesktopDetectedAgent {
 	if (!isRecord(value) || !isDesktopAgentType(value.type)) {
-		throw new Error("iforge returned an unsupported Agent type.");
+		throw new Error("iforge returned an unsupported agent type.");
 	}
 	const displayName = readString(value.displayName);
 	const inspection =
 		value.inspection === "complete" || value.inspection === "failed" ? value.inspection : null;
-	if (!displayName || !inspection) throw new Error("iforge returned invalid Agent details.");
+	if (!displayName || !inspection) throw new Error("iforge returned invalid agent details.");
 	return {
 		type: value.type,
 		displayName,
@@ -544,6 +932,7 @@ function displayNameFor(type: DesktopAgentType): string {
 			hermes: "Hermes",
 			pi: "Pi",
 			opencode: "OpenCode",
+			dsh: "DeepSeek Harness",
 		} satisfies Record<DesktopAgentType, string>
 	)[type];
 }

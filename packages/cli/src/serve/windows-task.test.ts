@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
 	installWindowsTask,
 	powershellLiteral,
+	renderWindowsTaskLauncher,
 	restartWindowsTask,
 	stopWindowsTask,
 	uninstallWindowsTask,
@@ -22,6 +23,31 @@ test("PowerShell task values remain literal", () => {
 		"'C:\\User''s files\\$(whoami) & test'",
 	);
 	expect(() => powershellLiteral("bad\0value")).toThrow();
+});
+
+test("Windows task launcher carries only the token-file path", () => {
+	const launcher = renderWindowsTaskLauncher(
+		{
+			command: "iforge",
+			args: ["daemon", "run", "--auth-token-file", "C:\\Users\\test\\.iforge\\auth-token"],
+			entryPath: "C:\\Program Files\\iforge\\iforge.exe",
+		},
+		[{ key: "IFORGE_AUTH_TOKEN_ORIGIN", value: "https://cloud.example.test" }],
+		"C:\\Users\\test\\.iforge\\serve\\windows-task\\daemon.log",
+	);
+	expect(launcher).toContain("--auth-token-file");
+	expect(launcher).not.toContain("bearer-secret");
+	expect(() =>
+		renderWindowsTaskLauncher(
+			{
+				command: "iforge",
+				args: ["daemon", "run"],
+				entryPath: "C:\\Program Files\\iforge\\iforge.exe",
+			},
+			[{ key: "IFORGE_AUTH_TOKEN", value: "bearer-secret" }],
+			"C:\\daemon.log",
+		),
+	).toThrow("cannot contain IFORGE_AUTH_TOKEN");
 });
 
 // iforge (06.1-14): the opt-in is set under its public name; bun test never runs the CLI's

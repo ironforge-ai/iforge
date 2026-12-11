@@ -1,7 +1,15 @@
 import type { components, paths } from "@iforge/shared/api";
+import { vaultRequestClasses } from "@iforge/shared/ui";
+import {
+	buildVaultSupplyAgentMessage,
+	VAULT_REQUEST_COPY,
+	vaultRequestExpires,
+	vaultRequestSection,
+} from "@iforge/shared/view";
 import { Eye, EyeOff } from "lucide-react";
 import createClient from "openapi-fetch";
 import { useEffect, useRef, useState } from "react";
+import { ClawdiLogo } from "@/components/clawdi-logo";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -23,8 +31,7 @@ import { env } from "@/lib/env";
 
 type RequestContext = components["schemas"]["VaultSecretRequestStatus"];
 const client = createClient<paths>({ baseUrl: env.VITE_IFORGE_API_URL });
-const UNAVAILABLE =
-	"This request has changed or its link has expired. Ask your agent for a new link.";
+const UNAVAILABLE = VAULT_REQUEST_COPY.unavailable;
 
 function SecretInput({
 	id,
@@ -55,7 +62,7 @@ function SecretInput({
 		"data-private": "true",
 		disabled,
 		maxLength,
-		className: "min-w-0 font-mono wrap-anywhere",
+		className: vaultRequestClasses.secretInput,
 	};
 	return (
 		<InputGroup>
@@ -74,7 +81,7 @@ function SecretInput({
 					value={multiline ? "" : value}
 					readOnly={multiline}
 					required={required && !multiline}
-					placeholder={multiline ? "Multiline value hidden" : undefined}
+					placeholder={multiline ? VAULT_REQUEST_COPY.multiline : undefined}
 					onChange={(event) => onChange(event.target.value)}
 					onPaste={(event) => {
 						const pasted = event.clipboardData.getData("text");
@@ -130,10 +137,7 @@ export function VaultRequestPage() {
 	const [error, setError] = useState("");
 	const [attempt, setAttempt] = useState(0);
 	const [copyState, setCopyState] = useState<"idle" | "copying" | "copied" | "error">("idle");
-	const agentMessage =
-		phase === "done" && context
-			? `I've saved the requested credentials. Please check Vault request ${context.id}; once its status is supplied, continue our previous task using existing authorized capabilities. Do not include secret values in chat.`
-			: "";
+	const agentMessage = phase === "done" && context ? buildVaultSupplyAgentMessage(context.id) : "";
 
 	async function copyMessage() {
 		if (!agentMessage || copyState === "copying") return;
@@ -179,13 +183,13 @@ export function VaultRequestPage() {
 					setPhase("ready");
 				} else if (response.status === 410 || response.status === 422) setPhase("unavailable");
 				else {
-					setError("Could not load this request. Try again.");
+					setError(VAULT_REQUEST_COPY.loadFailed);
 					setPhase("error");
 				}
 			})
 			.catch(() => {
 				if (!controller.signal.aborted) {
-					setError("Could not connect. Try again.");
+					setError(VAULT_REQUEST_COPY.offline);
 					setPhase("error");
 				}
 			});
@@ -212,9 +216,7 @@ export function VaultRequestPage() {
 			fields.some((name) => !REQUEST_FIELD_NAME_RE.test(name)) ||
 			new Set(fields).size !== fields.length
 		) {
-			setSelectionError(
-				"Use valid, distinct field names (letters, numbers, dots, underscores, and hyphens).",
-			);
+			setSelectionError(VAULT_REQUEST_COPY.invalidNames);
 			return;
 		}
 		const controller = new AbortController();
@@ -239,23 +241,21 @@ export function VaultRequestPage() {
 						token.current = "";
 						setPhase("unavailable");
 					} else if (response.status === 409) {
-						setSelectionError(
-							"Selected fields changed or are reserved. Remove added fields or ask your agent for a new link.",
-						);
+						setSelectionError(VAULT_REQUEST_COPY.selectionConflict);
 					} else if (response.status === 422) {
 						setSelectionError(
 							"Selected field names are invalid. Use distinct names and at most 32 fields.",
 						);
 					} else {
 						setSelectionError(
-							"Could not check selected fields. The server is unavailable. Try again.",
+							"Couldn't check selected fields. The server is unavailable. Try again.",
 						);
 						setSelectionRetryable(true);
 					}
 				})
 				.catch(() => {
 					if (controller.signal.aborted || generation !== selectionGeneration.current) return;
-					setSelectionError("Could not connect to check selected fields. Try again.");
+					setSelectionError("Couldn't connect to check selected fields. Try again.");
 					setSelectionRetryable(true);
 				});
 		}, 300);
@@ -280,7 +280,7 @@ export function VaultRequestPage() {
 			new Set(rows.map((row) => row.name)).size !== rows.length ||
 			fields.some((name) => !REQUEST_FIELD_NAME_RE.test(name))
 		) {
-			setError("Use valid, distinct field names and at most 32 fields total.");
+			setError(VAULT_REQUEST_COPY.fieldsLimit);
 			return;
 		}
 		setImportBusy(true);
@@ -299,17 +299,17 @@ export function VaultRequestPage() {
 					token.current = "";
 					setPhase("unavailable");
 				} else if (response.status === 409) {
-					setError("Could not preview these fields. A selected field changed or is reserved.");
+					setError("Couldn't preview these fields. A selected field changed or is reserved.");
 				} else if (response.status === 422) {
 					setError("Selected field names are invalid. Use distinct names and at most 32 fields.");
 				} else {
-					setError("Could not preview these fields. The server is unavailable. Try again.");
+					setError("Couldn't preview these fields. The server is unavailable. Try again.");
 				}
 				return;
 			}
 			setPreview({ entries: parsed.entries, updateFields: data.update_fields });
 		} catch {
-			setError("Could not connect. Try previewing again.");
+			setError("Couldn't connect. Try previewing again.");
 		} finally {
 			setImportBusy(false);
 		}
@@ -368,77 +368,67 @@ export function VaultRequestPage() {
 				setPreview(undefined);
 				setPhase("unavailable");
 			} else {
-				setError("Could not save. Supply every requested field and try again.");
+				setError(VAULT_REQUEST_COPY.saveFailed);
 				setPhase("ready");
 			}
 		} catch {
-			setError(
-				"Save could not be confirmed. Ask your agent to check the request status before trying again.",
-			);
+			setError(VAULT_REQUEST_COPY.saveUncertain);
 			setPhase("ready");
 		}
 	}
 
 	if (phase === "loading") {
 		return (
-			<main className="mx-auto min-h-dvh w-full max-w-lg px-4 py-10">
-				<p role="status" className="text-sm text-muted-foreground">
-					Loading request…
+			<main className={vaultRequestClasses.page}>
+				<p role="status" className={vaultRequestClasses.loading}>
+					{VAULT_REQUEST_COPY.loading}
 				</p>
 			</main>
 		);
 	}
 
 	return (
-		<main className="mx-auto min-h-dvh w-full max-w-lg px-4 py-10">
-			<Card className="min-w-0 w-full">
-				<CardHeader className="gap-5">
-					<div className="flex items-center gap-2">
-						<img
-							src="/iforge-logo-transparent.png"
-							alt=""
-							width={28}
-							height={28}
-							className="size-7 shrink-0 rounded-md"
-						/>
-						<span className="text-sm font-semibold tracking-tight">iforge</span>
+		<main className={vaultRequestClasses.page}>
+			<Card className={vaultRequestClasses.card}>
+				<CardHeader className={vaultRequestClasses.header}>
+					<div className={vaultRequestClasses.brand}>
+						<ClawdiLogo width={28} height={28} className={vaultRequestClasses.brandIcon} />
+						<span className={vaultRequestClasses.brandName}>{VAULT_REQUEST_COPY.brand}</span>
 					</div>
 					<CardTitle>
-						<h1 className="text-xl font-semibold tracking-tight">
+						<h1 className={vaultRequestClasses.title}>
 							{phase === "done"
-								? "Saved securely"
+								? VAULT_REQUEST_COPY.saved
 								: phase === "unavailable"
-									? "Link unavailable"
-									: "Save to Vault"}
+									? VAULT_REQUEST_COPY.unavailableTitle
+									: VAULT_REQUEST_COPY.title}
 						</h1>
 					</CardTitle>
 				</CardHeader>
 				<CardContent>
 					{phase === "unavailable" && (
-						<p role="alert" className="text-muted-foreground">
+						<p role="alert" className={vaultRequestClasses.muted}>
 							{UNAVAILABLE}
 						</p>
 					)}
 					{phase === "done" && agentMessage && (
 						<>
-							<p role="status" className="text-muted-foreground">
-								Your secrets are saved. Send this message to your agent to continue.
+							<p role="status" className={vaultRequestClasses.muted}>
+								{VAULT_REQUEST_COPY.done}
 							</p>
-							<p className="select-text rounded-lg border bg-muted/30 p-3 text-sm leading-relaxed break-words">
-								{agentMessage}
-							</p>
+							<p className={vaultRequestClasses.receipt}>{agentMessage}</p>
 							{copyState === "error" && (
-								<p role="alert" className="text-sm text-destructive">
-									Could not copy. Select and copy the message above manually.
+								<p role="alert" className={vaultRequestClasses.error}>
+									{VAULT_REQUEST_COPY.copyFailed}
 								</p>
 							)}
-							<div className="flex justify-end">
+							<div className={vaultRequestClasses.footer}>
 								<Button onClick={copyMessage} disabled={copyState === "copying"}>
 									{copyState === "copied"
-										? "Copied"
+										? VAULT_REQUEST_COPY.copied
 										: copyState === "copying"
-											? "Copying…"
-											: "Copy message for agent"}
+											? VAULT_REQUEST_COPY.copying
+											: VAULT_REQUEST_COPY.copyMessage}
 								</Button>
 							</div>
 						</>
@@ -446,53 +436,53 @@ export function VaultRequestPage() {
 					{phase === "error" && (
 						<>
 							<p role="alert">{error}</p>
-							<div className="flex justify-end">
-								<Button onClick={() => setAttempt((value) => value + 1)}>Try again</Button>
+							<div className={vaultRequestClasses.footer}>
+								<Button onClick={() => setAttempt((value) => value + 1)}>
+									{VAULT_REQUEST_COPY.tryAgain}
+								</Button>
 							</div>
 						</>
 					)}
 					{context && (phase === "ready" || phase === "saving") && (
 						<form
-							className="space-y-5"
+							className={vaultRequestClasses.form}
 							onSubmit={(event) => {
 								event.preventDefault();
 								void save();
 							}}
 						>
-							<div className="space-y-1 border-b pb-5 text-sm">
-								<p className="font-medium break-words">
+							<div className={vaultRequestClasses.context}>
+								<p className={vaultRequestClasses.contextTitle}>
 									{context.vault_name} · {context.project_name}
 								</p>
-								{context.section && <p className="break-words">Section: {context.section}</p>}
-								<p className="text-muted-foreground">
-									Expires {new Date(context.expires_at).toLocaleString()}
+								{context.section && (
+									<p className={vaultRequestClasses.wrap}>{vaultRequestSection(context.section)}</p>
+								)}
+								<p className={vaultRequestClasses.muted}>
+									{vaultRequestExpires(context.expires_at)}
 								</p>
 							</div>
-							<p className="text-sm text-muted-foreground">
-								Only these fields will be saved. Anyone with Vault access can use them.
-							</p>
+							<p className={vaultRequestClasses.loading}>{VAULT_REQUEST_COPY.privacy}</p>
 							{!!updates.length && (
-								<p className="text-sm text-muted-foreground">
-									Fields marked Update replace existing values when you save.
-								</p>
+								<p className={vaultRequestClasses.loading}>{VAULT_REQUEST_COPY.updateNote}</p>
 							)}
 							<fieldset
 								disabled={phase === "saving" || importBusy || !!preview}
-								className="min-w-0 space-y-5"
+								className={vaultRequestClasses.fields}
 							>
 								{rows.map(({ id, name, value, required }) => (
-									<div className="space-y-2" key={id}>
-										<div className="flex items-center justify-between gap-2">
+									<div className={vaultRequestClasses.field} key={id}>
+										<div className={vaultRequestClasses.fieldHeader}>
 											{required ? (
 												<Label htmlFor={`secret-${id}`}>{name}</Label>
 											) : (
 												<Input
-													aria-label="Field name"
+													aria-label={VAULT_REQUEST_COPY.fieldName}
 													value={name}
 													maxLength={200}
 													required
 													pattern="[A-Za-z0-9_.\-]+"
-													className="font-mono"
+													className={vaultRequestClasses.mono}
 													onChange={(event) => {
 														invalidateSelection();
 														setRows((current) =>
@@ -513,11 +503,13 @@ export function VaultRequestPage() {
 														setRows((current) => current.filter((row) => row.id !== id));
 													}}
 												>
-													Remove
+													{VAULT_REQUEST_COPY.remove}
 												</Button>
 											)}
 											{updates.includes(name) && (
-												<span className="text-xs font-medium text-muted-foreground">Update</span>
+												<span className={vaultRequestClasses.update}>
+													{VAULT_REQUEST_COPY.update}
+												</span>
 											)}
 										</div>
 										<SecretInput
@@ -536,7 +528,7 @@ export function VaultRequestPage() {
 									</div>
 								))}
 
-								<div className="flex gap-2">
+								<div className={vaultRequestClasses.actions}>
 									<Button
 										type="button"
 										variant="outline"
@@ -549,7 +541,7 @@ export function VaultRequestPage() {
 											]);
 										}}
 									>
-										Add field
+										{VAULT_REQUEST_COPY.addField}
 									</Button>
 									<Button
 										type="button"
@@ -559,22 +551,22 @@ export function VaultRequestPage() {
 											setError("");
 										}}
 									>
-										Import .env
+										{VAULT_REQUEST_COPY.importEnv}
 									</Button>
 								</div>
 							</fieldset>
 							{importOpen && (
-								<div className="space-y-3 rounded-lg border p-3">
-									<p className="text-sm text-muted-foreground">
+								<div className={vaultRequestClasses.importPanel}>
+									<p className={vaultRequestClasses.loading}>
 										Paste or choose a .env file. Values stay text; variables and commands are never
 										expanded.
 									</p>
 									{!preview && (
 										<>
-											<Label htmlFor="env-import">Dotenv text</Label>
+											<Label htmlFor="env-import">{VAULT_REQUEST_COPY.dotenvText}</Label>
 											<SecretInput
 												id="env-import"
-												label="Dotenv text"
+												label={VAULT_REQUEST_COPY.dotenvText}
 												value={importText}
 												disabled={importBusy}
 												onChange={setImportText}
@@ -599,7 +591,7 @@ export function VaultRequestPage() {
 															),
 														);
 													} catch {
-														setError("Could not read a UTF-8 text file.");
+														setError("Couldn't read a UTF-8 text file.");
 													} finally {
 														setImportBusy(false);
 													}
@@ -612,26 +604,26 @@ export function VaultRequestPage() {
 									)}
 									{preview && (
 										<>
-											<p className="text-sm">
+											<p className={vaultRequestClasses.preview}>
 												Apply these values to the form, then save all fields together.
 											</p>
-											<ul className="space-y-2 text-sm">
+											<ul className={vaultRequestClasses.previewList}>
 												{preview.entries.map((entry) => (
-													<li key={entry.key} className="break-words">
-														<span className="font-mono">{entry.key}</span> —{" "}
+													<li key={entry.key} className={vaultRequestClasses.wrap}>
+														<span className={vaultRequestClasses.mono}>{entry.key}</span> —{" "}
 														{rows.some((row) => row.name === entry.key && row.value)
 															? "Replace entered value"
 															: rows.some((row) => row.name === entry.key)
 																? "Fill requested field"
 																: "Add field"}
 														{preview.updateFields.includes(entry.key)
-															? " · Update existing Vault value on save"
+															? " · Update existing vault value on save"
 															: ""}
 													</li>
 												))}
 											</ul>
 											<Button type="button" onClick={applyImport}>
-												Apply import
+												{VAULT_REQUEST_COPY.applyImport}
 											</Button>
 										</>
 									)}
@@ -645,12 +637,12 @@ export function VaultRequestPage() {
 											setPreview(undefined);
 										}}
 									>
-										Cancel import
+										{VAULT_REQUEST_COPY.cancelImport}
 									</Button>
 								</div>
 							)}
 							{(error || selectionError) && (
-								<p role="alert" className="text-sm text-destructive">
+								<p role="alert" className={vaultRequestClasses.error}>
 									{error || selectionError}
 									{!error && selectionRetryable && (
 										<Button
@@ -666,12 +658,12 @@ export function VaultRequestPage() {
 									)}
 								</p>
 							)}
-							<div className="flex justify-end">
+							<div className={vaultRequestClasses.footer}>
 								<Button
 									type="submit"
 									disabled={phase === "saving" || !selectionReady || importOpen}
 								>
-									{phase === "saving" ? "Saving…" : "Save secrets"}
+									{phase === "saving" ? VAULT_REQUEST_COPY.saving : VAULT_REQUEST_COPY.save}
 								</Button>
 							</div>
 						</form>

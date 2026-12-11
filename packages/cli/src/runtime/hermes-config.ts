@@ -1,13 +1,26 @@
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { parseDocument } from "yaml";
 import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, writePrivateFileAtomic } from "../lib/private-file";
 import { stripTerminalEscapes } from "../lib/sanitize";
-import { RuntimeUserCommandTimeoutError, spawnRuntimeUserCommand } from "./runtime-user-command";
+import { runtimeFileCurrentRevision, runtimeInstallTimeoutMs } from "./manifest-install";
+import { preinstalledHermesConfigPath } from "./preinstalled-probes";
+import {
+	execRuntimeUserCommand,
+	RuntimeUserCommandTimeoutError,
+	spawnRuntimeUserCommand,
+} from "./runtime-user-command";
 
-const HERMES_CONFIG_COMMAND_TIMEOUT_MS = 30_000;
+// Any `hermes` launch may first finish an interrupted source update (PM
+// dependency sync and product builds) before running its command, so a
+// launch shares the runtime install bound instead of a probe bound.
+function hermesLaunchTimeoutMs(): number {
+	return runtimeInstallTimeoutMs();
+}
 
 export interface HermesConfigCommandContext {
+	profile?: string;
 	command: string;
 	home: string;
 	cwd: string;
@@ -29,30 +42,90 @@ export interface HermesConfigTransaction {
 
 export type HermesConfigCommitResult = "unchanged" | "committed" | "conflict";
 
+type ErrorCode = string | number | undefined;
+
+function errorProperty(error: unknown, property: "code" | "errno"): ErrorCode {
+	if (typeof error !== "object" || error === null || !(property in error)) return undefined;
+	const record = error as { code?: unknown; errno?: unknown };
+	const value = record[property];
+	return typeof value === "string" || typeof value === "number" ? value : undefined;
+}
+
+export class HermesConfigInvalidError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "HermesConfigInvalidError";
+	}
+}
+
+export class HermesConfigYamlInvalidError extends HermesConfigInvalidError {}
+
+export class HermesConfigConflictError extends Error {
+	constructor(message = "Hermes config changed during reconciliation") {
+		super(message);
+		this.name = "HermesConfigConflictError";
+	}
+}
+
+export class HermesConfigReadError extends Error {
+	readonly code: ErrorCode;
+	readonly errno: ErrorCode;
+
+	constructor(cause: unknown) {
+		const detail = cause instanceof Error ? cause.message : String(cause);
+		super(`Hermes config could not be read: ${detail}`);
+		this.name = "HermesConfigReadError";
+		this.code = errorProperty(cause, "code");
+		this.errno = errorProperty(cause, "errno");
+	}
+}
+
+export class HermesConfigCommandError extends Error {
+	readonly code: ErrorCode;
+	readonly errno: ErrorCode;
+	readonly status: number | null;
+
+	constructor(operation: string, cause: unknown, status: number | null, detail: string) {
+		super(`${operation} failed${detail ? `: ${detail}` : ""}`);
+		this.name = "HermesConfigCommandError";
+		this.code = errorProperty(cause, "code");
+		this.errno = errorProperty(cause, "errno");
+		this.status = status;
+	}
+}
+
 function commandText(value: string | Buffer | null | undefined): string {
 	return stripTerminalEscapes(String(value ?? "")).trim();
 }
 
 function commandFailure(
 	operation: string,
-	result: ReturnType<typeof spawnRuntimeUserCommand>,
+	result: ReturnType<typeof runHermesConfigCommand>,
 ): Error {
 	if (result.error && "code" in result.error && result.error.code === "ETIMEDOUT") {
-		return new RuntimeUserCommandTimeoutError(operation, HERMES_CONFIG_COMMAND_TIMEOUT_MS);
+		return new RuntimeUserCommandTimeoutError(operation, result.timeoutMs);
 	}
 	const detail =
 		commandText(result.stderr) || commandText(result.stdout) || commandText(result.error?.message);
-	return new Error(`${operation} failed${detail ? `: ${detail}` : ""}`);
+	return new HermesConfigCommandError(operation, result.error, result.status, detail);
 }
 
 function runHermesConfigCommand(
 	context: HermesConfigCommandContext,
 	args: string[],
-): ReturnType<typeof spawnRuntimeUserCommand> {
-	return spawnRuntimeUserCommand(context.command, ["config", ...args], context.home, context.cwd, {
-		environment: context.environment,
-		timeoutMs: HERMES_CONFIG_COMMAND_TIMEOUT_MS,
-	});
+): ReturnType<typeof spawnRuntimeUserCommand> & { timeoutMs: number } {
+	const timeoutMs = hermesLaunchTimeoutMs();
+	const result = spawnRuntimeUserCommand(
+		context.command,
+		[...(context.profile ? ["-p", context.profile] : []), "config", ...args],
+		context.home,
+		context.cwd,
+		{
+			environment: context.environment,
+			timeoutMs,
+		},
+	);
+	return { ...result, timeoutMs };
 }
 
 export function getHermesResolvedConfigValue(
@@ -69,17 +142,27 @@ export function getHermesResolvedConfigValue(
 	try {
 		return { exists: true, value: JSON.parse(stdout) as unknown };
 	} catch {
-		throw new Error(`Hermes config get ${key} returned invalid JSON`);
+		throw new HermesConfigInvalidError(`Hermes config get ${key} returned invalid JSON`);
 	}
 }
 
 function hermesConfigPath(context: HermesConfigCommandContext): string {
+	const preinstalled =
+		!context.profile &&
+		preinstalledHermesConfigPath(
+			context.command,
+			context.home,
+			runtimeFileCurrentRevision(context.command),
+			context.environment,
+		);
+	if (preinstalled) return preinstalled;
 	const result = runHermesConfigCommand(context, ["path"]);
 	if (result.status !== 0 || result.error) {
 		throw commandFailure("Hermes config path", result);
 	}
 	const path = commandText(result.stdout);
-	if (!isAbsolute(path)) throw new Error("Hermes config path returned a non-absolute path");
+	if (!isAbsolute(path))
+		throw new HermesConfigInvalidError("Hermes config path returned a non-absolute path");
 	return path;
 }
 
@@ -92,9 +175,7 @@ function readHermesConfigContentAtPath(path: string): string {
 		return readFileSync(path, "utf8");
 	} catch (error) {
 		if (error instanceof Error && "code" in error && error.code === "ENOENT") return "";
-		throw new Error(
-			`Hermes config could not be read: ${error instanceof Error ? error.message : String(error)}`,
-		);
+		throw new HermesConfigReadError(error);
 	}
 }
 
@@ -106,12 +187,12 @@ function readHermesConfigDocumentAtPath(path: string): {
 } {
 	const content = readHermesConfigContentAtPath(path);
 	const document = parseDocument(content);
-	if (document.errors.length > 0) {
-		throw new Error(`Hermes config is invalid YAML: ${document.errors[0]?.message}`);
-	}
+	if (document.errors.length > 0)
+		throw new HermesConfigYamlInvalidError("Hermes config is invalid YAML");
 	const parsed = document.toJS() as unknown;
 	if (parsed === null || parsed === undefined) return { path, content, document, root: {} };
-	if (!isConfigRecord(parsed)) throw new Error("Hermes config must be an object");
+	if (!isConfigRecord(parsed))
+		throw new HermesConfigInvalidError("Hermes config must be an object");
 	return { path, content, document, root: parsed };
 }
 
@@ -141,7 +222,7 @@ export function getHermesRawConfigValue(
 }
 
 export function getHermesRawConfigFileValue(path: string, key: string): HermesConfigValue {
-	if (!isAbsolute(path)) throw new Error("Hermes config path must be absolute");
+	if (!isAbsolute(path)) throw new HermesConfigInvalidError("Hermes config path must be absolute");
 	return rawConfigValue(readHermesConfigDocumentAtPath(path).root, key);
 }
 
@@ -171,7 +252,9 @@ function setHermesConfigValue(
 			continue;
 		}
 		if (!isConfigRecord(parent.value)) {
-			throw new Error(`Hermes config field ${parentPath.join(".")} must be an object`);
+			throw new HermesConfigInvalidError(
+				`Hermes config field ${parentPath.join(".")} must be an object`,
+			);
 		}
 	}
 	transaction.document.setIn(keyPath, transaction.document.createNode(value));
@@ -226,7 +309,7 @@ export function reconcileHermesConfigValue(
 
 function commitImmediateHermesConfigTransaction(transaction: HermesConfigTransaction): void {
 	if (commitHermesConfigTransaction(transaction) === "conflict") {
-		throw new Error("Hermes config changed during reconciliation");
+		throw new HermesConfigConflictError();
 	}
 }
 
@@ -248,6 +331,46 @@ export function commitHermesConfigTransaction(
 function configDocumentRoot(document: ReturnType<typeof parseDocument>): Record<string, unknown> {
 	const parsed = document.toJS() as unknown;
 	if (parsed === null || parsed === undefined) return {};
-	if (!isConfigRecord(parsed)) throw new Error("Hermes config must be an object");
+	if (!isConfigRecord(parsed))
+		throw new HermesConfigInvalidError("Hermes config must be an object");
 	return parsed;
+}
+
+/** Resolve the official per-profile config without blocking the daemon. */
+export async function beginHermesConfigTransactionAsync(
+	context: HermesConfigCommandContext,
+	signal?: AbortSignal,
+): Promise<HermesConfigTransaction> {
+	const result = await execRuntimeUserCommand(
+		context.command,
+		[...(context.profile ? ["-p", context.profile] : []), "config", "path"],
+		context.home,
+		context.cwd,
+		{
+			environment: context.environment,
+			maxBufferBytes: 64 * 1024,
+			timeoutMs: hermesLaunchTimeoutMs(),
+			// Match the official installer's spawnSync timeout termination.
+			killSignal: "SIGTERM",
+			signal,
+		},
+	);
+	const path = commandText(result.stdout);
+	if (!isAbsolute(path))
+		throw new HermesConfigInvalidError("Hermes config path returned a non-absolute path");
+	let content = "";
+	try {
+		content = await readFile(path, "utf8");
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+			content = "";
+		} else {
+			throw new HermesConfigReadError(error);
+		}
+	}
+	const document = parseDocument(content);
+	if (document.errors.length > 0)
+		throw new HermesConfigInvalidError("Hermes config is invalid YAML");
+	configDocumentRoot(document);
+	return { context, path, sourceContent: content, document, changed: false };
 }

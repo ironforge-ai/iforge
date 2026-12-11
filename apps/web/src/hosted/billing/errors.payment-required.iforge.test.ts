@@ -62,7 +62,7 @@ describe("INT-2: 402 payment_required", () => {
 
 	test("a refused start or restart points at the agent's subscription", () => {
 		expect(deploymentMutationErrorMessage(START_REFUSED)).toBe(
-			"This agent needs an active subscription to start. Open Agent settings and choose a subscription. Your saved data is kept.",
+			"This agent needs an active subscription to start. Open agent settings and choose a subscription. Your saved data is kept.",
 		);
 	});
 
@@ -80,6 +80,6 @@ describe("INT-2: 402 payment_required", () => {
 			detail: { code: "insufficient_wallet_balance" },
 		});
 		expect(isPaymentRequiredError(balance)).toBe(false);
-		expect(normalizeBillingError(balance)).toContain("Wallet balance is too low");
+		expect(normalizeBillingError(balance)).toContain("wallet balance is too low");
 	});
 });

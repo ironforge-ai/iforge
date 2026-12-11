@@ -10,6 +10,8 @@ describe("AppNotFound", () => {
 
 		expect(markup).toContain('href="/"');
 		expect(markup).toContain("Back to dashboard");
+		// The marketing link is `VITE_IFORGE_MARKETING_URL`, whose default is the apex homepage
+		// from the destinations authority.
 		expect(markup).toContain(`href="${DESTINATIONS.webOrigin}"`);
 	});
 });

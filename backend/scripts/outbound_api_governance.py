@@ -28,6 +28,7 @@ SDK_IMPORT_OWNERS: dict[str, str] = {
     "httpx2": "app/services/composio.py",
     "mcp": "app/services/composio.py",
     "mem0": "app/services/memory_provider_mem0.py",
+    "posthog": "app/core/posthog.py",
     "sentry_sdk": "app/core/sentry.py",
 }
 
@@ -53,6 +54,7 @@ EXPECTED_THIRD_PARTY_IMPORT_ROOTS = frozenset(
         "mypy_boto3_s3",
         "openai",
         "pgvector",
+        "posthog",
         "prometheus_client",
         "pydantic",
         # pydantic's own compiled runtime, not a separate dependency: it
@@ -84,12 +86,12 @@ EXPECTED_EXTERNAL_IMPORTS: dict[str, frozenset[str]] = {
             "app/routes/channel_routers/shared.py",
             "app/routes/channel_routers/telegram.py",
             "app/routes/clerk_webhooks.py",
-            "app/routes/cli_auth.py",
             "app/services/ai_provider_connection.py",
             "app/services/ai_provider_oauth_attempt.py",
             "app/services/ai_provider_oauth_revoke_worker.py",
             "app/services/billing_gate.py",
             "app/services/channels.py",
+            "app/services/clerk_backend.py",
             "app/services/codex_oauth.py",
             "app/services/companion_backup_repo.py",
             "app/services/companion_billing.py",

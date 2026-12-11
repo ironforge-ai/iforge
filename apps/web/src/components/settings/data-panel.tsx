@@ -1,5 +1,6 @@
 "use client";
 
+import { relativeTime } from "@iforge/shared/view";
 import { useQueryClient } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
@@ -15,7 +16,6 @@ import { Spinner } from "@/components/ui/spinner";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { useApi, useOpenApi } from "@/lib/api";
 import { shouldBlockQueryError } from "@/lib/query-state";
-import { relativeTime } from "@/lib/utils";
 import {
 	DATA_PANEL_COPY,
 	EXPORT_ROW_BADGE,

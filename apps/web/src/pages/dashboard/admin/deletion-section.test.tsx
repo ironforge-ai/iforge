@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { fillCopyTemplate, formatShortDate, truncateForDisplay } from "@iforge/shared/view";
 import { renderToStaticMarkup } from "react-dom/server";
 import type {
 	AdminTenantLifecycleResponse,
@@ -8,7 +9,6 @@ import type {
 	AdminUserListItem,
 } from "@/lib/admin-client";
 import { ApiError } from "@/lib/api-errors";
-import { fillCopyTemplate, formatShortDate, truncateForDisplay } from "@/lib/format";
 import { renderedText } from "@/lib/rendered-text";
 import { uiSpecCopy } from "@/lib/ui-spec-contract";
 import {

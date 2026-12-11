@@ -547,9 +547,8 @@ describe("IronHermes read paths refuse a cross-tree install root (T-02-05)", () 
 
 		await expect(new IronHermesAdapter().skills.collect()).rejects.toThrow(hermesRoot);
 
-		// `migrateLegacyLocalSetupSkill` runs first inside this method and takes
-		// the ledger write lock. The guard has to land BEFORE it, or a read path
-		// mutates the foreign tree on its way to refusing.
+		// A read path never writes the foreign tree on its way to refusing: the read guard
+		// runs first, and nothing in this method takes the ledger write lock.
 		expect(snapshotTree(hermesRoot)).toEqual(before);
 		expect(existsSync(join(hermesRoot, "skills", "clawdi"))).toBe(false);
 	});

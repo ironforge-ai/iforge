@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -17,13 +18,17 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from fastapi import HTTPException, status
 from pydantic import JsonValue, StrictStr, TypeAdapter, ValidationError
-from sqlalchemy import and_, delete, exists, func, or_, select, union_all, update
+from sqlalchemy import and_, case, delete, exists, func, or_, select, union_all, update
 from sqlalchemy import text as sql_text
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.sql.elements import Case
+from sqlalchemy.sql.selectable import Select, Subquery
 
+from app.core.cleanup import finish_cleanup
 from app.core.config import settings
+from app.core.posthog import stage_user_capture
 from app.models.channel import (
     BINDING_STATUS_ACTIVE,
     BINDING_STATUS_ARCHIVED,
@@ -32,6 +37,7 @@ from app.models.channel import (
     CHANNEL_PROVIDER_DISCORD,
     CHANNEL_PROVIDER_TELEGRAM,
     CHANNEL_PROVIDER_WHATSAPP,
+    CHANNEL_RUNTIME_MARKER_AGENT_OFFLINE_REPLY,
     CHANNEL_STATUS_ACTIVE,
     CHANNEL_STATUS_DISABLED,
     CHANNEL_VISIBILITY_PRIVATE,
@@ -64,6 +70,7 @@ from app.models.hosted_runtime import HostedRuntimeState
 from app.models.runtime_observation import (
     RUNTIME_ENVIRONMENT_ACTIVE,
     V2RuntimeEnvironmentFence,
+    V2RuntimeObservationHead,
 )
 from app.models.session import AgentEnvironment
 from app.schemas.runtime import validate_hosted_runtime_desired_state
@@ -87,7 +94,12 @@ from app.services.metrics import (
     rate_limit_rejects,
     track_proxy_latency,
 )
-from app.services.url_security import UnsafeOutboundUrlError, validate_channel_http_url
+from app.services.url_security import (
+    OutboundUrlResolutionError,
+    UnsafeOutboundUrlError,
+    validate_channel_http_url,
+    validate_channel_provider_base_url,
+)
 from app.services.vault_crypto import decrypt, encrypt
 
 log = logging.getLogger(__name__)
@@ -221,6 +233,11 @@ DISCORD_BOT_GUILD_MEMBERSHIP_UNAVAILABLE = "discord_bot_guild_membership_unavail
 DISCORD_DM_CHAT_TYPES = frozenset({"dm", "direct_messages", "group_dm", "private"})
 DELIVERY_LINK_LOCK_CONTENTION_ERROR = "channel agent link is being updated"
 DELIVERY_LINK_LOCK_CONTENTION_MAX_DELAY_SECONDS = 30
+# The lease starts immediately before the bounded provider send; its 30-second
+# margin covers finalization before another worker can reclaim the row.
+DELIVERY_SEND_TIMEOUT_SECONDS = 120
+DELIVERY_LEASE_SECONDS = DELIVERY_SEND_TIMEOUT_SECONDS + 30
+DELIVERY_CANCEL_CLEANUP_TIMEOUT_SECONDS = 5
 DELIVERY_ERROR_ACCOUNT_INACTIVE = "channel_account_inactive"
 DELIVERY_ERROR_BINDING_INACTIVE = "channel_binding_inactive"
 DELIVERY_ERROR_FAILED = "channel_delivery_failed"
@@ -385,6 +402,13 @@ class ChannelAgentContext:
     account: ChannelAccount
     link: ChannelBotAgentLink
 
+
+AGENT_OFFLINE_GRACE = timedelta(minutes=10)
+AGENT_OFFLINE_REPLY_COOLDOWN = timedelta(hours=24)
+AGENT_OFFLINE_REPLY = (
+    "This agent is offline right now, so it didn't receive your message. "
+    "Please try again after it's back online."
+)
 
 PAIRING_REPLY_PAIRED = "Paired! This chat is now connected to your agent."
 PAIRING_REPLY_UNPAIRED = "Unpaired. This chat is no longer connected to an agent."
@@ -791,6 +815,13 @@ async def get_or_create_bot_agent_link(
     store_agent_link_token(link, raw_token)
     db.add(link)
     await db.flush()
+    await stage_user_capture(
+        db,
+        "channel_connected",
+        user_id=link_user_id,
+        event_key=str(link.id),
+        properties={"feature": "channels"},
+    )
     return link, raw_token
 
 
@@ -2599,15 +2630,14 @@ async def discord_bot_guild_membership_check(
 ) -> DiscordGuildMembershipCheck:
     """Verify bot membership and return Discord-owned guild display metadata."""
     token = decrypt_provider_token(account)
-    base_url = (
-        _account_config_str(account, "api_base_url")
-        or settings.channel_discord_api_base_url.strip()
-    )
+    api_base_url = _account_config_str(account, "api_base_url")
+    base_url = api_base_url or settings.channel_discord_api_base_url.strip()
     await _validate_provider_endpoint_url(
         base_url,
         channel=CHANNEL_PROVIDER_DISCORD,
         method="GET",
         label="discord api base url",
+        resolve_dns=api_base_url is not None,
     )
     path = f"/guilds/{guild_id}"
     account_scope = str(account.id)
@@ -2800,6 +2830,46 @@ async def send_control_command_reply(
     return None
 
 
+async def send_agent_offline_reply(
+    db: AsyncSession,
+    *,
+    account: ChannelAccount,
+    binding: ChannelBinding,
+    external_chat_id: str,
+    send_external_chat_id: str | None = None,
+    telegram_message_thread_id: int | None = None,
+    telegram_direct_messages_topic_id: int | None = None,
+) -> ChannelMessage | None:
+    try:
+        return await send_channel_outbound_message(
+            db,
+            account=account,
+            external_chat_id=send_external_chat_id or external_chat_id,
+            text=AGENT_OFFLINE_REPLY,
+            bot_agent_link_id=binding.bot_agent_link_id,
+            telegram_message_thread_id=telegram_message_thread_id,
+            telegram_direct_messages_topic_id=telegram_direct_messages_topic_id,
+        )
+    except HTTPException as exc:
+        log.warning(
+            "channel_agent_offline_reply_failed provider=%s account_id=%s chat_id=%s "
+            "status=%s detail=%s",
+            account.provider,
+            account.id,
+            external_chat_id,
+            exc.status_code,
+            exc.detail,
+        )
+    except Exception:
+        log.exception(
+            "channel_agent_offline_reply_failed provider=%s account_id=%s chat_id=%s",
+            account.provider,
+            account.id,
+            external_chat_id,
+        )
+    return None
+
+
 async def send_platform_unbound_channel_message(
     *,
     account: ChannelAccount,
@@ -2847,6 +2917,49 @@ async def find_platform_channel_runtime_marker(
             ChannelAccountRuntimeMarker.scope == scope,
         )
     )
+
+
+async def delete_channel_account_runtime_markers(
+    db: AsyncSession,
+    *,
+    account_id: UUID,
+    kind: str,
+) -> None:
+    await db.execute(
+        delete(ChannelAccountRuntimeMarker).where(
+            ChannelAccountRuntimeMarker.account_id == account_id,
+            ChannelAccountRuntimeMarker.kind == kind,
+        )
+    )
+
+
+async def upsert_channel_account_runtime_marker(
+    db: AsyncSession,
+    *,
+    account_id: UUID,
+    kind: str,
+    scope: str,
+    outcome: str,
+    occurred_at: datetime,
+) -> None:
+    """Upsert an account-scoped runtime marker in the current transaction."""
+
+    statement = postgresql_insert(ChannelAccountRuntimeMarker).values(
+        account_id=account_id,
+        kind=kind,
+        scope=scope,
+        outcome=outcome,
+        updated_at=occurred_at,
+    )
+    statement = statement.on_conflict_do_update(
+        index_elements=[
+            ChannelAccountRuntimeMarker.account_id,
+            ChannelAccountRuntimeMarker.kind,
+            ChannelAccountRuntimeMarker.scope,
+        ],
+        set_={"outcome": outcome, "updated_at": occurred_at},
+    )
+    await db.execute(statement)
 
 
 def record_platform_channel_runtime_marker(
@@ -3254,6 +3367,124 @@ async def consume_pending_inbound_messages_for_bindings(
         message.delivered_at = delivered_at
     await db.flush()
     return len(messages)
+
+
+def _offline_agent_observations(
+    *,
+    now: datetime,
+    environment_ids: Select[UUID] | None = None,
+) -> Subquery:
+    """Only Agents with observed boot sessions can be classified as offline."""
+    freshness_deadline = func.max(V2RuntimeObservationHead.freshness_deadline).filter(
+        V2RuntimeObservationHead.tombstoned_at.is_(None)
+    )
+    observations = select(
+        V2RuntimeObservationHead.environment_id,
+        func.max(V2RuntimeObservationHead.last_seen_received_at).label("last_seen"),
+    )
+    if environment_ids is not None:
+        observations = observations.where(
+            V2RuntimeObservationHead.environment_id.in_(environment_ids)
+        )
+    return (
+        observations.group_by(V2RuntimeObservationHead.environment_id)
+        .having(
+            or_(
+                freshness_deadline.is_(None),
+                freshness_deadline < now - AGENT_OFFLINE_GRACE,
+            )
+        )
+        .subquery()
+    )
+
+
+async def _claim_agent_offline_reply(
+    db: AsyncSession,
+    *,
+    account_id: UUID,
+    binding_id: UUID,
+    last_seen: datetime,
+    now: datetime,
+) -> bool:
+    statement = postgresql_insert(ChannelAccountRuntimeMarker).values(
+        account_id=account_id,
+        kind=CHANNEL_RUNTIME_MARKER_AGENT_OFFLINE_REPLY,
+        scope=str(binding_id),
+        outcome="sent",
+        updated_at=now,
+    )
+    statement = statement.on_conflict_do_update(
+        index_elements=[
+            ChannelAccountRuntimeMarker.account_id,
+            ChannelAccountRuntimeMarker.kind,
+            ChannelAccountRuntimeMarker.scope,
+        ],
+        set_={"outcome": "sent", "updated_at": statement.excluded.updated_at},
+        where=or_(
+            ChannelAccountRuntimeMarker.updated_at < last_seen,
+            ChannelAccountRuntimeMarker.updated_at <= now - AGENT_OFFLINE_REPLY_COOLDOWN,
+        ),
+    ).returning(ChannelAccountRuntimeMarker.id)
+    return (await db.execute(statement)).scalar_one_or_none() is not None
+
+
+async def consume_inbound_messages_for_offline_agents(
+    db: AsyncSession,
+    *,
+    account: ChannelAccount,
+    messages: list[tuple[ChannelMessage, ChannelBinding | None]],
+    claim_reply: bool,
+) -> tuple[ChannelBinding, ...]:
+    pending: list[tuple[ChannelMessage, ChannelBinding]] = []
+    for message, binding in messages:
+        if binding is not None and message.delivered_at is None:
+            pending.append((message, binding))
+    if not pending:
+        return ()
+    now = datetime.now(UTC)
+    offline = _offline_agent_observations(
+        now=now,
+        environment_ids=select(ChannelBotAgentLink.agent_id).where(
+            ChannelBotAgentLink.id.in_({binding.bot_agent_link_id for _message, binding in pending})
+        ),
+    )
+    rows = (
+        await db.execute(
+            select(ChannelBinding, offline.c.last_seen)
+            .join(ChannelBotAgentLink, ChannelBotAgentLink.id == ChannelBinding.bot_agent_link_id)
+            .join(offline, offline.c.environment_id == ChannelBotAgentLink.agent_id)
+            .join(ChannelMessage, ChannelMessage.binding_id == ChannelBinding.id)
+            .where(
+                ChannelBinding.account_id == account.id,
+                ChannelBotAgentLink.status == BOT_AGENT_LINK_STATUS_ACTIVE,
+                ChannelBotAgentLink.archived_at.is_(None),
+                ChannelMessage.id.in_([message.id for message, _binding in pending]),
+                ChannelMessage.delivered_at.is_(None),
+            )
+            .distinct()
+            .order_by(ChannelBinding.id)
+        )
+    ).all()
+    offline_binding_ids = {binding.id for binding, _last_seen in rows}
+    _mark_inbound_messages_delivered(
+        [(message, binding) for message, binding in pending if binding.id in offline_binding_ids],
+        delivered_at=now,
+    )
+    if not claim_reply:
+        await db.flush()
+        return ()
+    claimed: list[ChannelBinding] = []
+    for binding, last_seen in rows:
+        if await _claim_agent_offline_reply(
+            db,
+            account_id=account.id,
+            binding_id=binding.id,
+            last_seen=last_seen,
+            now=now,
+        ):
+            claimed.append(binding)
+    await db.flush()
+    return tuple(claimed)
 
 
 async def record_inbound_messages_for_bindings(
@@ -4480,6 +4711,7 @@ async def channel_queue_snapshots(
         if stuck_after is not None
         else timedelta(hours=settings.channel_message_stuck_pending_hours)
     )
+    offline = _offline_agent_observations(now=current_time)
     snapshots: list[ChannelQueueSnapshot] = []
     for provider in CHANNEL_RETENTION_PROVIDERS:
         inbox_row = (
@@ -4508,6 +4740,7 @@ async def channel_queue_snapshots(
                     ),
                 )
                 .join(ChannelAccount, ChannelAccount.id == ChannelMessage.account_id)
+                .outerjoin(offline, offline.c.environment_id == ChannelBotAgentLink.agent_id)
                 .where(
                     ChannelAccount.provider == provider,
                     ChannelAccount.status == CHANNEL_STATUS_ACTIVE,
@@ -4518,6 +4751,7 @@ async def channel_queue_snapshots(
                     ChannelMessage.direction == MESSAGE_DIRECTION_INBOUND,
                     ChannelMessage.binding_id.is_not(None),
                     ChannelMessage.delivered_at.is_(None),
+                    offline.c.environment_id.is_(None),
                 )
             )
         ).one()
@@ -4850,10 +5084,82 @@ async def claim_next_channel_delivery(
         return None
     delivery.status = DELIVERY_STATUS_IN_PROGRESS
     delivery.locked_at = now
-    delivery.locked_by = worker_id
+    # `locked_by` doubles as the attempt lease token: finalization only applies
+    # while the row still carries the token written by this claim.
+    delivery.locked_by = f"{worker_id[:80]}:{uuid4().hex}"
     delivery.attempts += 1
     await db.flush()
     return delivery
+
+
+def _channel_delivery_retry_status() -> Case[str]:
+    return case(
+        (ChannelDelivery.attempts >= ChannelDelivery.max_attempts, DELIVERY_STATUS_FAILED),
+        else_=DELIVERY_STATUS_PENDING,
+    )
+
+
+async def reap_expired_channel_delivery_leases(db: AsyncSession, *, limit: int = 100) -> int:
+    """Return in-progress deliveries whose attempt lease expired to the queue.
+
+    A lease outlives the bounded provider send, so only a worker that died or
+    lost its database connection before finalizing leaves one behind.
+    """
+    now = datetime.now(UTC)
+    if limit <= 0:
+        raise ValueError("delivery lease reap limit must be positive")
+    delivery_ids = list(
+        (
+            await db.execute(
+                select(ChannelDelivery.id)
+                .where(
+                    ChannelDelivery.status == DELIVERY_STATUS_IN_PROGRESS,
+                    or_(
+                        ChannelDelivery.locked_at.is_(None),
+                        ChannelDelivery.locked_at
+                        <= now - timedelta(seconds=DELIVERY_LEASE_SECONDS),
+                    ),
+                )
+                .order_by(ChannelDelivery.id)
+                .limit(limit)
+                .with_for_update(skip_locked=True)
+            )
+        ).scalars()
+    )
+    if not delivery_ids:
+        return 0
+    result = await db.execute(
+        update(ChannelDelivery)
+        .where(ChannelDelivery.id.in_(delivery_ids))
+        .values(
+            status=_channel_delivery_retry_status(),
+            next_attempt_at=now,
+            locked_at=None,
+            locked_by=None,
+            last_error=DELIVERY_ERROR_FAILED,
+        )
+        .returning(ChannelDelivery.id)
+        .execution_options(synchronize_session=False)
+    )
+    reaped = len(result.scalars().all())
+    if reaped:
+        log.warning("returned %d expired channel delivery leases to the queue", reaped)
+    return reaped
+
+
+@dataclass(frozen=True)
+class _ChannelDeliverySend:
+    account: ChannelAccount
+    external_chat_id: str
+    text: str
+    provider_payload: JsonObject | None
+    discord_nonce: str | None
+
+
+@dataclass(frozen=True)
+class _ChannelDeliverySent:
+    provider_message_id: str | None
+    provider_response: JsonObject
 
 
 async def deliver_channel_delivery(
@@ -4861,10 +5167,135 @@ async def deliver_channel_delivery(
     *,
     delivery: ChannelDelivery,
 ) -> ChannelDelivery:
+    """Deliver one claimed delivery without holding database state across the send.
+
+    The caller's claim is validated and committed first, so the row lock, the
+    link/binding locks and the pooled connection are released before the
+    provider request. The outcome is then written in a new short transaction
+    guarded by the claim's lease token; a stale attempt (reaped or archived
+    meanwhile) is ignored.
+
+    Delivery is at-least-once: if the worker dies or cannot commit the outcome
+    after the provider accepted the message, the lease expires and the message
+    is sent again. Discord enforce_nonce only deduplicates within a few minutes;
+    later retries can duplicate messages. WhatsApp provider payloads reuse
+    their message id; Telegram has no send idempotency key. At-least-once
+    delivery can therefore produce duplicates even with a stable nonce.
+    """
+    delivery_id = delivery.id
+    lease_token = delivery.locked_by
+    if lease_token is None:
+        return delivery
+    send = await _prepare_channel_delivery_send(db, delivery=delivery, lease_token=lease_token)
+    await db.commit()
+    if send is None:
+        return delivery
+
+    outcome: _ChannelDeliverySent | HTTPException
+    try:
+        async with asyncio.timeout(DELIVERY_SEND_TIMEOUT_SECONDS):
+            provider_message_id, provider_response = await send_provider_outbound_payload(
+                account=send.account,
+                external_chat_id=send.external_chat_id,
+                text=send.text,
+                provider_payload=send.provider_payload,
+                discord_nonce=send.discord_nonce,
+            )
+        outcome = _ChannelDeliverySent(provider_message_id, provider_response)
+    except asyncio.CancelledError:
+        await finish_cleanup(
+            lambda: _release_cancelled_channel_delivery(
+                db, delivery_id=delivery_id, lease_token=lease_token
+            )
+        )
+        raise
+    except HTTPException as exc:
+        outcome = exc
+    except Exception:  # noqa: BLE001 - one failed send must still release its lease.
+        log.exception("channel delivery %s send failed", delivery_id)
+        outcome = HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="channel delivery failed",
+        )
+
+    finalized = await _finalize_channel_delivery(
+        db,
+        delivery_id=delivery_id,
+        lease_token=lease_token,
+        provider=send.account.provider,
+        outcome=outcome,
+    )
+    await db.commit()
+    return finalized or delivery
+
+
+async def _release_cancelled_channel_delivery(
+    db: AsyncSession,
+    *,
+    delivery_id: UUID,
+    lease_token: str,
+) -> None:
+    """Best-effort short cleanup; a failed release remains recoverable by the reaper."""
+    try:
+        async with asyncio.timeout(DELIVERY_CANCEL_CLEANUP_TIMEOUT_SECONDS):
+            await db.execute(
+                update(ChannelDelivery)
+                .where(
+                    ChannelDelivery.id == delivery_id,
+                    ChannelDelivery.status == DELIVERY_STATUS_IN_PROGRESS,
+                    ChannelDelivery.locked_by == lease_token,
+                )
+                .values(
+                    status=_channel_delivery_retry_status(),
+                    next_attempt_at=datetime.now(UTC),
+                    locked_at=None,
+                    locked_by=None,
+                    last_error=DELIVERY_ERROR_FAILED,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            await db.commit()
+    except Exception:  # noqa: BLE001 - cancellation cleanup must preserve the original cancellation.
+        log.exception("channel delivery %s cancellation release failed", delivery_id)
+
+
+async def _owned_delivery_for_update(
+    db: AsyncSession,
+    *,
+    delivery_id: UUID,
+    lease_token: str,
+) -> ChannelDelivery | None:
+    return (
+        await db.execute(
+            select(ChannelDelivery)
+            .where(
+                ChannelDelivery.id == delivery_id,
+                ChannelDelivery.status == DELIVERY_STATUS_IN_PROGRESS,
+                ChannelDelivery.locked_by == lease_token,
+            )
+            .execution_options(populate_existing=True)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+
+
+async def _prepare_channel_delivery_send(
+    db: AsyncSession,
+    *,
+    delivery: ChannelDelivery,
+    lease_token: str,
+) -> _ChannelDeliverySend | None:
+    owned = await _owned_delivery_for_update(
+        db,
+        delivery_id=delivery.id,
+        lease_token=lease_token,
+    )
+    if owned is None:
+        return None
     account: ChannelAccount | None = None
     try:
-        account = await _delivery_account(db, delivery)
-        link = await _lock_active_delivery_link(db, delivery)
+        account = await _delivery_account(db, owned)
+        link = await _lock_active_delivery_link(db, owned)
         if link is not None:
             if not await bot_agent_link_has_strict_v2_authority(db, link=link):
                 raise HTTPException(
@@ -4883,77 +5314,77 @@ async def deliver_channel_delivery(
                         duplicate=True,
                     ),
                 )
-        message = await _delivery_message(db, delivery)
-        await _lock_active_delivery_binding(db, delivery=delivery, message=message)
-        provider_message_id, _provider_response = await send_provider_outbound_payload(
-            account=account,
-            external_chat_id=message.external_chat_id,
-            text=message.text or "",
-            provider_payload=_channel_message_provider_payload(message),
-            discord_nonce=(
-                _discord_delivery_nonce(message.id)
-                if account.provider == CHANNEL_PROVIDER_DISCORD
-                else None
-            ),
-        )
+        message = await _delivery_message(db, owned)
+        await _lock_active_delivery_binding(db, delivery=owned, message=message)
     except HTTPException as exc:
-        error = _http_exception_detail(exc)
-        delivery_provider = (
+        provider = (
             account.provider
             if account is not None
             else await db.scalar(
-                select(ChannelAccount.provider).where(ChannelAccount.id == delivery.account_id)
+                select(ChannelAccount.provider).where(ChannelAccount.id == owned.account_id)
             )
         )
-        use_safe_diagnostics = delivery_provider in {
-            CHANNEL_PROVIDER_TELEGRAM,
-            CHANNEL_PROVIDER_DISCORD,
-            CHANNEL_PROVIDER_WHATSAPP,
-        }
-        if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
-            _schedule_delivery_retry(
-                delivery,
-                error,
-                use_safe_diagnostics=use_safe_diagnostics,
-                retry_after_seconds=_http_retry_after_seconds(exc),
-            )
-        elif _is_delivery_link_lock_contention(exc, error=error):
-            _schedule_delivery_link_contention_retry(
-                delivery,
-                error,
-                use_safe_diagnostics=use_safe_diagnostics,
-            )
-        elif exc.status_code < status.HTTP_500_INTERNAL_SERVER_ERROR:
-            _fail_delivery(
-                delivery,
-                error,
-                use_safe_diagnostics=use_safe_diagnostics,
-            )
-        else:
-            _schedule_delivery_retry(
-                delivery,
-                error,
-                use_safe_diagnostics=use_safe_diagnostics,
-            )
+        _apply_delivery_error(owned, exc, provider=provider)
+        await db.flush()
+        return None
+    owned.locked_at = datetime.now(UTC)
+    return _ChannelDeliverySend(
+        account=account,
+        external_chat_id=message.external_chat_id,
+        text=message.text or "",
+        provider_payload=_channel_message_provider_payload(message),
+        discord_nonce=(
+            _discord_delivery_nonce(message.id)
+            if account.provider == CHANNEL_PROVIDER_DISCORD
+            else None
+        ),
+    )
+
+
+async def _finalize_channel_delivery(
+    db: AsyncSession,
+    *,
+    delivery_id: UUID,
+    lease_token: str,
+    provider: str,
+    outcome: _ChannelDeliverySent | HTTPException,
+) -> ChannelDelivery | None:
+    delivery = await _owned_delivery_for_update(
+        db,
+        delivery_id=delivery_id,
+        lease_token=lease_token,
+    )
+    if delivery is None:
+        log.warning("ignoring stale channel delivery %s outcome", delivery_id)
+        return None
+    if isinstance(outcome, HTTPException):
+        _apply_delivery_error(delivery, outcome, provider=provider)
         await db.flush()
         return delivery
 
+    message = (
+        await db.execute(
+            select(ChannelMessage)
+            .where(ChannelMessage.id == delivery.message_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one()
     stored_provider_response = (
         _safe_delivery_provider_response(
-            provider=account.provider,
-            provider_message_id=provider_message_id,
+            provider=provider,
+            provider_message_id=outcome.provider_message_id,
         )
-        if account.provider
+        if provider
         in {
             CHANNEL_PROVIDER_TELEGRAM,
             CHANNEL_PROVIDER_DISCORD,
             CHANNEL_PROVIDER_WHATSAPP,
         }
-        else _provider_response
+        else outcome.provider_response
     )
-    message.provider_message_id = provider_message_id
+    message.provider_message_id = outcome.provider_message_id
     message.payload = _delivery_success_payload(message.payload, stored_provider_response)
-    if account.provider in CHANNEL_RETENTION_PROVIDERS:
+    if provider in CHANNEL_RETENTION_PROVIDERS:
         message.delivered_at = datetime.now(UTC)
     delivery.status = DELIVERY_STATUS_SUCCEEDED
     delivery.locked_at = None
@@ -4962,6 +5393,45 @@ async def deliver_channel_delivery(
     delivery.provider_response = stored_provider_response
     await db.flush()
     return delivery
+
+
+def _apply_delivery_error(
+    delivery: ChannelDelivery,
+    exc: HTTPException,
+    *,
+    provider: str | None,
+) -> None:
+    error = _http_exception_detail(exc)
+    use_safe_diagnostics = provider in {
+        CHANNEL_PROVIDER_TELEGRAM,
+        CHANNEL_PROVIDER_DISCORD,
+        CHANNEL_PROVIDER_WHATSAPP,
+    }
+    if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+        _schedule_delivery_retry(
+            delivery,
+            error,
+            use_safe_diagnostics=use_safe_diagnostics,
+            retry_after_seconds=_http_retry_after_seconds(exc),
+        )
+    elif _is_delivery_link_lock_contention(exc, error=error):
+        _schedule_delivery_link_contention_retry(
+            delivery,
+            error,
+            use_safe_diagnostics=use_safe_diagnostics,
+        )
+    elif exc.status_code < status.HTTP_500_INTERNAL_SERVER_ERROR:
+        _fail_delivery(
+            delivery,
+            error,
+            use_safe_diagnostics=use_safe_diagnostics,
+        )
+    else:
+        _schedule_delivery_retry(
+            delivery,
+            error,
+            use_safe_diagnostics=use_safe_diagnostics,
+        )
 
 
 def _channel_message_provider_payload(message: ChannelMessage) -> JsonObject | None:
@@ -5178,15 +5648,14 @@ async def configure_discord_application(account: ChannelAccount) -> JsonObject:
             "permissions": "0",
         }
         integration_config[str(DISCORD_USER_INSTALL)] = user_install_config
-    base_url = (
-        _account_config_str(account, "api_base_url")
-        or settings.channel_discord_api_base_url.strip()
-    )
+    api_base_url = _account_config_str(account, "api_base_url")
+    base_url = api_base_url or settings.channel_discord_api_base_url.strip()
     await _validate_provider_endpoint_url(
         base_url,
         channel=CHANNEL_PROVIDER_DISCORD,
         method="application",
         label="discord api base url",
+        resolve_dns=api_base_url is not None,
     )
     url = f"{base_url.rstrip('/')}/applications/@me"
     headers = {
@@ -5280,16 +5749,14 @@ async def verify_discord_application_token_identity(
 ) -> JsonObject:
     """Verify a Discord credential without mutating the Developer Portal."""
     raw_base_url = config.get("api_base_url") if isinstance(config, dict) else None
-    base_url = (
-        raw_base_url.strip()
-        if isinstance(raw_base_url, str) and raw_base_url.strip()
-        else settings.channel_discord_api_base_url.strip()
-    )
+    api_base_url = raw_base_url.strip() if isinstance(raw_base_url, str) else ""
+    base_url = api_base_url or settings.channel_discord_api_base_url.strip()
     await _validate_provider_endpoint_url(
         base_url,
         channel=CHANNEL_PROVIDER_DISCORD,
         method="application",
         label="discord api base url",
+        resolve_dns=bool(api_base_url),
     )
     identity = await _discord_application_request(
         account_scope=rate_limit_scope or f"application:{application_id}",
@@ -5702,6 +6169,7 @@ async def sync_telegram_commands(
         channel=CHANNEL_PROVIDER_TELEGRAM,
         method="setMyCommands",
         label="telegram api base url",
+        resolve_dns=False,
     )
     url = f"{base_url.rstrip('/')}/bot{token}/setMyCommands"
     request_commands: list[JsonObject] = [
@@ -5818,15 +6286,14 @@ async def _send_discord_provider_payload(
     nonce: str | None = None,
 ) -> tuple[str, JsonObject]:
     token = decrypt_provider_token(account)
-    base_url = (
-        _account_config_str(account, "api_base_url")
-        or settings.channel_discord_api_base_url.strip()
-    )
+    api_base_url = _account_config_str(account, "api_base_url")
+    base_url = api_base_url or settings.channel_discord_api_base_url.strip()
     await _validate_provider_endpoint_url(
         base_url,
         channel=CHANNEL_PROVIDER_DISCORD,
         method="POST",
         label="discord api base url",
+        resolve_dns=api_base_url is not None,
     )
     path = f"/channels/{external_chat_id}/messages"
     url = f"{base_url.rstrip('/')}{path}"
@@ -5926,15 +6393,14 @@ async def sync_discord_commands(
     scoped_guild_id = guild_id
     if scoped_guild_id is None and use_configured_guild:
         scoped_guild_id = _account_config_str(account, "guild_id")
-    base_url = (
-        _account_config_str(account, "api_base_url")
-        or settings.channel_discord_api_base_url.strip()
-    )
+    api_base_url = _account_config_str(account, "api_base_url")
+    base_url = api_base_url or settings.channel_discord_api_base_url.strip()
     await _validate_provider_endpoint_url(
         base_url,
         channel=CHANNEL_PROVIDER_DISCORD,
         method="commands",
         label="discord api base url",
+        resolve_dns=api_base_url is not None,
     )
     path = f"/applications/{application_id}"
     if scoped_guild_id:
@@ -6307,6 +6773,7 @@ async def _post_provider_json(
         channel=channel,
         method=method,
         label=f"{channel} provider url",
+        resolve_dns=False,
     )
     try:
         with track_proxy_latency(channel, method):
@@ -6381,9 +6848,20 @@ async def _validate_provider_endpoint_url(
     channel: str,
     method: str,
     label: str,
+    resolve_dns: bool,
 ) -> None:
     try:
-        await validate_channel_http_url(url, label=label)
+        if resolve_dns:
+            await validate_channel_http_url(url, label=label)
+        else:
+            validate_channel_provider_base_url(url, label=label)
+    except OutboundUrlResolutionError as exc:
+        outbound_errors.labels(channel=channel, method=method).inc()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+            headers={"Retry-After": "1"},
+        ) from exc
     except UnsafeOutboundUrlError as exc:
         outbound_errors.labels(channel=channel, method=method).inc()
         if channel in {CHANNEL_PROVIDER_TELEGRAM, CHANNEL_PROVIDER_DISCORD}:
@@ -6747,6 +7225,16 @@ async def record_discord_dispatch(
         text=_read_optional_str(data.get("content")) if isinstance(data, dict) else None,
         payload=payload,
     )
+    offline_bindings = (
+        await consume_inbound_messages_for_offline_agents(
+            db,
+            account=account,
+            messages=messages,
+            claim_reply=_discord_is_user_message_create(frame),
+        )
+        if not binding_result.command_handled
+        else ()
+    )
     for message, binding in messages:
         if (
             binding is not None
@@ -6770,6 +7258,17 @@ async def record_discord_dispatch(
             payload=payload,
         )
         await record_inactive_bot_agent_link_event(db, account=account, binding=binding)
+    if offline_bindings:
+        await db.commit()
+        # Every binding in this dispatch shares the same provider send target.
+        await send_agent_offline_reply(
+            db,
+            account=account,
+            binding=offline_bindings[0],
+            external_chat_id=external_chat_id,
+            send_external_chat_id=key.channel_id if key is not None else None,
+        )
+        await db.commit()
     if binding_result.command_handled:
         reply = discord_control_reply_for_command(command, binding_result, guild_id=guild_id)
         await send_control_command_reply(
@@ -6784,6 +7283,21 @@ async def record_discord_dispatch(
     return True
 
 
+def _discord_is_user_message_create(frame: JsonObject) -> bool:
+    data = frame.get("d")
+    if frame.get("t") != "MESSAGE_CREATE" or not isinstance(data, dict):
+        return False
+    author = data.get("author")
+    # DEFAULT and REPLY are the ordinary user-authored message types.
+    # https://discord.com/developers/docs/resources/message#message-object-message-types
+    return (
+        data.get("type", 0) in {0, 19}
+        and isinstance(author, dict)
+        and author.get("bot") is not True
+        and data.get("webhook_id") is None
+    )
+
+
 async def _record_discord_unpaired_message_and_maybe_instruct(
     db: AsyncSession,
     *,
@@ -6795,17 +7309,10 @@ async def _record_discord_unpaired_message_and_maybe_instruct(
     provider_event_id: str | None,
 ) -> bool:
     data = frame.get("d")
-    if frame.get("t") != "MESSAGE_CREATE" or not isinstance(data, dict) or channel_id is None:
-        return False
-    message_type = data.get("type", 0)
-    author = data.get("author")
     if (
-        # DEFAULT and REPLY are the ordinary user-authored message types.
-        # https://discord.com/developers/docs/resources/message#message-object-message-types
-        message_type not in {0, 19}
-        or not isinstance(author, dict)
-        or author.get("bot") is True
-        or data.get("webhook_id") is not None
+        not _discord_is_user_message_create(frame)
+        or not isinstance(data, dict)
+        or channel_id is None
     ):
         return False
     if guild_id is not None:

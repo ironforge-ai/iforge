@@ -436,11 +436,6 @@ export function showsDestroyGroup(companion: CompanionSummary): boolean {
 	return companion.has_destroy_verbs;
 }
 
-/** The verb count the SectionLabel renders — a bare integer, never pluralized. */
-export function visibleVerbCount(companion: CompanionSummary): number {
-	return companion.visible_verb_count;
-}
-
 export function capUnitMeta(capUnit: string): string {
 	return `Debits ${capUnit}`;
 }

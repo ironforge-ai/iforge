@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, cpSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
+	NATIVE_BUILD_TARGET_CATALOG,
 	NATIVE_TARGETS,
 	type NativeTarget,
 	nativeAssetName,
@@ -31,6 +32,8 @@ export interface NativeInstallerInput {
 	exactVersion?: boolean;
 	shadowClawdi?: boolean;
 	artifactDelaySeconds?: number;
+	includePrefixInPath?: boolean;
+	env?: NodeJS.ProcessEnv;
 }
 
 export function configuredNativeBinary(): string | null {
@@ -119,7 +122,18 @@ export function createNativeReleaseFixture(input: {
 	});
 	cpSync(join(input.resourceRoot, "skills"), join(payload, "skills"), { recursive: true });
 	const asset = nativeAssetName(identity.target);
-	run("tar", ["-czf", join(directory, asset), "-C", payload, "iforge", "egress-addon", "skills"]);
+	// Producer compression costs count against the native lifecycle tests' deadlines.
+	run("tar", [
+		"-I",
+		"gzip -1",
+		"-cf",
+		join(directory, asset),
+		"-C",
+		payload,
+		"iforge",
+		"egress-addon",
+		"skills",
+	]);
 	writeManifest(directory, version, identity.target);
 	return { directory, version, target: identity.target };
 }
@@ -180,7 +194,7 @@ while [ "$#" -gt 0 ]; do
 done
 case "$url" in
   */-/package/@iforge%2fcli/dist-tags) printf '{"latest":"%s","beta":"%s"}\\n' "$FAKE_VERSION" "$FAKE_VERSION" > "$output" ;;
-  */iforge-cli-manifest.txt) cp "$FAKE_RELEASE_DIR/iforge-cli-manifest.txt" "$output" ;;
+  */iforge-cli-manifest-v2.txt) cp "$FAKE_RELEASE_DIR/iforge-cli-manifest-v2.txt" "$output" ;;
   */iforge-cli-*.tar.gz)
     if [ -n "$FAKE_ARTIFACT_DELAY" ]; then sleep "$FAKE_ARTIFACT_DELAY"; fi
     cp "$FAKE_RELEASE_DIR/\${url##*/}" "$output"
@@ -206,7 +220,12 @@ esac
 		FAKE_VERSION: input.fixture.version,
 		HOME: input.home,
 		NO_COLOR: "1",
-		PATH: `${fakeBin}:${input.prefix}/bin:${process.env.PATH ?? ""}`,
+		IFORGE_NO_MODIFY_PATH: "",
+		SHELL: "/bin/sh",
+		ZDOTDIR: "",
+		XDG_CONFIG_HOME: "",
+		...input.env,
+		PATH: `${fakeBin}:${input.includePrefixInPath === false ? "" : `${input.prefix}/bin:`}${input.env?.PATH ?? process.env.PATH ?? ""}`,
 		...(input.exactVersion === false ? {} : { IFORGE_VERSION: input.fixture.version }),
 	};
 	return { curlLog, env, script: resolve(import.meta.dir, "../../../../install.sh") };
@@ -218,11 +237,11 @@ function writeManifest(directory: string, version: string, selected: NativeTarge
 		.update(readFileSync(join(directory, selectedAsset)))
 		.digest("hex");
 	writeFileSync(
-		join(directory, "iforge-cli-manifest.txt"),
+		join(directory, "iforge-cli-manifest-v2.txt"),
 		[
-			"iforge.nativeRelease.v1",
+			"iforge.nativeRelease.v2",
 			`version\t${version}`,
-			...NATIVE_TARGETS.map((target, index) => {
+			...NATIVE_BUILD_TARGET_CATALOG.map(({ target }, index) => {
 				const sha = target === selected ? selectedSha : String(index).repeat(64);
 				return `artifact\t${target}\t${nativeAssetName(target)}\t${sha}`;
 			}),

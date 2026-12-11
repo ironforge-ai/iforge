@@ -1,12 +1,18 @@
 ---
 name: iforge
-description: "API keys, tokens, memory, sessions, Projects, integrations. Use iforge Cloud when a task needs passwords or safe credential storage/provision, missing user memory or Project/Vault context, past conversations, iforge share URLs, or connected-service fallback such as Gmail, GitHub, Notion, Drive, or Calendar. Do not invoke solely because a project, person, repo, or tool is named."
+description: "API keys, tokens, memory, sessions, Projects, integrations. Use iforge when a task needs passwords or safe credential storage/provision, missing user memory or Project/Vault context, past conversations, iforge share URLs, or connected-service fallback such as Gmail, GitHub, Notion, Drive, or Calendar. Do not invoke solely because a project, person, repo, or tool is named."
 ---
 
-# iforge Cloud
+# iforge
 
-Use iforge Cloud tools through the `iforge` MCP server when they provide context or
+Use iforge tools through the `iforge` MCP server when they provide context or
 capabilities unavailable more directly.
+
+When falling back to the CLI, pass `--json` explicitly whenever a machine-readable
+result is needed. Piping output does not select JSON mode. Each JSON result is one
+object with a `schemaVersion` such as `clawdi.memoryList.v2`; collections are in
+named arrays (for example, `memories` or `sessions`). Parse the documented schema
+and treat additional fields as forward-compatible.
 
 ## Context Routing
 
@@ -67,7 +73,8 @@ CLI fallback: `iforge session search "query" --json`, then `iforge session read 
 publishing. Publish only with user authorization: `session share <cloud-session-id> --yes`.
 For `--through` or `--response`, use the returned canonical message `position`, never a
 filtered array index. `session shares --json` lists active links; revoke the exact link
-ID with `session unshare <share-id> --yes` (add `--legacy` for `kind=live`).
+ID with `session unshare <share-id> --yes`; session sharing exposes immutable
+snapshot links only.
 
 Remote Skill operations use `iforge agent skills list/read/install/rm <agent-id>`; local
 `skill --agent <type>` remains separate. Use `install --github owner/repo --path skills/name`
@@ -180,7 +187,7 @@ Choose a target outside the generated `.iforge/vaults` directory:
 
 ```bash
 iforge vault materialize --vault <vault-uuid> --project <project-uuid> --out /absolute/project/.env
-iforge vault pull --out /absolute/project/.env
+iforge vault materialize --out /absolute/project/.env
 ```
 
 The first command binds the exact source; later pulls reuse it and preserve unrelated

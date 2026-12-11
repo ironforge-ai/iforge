@@ -18,15 +18,18 @@ import {
 } from "./applied-state";
 import {
 	type RuntimeApplyContext,
+	type RuntimeApplyIdentity,
 	readRuntimeApplyContext,
 	resolveRuntimeApplyGeneration,
 	runtimeApplyIdentitiesEqual,
 } from "./apply-identity";
 import { applyRuntimeBundleChannelsToManifestLoad } from "./channels";
+import type { RuntimeCliUpdateResult } from "./cli-update";
 import { egressProfileSecretRefs } from "./egress-profiles";
 import { isClawdiManagedProviderProjection } from "./hosted-egress-profiles";
 import {
 	HOSTED_RUNTIME_BUNDLE_V2_SCHEMA_VERSION,
+	hostedCliPayloadPolicySchema,
 	hostedRuntimeBundleV2ManifestSchema,
 	type RuntimeManifest,
 	validateUnmanagedProviderSecretValues,
@@ -57,7 +60,7 @@ export interface RuntimeManifestLoad {
 }
 
 export const HOSTED_RUNTIME_BUNDLE_V2_MEDIA_TYPE = "application/vnd.clawdi.runtime-bundle.v2+json";
-export const HOSTED_RUNTIME_CAPABILITIES_HEADER = "x-clawdi-runtime-capabilities";
+const HOSTED_RUNTIME_CAPABILITIES_HEADER = "x-clawdi-runtime-capabilities";
 export const HOSTED_AGENT_PLUGIN_MANIFEST_CAPABILITY = "agent-plugins-manifest-v1";
 export const HOSTED_AGENT_PLUGIN_GITHUB_RELEASE_SOURCE_CAPABILITY =
 	"agent-plugin-github-release-source-v1";
@@ -153,6 +156,8 @@ export interface RuntimeManifestFailure {
 	etag?: string;
 	rejectedGeneration?: number | null;
 	activeGeneration?: number | null;
+	failureKind?: "transport";
+	requestedApplyIdentity?: RuntimeApplyIdentity | null;
 }
 
 interface ExistingManifestState {
@@ -180,6 +185,17 @@ class RuntimeManifestResponseError extends Error {
 	) {
 		super(message);
 	}
+}
+
+class RuntimeManifestTransportError extends Error {}
+
+function runtimeManifestTransportMessage(error: unknown): string {
+	const message = toErrorMessage(error);
+	if (typeof error !== "object" || error === null || !("cause" in error)) return message;
+	const cause = error.cause;
+	if (typeof cause !== "object" || cause === null || !("code" in cause)) return message;
+	const code = cause.code;
+	return typeof code === "string" ? `${message} (${code})` : message;
 }
 
 function readJsonFile(path: string): unknown {
@@ -242,20 +258,27 @@ async function fetchRuntimeManifestPayload(
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), timeoutMs);
 	try {
-		const response = await fetch(url, {
-			method: "GET",
-			headers: {
-				accept: HOSTED_RUNTIME_BUNDLE_V2_MEDIA_TYPE,
-				authorization: `Bearer ${token}`,
-				[HOSTED_RUNTIME_CAPABILITIES_HEADER]: [
-					HOSTED_AGENT_PLUGIN_MANIFEST_CAPABILITY,
-					"provider-identity-v1",
-					HOSTED_AGENT_PLUGIN_GITHUB_RELEASE_SOURCE_CAPABILITY,
-				].join(", "),
-				...(opts.ifNoneMatch ? { "if-none-match": opts.ifNoneMatch } : {}),
-			},
-			signal: controller.signal,
-		});
+		let response: Response;
+		try {
+			response = await fetch(url, {
+				method: "GET",
+				headers: {
+					accept: HOSTED_RUNTIME_BUNDLE_V2_MEDIA_TYPE,
+					authorization: `Bearer ${token}`,
+					[HOSTED_RUNTIME_CAPABILITIES_HEADER]: [
+						HOSTED_AGENT_PLUGIN_MANIFEST_CAPABILITY,
+						"provider-identity-v1",
+						HOSTED_AGENT_PLUGIN_GITHUB_RELEASE_SOURCE_CAPABILITY,
+					].join(", "),
+					...(opts.ifNoneMatch ? { "if-none-match": opts.ifNoneMatch } : {}),
+				},
+				signal: controller.signal,
+			});
+		} catch (error) {
+			// Only failure to obtain an HTTP response is non-mutating transport
+			// evidence. Authentication, payload and authority failures stay fatal.
+			throw new RuntimeManifestTransportError(runtimeManifestTransportMessage(error));
+		}
 		const etag = response.headers.get("etag") ?? undefined;
 		if (response.status === 304) {
 			return { url, notModified: true, etag };
@@ -297,10 +320,47 @@ type RemoteRuntimeManifestResult =
 	| RuntimeManifestFailure
 	| RuntimeManifestNotModified;
 
+interface RuntimeManifestSourceOptions {
+	ifNoneMatch?: string;
+	applyContext?: RuntimeApplyContext;
+}
+
+interface RuntimeManifestCliOptions extends RuntimeManifestSourceOptions {
+	prepareCli: (policy: Pick<RuntimeManifest, "clawdiCli">) => RuntimeCliUpdateResult;
+}
+
+export interface RuntimeManifestCliPreparation {
+	cliPreparation: RuntimeCliUpdateResult;
+	generation: number;
+	instanceId: string;
+	etag: string;
+}
+
+// This stable header is understood before version-specific runtime fields.
+const runtimeCliEnvelopeSchema = z.object({
+	schemaVersion: z.literal(HOSTED_RUNTIME_BUNDLE_V2_SCHEMA_VERSION),
+	sourceRevision: z.string().regex(/^[a-f0-9]{64}$/),
+	applyGeneration: z.number().int().positive().safe().optional(),
+	manifest: z.object({
+		schemaVersion: z.literal("clawdi.hosted-runtime.manifest.v1"),
+		instanceId: z.string().min(1),
+		generation: z.number().int().positive().safe(),
+		clawdiCli: hostedCliPayloadPolicySchema,
+	}),
+});
+
+export function loadRemoteRuntimeManifest(
+	paths: RuntimePaths,
+	opts: RuntimeManifestCliOptions,
+): Promise<RemoteRuntimeManifestResult | RuntimeManifestCliPreparation>;
+export function loadRemoteRuntimeManifest(
+	paths: RuntimePaths,
+	opts?: RuntimeManifestSourceOptions,
+): Promise<RemoteRuntimeManifestResult>;
 export async function loadRemoteRuntimeManifest(
 	paths: RuntimePaths,
-	opts: { ifNoneMatch?: string; applyContext?: RuntimeApplyContext } = {},
-): Promise<RemoteRuntimeManifestResult> {
+	opts: RuntimeManifestSourceOptions | RuntimeManifestCliOptions = {},
+): Promise<RemoteRuntimeManifestResult | RuntimeManifestCliPreparation> {
 	let applyContext: RuntimeApplyContext;
 	try {
 		applyContext = opts.applyContext ?? readRuntimeApplyContext();
@@ -315,6 +375,9 @@ export async function loadRemoteRuntimeManifest(
 			mode: "repair",
 			stage: runtimeFetchFailureStage(error),
 			errors: [`could not fetch runtime manifest: ${toErrorMessage(error)}`],
+			...(error instanceof RuntimeManifestTransportError
+				? { failureKind: "transport" as const, requestedApplyIdentity: applyContext.identity }
+				: {}),
 			...(error instanceof RuntimeManifestResponseError && error.etag ? { etag: error.etag } : {}),
 		};
 	}
@@ -330,6 +393,31 @@ export async function loadRemoteRuntimeManifest(
 
 	let normalized: RuntimeManifestLoad;
 	try {
+		if ("prepareCli" in opts) {
+			const envelope = runtimeCliEnvelopeSchema.parse(fetched.raw);
+			assertRuntimeBundleAuthority(envelope.sourceRevision, fetched.etag);
+			const header = {
+				...envelope.manifest,
+				...(envelope.applyGeneration === undefined
+					? {}
+					: { applyGeneration: envelope.applyGeneration }),
+			};
+			assertRuntimeApplyIdentityMatchesManifest(header, applyContext);
+			const continuityErrors = manifestContinuityErrors(header, paths);
+			if (continuityErrors.length) throw new Error(continuityErrors.join("; "));
+			const cliPreparation = opts.prepareCli({ clawdiCli: header.clawdiCli });
+			if (
+				cliPreparation.selfReexec ||
+				!["current", "not_requested"].includes(cliPreparation.status)
+			) {
+				return {
+					cliPreparation,
+					generation: header.generation,
+					instanceId: header.instanceId,
+					etag: fetched.etag ?? "",
+				};
+			}
+		}
 		normalized = parseHostedRuntimeBundleV2(fetched.raw, fetched.url);
 		assertRuntimeBundleAuthority(normalized.sourceRevision, fetched.etag);
 		assertRuntimeApplyIdentityMatchesManifest(normalized.manifest, applyContext);
@@ -366,7 +454,7 @@ function runtimeApplyContextFailure(error: unknown): RuntimeManifestFailure {
 }
 
 function assertRuntimeApplyIdentityMatchesManifest(
-	manifest: RuntimeManifest,
+	manifest: Pick<RuntimeManifest, "generation" | "applyGeneration">,
 	applyContext: RuntimeApplyContext,
 ): void {
 	if (
@@ -405,17 +493,29 @@ function loadExistingState(paths: RuntimePaths): ExistingManifestState {
 	};
 }
 
+export function loadRuntimeManifest(
+	paths: RuntimePaths,
+	opts: RuntimeManifestCliOptions,
+): Promise<RuntimeManifestLoad | RuntimeManifestFailure | RuntimeManifestCliPreparation>;
+export function loadRuntimeManifest(
+	paths: RuntimePaths,
+	opts?: RuntimeManifestSourceOptions,
+): Promise<RuntimeManifestLoad | RuntimeManifestFailure>;
 export async function loadRuntimeManifest(
 	paths: RuntimePaths,
-	opts: { applyContext?: RuntimeApplyContext } = {},
-): Promise<RuntimeManifestLoad | RuntimeManifestFailure> {
+	opts: RuntimeManifestSourceOptions | RuntimeManifestCliOptions = {},
+): Promise<RuntimeManifestLoad | RuntimeManifestFailure | RuntimeManifestCliPreparation> {
 	let applyContext: RuntimeApplyContext;
 	try {
 		applyContext = opts.applyContext ?? readRuntimeApplyContext();
 	} catch (error) {
 		return runtimeApplyContextFailure(error);
 	}
-	const remote = await loadRemoteRuntimeManifest(paths, { applyContext });
+	const remote =
+		"prepareCli" in opts
+			? await loadRemoteRuntimeManifest(paths, { applyContext, prepareCli: opts.prepareCli })
+			: await loadRemoteRuntimeManifest(paths, { applyContext });
+	if ("cliPreparation" in remote) return remote;
 	const fetchFailed =
 		"errors" in remote &&
 		remote.mode === "repair" &&
@@ -454,7 +554,8 @@ function loadLastGoodManifest(
 			}
 		}
 	}
-	return readLastGoodManifest(paths, requireOfflineBoot, applyContext);
+	const current = readLastGoodManifest(paths, requireOfflineBoot, applyContext);
+	return current;
 }
 
 export function runtimeSnapshotPath(paths: RuntimePaths, sha256: string): string {
@@ -835,12 +936,11 @@ function plainRecord(value: unknown): Record<string, unknown> | null {
 		: null;
 }
 
-function validateLoadedManifest(
-	normalized: RuntimeManifestLoad,
+function manifestContinuityErrors(
+	manifest: Pick<RuntimeManifest, "instanceId" | "generation">,
 	paths: RuntimePaths,
-): RuntimeManifestLoad | RuntimeManifestFailure {
+): string[] {
 	const existing = loadExistingState(paths);
-	const manifest = normalized.manifest;
 	const continuityErrors: string[] = [];
 	if (existing.instanceId && existing.instanceId !== manifest.instanceId) {
 		continuityErrors.push(
@@ -856,13 +956,22 @@ function validateLoadedManifest(
 			`manifest generation ${manifest.generation} is older than applied generation ${existing.generation}`,
 		);
 	}
+	return continuityErrors;
+}
+
+function validateLoadedManifest(
+	normalized: RuntimeManifestLoad,
+	paths: RuntimePaths,
+): RuntimeManifestLoad | RuntimeManifestFailure {
+	const manifest = normalized.manifest;
+	const continuityErrors = manifestContinuityErrors(manifest, paths);
 	if (continuityErrors.length > 0) {
 		return {
 			mode: "manifest-rejected",
 			stage: normalized.source === "remote-datasource" ? "network" : "local",
 			errors: continuityErrors,
 			rejectedGeneration: manifest.generation,
-			activeGeneration: existing.generation ?? null,
+			activeGeneration: loadExistingState(paths).generation ?? null,
 		};
 	}
 	return normalized;

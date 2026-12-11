@@ -1,11 +1,19 @@
 import { homedir } from "node:os";
-import * as p from "@clack/prompts";
 import chalk from "chalk";
 import type { RawSession } from "../adapters/base";
 import { type AgentType, adapterRegistry } from "../adapters/registry";
 import { ApiClient, ApiError, unwrap } from "../lib/api-client";
-import type { SessionDetail, SessionListItem, SessionMessage } from "../lib/api-schemas";
-import { isLoggedIn } from "../lib/config";
+import type {
+	SessionDetail,
+	SessionListItem,
+	SessionListQuery,
+	SessionMessage,
+} from "../lib/api-schemas";
+import { ClerkOAuthError } from "../lib/clerk-oauth";
+import { parsePositiveInteger, requireUuid } from "../lib/cli-options";
+import { emit, wantsJson } from "../lib/command-output";
+import { confirmOrRequireYes } from "../lib/prompts";
+import { requireAuth } from "../lib/require-auth";
 import { sanitizeMetadata, stripTerminalEscapes } from "../lib/sanitize";
 import { requireSearchQuery } from "../lib/search-query";
 import {
@@ -13,15 +21,16 @@ import {
 	listRegisteredAgentTypes,
 	resolveTargetAgentTypes,
 } from "../lib/select-adapter";
-import { isInteractive } from "../lib/tty";
 
 interface SessionListOpts {
+	uploaded?: boolean;
 	agent?: string;
+	agentId?: string;
 	allAgents?: boolean;
 	project?: string;
 	all?: boolean;
 	since?: string;
-	limit?: string;
+	limit?: string | number;
 	json?: boolean;
 }
 
@@ -38,6 +47,10 @@ interface ListedSession {
 }
 
 export async function sessionList(opts: SessionListOpts) {
+	if (opts.uploaded) {
+		await sessionListUploaded(opts);
+		return;
+	}
 	// Default to "all registered agents" when neither flag is given. This
 	// command is informational — restricting to a single prompted adapter
 	// would hide history the user wants to see.
@@ -53,7 +66,7 @@ export async function sessionList(opts: SessionListOpts) {
 	// defeat the point of the command. `--project` opts back into a filter.
 	const projectFilter = opts.all ? undefined : opts.project;
 	const since = opts.since ? new Date(opts.since) : undefined;
-	const limit = opts.limit ? Number.parseInt(opts.limit, 10) : 100;
+	const limit = opts.limit === undefined ? 100 : parsePositiveInteger(opts.limit);
 
 	const collected: ListedSession[] = [];
 	for (const agentType of targetTypes) {
@@ -73,7 +86,13 @@ export async function sessionList(opts: SessionListOpts) {
 			// `list` command silently benefits from dedupe — no user-facing
 			// counter needed since the listing project itself is dedupe's
 			// purpose (don't show users two near-identical rows).
-			const result = await adapter.sessions.collect({ kind: "complete", projectFilter });
+			const result = await adapter.sessions.collect(
+				{ kind: "complete", projectFilter },
+				{
+					signal: new AbortController().signal,
+					streaming: true,
+				},
+			);
 			sessions = result.sessions;
 		} catch {
 			continue;
@@ -100,9 +119,12 @@ export async function sessionList(opts: SessionListOpts) {
 	collected.sort((a, b) => b.started_at.localeCompare(a.started_at));
 	const truncated = collected.length > limit;
 	const shown = collected.slice(0, limit);
+	if (truncated) {
+		console.error(`Showing ${shown.length} of ${collected.length}; pass --limit to see more.`);
+	}
 
 	if (opts.json) {
-		console.log(JSON.stringify(shown, null, 2));
+		emit({ schemaVersion: "clawdi.sessionList.v2", sessions: shown, total: collected.length });
 		return;
 	}
 
@@ -183,20 +205,44 @@ function relativeTime(then: Date): string {
 interface CloudSessionOpts {
 	agent?: string;
 	since?: string;
-	limit?: string;
+	limit?: string | number;
 	json?: boolean;
 }
 
-function requireCloudSessionAuth(): boolean {
-	if (isLoggedIn()) return true;
-	console.log(chalk.red("Not logged in. Run `iforge auth login` first."));
-	process.exitCode = 1;
-	return false;
+async function sessionListUploaded(opts: SessionListOpts): Promise<void> {
+	requireAuth();
+	const api = new ApiClient();
+	const agentId = opts.agentId ? requireUuid(opts.agentId, "Agent ID") : undefined;
+	const query: SessionListQuery = {
+		agent: opts.agent || undefined,
+		environment_id: agentId,
+		since: cloudSessionSince(opts.since),
+		page_size: cloudSessionLimit(opts.limit),
+		sort: "last_activity_at",
+		order: "desc",
+	};
+	const page = unwrap(
+		await api.GET("/v1/sessions", {
+			params: { query },
+		}),
+	);
+	if (page.items.length < page.total) {
+		console.error(`Showing ${page.items.length} of ${page.total}; pass --limit to see more.`);
+	}
+	if (wantsJson(opts)) {
+		emit({ schemaVersion: "clawdi.sessionList.v2", sessions: page.items, total: page.total });
+		return;
+	}
+	if (page.items.length === 0) {
+		console.log(chalk.gray("No uploaded sessions found."));
+		return;
+	}
+	printCloudSessionRows(page.items, page.total);
 }
 
-function cloudSessionLimit(value?: string): number {
-	const limit = value === undefined ? 25 : Number(value);
-	if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+function cloudSessionLimit(value?: string | number): number {
+	const limit = value === undefined ? 25 : parsePositiveInteger(value);
+	if (limit > 200) {
 		throw new Error("--limit must be an integer between 1 and 200.");
 	}
 	return limit;
@@ -227,27 +273,34 @@ function printCloudSessionRows(sessions: SessionListItem[], total: number): void
 }
 
 export async function sessionSearch(query: string, opts: CloudSessionOpts = {}): Promise<void> {
-	if (!requireCloudSessionAuth()) return;
+	requireAuth();
 	const trimmedQuery = requireSearchQuery(query, "Session");
 
 	const api = new ApiClient();
+	const searchQuery: SessionListQuery = {
+		q: trimmedQuery,
+		agent: opts.agent || undefined,
+		since: cloudSessionSince(opts.since),
+		page_size: cloudSessionLimit(opts.limit),
+		sort: "relevance",
+		order: "desc",
+	};
 	const page = unwrap(
 		await api.GET("/v1/sessions", {
-			params: {
-				query: {
-					q: trimmedQuery,
-					agent: opts.agent || undefined,
-					since: cloudSessionSince(opts.since),
-					page_size: cloudSessionLimit(opts.limit),
-					sort: "relevance",
-					order: "desc",
-				},
-			},
+			params: { query: searchQuery },
 		}),
 	);
+	if (page.items.length < page.total) {
+		console.error(`Showing ${page.items.length} of ${page.total}; pass --limit to see more.`);
+	}
 
-	if (opts.json || !process.stdout.isTTY) {
-		console.log(JSON.stringify(page.items, null, 2));
+	if (wantsJson(opts)) {
+		emit({
+			schemaVersion: "clawdi.sessionSearch.v2",
+			sessions: page.items,
+			total: page.total,
+			query: trimmedQuery,
+		});
 		return;
 	}
 	if (page.items.length === 0) {
@@ -258,7 +311,8 @@ export async function sessionSearch(query: string, opts: CloudSessionOpts = {}):
 }
 
 export async function sessionRead(sessionId: string, opts: { json?: boolean } = {}): Promise<void> {
-	if (!requireCloudSessionAuth()) return;
+	requireAuth();
+	requireUuid(sessionId, "Uploaded session ID");
 	const api = new ApiClient();
 	const detail: SessionDetail = unwrap(
 		await api.GET("/v1/sessions/{session_id}", {
@@ -273,8 +327,8 @@ export async function sessionRead(sessionId: string, opts: { json?: boolean } = 
 			)
 		: [];
 
-	if (opts.json || !process.stdout.isTTY) {
-		console.log(JSON.stringify({ session: detail, messages }, null, 2));
+	if (wantsJson(opts)) {
+		emit({ schemaVersion: "clawdi.sessionRead.v2", session: detail, messages });
 		return;
 	}
 
@@ -304,10 +358,8 @@ interface SessionExtractOpts {
  * signal the onboarding skill watches for to skip the step cleanly.
  */
 export async function sessionExtract(sessionId: string, opts: SessionExtractOpts = {}) {
-	if (!isLoggedIn()) {
-		console.log(chalk.red("Not logged in. Run `iforge auth login` first."));
-		process.exit(1);
-	}
+	requireAuth();
+	requireUuid(sessionId, "Uploaded session ID");
 	const api = new ApiClient();
 	try {
 		const result = unwrap(
@@ -316,8 +368,8 @@ export async function sessionExtract(sessionId: string, opts: SessionExtractOpts
 			}),
 		);
 
-		if (opts.json || !process.stdout.isTTY) {
-			console.log(JSON.stringify({ session_id: sessionId, ...result }));
+		if (wantsJson(opts)) {
+			emit({ schemaVersion: "clawdi.sessionExtract.v2", sessionId, ...result });
 			return;
 		}
 
@@ -327,16 +379,18 @@ export async function sessionExtract(sessionId: string, opts: SessionExtractOpts
 		// 503 means the deployment hasn't configured a memory-extraction LLM.
 		// Exit 2 so onboarding scripts can branch on it without parsing stderr.
 		if (e instanceof ApiError && e.status === 503) {
-			if (opts.json || !process.stdout.isTTY) {
-				console.log(
-					JSON.stringify({
-						session_id: sessionId,
+			if (wantsJson(opts)) {
+				emit(
+					{
+						schemaVersion: "clawdi.sessionExtract.v2",
+						sessionId,
 						error: "not_configured",
-						message: e.body || e.hint,
-					}),
+						message: "Memory extraction is not configured on this deployment.",
+					},
+					console.error,
 				);
 			} else {
-				console.log(chalk.yellow(`Memory extraction is not configured on this deployment.`));
+				console.error(chalk.yellow(`Memory extraction is not configured on this deployment.`));
 			}
 			process.exit(2);
 		}
@@ -344,9 +398,51 @@ export async function sessionExtract(sessionId: string, opts: SessionExtractOpts
 	}
 }
 
+export async function sessionRm(
+	sessionId: string,
+	opts: { yes?: boolean; json?: boolean } = {},
+): Promise<void> {
+	requireAuth();
+	requireUuid(sessionId, "Uploaded session ID (from `iforge session search`)");
+	if (
+		!(await confirmOrRequireYes(`Permanently delete uploaded session ${sessionId}?`, {
+			yes: opts.yes,
+			action: "permanently delete this uploaded session",
+		}))
+	)
+		return;
+	try {
+		unwrap(
+			await new ApiClient().DELETE("/v1/sessions/{session_id}", {
+				params: { path: { session_id: sessionId } },
+			}),
+		);
+	} catch (error) {
+		if (error instanceof ClerkOAuthError) throw error;
+		if (error instanceof ApiError) {
+			if (error.status === 404) {
+				throw new Error("Uploaded session not found. Use the UUID from `iforge session search`.");
+			}
+			if (error.status === 403) {
+				throw new Error(
+					"You do not have permission to delete this uploaded session. API keys cannot delete sessions; sign in with `iforge auth login`.",
+				);
+			}
+			if (error.status === 401 || error.isNetwork) throw error;
+		}
+		throw new Error("Could not delete the uploaded session. Please retry or run `iforge doctor`.");
+	}
+	if (opts.json) {
+		emit({ schemaVersion: "clawdi.sessionRm.v1", id: sessionId, status: "deleted" });
+	} else {
+		console.log(`Permanently deleted uploaded session ${sessionId}.`);
+	}
+}
+
 export async function sessionExport(sessionId: string, opts: { json?: boolean } = {}) {
 	if (opts.json) return sessionRead(sessionId, { json: true });
-	if (!requireCloudSessionAuth()) return;
+	requireAuth();
+	requireUuid(sessionId, "Uploaded session ID");
 	const markdown = unwrap(
 		await new ApiClient().GET("/v1/sessions/{session_id}/export.md", {
 			params: { path: { session_id: sessionId } },
@@ -360,7 +456,8 @@ export async function sessionShareCreate(
 	sessionId: string,
 	opts: { through?: string; response?: string; json?: boolean; yes?: boolean } = {},
 ) {
-	if (!requireCloudSessionAuth()) return;
+	requireAuth();
+	requireUuid(sessionId, "Uploaded session ID");
 	if (opts.through !== undefined && opts.response !== undefined) {
 		throw new Error("Use only one of --through or --response.");
 	}
@@ -375,9 +472,9 @@ export async function sessionShareCreate(
 		throw new Error("Message position must be a non-negative integer from `session read --json`.");
 	}
 	if (
-		!(await confirmSessionLink(
+		!(await confirmOrRequireYes(
 			`Publish a public ${scope} snapshot of session ${sanitizeMetadata(sessionId)}? Anyone with the link can read it.`,
-			opts.yes,
+			{ yes: opts.yes, action: "publish this session snapshot" },
 		))
 	)
 		return;
@@ -387,25 +484,19 @@ export async function sessionShareCreate(
 			body: { scope, position },
 		}),
 	);
-	console.log(
-		opts.json || !process.stdout.isTTY ? JSON.stringify(share, null, 2) : share.share_url,
-	);
+	if (wantsJson(opts)) emit({ schemaVersion: "clawdi.sessionShare.v2", share });
+	else console.log(share.share_url);
 }
 
 export async function sessionShareList(
 	sessionId: string | undefined,
-	opts: { page?: string; limit?: string; json?: boolean } = {},
+	opts: { page?: string | number; limit?: string | number; json?: boolean } = {},
 ) {
-	if (!requireCloudSessionAuth()) return;
-	const page = opts.page === undefined ? 1 : Number(opts.page);
-	const limit = opts.limit === undefined ? 25 : Number(opts.limit);
-	if (
-		!Number.isSafeInteger(page) ||
-		page < 1 ||
-		!Number.isSafeInteger(limit) ||
-		limit < 1 ||
-		limit > 100
-	) {
+	requireAuth();
+	if (sessionId) requireUuid(sessionId, "Uploaded session ID");
+	const page = opts.page === undefined ? 1 : parsePositiveInteger(opts.page);
+	const limit = opts.limit === undefined ? 25 : parsePositiveInteger(opts.limit);
+	if (limit > 100) {
 		throw new Error("--page must be a positive integer; --limit must be between 1 and 100.");
 	}
 	const result = unwrap(
@@ -413,8 +504,11 @@ export async function sessionShareList(
 			params: { query: { page, page_size: limit, session_id: sessionId } },
 		}),
 	);
-	if (opts.json || !process.stdout.isTTY) {
-		console.log(JSON.stringify(result, null, 2));
+	if (result.items.length < result.total) {
+		console.error(`Showing ${result.items.length} of ${result.total}; pass --limit to see more.`);
+	}
+	if (wantsJson(opts)) {
+		emit({ schemaVersion: "clawdi.sessionShares.v2", ...result });
 		return;
 	}
 	for (const link of result.items) {
@@ -428,36 +522,25 @@ export async function sessionShareList(
 
 export async function sessionShareRevoke(
 	shareId: string,
-	opts: { yes?: boolean; legacy?: boolean; json?: boolean } = {},
+	opts: { yes?: boolean; json?: boolean } = {},
 ) {
-	if (!requireCloudSessionAuth()) return;
+	requireAuth();
+	requireUuid(shareId, "Share link ID");
 	if (
-		!(await confirmSessionLink(
-			`Revoke ${opts.legacy ? "legacy live" : "snapshot"} link ${sanitizeMetadata(shareId)}?`,
-			opts.yes,
-		))
+		!(await confirmOrRequireYes(`Revoke snapshot link ${sanitizeMetadata(shareId)}?`, {
+			yes: opts.yes,
+			action: "revoke this session snapshot",
+		}))
 	)
 		return;
 	unwrap(
 		await new ApiClient().DELETE("/v1/session-shares/{share_id}", {
-			params: { path: { share_id: shareId }, query: { kind: opts.legacy ? "live" : "snapshot" } },
+			params: { path: { share_id: shareId } },
 		}),
 	);
-	console.log(
-		opts.json || !process.stdout.isTTY
-			? JSON.stringify({ id: shareId, status: "revoked" })
-			: `Revoked ${opts.legacy ? "legacy live" : "snapshot"} link ${sanitizeMetadata(shareId)}.`,
-	);
-}
-
-async function confirmSessionLink(message: string, yes?: boolean): Promise<boolean> {
-	if (yes) return true;
-	if (!isInteractive())
-		throw new Error("Pass --yes to confirm this session link change in non-interactive mode.");
-	const confirmed = await p.confirm({ message, initialValue: false });
-	if (p.isCancel(confirmed) || !confirmed) {
-		process.exitCode = 1;
-		return false;
+	if (wantsJson(opts)) {
+		emit({ schemaVersion: "clawdi.sessionUnshare.v2", id: shareId, status: "revoked" });
+	} else {
+		console.log(`Revoked snapshot link ${sanitizeMetadata(shareId)}.`);
 	}
-	return true;
 }

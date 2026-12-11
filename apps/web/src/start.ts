@@ -31,7 +31,7 @@ const csrfMiddleware = createCsrfMiddleware(originGuardOptions(dashboardOriginsF
 const requestMiddleware: AnyRequestMiddleware[] = [csrfMiddleware];
 requestMiddleware.push(clerkCookieGuard);
 
-if (import.meta.env.PROD && !env.VITE_IFORGE_DESKTOP_BUILD) {
+if (import.meta.env.PROD) {
 	const middleware = getSecurityHeaders();
 	if (middleware) requestMiddleware.push(middleware);
 }
@@ -40,7 +40,7 @@ if (env.VITE_SENTRY_DSN) {
 	requestMiddleware.push(sentryGlobalRequestMiddleware);
 }
 
-if (!env.VITE_DEV_AUTH_BYPASS && !env.VITE_IFORGE_DESKTOP_BUILD) {
+if (!env.VITE_DEV_AUTH_BYPASS) {
 	const clerkRequestMiddleware = getClerkRequestMiddleware();
 	if (clerkRequestMiddleware) requestMiddleware.push(clerkRequestMiddleware);
 }

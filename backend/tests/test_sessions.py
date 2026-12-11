@@ -44,7 +44,7 @@ async def _register_env(client: httpx.AsyncClient, machine_id: str = "test-machi
         json={
             "machine_id": machine_id,
             "machine_name": "Test Mac",
-            "agent_type": "claude-code",
+            "agent_type": "claude_code",
             "agent_version": "0.1.0",
             "os": "darwin",
         },
@@ -76,7 +76,7 @@ async def test_environment_register_uses_machine_key_identity(
     env = (
         await db_session.execute(select(AgentEnvironment).where(AgentEnvironment.id == env_id))
     ).scalar_one()
-    assert env.registration_key == f"machine:{machine_id}:agent:claude-code"
+    assert env.registration_key == f"machine:{machine_id}:agent:claude_code"
 
     detail = await client.get(f"/v1/environments/{env_id}")
     assert detail.status_code == 200, detail.text
@@ -604,7 +604,7 @@ async def test_sessions_and_search_use_canonical_agent_identity_fields(
     assert item["agent_display_name"] == "Launch runner"
     assert item["agent_default_name"] == "Research Agent"
     assert item["machine_name"] == "Shared Hosted Compute"
-    assert item["agent_type"] == "claude-code"
+    assert item["agent_type"] == "claude_code"
 
     detail = await client.get(f"/v1/sessions/{item['id']}")
     assert detail.status_code == 200, detail.text
@@ -1016,7 +1016,7 @@ async def test_session_upload_records_content_hash_and_uploaded_at(
 
     assert payload["content_hash"] == hashlib.sha256(body_bytes).hexdigest()
     assert payload["status"] == "uploaded"
-    assert payload["file_key"].startswith("sessions/")
+    assert payload["file_key"].startswith("session-snapshots/v1/")
 
 
 @pytest.mark.asyncio
@@ -1346,7 +1346,7 @@ async def test_sessions_list_supports_pagination_and_search(client: httpx.AsyncC
     assert len(items) > 0
     assert all("Ship feature" in s["summary"] for s in items)
 
-    # Invalid sort key should be rejected by the regex-constrained param.
+    # Invalid sort key should be rejected by the enum-constrained param.
     r = await client.get("/v1/sessions?sort=summary")
     assert r.status_code == 422
 
@@ -1354,6 +1354,52 @@ async def test_sessions_list_supports_pagination_and_search(client: httpx.AsyncC
     # `input_tokens + output_tokens` so the display column and sort agree.
     r = await client.get("/v1/sessions?sort=tokens&order=desc&page_size=5")
     assert r.status_code == 200
+
+
+def test_sessions_list_openapi_sort_enums():
+    from app.main import app
+
+    parameters = {
+        param["name"]: param["schema"]
+        for param in app.openapi()["paths"]["/v1/sessions"]["get"]["parameters"]
+        if param["in"] == "query"
+    }
+    assert parameters["sort"]["enum"] == [
+        "last_activity_at",
+        "updated_at",
+        "started_at",
+        "message_count",
+        "tokens",
+        "relevance",
+    ]
+    assert parameters["sort"]["default"] == "last_activity_at"
+    assert parameters["order"]["enum"] == ["asc", "desc"]
+    assert parameters["order"]["default"] == "desc"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/v1/sessions", "/api/sessions"])
+@pytest.mark.parametrize(
+    "sort", ["last_activity_at", "updated_at", "started_at", "message_count", "tokens", "relevance"]
+)
+async def test_sessions_list_accepts_sort_enums(client: httpx.AsyncClient, path: str, sort: str):
+    for order in ("asc", "desc"):
+        response = await client.get(path, params={"sort": sort, "order": order})
+        assert response.status_code == 200, response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/v1/sessions", "/api/sessions"])
+@pytest.mark.parametrize(
+    ("parameter", "value"),
+    [("sort", "last_activity"), ("sort", "summary"), ("order", "descending")],
+)
+async def test_sessions_list_rejects_invalid_sort_enums(
+    client: httpx.AsyncClient, path: str, parameter: str, value: str
+):
+    response = await client.get(path, params={parameter: value})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["query", parameter]
 
 
 @pytest.mark.asyncio
@@ -1547,7 +1593,7 @@ async def test_session_batch_rejects_unowned_environment_id(client: httpx.AsyncC
 
 
 async def _register_env_named(
-    client: httpx.AsyncClient, machine_id: str, agent_type: str = "claude-code"
+    client: httpx.AsyncClient, machine_id: str, agent_type: str = "claude_code"
 ) -> str:
     r = await client.post(
         "/v1/environments",
@@ -1572,6 +1618,8 @@ async def test_session_batch_isolates_equal_local_ids_by_immutable_origin(
     started = datetime.now(UTC).isoformat()
     content = b"[]"
     content_hash = hashlib.sha256(content).hexdigest()
+    content_b = b'[{"role":"user","content":"Agent B fixture"}]'
+    content_hash_b = hashlib.sha256(content_b).hexdigest()
 
     # Land a session in env A first.
     r1 = await client.post(
@@ -1608,17 +1656,24 @@ async def test_session_batch_isolates_equal_local_ids_by_immutable_origin(
                     "started_at": started,
                     "message_count": 5,
                     "model": "gpt-5",
-                    "content_hash": content_hash,
+                    "content_hash": content_hash_b,
                 }
             ]
         },
     )
     assert r2.status_code == 200, r2.text
     assert r2.json()["created"] == 1
+    ambiguous = await client.post(
+        "/v1/sessions/shared-id/upload",
+        files={"file": ("shared-id.json", content_b, "application/json")},
+    )
+    assert ambiguous.status_code == 409, ambiguous.text
+    assert ambiguous.json()["detail"]["code"] == "session_origin_required"
+    assert "environment_id" in ambiguous.json()["detail"]["message"]
     upload_b = await client.post(
         "/v1/sessions/shared-id/upload",
-        data={"environment_id": env_b, "expected_content_hash": content_hash},
-        files={"file": ("shared-id.json", content, "application/json")},
+        data={"environment_id": env_b, "expected_content_hash": content_hash_b},
+        files={"file": ("shared-id.json", content_b, "application/json")},
     )
     assert upload_b.status_code == 200, upload_b.text
     assert upload_a.json()["file_key"] != upload_b.json()["file_key"]
@@ -1628,6 +1683,13 @@ async def test_session_batch_isolates_equal_local_ids_by_immutable_origin(
     listing_b = (await client.get(f"/v1/sessions?environment_id={env_b}")).json()
     assert listing_b["total"] == 1
     assert listing_b["items"][0]["local_session_id"] == "shared-id"
+    session_a_id = listing["items"][0]["id"]
+    session_b_id = listing_b["items"][0]["id"]
+    assert (await client.get(f"/v1/sessions/{session_a_id}/content")).json() == []
+    messages_b = (await client.get(f"/v1/sessions/{session_b_id}/content")).json()
+    assert [(message["role"], message["content"]) for message in messages_b] == [
+        ("user", "Agent B fixture")
+    ]
 
 
 @pytest.mark.asyncio
@@ -1637,7 +1699,7 @@ async def test_session_batch_updates_only_matching_origin(
     """An existing row from another origin cannot affect batch diffing."""
     from app.models.session import Session
 
-    env_a = await _register_env_named(client, "machine-a", agent_type="claude-code")
+    env_a = await _register_env_named(client, "machine-a", agent_type="claude_code")
     env_b = await _register_env_named(client, "machine-b", agent_type="codex")
 
     # Winner already in env A — directly inserted (pre-fetch
@@ -2606,7 +2668,16 @@ async def test_failed_upload_cannot_cache_uncommitted_snapshot_bytes(
         },
     )
     assert first.status_code == 200, first.text
-    file_key = first.json()["file_key"]
+    file_key = f"sessions/{seed_user.id}/legacy-snapshot.json"
+    await route.file_store.put(file_key, committed)
+    await db_session.execute(
+        text(
+            "UPDATE sessions SET file_key = :key "
+            "WHERE user_id = :user_id AND local_session_id = :local_id"
+        ),
+        {"key": file_key, "user_id": seed_user.id, "local_id": local_id},
+    )
+    await db_session.commit()
     listing = (await client.get("/v1/sessions", params={"environment_id": env_id})).json()
     session_id = listing["items"][0]["id"]
     revision = f"snapshot:{hashlib.sha256(committed).hexdigest()}"
@@ -2624,21 +2695,12 @@ async def test_failed_upload_cannot_cache_uncommitted_snapshot_bytes(
                 },
             )
     await db_session.rollback()
+    seed_user = await db_session.merge(seed_user)
     await db_session.refresh(seed_user)
-    assert await route.file_store.get(file_key) == uncommitted
+    # An unpublished immutable object cannot overwrite the committed bytes.
+    assert await route.file_store.get(file_key) == committed
     detail = await client.get(f"/v1/sessions/{session_id}")
     assert detail.json()["content_hash"] == hashlib.sha256(committed).hexdigest()
-    for _ in range(2):
-        rejected = await client.get(
-            f"/v1/sessions/{session_id}/messages",
-            params={
-                "content_revision": revision,
-            },
-        )
-        assert rejected.status_code == 409, rejected.text
-    # Restoring the committed bytes succeeds, proving no mislabeled projection
-    # from the failed upload poisoned subsequent cache hits.
-    await route.file_store.put(file_key, committed)
     recovered = await client.get(
         f"/v1/sessions/{session_id}/messages",
         params={

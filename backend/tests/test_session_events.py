@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import threading
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -17,10 +17,12 @@ from app.models.user import User
 from app.services.session_events import (
     EMPTY_EVENT_HEAD,
     EVENT_ADAPTER,
+    SessionEventChunkInvalid,
     ValidatedEventChunk,
     advance_event_head,
     canonical_event_json,
     project_safe_messages,
+    validate_event_chunk,
 )
 from app.services.session_search import rebuild_session_search_index, stage_event_search_messages
 
@@ -114,6 +116,34 @@ def test_hermes_event_semantics_are_strict_and_normalized() -> None:
     assert validated.semantics.lifecycle == "inactive"
     assert validated.semantics.display_metadata is not None
     assert validated.semantics.display_metadata.attempt == 2
+
+
+def test_event_schema_diagnostics_identify_the_field_without_content() -> None:
+    event = _event(
+        7,
+        "message",
+        "sanitized",
+        role="user",
+        parts=[
+            {
+                "type": "attachment",
+                "attachment_id": "sha256:" + "a" * 64,
+                "availability": "metadata_only",
+                "name": "x" * 728,
+            }
+        ],
+    )
+    event["private_extra_field"] = "private value"
+    data, _ = _chunk([event])
+    with pytest.raises(SessionEventChunkInvalid) as caught:
+        validate_event_chunk(data, start_seq=7, base_head_hash=EMPTY_EVENT_HEAD)
+    diagnostic = str(caught.value)
+    assert "seq 7" in diagnostic
+    assert "message.parts.0.attachment.name (string_too_long)" in diagnostic
+    assert "<field> (extra_forbidden)" in diagnostic
+    assert "private_extra_field" not in diagnostic
+    assert "private value" not in diagnostic
+    assert "x" * 728 not in diagnostic
 
 
 def test_reasoning_event_requires_private_content() -> None:
@@ -257,6 +287,171 @@ async def _commit_generation(
     return generation, final_head, append_id
 
 
+@pytest.mark.parametrize("snapshot_first", [False, True])
+async def test_product_sync_capture_counts_once_across_replay_append_and_generation_replacement(
+    client, db_session, monkeypatch, snapshot_first
+):
+    from app.core import posthog
+    from app.core.config import settings
+
+    captures = []
+    monkeypatch.setattr(settings, "posthog_api_key", "test-project-key")
+    monkeypatch.setattr(
+        posthog,
+        "capture_event",
+        lambda name, **kwargs: captures.append({"event": name, **kwargs}) or True,
+    )
+    local_id = "analytics-events-session"
+    agent_id, session = await _register_session(client, db_session, local_session_id=local_id)
+    # Count the analytics-only COUNT, excluding the search projection's own SQL.
+    count_queries = []
+    original_scalar = db_session.scalar
+
+    async def scalar(statement, *args, **kwargs):
+        if "count(distinct(session_message_search.position))" in str(statement):
+            count_queries.append(statement)
+        return await original_scalar(statement, *args, **kwargs)
+
+    monkeypatch.setattr(db_session, "scalar", scalar)
+    if snapshot_first:
+        uploaded = await client.post(
+            f"/v1/sessions/{local_id}/upload",
+            files={
+                "file": (
+                    "snapshot.json",
+                    b'[{"role":"user","content":"PRIVATE"}]',
+                    "application/json",
+                )
+            },
+        )
+        assert uploaded.status_code == 200, uploaded.text
+    # One long message has several search chunks; those must count as one.
+    events = [
+        _event(
+            0, "message", "user", role="user", parts=[{"type": "text", "text": "PRIVATE " * 4000}]
+        )
+    ]
+    generation, head, append_id = await _commit_generation(
+        client,
+        environment_id=agent_id,
+        local_session_id=local_id,
+        events=events,
+    )
+    replay = await client.post(
+        f"/v1/sessions/{local_id}/events/generations/{generation}/commit",
+        json={
+            "append_id": append_id,
+            "base_generation": None,
+            "base_revision": 0,
+            "base_count": 0,
+            "base_head_hash": EMPTY_EVENT_HEAD,
+            "final_count": 1,
+            "final_head_hash": head,
+        },
+    )
+    assert replay.status_code == 200, replay.text
+    appended_events = [
+        _event(
+            1, "message", "assistant", role="assistant", parts=[{"type": "text", "text": "reply"}]
+        )
+    ]
+    data, content_hash = _chunk(appended_events)
+    final_head = advance_event_head(head, appended_events)
+    append = {
+        "environment_id": agent_id,
+        "append_id": str(uuid.uuid4()),
+        "generation": generation,
+        "base_revision": "1",
+        "base_count": "1",
+        "base_head_hash": head,
+        "final_count": "2",
+        "final_head_hash": final_head,
+        "content_hash": content_hash,
+    }
+    for _ in range(2):
+        appended = await client.post(
+            f"/v1/sessions/{local_id}/events/append",
+            data=append,
+            files={"file": ("1.ndjson", data, "application/x-ndjson")},
+        )
+        assert appended.status_code == 200, appended.text
+    await _commit_generation(
+        client,
+        environment_id=agent_id,
+        local_session_id=local_id,
+        events=events + appended_events,
+        base_generation=generation,
+        base_revision=2,
+        base_count=2,
+        base_head_hash=final_head,
+    )
+    syncs = [capture for capture in captures if capture["event"] == "session_synced"]
+    assert len(syncs) == 1
+    assert syncs[0]["properties"]["message_count"] == 1
+    assert syncs[0]["properties"]["has_messages"] is True
+    assert syncs[0]["properties"]["protocol"] == ("snapshot-v1" if snapshot_first else "events-v1")
+    assert syncs[0]["event_key"] == str(session.id)
+    assert syncs[0]["timestamp"] == session.created_at
+    assert len(count_queries) == (0 if snapshot_first else 1)
+    assert "PRIVATE" not in str(syncs)
+
+
+@pytest.mark.asyncio
+async def test_staging_uploads_and_retries_refresh_retention_activity(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    local_id = "codex.retention-heartbeat"
+    environment_id, _ = await _register_session(client, db_session, local_session_id=local_id)
+    events = [
+        _event(0, "message", "user", role="user", parts=[{"type": "text", "text": "fixture"}])
+    ]
+    generation_id = uuid.uuid4()
+    staged = await client.post(
+        f"/v1/sessions/{local_id}/events/generations",
+        json={
+            "environment_id": environment_id,
+            "generation": str(generation_id),
+            "append_id": str(uuid.uuid4()),
+            "base_generation": None,
+            "base_revision": 0,
+            "base_count": 0,
+            "base_head_hash": EMPTY_EVENT_HEAD,
+            "final_count": 1,
+            "final_head_hash": advance_event_head(EMPTY_EVENT_HEAD, events),
+        },
+    )
+    assert staged.status_code == 200, staged.text
+    generation = await db_session.get(SessionEventGeneration, generation_id)
+    assert generation is not None
+    data, content_hash = _chunk(events)
+    old_activity = datetime.now(UTC) - timedelta(days=2)
+    for _ in range(2):
+        generation.updated_at = old_activity
+        await db_session.flush()
+        before_upload = datetime.now(UTC)
+        uploaded = await client.put(
+            f"/v1/sessions/{local_id}/events/generations/{generation_id}/chunks/0",
+            data={"base_head_hash": EMPTY_EVENT_HEAD, "content_hash": content_hash},
+            files={"file": ("0.ndjson", data, "application/x-ndjson")},
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        generation = await db_session.merge(generation)
+        await db_session.refresh(generation)
+        assert generation.updated_at >= before_upload
+        assert generation.status == "staging"
+
+    last_activity = generation.updated_at
+    invalid = await client.put(
+        f"/v1/sessions/{local_id}/events/generations/{generation_id}/chunks/0",
+        data={"base_head_hash": EMPTY_EVENT_HEAD, "content_hash": "f" * 64},
+        files={"file": ("0.ndjson", data, "application/x-ndjson")},
+    )
+    assert invalid.status_code == 409
+    await db_session.refresh(generation)
+    assert generation.updated_at == last_activity
+
+
 @pytest.mark.asyncio
 async def test_legacy_batch_does_not_request_snapshot_over_committed_events(
     client: httpx.AsyncClient,
@@ -299,6 +494,7 @@ async def test_legacy_batch_does_not_request_snapshot_over_committed_events(
     assert legacy_batch.status_code == 200, legacy_batch.text
     assert legacy_batch.json()["needs_content"] == []
 
+    session = await db_session.merge(session)
     await db_session.refresh(session)
     assert session.content_protocol == "events-v1"
     assert str(session.event_generation_id) == generation
@@ -511,6 +707,8 @@ async def test_events_v1_strict_append_idempotency_and_safe_projection(
         files={"file": ("5.ndjson", invalid_data, "application/x-ndjson")},
     )
     assert rejected.status_code == 422
+    assert "seq 5" in rejected.json()["detail"]
+    assert "<field> (extra_forbidden)" in rejected.json()["detail"]
 
     class NoReadStore:
         def __init__(self, delegate: Any) -> None:
@@ -602,6 +800,7 @@ async def test_events_v1_strict_append_idempotency_and_safe_projection(
         files={"file": ("6.ndjson", second_data, "application/x-ndjson")},
     )
     assert second_append.status_code == 200, second_append.text
+    session = await db_session.merge(session)
     await db_session.refresh(session)
     assert session.event_head_hash == second_head
     assert session.content_hash == second_head
@@ -951,6 +1150,7 @@ async def test_event_search_rebuild_fences_same_head_generation_replacement(
         local_session_id=local_id,
         events=events,
     )
+    session = await db_session.merge(session)
     await db_session.refresh(session)
     session.search_index_revision = None
     await db_session.commit()
@@ -1099,6 +1299,7 @@ async def test_generation_commit_does_not_publish_an_incomplete_search_projectio
     )
     assert conflicting_retry.status_code == 409, conflicting_retry.text
     assert conflicting_retry.json() == {"detail": "Event chunk search projection conflict"}
+    seed_user = await db_session.merge(seed_user)
     await db_session.refresh(seed_user)
     await db_session.refresh(chunk)
     assert chunk.search_indexed_at is None
@@ -1121,6 +1322,7 @@ async def test_generation_commit_does_not_publish_an_incomplete_search_projectio
         },
     )
     assert committed.status_code == 200, committed.text
+    session = await db_session.merge(session)
     await db_session.refresh(session)
     assert session.search_index_revision is None
     before_rebuild = (
@@ -1287,3 +1489,69 @@ async def test_events_v1_rewrite_commit_is_cas_fenced(
     for retired_query in ("orchid junction 731", "cobalt river 583"):
         retired_search = (await client.get("/v1/sessions", params={"q": retired_query})).json()
         assert all(item["search_match"] is None for item in retired_search["items"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["stage", "chunk", "chunk_retry", "commit"])
+async def test_expired_staging_generations_reject_activity_with_stable_410(
+    client: httpx.AsyncClient, db_session: AsyncSession, action: str
+) -> None:
+    local_id = f"codex.expired-staging-{action}"
+    environment_id, _session = await _register_session(
+        client, db_session, local_session_id=local_id
+    )
+    generation_id = uuid.uuid4()
+    events = [_event(0, "message", "user", role="user", parts=[{"type": "text", "text": "hello"}])]
+    body = {
+        "environment_id": environment_id,
+        "generation": str(generation_id),
+        "append_id": str(uuid.uuid4()),
+        "base_generation": None,
+        "base_revision": 0,
+        "base_count": 0,
+        "base_head_hash": EMPTY_EVENT_HEAD,
+        "final_count": 1,
+        "final_head_hash": advance_event_head(EMPTY_EVENT_HEAD, events),
+    }
+    stage_url = f"/v1/sessions/{local_id}/events/generations"
+    assert (await client.post(stage_url, json=body)).status_code == 200
+    data, content_hash = _chunk(events)
+    chunk_url = f"{stage_url}/{generation_id}/chunks/0"
+    if action in {"chunk_retry", "commit"}:
+        uploaded = await client.put(
+            chunk_url,
+            data={"base_head_hash": EMPTY_EVENT_HEAD, "content_hash": content_hash},
+            files={"file": ("0.ndjson", data, "application/x-ndjson")},
+        )
+        assert uploaded.status_code == 200, uploaded.text
+    generation = await db_session.get(SessionEventGeneration, generation_id)
+    assert generation is not None
+    generation.created_at = datetime.now(UTC) - timedelta(days=2, seconds=1)
+    await db_session.flush()
+    await db_session.refresh(generation)
+    previous_activity = generation.updated_at
+    if action == "stage":
+        rejected = await client.post(stage_url, json=body)
+    elif action == "commit":
+        rejected = await client.post(
+            f"{stage_url}/{generation_id}/commit",
+            json={
+                key: value
+                for key, value in body.items()
+                if key not in {"environment_id", "generation"}
+            },
+        )
+    else:
+        rejected = await client.put(
+            chunk_url,
+            data={"base_head_hash": EMPTY_EVENT_HEAD, "content_hash": content_hash},
+            files={"file": ("0.ndjson", data, "application/x-ndjson")},
+        )
+    assert rejected.status_code == 410, rejected.text
+    assert rejected.json()["detail"]["code"] == "session_event_staging_expired"
+    await db_session.refresh(generation)
+    assert generation.updated_at == previous_activity
+    assert generation.status == "staging"
+    body["generation"] = str(uuid.uuid4())
+    body["append_id"] = str(uuid.uuid4())
+    assert (await client.post(stage_url, json=body)).status_code == 200

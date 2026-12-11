@@ -19,6 +19,7 @@ from app.services.companion_billing_reconcile import CompanionBillingReconcileWo
 from app.services.companion_lifecycle_worker import CompanionLifecycleWorker
 from app.services.companion_metering import CompanionMeteringWorker
 from app.services.companion_orphan_sweep import CompanionOrphanSweepWorker
+from app.services.control_plane_audit_retention_worker import ControlPlaneAuditRetentionWorker
 from app.services.discord_command_reconciliation_worker import (
     DiscordCommandReconciliationWorker,
 )
@@ -28,6 +29,7 @@ from app.services.plugin_catalog import PluginCatalogSyncWorker
 from app.services.principal_lifecycle_cleanup_worker import PrincipalLifecycleCleanupWorker
 from app.services.runtime_observation_retention_worker import RuntimeObservationRetentionWorker
 from app.services.session_event_retention_worker import SessionEventRetentionWorker
+from app.services.session_snapshot_retention_worker import SessionSnapshotRetentionWorker
 from app.services.sync_events import start_postgres_listener, stop_postgres_listener
 from app.services.tenant_export_worker import TenantExportWorker
 from app.services.tenant_purge_worker import TenantPurgeWorker
@@ -168,6 +170,8 @@ def build_channel_workers() -> tuple[
     ChannelMessageRetentionWorker,
     RuntimeObservationRetentionWorker,
     SessionEventRetentionWorker,
+    SessionSnapshotRetentionWorker,
+    ControlPlaneAuditRetentionWorker,
 ]:
     """Build the Clawdi-owned channel worker stack.
 
@@ -198,6 +202,8 @@ def build_channel_workers() -> tuple[
         ChannelMessageRetentionWorker(async_session_factory),
         RuntimeObservationRetentionWorker(async_session_factory),
         SessionEventRetentionWorker(async_session_factory),
+        SessionSnapshotRetentionWorker(async_session_factory),
+        ControlPlaneAuditRetentionWorker(async_session_factory),
     )
 
 
