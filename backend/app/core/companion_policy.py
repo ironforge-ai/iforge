@@ -16,7 +16,8 @@ future refactor that threads arguments through fails there rather than in produc
 
 **The inversion of the grant-table convention, stated explicitly.**
 In a grant-style table an owner needs no row because access is implicit -- an ABSENT row means
-"no grant", and the rows exist to widen access. Here the polarity is reversed: an absent row means ``ask`` for every non-``read`` class, so a failure to insert a row
+"no grant", and the rows exist to widen access. Here the polarity is reversed: an absent row
+means ``ask`` for every non-``read`` class, so a failure to insert a row
 defaults SAFE rather than open. A policy engine whose missing row means "allow" grants by failing to
 write (T-5-21), and that is the fail-open case this module exists to make impossible.
 
