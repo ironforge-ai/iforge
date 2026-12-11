@@ -289,7 +289,8 @@ for (const search of ["", "?deploy_profile=sui&settings=billing-wallet"]) {
 		assert.equal(response.headers.get("location"), null);
 		assert.match(html, /data-testid="dashboard-page-content"/);
 		assert.doesNotMatch(html, /Loading session/);
-		assert.match(html, /<title>Overview · Clawdi<\/title>/);
+		// The product name is iforge (APP_TITLE, 03.1-07); upstream #1811 asserts its own brand here.
+		assert.match(html, /<title>Overview · iforge<\/title>/);
 	});
 }
 
@@ -366,9 +367,20 @@ const GUARD_COOKIE_HEADER = "x-iforge-cookie-guard";
 // The fixture publishable key is a development instance, which needs a dev browser cookie.
 const DEV_BROWSER_COOKIE = "__clerk_db_jwt=dvb_fixture";
 
+// A real Clerk session token carries the session-token category in its header. Since
+// @clerk/backend 3.34 (upstream #1960, merge step 5) a cookie token without it is signed
+// out as `token-type-mismatch`, so the fixture must carry it, as `authenticatedRequest` does.
+const SESSION_TOKEN_CATEGORY = "cl_B7d4PD111AAA";
+
 function fixtureToken(sub, iat) {
 	const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
-	const payload = `${encode({ alg: "RS256", typ: "JWT", kid: "ssr-fixture" })}.${encode({
+	const header = encode({
+		alg: "RS256",
+		typ: "JWT",
+		kid: "ssr-fixture",
+		cat: SESSION_TOKEN_CATEGORY,
+	});
+	const payload = `${header}.${encode({
 		iss: "https://ssr.clerk.accounts.dev",
 		sub,
 		sid: `sess_${sub}`,
