@@ -19,7 +19,7 @@ from pathlib import Path
 
 ENTRY_ID = "clawdi-native-api-key"
 SOURCE = "manual:clawdi-native-api-key"
-LABEL = "Clawdi BYOK"
+LABEL = "iforge BYOK"
 PROVIDER_ID = re.compile(r"^[a-z][a-z0-9-]{0,119}$")
 
 

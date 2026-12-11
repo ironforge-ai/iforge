@@ -2161,10 +2161,10 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 		}
 	});
 
-	it("preserves the managed locale text used by existing Hermes service fingerprints", () => {
+	it("writes the iforge managed locale block that Hermes service fingerprints cover", () => {
 		expect(managedLocaleBlock({ language: "en", timezone: "UTC" })).toBe(
 			"<!-- >>> clawdi managed locale >>>\n" +
-				"## Clawdi managed locale\n\n" +
+				"## iforge managed locale\n\n" +
 				"Use `en` as the default response language unless the user explicitly requests another language.\n" +
 				"Interpret ambiguous dates and times in `UTC` unless the user specifies another timezone.\n" +
 				"<!-- <<< clawdi managed locale <<< -->",
@@ -2308,18 +2308,18 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 			"\n",
 			`${oldLanguage}\n`,
 			"<!-- >>> clawdi managed locale >>>\n",
-			"## Clawdi managed locale\r\n",
+			"## iforge managed locale\r\n",
 			"\r\n",
 			"\r\n",
 			"Keep this within the damaged block.\n",
 			"<!-- <<< clawdi managed locale >>>\n",
-			" ## Clawdi managed locale\n",
+			" ## iforge managed locale\n",
 			"CLAWDI MANAGED LOCALE\n",
 			"Notes without final newline",
 		].join("");
 		const retained =
 			`Identity.\r\n\n${oldLanguage}\n\r\nKeep this within the damaged block.\n` +
-			" ## Clawdi managed locale\nCLAWDI MANAGED LOCALE\nNotes without final newline";
+			" ## iforge managed locale\nCLAWDI MANAGED LOCALE\nNotes without final newline";
 		const next = `${retained}\n\n${block}\n`;
 		mkdirSync(workspace, { recursive: true });
 		writeFileSync(soulPath, existing);

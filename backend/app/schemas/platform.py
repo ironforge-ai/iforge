@@ -111,7 +111,7 @@ class PlatformRuntimeStateUpsert(PlatformMutationBody):
         default=None,
         deprecated=True,
         description=(
-            "Deprecated compatibility key. Agent Plugin selection is Clawdi-owned; "
+            "Deprecated compatibility key. Agent Plugin selection is iforge-owned; "
             "this field must be omitted or null."
         ),
     )

@@ -25,7 +25,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function requireMcpResult(method: string, result: unknown): Record<string, unknown> {
 	if (isRecord(result)) return result;
-	throw new Error(`Clawdi MCP ${method} returned an invalid result`);
+	throw new Error(`iforge MCP ${method} returned an invalid result`);
 }
 
 function requireMcpLogin(): void {
@@ -225,7 +225,7 @@ export async function callClawdiMcp(
 		).catch(rethrowToolCallTimeout);
 	}
 	if (!response.ok) {
-		throw new Error(`Clawdi MCP request failed (HTTP ${response.status})`);
+		throw new Error(`iforge MCP request failed (HTTP ${response.status})`);
 	}
 	const body = (await response.json()) as JsonRpcResponse;
 	if (body.error) {

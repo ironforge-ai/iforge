@@ -20,7 +20,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 _RETIRED_API_KEY_CREATION_DETAIL = (
-    "API keys can no longer be created. Run `clawdi auth login` "
+    "API keys can no longer be created. Run `iforge auth login` "
     "(use `--no-open` on a server). Existing keys keep working until revoked."
 )
 

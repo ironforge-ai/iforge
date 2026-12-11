@@ -1056,7 +1056,7 @@ def render_runtime_source(
             include_github_release_sources=project_agent_plugin_github_release_sources,
         )
     except ValidationError as exc:
-        raise RuntimeSourceError("Clawdi Agent Plugins desired state is invalid") from exc
+        raise RuntimeSourceError("iforge Agent Plugins desired state is invalid") from exc
     if mcp_document is None:
         mcp = None
     else:
@@ -1184,7 +1184,7 @@ def render_runtime_source(
             or payload.source != "managed"
         ):
             raise RuntimeSourceError(
-                "Hosted Codex tool provider must use a Clawdi-managed provider auth payload"
+                "Hosted Codex tool provider must use an iforge-managed provider auth payload"
             )
         secret_ref = None
         if payload is not None:

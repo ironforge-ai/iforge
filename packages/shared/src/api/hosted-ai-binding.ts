@@ -317,7 +317,7 @@ function savedProviderForId(
 function firstPartyManagedProviderError(providerId: string): HostedAiBindingError {
 	return new HostedAiBindingError(
 		"first_party_managed_provider",
-		`AI provider ${providerId} is managed by Clawdi and cannot be used as a saved provider. Choose managed AI instead.`,
+		`AI provider ${providerId} is managed by iforge and cannot be used as a saved provider. Choose managed AI instead.`,
 	);
 }
 

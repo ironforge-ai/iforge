@@ -108,7 +108,7 @@ describe("doctor --json", () => {
 		expect(checks.find((c) => c.name === "Environments")?.detail).toContain("hermes");
 		expect(checks.find((c) => c.name === "Vault metadata")?.ok).toBe(true);
 		expect(checks.find((c) => c.name === "Vault metadata")?.detail).toContain("2 vaults reachable");
-		expect(checks.find((c) => c.name === "Clawdi MCP")?.ok).toBe(true);
+		expect(checks.find((c) => c.name === "iforge MCP")?.ok).toBe(true);
 		expect(fetchCalls.some((request) => request.path.startsWith("/v1/vault/resolve"))).toBe(false);
 		expect(fetchCalls.find((request) => request.path === "/v1/mcp/clawdi")?.body).toEqual({
 			jsonrpc: "2.0",
@@ -172,7 +172,7 @@ describe("doctor --json", () => {
 		expect(api?.hint).toContain("retry");
 	});
 
-	it("rejects a malformed Clawdi MCP response", async () => {
+	it("rejects a malformed iforge MCP response", async () => {
 		seedAuthAndEnv(tmpHome, "hermes");
 
 		const orig = console.log;
@@ -208,7 +208,7 @@ describe("doctor --json", () => {
 		const checks = (
 			JSON.parse(captured) as { checks: Array<{ name: string; ok: boolean; detail?: string }> }
 		).checks;
-		const mcp = checks.find((check) => check.name === "Clawdi MCP");
+		const mcp = checks.find((check) => check.name === "iforge MCP");
 		expect(mcp?.ok).toBe(false);
 		expect(mcp?.detail).toBe("Error: invalid JSON-RPC response");
 	});

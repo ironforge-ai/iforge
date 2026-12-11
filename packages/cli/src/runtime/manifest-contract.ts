@@ -913,7 +913,7 @@ const hostedRuntimeProviderSchema = hostedProviderSchema.superRefine((provider, 
 	) {
 		ctx.addIssue({
 			code: "custom",
-			message: `Clawdi-managed runtime providers require ${MANAGED_AI_PROVIDER_RUNTIME_ENV}`,
+			message: `iforge-managed runtime providers require ${MANAGED_AI_PROVIDER_RUNTIME_ENV}`,
 			path: ["runtimeEnvName"],
 		});
 	}
@@ -948,7 +948,7 @@ const hostedCodexToolSchema = z
 		) {
 			ctx.addIssue({
 				code: "custom",
-				message: "Codex tool requires a healthy Clawdi-managed provider secret reference",
+				message: "Codex tool requires a healthy iforge-managed provider secret reference",
 				path: ["provider"],
 			});
 		}

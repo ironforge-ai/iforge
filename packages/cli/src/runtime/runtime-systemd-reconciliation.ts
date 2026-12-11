@@ -1364,7 +1364,7 @@ function writeRuntimeSystemdUserProgram(input: RuntimeSystemdUserProgramEnvironm
 	return writeSystemdUserUnit({
 		paths: input.paths,
 		name,
-		description: `Clawdi hosted ${program.runtime}${program.service ? ` ${program.service}` : ""}`,
+		description: `iforge hosted ${program.runtime}${program.service ? ` ${program.service}` : ""}`,
 		command: program.command,
 		args: program.args,
 		cwd: program.cwd,

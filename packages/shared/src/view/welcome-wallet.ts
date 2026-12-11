@@ -47,7 +47,7 @@ export function welcomeWalletTitle({
 			? "Your welcome balance is taking longer than expected"
 			: "Adding your welcome balance…";
 	}
-	return "Welcome to Clawdi";
+	return "Welcome to iforge";
 }
 
 export const welcomeWalletCopy = {

@@ -3345,9 +3345,9 @@ async def test_public_bot_account_is_admin_managed_even_for_seed_owner(
     assert len(_FakeProviderClient.calls) == 1
     assert _FakeProviderClient.calls[0]["url"].endswith("/bot123456:telegram-secret/setMyCommands")
     assert _FakeProviderClient.calls[0]["json"]["commands"] == [
-        {"command": "clawdi_pair", "description": "Pair this chat with Clawdi."},
-        {"command": "clawdi_unpair", "description": "Disconnect this chat from Clawdi."},
-        {"command": "clawdi_help", "description": "Show safe Clawdi pairing instructions."},
+        {"command": "clawdi_pair", "description": "Pair this chat with iforge."},
+        {"command": "clawdi_unpair", "description": "Disconnect this chat from iforge."},
+        {"command": "clawdi_help", "description": "Show safe iforge pairing instructions."},
     ]
     account = (
         await db_session.execute(

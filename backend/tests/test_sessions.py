@@ -1585,7 +1585,7 @@ async def test_session_batch_rejects_unowned_environment_id(client: httpx.AsyncC
     assert r.status_code == 400, r.text
     detail = r.json()["detail"]
     assert detail["code"] == "unknown_environment"
-    assert "clawdi setup" in detail["message"]
+    assert "iforge setup" in detail["message"]
     # Listing must show 0 sessions — the whole batch is rejected, not partially
     # accepted. Half-accept would silently drop the user's data.
     listing = (await client.get("/v1/sessions")).json()

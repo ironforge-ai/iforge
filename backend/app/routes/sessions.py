@@ -440,7 +440,7 @@ async def rebind_agent(
             detail={
                 "code": "agent_rebound",
                 "message": "This Agent requires a current machine identity to be rebound.",
-                "recovery": "Upgrade Clawdi, then run `clawdi agent reconnect` again.",
+                "recovery": "Upgrade iforge, then run `iforge agent reconnect` again.",
             },
         )
 
@@ -2339,7 +2339,7 @@ async def batch_create_sessions(
                 "code": "unknown_environment",
                 "message": (
                     "Environment id is no longer registered for this account. "
-                    "Run `clawdi setup` to re-register this machine, then retry."
+                    "Run `iforge setup` to re-register this machine, then retry."
                 ),
                 "environment_ids": [str(e) for e in missing],
             },
@@ -2694,7 +2694,7 @@ async def batch_create_sessions(
                 "code": "unknown_environment",
                 "message": (
                     "Environment was removed mid-upload. "
-                    "Run `clawdi setup` to re-register this machine, then retry."
+                    "Run `iforge setup` to re-register this machine, then retry."
                 ),
             },
         ) from e
@@ -2821,7 +2821,7 @@ async def ingest_session_usage_events(
                 "code": "unknown_environment",
                 "message": (
                     "Environment id is no longer registered for this account. "
-                    "Run `clawdi setup` to re-register this machine, then retry."
+                    "Run `iforge setup` to re-register this machine, then retry."
                 ),
                 "environment_ids": [str(body.environment_id)],
             },

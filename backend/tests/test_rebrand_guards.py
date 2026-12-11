@@ -57,12 +57,22 @@ _SCRIPTS = _REPO_ROOT / "scripts"
 #     - test_every_wire_protocol_schema_identifier_still_resolves_in_the_tree
 #
 #   COMPENSATED by `python3 scripts/check_rebrand_residual.py` (its main() calls
-#   assert_scan_is_not_vacuous, unclassified_entries, casing_violations and scan):
+#   assert_scan_is_not_vacuous, assert_brand_copy_scan_is_not_vacuous,
+#   unclassified_entries, casing_violations, scan and brand_copy_residual):
 #     - test_the_real_scanner_is_clean_against_the_real_tree
 #     - test_the_scan_floor_is_satisfied_by_the_real_tree
 #     - test_every_repository_entry_is_either_scanned_or_explicitly_out_of_scope
 #     - test_the_real_tree_spells_the_product_name_in_lower_case_everywhere
 #     - test_the_unfenceable_rule_matches_no_hit_in_the_real_tree
+#     - test_the_real_tree_carries_no_capitalized_product_name_in_copy
+#     - test_the_brand_copy_floor_is_satisfied_by_the_real_tree
+#
+#   NOT COMPENSATED by a green run, because it is a RED path over the real pathspec:
+#     - test_a_planted_capitalized_product_name_in_shared_copy_is_caught and
+#       test_a_planted_backend_string_is_caught_and_its_docstrings_and_comments_are_not. The
+#       first one's stubbed twin,
+#       test_the_brand_copy_scan_keeps_string_literals_and_drops_comment_lines, runs
+#       everywhere.
 #
 #   NOT COMPENSATED, and recorded rather than implied:
 #     - test_every_env_example_in_the_repository_is_inside_the_scanned_set. It asserts
@@ -988,9 +998,11 @@ def _stub_git_backed_calls(monkeypatch: pytest.MonkeyPatch) -> None:
     and the exit code are all still the real ones.
     """
     monkeypatch.setattr(residual, "assert_scan_is_not_vacuous", lambda: None)
+    monkeypatch.setattr(residual, "assert_brand_copy_scan_is_not_vacuous", lambda: None)
     monkeypatch.setattr(residual, "unclassified_entries", lambda: [])
     monkeypatch.setattr(residual, "casing_violations", lambda: [])
     monkeypatch.setattr(residual, "scan", lambda: [])
+    monkeypatch.setattr(residual, "brand_copy_residual", lambda: [])
 
 
 def _allowlist_file(text: str) -> Path:
@@ -1194,6 +1206,158 @@ def test_a_grep_failure_is_not_read_as_an_absence_of_casing_violations() -> None
 def test_the_real_tree_spells_the_product_name_in_lower_case_everywhere() -> None:
     """D-04, as a committed check against the real surface rather than a remembered command."""
     assert residual.casing_violations() == []
+
+
+# ---------------------------------------------------------------------------
+# 06.5-35 -- the capitalized product name in copy, including the D-01 trees.
+# ---------------------------------------------------------------------------
+#
+# "Welcome to Clawdi" reached the production dashboard from packages/shared/src while the
+# residual guard reported 0 hits: SCAN_PATHSPEC reads the web app that renders the string but
+# not the shared package that writes it (D-01), and no other control read it either.
+
+
+def test_the_brand_copy_scan_keeps_string_literals_and_drops_comment_lines() -> None:
+    """The comment rule, stubbed. JS/CSS comment lines are commentary in every file; ``#`` is
+    a comment only in a language where it opens one, so a ``#`` line inside a TS template
+    literal -- a generated banner or markdown heading written into a file -- stays a hit."""
+    grep = (
+        'packages/shared/src/view/welcome-wallet.ts:50:\treturn "Welcome to Clawdi";\n'
+        "packages/shared/src/view/a.ts:3:\t// Clawdi-held credentials adopt an identity\n"
+        "packages/shared/src/style/theme.css:4: * one accent (Clawdi orange)\n"
+        "packages/cli/src/runtime/b.ts:9:        # Clawdi-managed installs bypass the guard\n"
+        "packages/cli/src/runtime/c.py:4:# Clawdi-managed comment\n"
+        'packages/cli/src/runtime/c.py:5:LABEL = "Clawdi BYOK"\n'
+    )
+
+    assert residual.collect_brand_copy_hits(run=lambda *a, **k: _completed(0, stdout=grep)) == [
+        'packages/shared/src/view/welcome-wallet.ts:50:\treturn "Welcome to Clawdi";',
+        "packages/cli/src/runtime/b.ts:9:        # Clawdi-managed installs bypass the guard",
+        'packages/cli/src/runtime/c.py:5:LABEL = "Clawdi BYOK"',
+    ]
+
+
+def test_the_brand_copy_scan_reads_the_capitalized_whole_word_in_every_copy_surface() -> None:
+    """The argv, pinned: case-sensitive (no ``-i``), whole-word, untracked included, and the
+    five surfaces named -- including the two D-01 trees SCAN_PATHSPEC cannot read."""
+    argv: list[list[str]] = []
+    residual.collect_brand_copy_hits(run=lambda *a, **k: (argv.append(a[0]), _completed(1))[1])
+
+    command = argv[0]
+    assert command[:2] == ["git", "grep"]
+    assert "-w" in command and "--untracked" in command
+    assert not any(flag in command for flag in ("-i", "-Iin", "--ignore-case"))
+    assert command[command.index("-e") + 1] == "Clawdi"
+    pathspec = command[command.index("--") + 1 :]
+    for surface in (
+        "backend/app",
+        "packages/shared/src",
+        "packages/cli/src",
+        "apps/web/src",
+        "apps/desktop/src",
+        "apps/mobile",
+    ):
+        assert surface in pathspec
+
+
+def test_a_brand_copy_grep_failure_is_not_read_as_clean() -> None:
+    """Same rule as ``collect_hits``: exit 1 is 'no match', anything else is git failing."""
+    assert residual.collect_brand_copy_hits(run=lambda *a, **k: _completed(1)) == []
+    with pytest.raises(residual.ResidualError, match="not a git repository"):
+        residual.collect_brand_copy_hits(
+            run=lambda *a, **k: _completed(128, stderr="not a git repository")
+        )
+
+
+def test_the_brand_copy_scan_refuses_a_pathspec_that_has_stopped_resolving() -> None:
+    with pytest.raises(residual.ResidualError, match="brand copy pathspec resolved to 1 files"):
+        residual.assert_brand_copy_scan_is_not_vacuous(
+            run=lambda *a, **k: _completed(0, stdout="packages/shared/src/index.ts\0")
+        )
+
+
+def test_a_wire_header_keeps_its_capitalized_word_through_the_existing_c5_fence() -> None:
+    """The allowlist is the same authority for both scans: the C-5 header entry that fences
+    ``X-Clawdi-Machine-Id`` in the main scan fences it here too, and copy beside it does not
+    ride along."""
+    allowlist = residual.load_allowlist(_ALLOWLIST_TEXT)
+    hits = [
+        'packages/cli/src/lib/api-client.ts:30:const MACHINE_ID_HEADER = "X-Clawdi-Machine-Id";',
+        'packages/shared/src/view/welcome-wallet.ts:50:\treturn "Welcome to Clawdi";',
+    ]
+
+    assert residual.find_residual(hits, allowlist) == [hits[1]]
+
+
+def test_the_scanner_exits_non_zero_on_capitalized_product_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The exit code a developer sees, with every other check stubbed green."""
+    _stub_git_backed_calls(monkeypatch)
+    monkeypatch.setattr(
+        residual,
+        "brand_copy_residual",
+        lambda: ['packages/shared/src/view/welcome-wallet.ts:50:\treturn "Welcome to Clawdi";'],
+    )
+    with pytest.raises(SystemExit, match="name the upstream product as `Clawdi` in product copy"):
+        residual.main()
+
+
+@_NEEDS_GIT
+def test_a_planted_capitalized_product_name_in_shared_copy_is_caught() -> None:
+    """The defect that reached production, planted where it lived: an untracked file in
+    packages/shared/src carrying "Welcome to Clawdi" is reported by the real scan over the
+    real pathspec and the real allowlist."""
+    planted = residual.ROOT / "packages/shared/src/view/zz-rebrand-guard-probe.ts"
+    planted.write_text('export const title = "Welcome to Clawdi";\n', encoding="utf-8")
+    try:
+        found = residual.brand_copy_residual()
+    finally:
+        planted.unlink()
+
+    expected = f'{planted.relative_to(residual.ROOT)}:1:export const title = "Welcome to Clawdi";'
+    assert expected in found
+
+
+@_NEEDS_GIT
+def test_a_planted_backend_string_is_caught_and_its_docstrings_and_comments_are_not() -> None:
+    """backend/app writes copy too: MCP tool descriptions, channel command descriptions, API
+    errors. Python is read by token, so the string literals a caller receives are hits and the
+    docstrings and comments around them -- which name the upstream product dozens of times and
+    are D-01 commentary -- are not."""
+    planted = residual.ROOT / "backend/app/zz_rebrand_guard_probe.py"
+    planted.write_text(
+        '"""Module docstring naming Clawdi."""\n'
+        "\n"
+        'TUTORIAL = "In Clawdi, open your agent."  # trailing comment naming Clawdi\n'
+        "# Clawdi comment line\n"
+        "\n"
+        "\n"
+        "def describe(name: str) -> str:\n"
+        '    """Function docstring naming Clawdi."""\n'
+        '    return f"{name} through the Clawdi facade"\n',
+        encoding="utf-8",
+    )
+    try:
+        found = residual.brand_copy_residual()
+    finally:
+        planted.unlink()
+
+    relative = planted.relative_to(residual.ROOT)
+    assert [hit for hit in found if hit.startswith(f"{relative}:")] == [
+        f'{relative}:3:TUTORIAL = "In Clawdi, open your agent."  # trailing comment naming Clawdi',
+        f'{relative}:9:    return f"{{name}} through the Clawdi facade"',
+    ]
+
+
+@_NEEDS_GIT
+def test_the_real_tree_carries_no_capitalized_product_name_in_copy() -> None:
+    assert residual.brand_copy_residual() == []
+
+
+@_NEEDS_GIT
+def test_the_brand_copy_floor_is_satisfied_by_the_real_tree() -> None:
+    assert residual.assert_brand_copy_scan_is_not_vacuous() >= residual._MINIMUM_BRAND_COPY_FILES
 
 
 def test_out_of_scope_entries_all_still_exist_and_carry_a_reason() -> None:

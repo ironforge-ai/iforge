@@ -86,7 +86,7 @@ async def test_personal_key_creation_is_retired_without_issuing_keys(db_session,
         response = await ac.post(f"{prefix}/auth/keys", json=body)
     assert response.status_code == 410, response.text
     assert response.json() == {
-        "detail": "API keys can no longer be created. Run `clawdi auth login` "
+        "detail": "API keys can no longer be created. Run `iforge auth login` "
         "(use `--no-open` on a server). Existing keys keep working until revoked."
     }
     assert await db_session.scalar(select(func.count()).select_from(ApiKey)) == before

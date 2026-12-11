@@ -81,7 +81,7 @@ const BAILEYS_TARGETS = [
 					"    const value = additionalData[CLAWDI_MANAGED_SOCKET_KEY];\n" +
 					"    const authCert = value?.authCert;\n" +
 					"    if (!value || typeof value !== 'object' || Array.isArray(value) || !hasExactKeys(value, ['authCert', 'schemaVersion']) || value.schemaVersion !== CLAWDI_MANAGED_SOCKET_SCHEMA || !authCert || typeof authCert !== 'object' || Array.isArray(authCert) || !hasExactKeys(authCert, ['ISSUER', 'PUBLIC_KEY', 'SERIAL']) || !Number.isSafeInteger(authCert.SERIAL) || authCert.SERIAL < 0 || typeof authCert.ISSUER !== 'string' || !authCert.ISSUER || authCert.ISSUER.trim() !== authCert.ISSUER || authCert.ISSUER.length > 256 || !Buffer.isBuffer(authCert.PUBLIC_KEY) || authCert.PUBLIC_KEY.length !== 32) {\n" +
-					"        throw new Error('Invalid Clawdi managed WhatsApp socket metadata');\n" +
+					"        throw new Error('Invalid iforge managed WhatsApp socket metadata');\n" +
 					"    }\n" +
 					"    return value;\n" +
 					"};\n" +
@@ -101,7 +101,7 @@ const BAILEYS_TARGETS = [
 						"    const value = additionalData[CLAWDI_MANAGED_SOCKET_KEY];\n" +
 						"    const authCert = value?.authCert;\n" +
 						"    if (!value || typeof value !== 'object' || Array.isArray(value) || !hasExactKeys(value, ['authCert', 'capability', 'schemaVersion']) || value.schemaVersion !== CLAWDI_MANAGED_SOCKET_SCHEMA || typeof value.capability !== 'string' || !/^clawdi_[a-f0-9]{32}$/.test(value.capability) || !authCert || typeof authCert !== 'object' || Array.isArray(authCert) || !hasExactKeys(authCert, ['ISSUER', 'PUBLIC_KEY', 'SERIAL']) || !Number.isSafeInteger(authCert.SERIAL) || authCert.SERIAL < 0 || typeof authCert.ISSUER !== 'string' || !authCert.ISSUER || authCert.ISSUER.trim() !== authCert.ISSUER || authCert.ISSUER.length > 256 || !Buffer.isBuffer(authCert.PUBLIC_KEY) || authCert.PUBLIC_KEY.length !== 32) {\n" +
-						"        throw new Error('Invalid Clawdi managed WhatsApp socket metadata');\n" +
+						"        throw new Error('Invalid iforge managed WhatsApp socket metadata');\n" +
 						"    }\n" +
 						"    return value;\n" +
 						"};\n" +

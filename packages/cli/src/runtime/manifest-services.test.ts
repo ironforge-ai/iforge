@@ -147,9 +147,11 @@ test("preserves pre-cleanup Hermes revisions and managed digests for hosted dash
 	// cleanup. Revisions hash the rendered program, which carries this product's moved ids
 	// (`iforge` user, home and unit prefix) and the fork's golden bundle, so the upstream values
 	// cannot be reproduced here. Re-recorded for iforge inputs (06.5-14): no iforge host has run
-	// the pre-cleanup argv, so there is no deployed revision to preserve.
+	// the pre-cleanup argv, so there is no deployed revision to preserve. The gateway revision
+	// was re-recorded again in 06.5-35, when the managed locale heading it hashes became
+	// `## iforge managed locale`; beta tenants are recreated, so no old revision is carried.
 	expect(revisions).toEqual({
-		gateway: "df6b21f5342d9968551e170d8b408dc9",
+		gateway: "1713f52148770fb673d52f4645b84f85",
 		dashboard: "36c566944ad0b6334c312bc6583d4ba9",
 	});
 	writeRuntimeSystemdState({

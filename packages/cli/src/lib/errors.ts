@@ -23,7 +23,7 @@ export type HttpErrorMapping = {
 /** Map authenticated HTTP failures without classifying by response text. */
 export function mapHttpError(
 	error: { status: number; code?: string },
-	service = "Clawdi",
+	service = "iforge",
 ): HttpErrorMapping | null {
 	if (error.status === 403) {
 		return {

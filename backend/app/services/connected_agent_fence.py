@@ -83,6 +83,6 @@ def _agent_rebound(message: str) -> HTTPException:
         detail={
             "code": "agent_rebound",
             "message": message,
-            "recovery": "Run `clawdi agent reconnect` to reclaim this Agent on this machine.",
+            "recovery": "Run `iforge agent reconnect` to reclaim this Agent on this machine.",
         },
     )

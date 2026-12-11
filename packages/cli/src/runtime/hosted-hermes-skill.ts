@@ -109,7 +109,7 @@ def run(request):
     quarantine = quarantine_bundle(bundle)
     try:
         scan = scan_skill(quarantine, source=request["scanSource"])
-        # Clawdi-managed installs bypass Hermes' caution-level guard via its upstream force parameter.
+        # iforge-managed installs bypass Hermes' caution-level guard via its upstream force parameter.
         allowed, reason = should_allow_install(scan, force=True)
         if allowed is not True:
             return {"ok": False, "error": reason, "guard": {

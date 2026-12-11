@@ -88,7 +88,7 @@ export function reusableSubscriptionChoiceView(
 		: canceling
 			? "Ends"
 			: "Renews";
-	// Store prices are set per storefront; no Clawdi price is shown for them.
+	// Store prices are set per storefront; no iforge price is shown for them.
 	const priceLabel =
 		store || subscription.price_cents == null
 			? null

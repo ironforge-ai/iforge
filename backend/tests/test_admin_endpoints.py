@@ -1378,7 +1378,7 @@ async def test_admin_deployment_managed_ai_provider_lifecycle_is_owner_scoped_an
         "provider_id": provider_id,
         "scope": "account_global",
         "type": "custom_openai_compatible",
-        "label": "Clawdi managed",
+        "label": "iforge managed",
         "api_mode": "openai_responses",
         "auth": {"type": "api_key", "source": "managed", "profile": "default"},
         "managed_by": "clawdi",

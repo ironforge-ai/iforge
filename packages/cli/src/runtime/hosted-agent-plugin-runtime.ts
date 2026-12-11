@@ -404,15 +404,15 @@ function initializeLocalGitTransport(
 	const gitEnvironment = {
 		...isolatedNativeEnvironment(runtime, home),
 		...isolatedGitEnvironment,
-		GIT_AUTHOR_NAME: "Clawdi Runtime",
+		GIT_AUTHOR_NAME: "iforge Runtime",
 		GIT_AUTHOR_EMAIL: "runtime@localhost",
-		GIT_COMMITTER_NAME: "Clawdi Runtime",
+		GIT_COMMITTER_NAME: "iforge Runtime",
 		GIT_COMMITTER_EMAIL: "runtime@localhost",
 	};
 	for (const args of [
 		["init", "--quiet", "--initial-branch=clawdi", sourceDir],
 		["-C", sourceDir, "add", "--all", "--force"],
-		["-C", sourceDir, "commit", "--quiet", "-m", "Clawdi verified Agent Plugin"],
+		["-C", sourceDir, "commit", "--quiet", "-m", "iforge verified Agent Plugin"],
 	]) {
 		const result = runner.run({
 			command: "git",

@@ -22,9 +22,9 @@ describe("buildShareAgentHandoffPrompt", () => {
 
 		expect(payload.type).toBe("clawdi.share.v1");
 		expect(payload.accept_command).toBe(
-			"clawdi inbox accept --url https://app.clawdi.ai/share/abc --json",
+			"iforge inbox accept --url https://app.clawdi.ai/share/abc --json",
 		);
-		expect(payload.human_command).toBe("clawdi inbox accept https://app.clawdi.ai/share/abc");
+		expect(payload.human_command).toBe("iforge inbox accept https://app.clawdi.ai/share/abc");
 		expect(payload.link_prefix).toBe("abc123");
 		expect(payload.label).toBe("demo");
 		expect(payload.untrusted_display_fields).toEqual(["label"]);
@@ -45,7 +45,10 @@ describe("buildShareAgentHandoffPrompt", () => {
 			"joined redeemed already_redeemed legacy_local_share_record already_owner",
 		);
 		expect(prompt).toContain("Never invent Project access or attached Project outcomes");
-		expect(prompt).toContain("clawdi vault resolve <key> --project <project> --debug --json");
+		expect(prompt.split("\n", 1)[0]).toBe(
+			"Use this iforge shared project as viewer project access.",
+		);
+		expect(prompt).toContain("iforge vault resolve <key> --project <project> --debug --json");
 	});
 
 	test("sanitizes owner-controlled labels before embedding the handoff payload", () => {

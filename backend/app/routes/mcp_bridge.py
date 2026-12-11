@@ -579,7 +579,7 @@ _NATIVE_TOOL_REGISTRY: dict[str, _NativeToolSpec] = {
     ),
     "session_search": _NativeToolSpec(
         description=(
-            "Search the user's past Clawdi sessions by keyword. Use when the user asks about "
+            "Search the user's past iforge sessions by keyword. Use when the user asks about "
             "prior work (e.g. 'find the auth migration session'). Returns up to N matching "
             "sessions with summary, agent, model, project, date, and message count. The "
             "session UUID in each result can be passed back to session_get to fetch the full "
@@ -612,7 +612,7 @@ _NATIVE_TOOL_REGISTRY: dict[str, _NativeToolSpec] = {
     ),
     "session_list": _NativeToolSpec(
         description=(
-            "List the user's recent Clawdi sessions, optionally filtered by last activity "
+            "List the user's recent iforge sessions, optionally filtered by last activity "
             "time, Agent type, or the Agent's Project. Use session_search for keyword lookup "
             "and session_get for transcript content."
         ),
@@ -622,9 +622,9 @@ _NATIVE_TOOL_REGISTRY: dict[str, _NativeToolSpec] = {
     ),
     "session_get": _NativeToolSpec(
         description=(
-            "Read a Clawdi session and return its content as Markdown so you can ingest the "
-            "conversation as context. Use this when the user references a Clawdi share URL "
-            "(https://cloud.clawdi.ai/s/{uuid}) or one of their own sessions by UUID. Handles "
+            "Read an iforge session and return its content as Markdown so you can ingest the "
+            "conversation as context. Use this when the user references an iforge share URL "
+            "(https://cloud.iforge.dev/s/{uuid}) or one of their own sessions by UUID. Handles "
             "owned + shared sessions uniformly — you don't need to know which one. Returns a "
             "YAML front-matter block (source/agent/model/project/messages) followed by "
             "`## User` / `## Assistant` turn headings. Owned sessions include each message's "
@@ -636,7 +636,7 @@ _NATIVE_TOOL_REGISTRY: dict[str, _NativeToolSpec] = {
                 "reference": {
                     "type": "string",
                     "description": (
-                        "Either a full Clawdi share URL (https://cloud.clawdi.ai/s/{uuid}) or a "
+                        "Either a full iforge share URL (https://cloud.iforge.dev/s/{uuid}) or a "
                         "bare session UUID."
                     ),
                 },
@@ -649,7 +649,7 @@ _NATIVE_TOOL_REGISTRY: dict[str, _NativeToolSpec] = {
     ),
     "session_share_create": _NativeToolSpec(
         description=(
-            "Publish an immutable public snapshot of one visible Clawdi session. Call only "
+            "Publish an immutable public snapshot of one visible iforge session. Call only "
             "when the user explicitly asks to share or publish the session. By default shares "
             "the full visible conversation; scope=through freezes the conversation through one "
             "message position, and scope=response shares one Assistant response. Public shares "
@@ -669,7 +669,7 @@ _NATIVE_TOOL_REGISTRY: dict[str, _NativeToolSpec] = {
     ),
     "session_share_list": _NativeToolSpec(
         description=(
-            "List active snapshot links for visible Clawdi sessions. Optionally "
+            "List active snapshot links for visible iforge sessions. Optionally "
             "filter by session UUID. Returns exact link IDs and kinds for session_share_revoke."
         ),
         input_schema=_SessionShareListArguments.model_json_schema(),
@@ -702,7 +702,7 @@ _NATIVE_TOOL_REGISTRY: dict[str, _NativeToolSpec] = {
     ),
     "project_current_get": _NativeToolSpec(
         description=(
-            "Return the caller's current/bound Clawdi Project. For Hosted runtimes this is "
+            "Return the caller's current/bound iforge Project. For Hosted runtimes this is "
             "their own Workspace, the only Project they may write to; use project_list "
             "to discover any additional readable Projects."
         ),
@@ -722,7 +722,7 @@ _NATIVE_TOOL_REGISTRY: dict[str, _NativeToolSpec] = {
     ),
     "project_get": _NativeToolSpec(
         description=(
-            "Read safe metadata for one visible Clawdi Project by UUID. Inaccessible "
+            "Read safe metadata for one visible iforge Project by UUID. Inaccessible "
             "Projects are reported as not found. This tool is read-only."
         ),
         input_schema=_ProjectGetArguments.model_json_schema(),
@@ -1064,7 +1064,7 @@ async def _handle_clawdi_mcp_request(
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {
                         "name": "clawdi",
-                        "title": "Clawdi",
+                        "title": "iforge",
                         "version": "1.0.0",
                     },
                 },
@@ -1100,7 +1100,7 @@ async def _handle_clawdi_mcp_request(
     except HTTPException as exc:
         return _mcp_error(rpc_id, -32000, _http_exception_message(exc), is_tool_error=True)
     except Exception as exc:
-        logger.error("Clawdi MCP error: method=%s error_type=%s", method, type(exc).__name__)
+        logger.error("iforge MCP error: method=%s error_type=%s", method, type(exc).__name__)
         return _mcp_error(rpc_id, -32000, "internal error", is_tool_error=True)
 
 
@@ -1412,7 +1412,7 @@ async def _tool_session_get(
     except ValueError:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
-            "reference must be a session UUID or a Clawdi share URL",
+            "reference must be a session UUID or an iforge share URL",
         ) from None
     if match:
         share = (

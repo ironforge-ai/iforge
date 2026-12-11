@@ -174,11 +174,11 @@ TELEGRAM_BOT_TOKEN_PATTERN = re.compile(r"[0-9]+:[A-Za-z0-9_-]+")
 DEFAULT_CHANNEL_COMMANDS: tuple[JsonObject, ...] = (
     {
         "name": "clawdi_pair",
-        "description": "Pair this chat with Clawdi.",
+        "description": "Pair this chat with iforge.",
         "options": [
             {
                 "name": "code",
-                "description": "Pair code from Clawdi.",
+                "description": "Pair code from iforge.",
                 "type": 3,
                 "required": True,
             }
@@ -186,12 +186,12 @@ DEFAULT_CHANNEL_COMMANDS: tuple[JsonObject, ...] = (
     },
     {
         "name": "clawdi_unpair",
-        "description": "Disconnect this chat from Clawdi.",
+        "description": "Disconnect this chat from iforge.",
         "options": [],
     },
     {
         "name": "clawdi_help",
-        "description": "Show safe Clawdi pairing instructions.",
+        "description": "Show safe iforge pairing instructions.",
         "options": [],
     },
 )
@@ -7338,10 +7338,10 @@ async def _record_discord_unpaired_message_and_maybe_instruct(
         return False
 
     tutorial = (
-        "This Discord server is not paired. Create a Discord pairing code in Clawdi, "
+        "This Discord server is not paired. Create a Discord pairing code in iforge, "
         "then run /clawdi_pair <code>."
         if guild_id is not None
-        else "This Discord chat is not paired. Create a Discord pairing code in Clawdi, "
+        else "This Discord chat is not paired. Create a Discord pairing code in iforge, "
         "then run /clawdi_pair <code>."
     )
     if account.visibility == CHANNEL_VISIBILITY_PUBLIC and account.user_id is None:
@@ -7822,15 +7822,15 @@ def _discord_command_payload(
             payload["default_member_permissions"] = str(DISCORD_MANAGE_GUILD_PERMISSION)
             if name == DISCORD_PAIR_COMMAND_NAME:
                 payload["description"] = (
-                    "Pair this server or direct message with Clawdi."
+                    "Pair this server or direct message with iforge."
                     if discord_user_install_is_supported(account)
-                    else "Pair this server with Clawdi."
+                    else "Pair this server with iforge."
                 )
             else:
                 payload["description"] = (
-                    "Disconnect this server or direct message from Clawdi."
+                    "Disconnect this server or direct message from iforge."
                     if discord_user_install_is_supported(account)
-                    else "Disconnect this server from Clawdi."
+                    else "Disconnect this server from iforge."
                 )
         if global_command:
             # Guild Install is always configured. USER_INSTALL and BOT_DM are

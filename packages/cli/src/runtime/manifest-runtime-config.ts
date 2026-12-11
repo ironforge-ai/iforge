@@ -14,10 +14,12 @@ const MANAGED_LOCALE_BLOCK_START = "<!-- >>> clawdi managed locale >>>";
 const MANAGED_LOCALE_BLOCK_END = "<!-- <<< clawdi managed locale <<< -->";
 // Persisted text of the legacy block marker; stale blocks are matched by it and never rewritten.
 const MANAGED_LOCALE_TEXT_MARKER = "clawdi managed locale";
+// Written into the block and matched back when repairing it, so both sides read this constant.
+const MANAGED_LOCALE_HEADING = "## iforge managed locale";
 export function managedLocaleBlock(locale: NonNullable<RuntimeManifest["locale"]>): string {
 	return [
 		MANAGED_LOCALE_BLOCK_START,
-		"## Clawdi managed locale",
+		MANAGED_LOCALE_HEADING,
 		"",
 		`Use \`${locale.language}\` as the default response language unless the user explicitly requests another language.`,
 		`Interpret ambiguous dates and times in \`${locale.timezone}\` unless the user specifies another timezone.`,
@@ -58,7 +60,7 @@ function repairManagedLocaleFileContent(existing: string, block: string): string
 	for (const line of existing.match(/[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$/g) ?? []) {
 		const content = line.replace(/(?:\r\n|\r|\n)$/, "");
 		const headingBlank = followsManagedHeading && content === "";
-		followsManagedHeading = content === "## Clawdi managed locale";
+		followsManagedHeading = content === MANAGED_LOCALE_HEADING;
 		if (headingBlank || ownedLines.has(content) || content.includes(MANAGED_LOCALE_TEXT_MARKER)) {
 			continue;
 		}

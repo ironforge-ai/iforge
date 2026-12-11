@@ -274,6 +274,7 @@ describe("shared Hosted AI provider binding", () => {
 				expect(error).toBeInstanceOf(HostedAiBindingError);
 				if (!(error instanceof HostedAiBindingError)) throw error;
 				expect(error.code).toBe("first_party_managed_provider");
+				expect(error.message).toContain("is managed by iforge and cannot be used");
 			}
 		}
 	});

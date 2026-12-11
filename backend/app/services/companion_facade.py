@@ -2256,7 +2256,7 @@ def _tool_definition(name: str, entry: CompanionVerbEntry) -> JsonObject:
     definition: JsonObject = {
         "name": name,
         "description": (
-            f"{verb.replace('_', ' ')} on your {companion_key} companion, through the Clawdi "
+            f"{verb.replace('_', ' ')} on your {companion_key} companion, through the iforge "
             f"façade. Class: {entry.tool_class}. The companion's credential never leaves the "
             "host it runs on."
         ),

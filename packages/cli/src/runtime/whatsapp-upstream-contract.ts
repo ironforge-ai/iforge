@@ -47,7 +47,7 @@ export function parseManagedWhatsAppSocketMetadataJson(
 		typeof publicKeyData !== "string" ||
 		!isCanonicalBase64Bytes(publicKeyData, 32)
 	) {
-		throw new Error("invalid Clawdi managed WhatsApp socket metadata");
+		throw new Error("invalid iforge managed WhatsApp socket metadata");
 	}
 	return {
 		schemaVersion: CLAWDI_MANAGED_WHATSAPP_SOCKET_SCHEMA,

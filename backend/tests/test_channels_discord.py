@@ -4733,14 +4733,14 @@ async def test_discord_pair_preparation_configures_endpoint_then_global_commands
     assert unpair_command["default_member_permissions"] == "32"
     assert pair_command["integration_types"] == [0, 1]
     assert pair_command["contexts"] == [0, 1]
-    assert pair_command["description"] == "Pair this server or direct message with Clawdi."
+    assert pair_command["description"] == "Pair this server or direct message with iforge."
     assert unpair_command["integration_types"] == [0, 1]
     assert unpair_command["contexts"] == [0, 1]
     assert unpair_command["description"] == (
-        "Disconnect this server or direct message from Clawdi."
+        "Disconnect this server or direct message from iforge."
     )
     assert "default_member_permissions" not in help_command
-    assert help_command["description"] == "Show safe Clawdi pairing instructions."
+    assert help_command["description"] == "Show safe iforge pairing instructions."
     install_url = pair.json()["discord_install_url"]
     assert install_url == (
         "https://discord.com/oauth2/authorize"
@@ -6189,7 +6189,7 @@ async def test_public_discord_unpaired_dm_tutorial_uses_platform_marker_without_
             "account": account,
             "external_chat_id": "public-tutorial-dm",
             "text": (
-                "This Discord chat is not paired. Create a Discord pairing code in Clawdi, "
+                "This Discord chat is not paired. Create a Discord pairing code in iforge, "
                 "then run /clawdi_pair <code>."
             ),
         }

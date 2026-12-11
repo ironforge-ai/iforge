@@ -9602,7 +9602,7 @@ export interface components {
             /**
              * Agent Plugins
              * @deprecated
-             * @description Deprecated compatibility key. Agent Plugin selection is Clawdi-owned; this field must be omitted or null.
+             * @description Deprecated compatibility key. Agent Plugin selection is iforge-owned; this field must be omitted or null.
              */
             agent_plugins?: null;
             tools: components["schemas"]["HostedRuntimeTools"];

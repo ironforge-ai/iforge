@@ -123,7 +123,7 @@ router = APIRouter(prefix="/channels/telegram", tags=["channels"])
 log = logging.getLogger(__name__)
 
 TELEGRAM_UNPAIRED_TUTORIAL = (
-    "This chat isn't paired yet. In Clawdi, open your agent's Telegram channel, "
+    "This chat isn't paired yet. In iforge, open your agent's Telegram channel, "
     "choose Pair, then use the link or send /clawdi_pair <code> here."
 )
 TELEGRAM_UNPAIRED_TUTORIAL_COOLDOWN = timedelta(minutes=10)

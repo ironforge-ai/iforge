@@ -511,7 +511,7 @@ function validateManagedProviderContract(
 		);
 	}
 	if (provider.managed_by !== "clawdi") {
-		errors.push(`Provider ${publicPrefix} with Clawdi-managed id must be managed_by clawdi.`);
+		errors.push(`Provider ${publicPrefix} with iforge-managed id must be managed_by clawdi.`);
 	}
 	if (provider.type !== "custom_openai_compatible") {
 		errors.push(`Provider ${publicPrefix} managed_by clawdi must use custom_openai_compatible.`);

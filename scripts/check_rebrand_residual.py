@@ -65,6 +65,17 @@ is a recorded decision rather than an oversight. It catches total blindness, not
 blindness -- a directory the pathspec reaches into for some of its files (``docs`` through
 ``*.md``, say) counts as covered even where other file types in it are unread.
 
+The pathspec's D-01 exclusions left one class unread that IS product copy: the capitalized
+product name inside a string literal in ``packages/shared/src`` or ``packages/cli/src``. Phase
+06.5-35 found "Welcome to Clawdi" on the production dashboard, rendered from
+``packages/shared/src/view/welcome-wallet.ts`` while this guard reported 0 hits -- the web app
+that renders it is scanned, the shared package that WRITES it was out of scope, and the CLI's
+help contract executes ``--help`` rather than reading runtime error messages and generated file
+headers. ``brand_copy_residual`` closes that class without reading identifiers: it scans
+``BRAND_COPY_PATHSPEC`` for the whole word ``Clawdi``, case-sensitively, skips comment lines,
+and runs every hit through the same allowlist. Lowercase ``clawdi`` there is overwhelmingly
+identifiers and wire ids (D-01, C-4..C-9); the capitalized whole word is overwhelmingly prose.
+
 Structure copied verbatim from ``scripts/check_postgres_image_parity.py``: no arguments, no
 argparse, standard library only, paths resolved from ``ROOT``, a domain ``RuntimeError``
 subclass internally, ``SystemExit`` with a readable message from ``main()``, and exactly one
@@ -76,7 +87,9 @@ Red and green behaviour is proven by ``backend/tests/test_rebrand_guards.py``.
 from __future__ import annotations
 
 import fnmatch
+import io
 import re
+import tokenize
 import subprocess
 import sys
 from collections.abc import Callable
@@ -161,7 +174,12 @@ OUT_OF_SCOPE: dict[str, str] = {
     # D-01 / C-13: internal source and test symbols stay upstream-aligned so the fork can keep
     # merging from upstream. Roughly 8,900 occurrences across these trees; the pathspec
     # excluding them IS the D-02 boundary record.
-    "backend": "D-01: backend source, tests and fixtures stay upstream-aligned (C-13).",
+    "backend": (
+        "D-01: backend source, tests and fixtures stay upstream-aligned (C-13). backend/app "
+        "also writes copy -- MCP tool descriptions, channel command descriptions, API errors -- "
+        "so the capitalized product name in its string literals is read by BRAND_COPY_PATHSPEC "
+        "(06.5-35); its docstrings and comments are not."
+    ),
     "packages/cli/src": (
         "D-01 / C-13: CLI source stays outside this pathspec for IDENTIFIERS, so the fork can "
         "keep merging from upstream. That exclusion also hid the CLI's own printed "
@@ -172,14 +190,18 @@ OUT_OF_SCOPE: dict[str, str] = {
         "binary across the whole command tree and asserts on stdout rather than on source "
         "text, so D-01's identifier fence is preserved by construction. That path is asserted "
         "to exist by test_the_excluded_cli_source_tree_names_the_control_that_covers_its_"
-        "strings -- the record cannot rot into a reference to a deleted file."
+        "strings -- the record cannot rot into a reference to a deleted file. Its "
+        "capitalized product name in string literals (runtime errors, generated file headers, "
+        "unit descriptions) is read by BRAND_COPY_PATHSPEC instead (06.5-35)."
     ),
     "packages/cli/tests": "D-01: CLI tests stay upstream-aligned (C-13).",
     "packages/cli/scripts": "D-01: CLI build scripts stay upstream-aligned (C-13).",
     "packages/cli/egress-addon": "D-01: vendored egress addon, upstream-aligned (C-13).",
     "packages/shared": (
         "D-01: shared types and the generated API client stay upstream-aligned (C-13); the "
-        "package is @iforge/shared (quick 261203-kae)."
+        "package is @iforge/shared (quick 261203-kae). Its src/ is user-visible copy as well "
+        "(view/welcome-wallet.ts rendered 'Welcome to Clawdi' on the production dashboard), so "
+        "the capitalized product name there is read by BRAND_COPY_PATHSPEC (06.5-35)."
     ),
     "packages/whatsapp-baileys-sidecar": "D-01: sidecar source stays upstream-aligned (C-13).",
     "apps/web/e2e": (
@@ -294,6 +316,55 @@ OUT_OF_SCOPE: dict[str, str] = {
     "apps/web/instrument.server.mjs": "Sentry bootstrap; measured 0 hits.",
     "apps/web/instrumentation-client.ts": "Sentry bootstrap; measured 0 hits.",
 }
+
+# The product-copy surface, read for ONE spelling only: the capitalized whole word `Clawdi`
+# (06.5-35). It deliberately overlaps SCAN_PATHSPEC for the apps and reaches into the two D-01
+# trees that SCAN_PATHSPEC cannot read, because their identifiers stay upstream-aligned --
+# `git grep -w` with a case-sensitive `Clawdi` does not match `clawdi.agent.v1`, `clawdi_`,
+# `ClawdiDesktopBridge` or `isClawdiManagedProviderId`, so the identifier fence holds by
+# construction. What it does match is prose: "Welcome to Clawdi", "Clawdi MCP", "# Generated
+# by Clawdi", a hyphenated "Clawdi-managed".
+#
+# Excluded, each for a recorded reason:
+# * `*.generated.*` -- C-12 generated output; fixed at its generator or its upstream schema.
+# * `*.test.*` / `*.spec.*` -- test titles and fixture payloads are not shipped copy, and the
+#   copy a test asserts lives in the scanned source, so a residual in copy fails here at its
+#   source (the apps/web/e2e precedent, WINDOWS #32). Test symbols stay upstream-aligned (D-01).
+# * apps/mobile/compatibility -- contributor tooling already in OUT_OF_SCOPE: the Expo SDK
+#   probe fixture's name ships in no app.
+BRAND_COPY_PATHSPEC: tuple[str, ...] = (
+    "backend/app",
+    "packages/shared/src",
+    "packages/cli/src",
+    "apps/web/src",
+    "apps/desktop/src",
+    "apps/mobile",
+    ":(exclude)apps/mobile/compatibility",
+    ":(exclude,glob)**/*.generated.*",
+    ":(exclude,glob)**/*.test.*",
+    ":(exclude,glob)**/*.spec.*",
+)
+_BRAND_COPY_WORD = "Clawdi"
+
+# A comment line in the copy surface is commentary, not copy: upstream merges keep arriving with
+# comments that name the upstream product, and those are D-01 surface like the identifiers next
+# to them. JS/TS/CSS comment openers are recognised in every file; `#` only in the languages
+# where it opens a comment. A `#` line inside a TS template literal is TEXT WRITTEN INTO A FILE
+# (a generated banner, a markdown heading), so it stays a hit.
+#
+# Python is read by token rather than by line (`_python_copy_lines`): a hit counts only when it
+# sits inside a string literal that is not a module, class or function docstring. Docstrings
+# and comments are commentary (backend/app carries dozens that name the upstream product); a
+# string a user, agent or API consumer receives is copy. A Python file that cannot be read or
+# parsed falls back to the line rule, so it can only report more, never less.
+_SLASH_COMMENT_LINE = re.compile(r"^\s*(//|/\*|\*|\{/\*)")
+_HASH_COMMENT_LINE = re.compile(r"^\s*#")
+_HASH_COMMENT_SUFFIXES: tuple[str, ...] = (".py", ".sh", ".bash", ".yml", ".yaml", ".toml")
+
+# Measured at 06.5-35: BRAND_COPY_PATHSPEC resolved to 1,738 files. Same smoke-alarm reasoning
+# as `_MINIMUM_SCANNED_FILES`: far enough below the real count that ordinary deletions do not
+# trip it, close enough that a pathspec that stopped resolving does.
+_MINIMUM_BRAND_COPY_FILES = 1200
 
 _PATH_PREFIX = "path:"
 _REGEX_PREFIX = "re:"
@@ -698,6 +769,142 @@ def casing_violations(
     return violations
 
 
+def _python_copy_lines(path: str) -> set[int] | None:
+    """Return the lines where the brand word sits in a Python string literal that is copy.
+
+    Token-based, not ``ast``-based, on purpose: this guard runs under the host's bare
+    ``python3`` (scripts/test.sh), which may be older than the backend's own interpreter, and
+    ``ast.parse`` refuses newer syntax (``type X = ...``) where ``tokenize`` does not. A string
+    that forms a whole expression STATEMENT -- the shape of every module, class and function
+    docstring, and of nothing a caller can receive -- is commentary and is skipped; every other
+    string literal (an argument, an assignment, a dict value, an f-string part) is copy.
+
+    ``None`` when the file cannot be read or tokenized; the caller then falls back to the line
+    rule rather than dropping the hit.
+    """
+    try:
+        source = (ROOT / path).read_text(encoding="utf-8")
+        tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+    except (OSError, SyntaxError, UnicodeDecodeError, tokenize.TokenError):
+        return None
+    layout = {
+        tokenize.NL,
+        tokenize.COMMENT,
+        tokenize.INDENT,
+        tokenize.DEDENT,
+        tokenize.ENCODING,
+    }
+    string_types = {tokenize.STRING}
+    fstring_middle = getattr(tokenize, "FSTRING_MIDDLE", None)
+    if fstring_middle is not None:
+        string_types.add(fstring_middle)
+    word = re.compile(rf"\b{_BRAND_COPY_WORD}\b")
+    significant = [token for token in tokens if token.type not in layout]
+    lines: set[int] = set()
+    for index, token in enumerate(significant):
+        if token.type not in string_types or not word.search(token.string):
+            continue
+        before = significant[index - 1] if index > 0 else None
+        after = significant[index + 1] if index + 1 < len(significant) else None
+        statement_start = before is None or before.type == tokenize.NEWLINE
+        statement_end = after is None or after.type in (tokenize.NEWLINE, tokenize.ENDMARKER)
+        if token.type == tokenize.STRING and statement_start and statement_end:
+            continue
+        for offset, text in enumerate(token.string.split("\n")):
+            if word.search(text):
+                lines.add(token.start[0] + offset)
+    return lines
+
+
+def _is_comment_line(path: str, text: str) -> bool:
+    """True when ``text`` is a whole comment line in the file at ``path``."""
+    if _SLASH_COMMENT_LINE.match(text):
+        return True
+    return path.endswith(_HASH_COMMENT_SUFFIXES) and bool(_HASH_COMMENT_LINE.match(text))
+
+
+def collect_brand_copy_hits(
+    run: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> list[str]:
+    """Return every ``<path>:<line>:<text>`` hit for the whole word ``Clawdi`` in copy.
+
+    Case-sensitive and whole-word on purpose: see ``BRAND_COPY_PATHSPEC``. Comment lines are
+    dropped (``_is_comment_line``); everything else -- string literals, JSX text, template
+    literal bodies, Python constants -- is returned. Exit-code handling is ``collect_hits``'s:
+    1 is "matched nothing", anything else is git failing and is never read as a clean tree.
+    """
+    runner = subprocess.run if run is None else run
+    completed = runner(
+        [
+            "git",
+            "grep",
+            "-I",
+            "-n",
+            "-w",
+            "--untracked",
+            "-e",
+            _BRAND_COPY_WORD,
+            "--",
+            *BRAND_COPY_PATHSPEC,
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode == 1:
+        return []
+    if completed.returncode != 0:
+        raise ResidualError(
+            f"git grep failed during the brand copy scan: {completed.stderr.strip()}"
+        )
+    hits: list[str] = []
+    python_lines: dict[str, set[int] | None] = {}
+    for hit in completed.stdout.splitlines():
+        if not hit:
+            continue
+        parts = hit.split(":", 2)
+        if len(parts) == 3 and parts[0].endswith(".py") and parts[1].isdigit():
+            if parts[0] not in python_lines:
+                python_lines[parts[0]] = _python_copy_lines(parts[0])
+            copy_lines = python_lines[parts[0]]
+            if copy_lines is not None:
+                if int(parts[1]) in copy_lines:
+                    hits.append(hit)
+                continue
+        if len(parts) == 3 and _is_comment_line(parts[0], parts[2]):
+            continue
+        hits.append(hit)
+    return hits
+
+
+def brand_copy_residual(
+    run: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> list[str]:
+    """Return the capitalized-brand copy hits that no allowlist entry covers.
+
+    The SAME authority as ``scan``: a wire id that legitimately carries the capitalized word
+    (``X-Clawdi-Machine-Id``, C-5) is fenced by the entry that already fences it, and a new
+    exception needs a cited, classified entry exactly like any other.
+    """
+    allowlist = load_allowlist(ALLOWLIST.read_text(encoding="utf-8"))
+    return find_residual(collect_brand_copy_hits(run=run), allowlist)
+
+
+def assert_brand_copy_scan_is_not_vacuous(
+    run: Callable[..., subprocess.CompletedProcess[str]] | None = None,
+) -> int:
+    """Return the number of files ``BRAND_COPY_PATHSPEC`` resolves to, refusing a vacuous run."""
+    scanned = _ls_files(list(BRAND_COPY_PATHSPEC), run=run)
+    if len(scanned) < _MINIMUM_BRAND_COPY_FILES:
+        raise ResidualError(
+            f"the brand copy pathspec resolved to {len(scanned)} files, below the floor of "
+            f"{_MINIMUM_BRAND_COPY_FILES}: the guard refuses to report a result it did not "
+            "establish"
+        )
+    return len(scanned)
+
+
 def _ls_files(
     pathspec: list[str],
     run: Callable[..., subprocess.CompletedProcess[str]] | None = None,
@@ -821,10 +1028,12 @@ def scan() -> list[str]:
 def main() -> None:
     try:
         assert_scan_is_not_vacuous()
+        assert_brand_copy_scan_is_not_vacuous()
         undeclared = unclassified_sections(ALLOWLIST.read_text(encoding="utf-8"))
         unclassified = unclassified_entries()
         miscased = casing_violations()
         uncovered = scan()
+        copy = brand_copy_residual()
     except ResidualError as error:
         raise SystemExit(f"rebrand residual failed: {error}") from error
     if undeclared:
@@ -865,6 +1074,19 @@ def main() -> None:
                 print(f"residual: {hit}", file=sys.stderr)
         raise SystemExit(
             f"rebrand residual failed: {len(uncovered)} unallowlisted hits"
+        )
+    if copy:
+        for hit in copy:
+            reason = unfenceable(hit)
+            if reason:
+                print(f"brand copy (NOT allowlistable -- {reason}): {hit}", file=sys.stderr)
+            else:
+                print(f"brand copy: {hit}", file=sys.stderr)
+        raise SystemExit(
+            f"rebrand residual failed: {len(copy)} unallowlisted hits name the upstream product "
+            f"as `{_BRAND_COPY_WORD}` in product copy. User-visible names, copy, labels, "
+            "messages and generated headers say `iforge`; a wire id that must keep the word "
+            "needs a cited, classified allowlist entry"
         )
     print("rebrand residual passed: 0 unallowlisted hits")
 

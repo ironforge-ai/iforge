@@ -2287,9 +2287,9 @@ async def test_telegram_bot_commands_preserve_scope_language_and_delete(
     assert get_chat_scope.json()["result"] == [{"command": "deploy", "description": "Deploy"}]
     assert deleted_es.status_code == 200
     assert get_deleted_es.json()["result"] == [
-        {"command": "clawdi_pair", "description": "Pair this chat with Clawdi."},
-        {"command": "clawdi_unpair", "description": "Disconnect this chat from Clawdi."},
-        {"command": "clawdi_help", "description": "Show safe Clawdi pairing instructions."},
+        {"command": "clawdi_pair", "description": "Pair this chat with iforge."},
+        {"command": "clawdi_unpair", "description": "Disconnect this chat from iforge."},
+        {"command": "clawdi_help", "description": "Show safe iforge pairing instructions."},
     ]
 
 
@@ -2371,7 +2371,7 @@ def test_telegram_physical_commands_enforce_ownership_and_provider_limit():
         "clawdi_help",
         "clawdi",
     ]
-    assert projected[0]["description"] == "Pair this chat with Clawdi."
+    assert projected[0]["description"] == "Pair this chat with iforge."
     with pytest.raises(ValueError):
         telegram_router._telegram_physical_commands(
             [{"command": f"agent_{index}", "description": "Agent command"} for index in range(98)]
@@ -2825,9 +2825,9 @@ async def test_telegram_repair_and_unpair_clear_previous_link_commands(
         json={},
     )
     assert second_get.json()["result"] == [
-        {"command": "clawdi_pair", "description": "Pair this chat with Clawdi."},
-        {"command": "clawdi_unpair", "description": "Disconnect this chat from Clawdi."},
-        {"command": "clawdi_help", "description": "Show safe Clawdi pairing instructions."},
+        {"command": "clawdi_pair", "description": "Pair this chat with iforge."},
+        {"command": "clawdi_unpair", "description": "Disconnect this chat from iforge."},
+        {"command": "clawdi_help", "description": "Show safe iforge pairing instructions."},
     ]
 
     second_commands = [{"command": "second", "description": "Second link"}]
@@ -5632,7 +5632,7 @@ async def test_telegram_unpaired_private_tutorial_is_idempotent_cooled_down_and_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     expected_tutorial = (
-        "This chat isn't paired yet. In Clawdi, open your agent's Telegram channel, "
+        "This chat isn't paired yet. In iforge, open your agent's Telegram channel, "
         "choose Pair, then use the link or send /clawdi_pair <code> here."
     )
     assert telegram_router.TELEGRAM_UNPAIRED_TUTORIAL == expected_tutorial
@@ -6997,9 +6997,9 @@ async def test_telegram_command_sync_uses_set_my_commands(
     assert response.json()["provider"] == "telegram"
     assert _FakeProviderClient.calls[0]["url"].endswith("/bot123456:telegram-secret/setMyCommands")
     assert _FakeProviderClient.calls[0]["json"]["commands"] == [
-        {"command": "clawdi_pair", "description": "Pair this chat with Clawdi."},
-        {"command": "clawdi_unpair", "description": "Disconnect this chat from Clawdi."},
-        {"command": "clawdi_help", "description": "Show safe Clawdi pairing instructions."},
+        {"command": "clawdi_pair", "description": "Pair this chat with iforge."},
+        {"command": "clawdi_unpair", "description": "Disconnect this chat from iforge."},
+        {"command": "clawdi_help", "description": "Show safe iforge pairing instructions."},
     ]
 
     _clear_fake_provider_calls()
@@ -7014,9 +7014,9 @@ async def test_telegram_command_sync_uses_set_my_commands(
     )
     assert custom.status_code == 200
     assert _FakeProviderClient.calls[0]["json"]["commands"] == [
-        {"command": "clawdi_pair", "description": "Pair this chat with Clawdi."},
-        {"command": "clawdi_unpair", "description": "Disconnect this chat from Clawdi."},
-        {"command": "clawdi_help", "description": "Show safe Clawdi pairing instructions."},
+        {"command": "clawdi_pair", "description": "Pair this chat with iforge."},
+        {"command": "clawdi_unpair", "description": "Disconnect this chat from iforge."},
+        {"command": "clawdi_help", "description": "Show safe iforge pairing instructions."},
         {"command": "agent_owned", "description": "Agent command"},
     ]
     account = await db_session.get(ChannelAccount, UUID(created["id"]))

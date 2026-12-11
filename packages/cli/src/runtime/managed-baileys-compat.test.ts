@@ -519,7 +519,7 @@ it("executes patched socket routing without mutating consumer HTTP options", () 
 				},
 			}),
 		),
-	).toThrow("Invalid Clawdi managed WhatsApp socket metadata");
+	).toThrow("Invalid iforge managed WhatsApp socket metadata");
 });
 
 it("executes official Noise trust by default and the managed public key plus serial when present", async () => {

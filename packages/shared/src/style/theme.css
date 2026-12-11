@@ -1,7 +1,7 @@
 /* clawdi design tokens — UI 2.0 (see DESIGN.md at repo root).
  *
  * Light-first, Linear/Vercel-crisp: near-white base with a faint warm tint,
- * one warm-gray family, one accent (Clawdi orange), hairline borders instead
+ * one warm-gray family, one accent (iforge orange), hairline borders instead
  * of shadows, 6–12px radius band, semantic status tokens.
  *
  * All colors are OKLCH on hue ~39 (orange) or the warm-gray axis (hue ~95,
@@ -25,7 +25,7 @@
 	--popover: oklch(0.998 0.001 95);
 	--popover-foreground: oklch(0.235 0.008 95);
 
-	/* brand accent — Clawdi orange (unchanged hue/chroma from 1.0) */
+	/* brand accent — iforge orange (unchanged hue/chroma from 1.0) */
 	--primary: oklch(0.6171 0.1375 39.0427);
 	--primary-foreground: oklch(1 0 0);
 

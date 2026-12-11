@@ -13,7 +13,7 @@ def profile_required() -> HTTPException:
         409,
         detail={
             "code": "profile_required",
-            "message": "Ambiguous session profile; send profile_key or upgrade Clawdi CLI.",
+            "message": "Ambiguous session profile; send profile_key or upgrade the iforge CLI.",
         },
     )
 

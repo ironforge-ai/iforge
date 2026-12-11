@@ -721,7 +721,7 @@ async def test_oauth_connect_uses_managed_auth_config_and_link(monkeypatch: pyte
             "toolkit": {"slug": "gmail"},
             "auth_config": {
                 "type": "use_composio_managed_auth",
-                "name": "Clawdi gmail managed",
+                "name": "iforge gmail managed",
             },
         }
     ]
@@ -755,7 +755,7 @@ async def test_oauth_connect_with_missing_managed_auth_metadata_uses_managed_fal
             "toolkit": {"slug": "gmail"},
             "auth_config": {
                 "type": "use_composio_managed_auth",
-                "name": "Clawdi gmail managed",
+                "name": "iforge gmail managed",
             },
         }
     ]
@@ -1144,7 +1144,7 @@ async def test_credentials_connect_uses_custom_auth_config_and_connected_account
                 "type": "use_custom_auth",
                 "auth_scheme": "API_KEY",
                 "credentials": {},
-                "name": "Clawdi posthog api_key",
+                "name": "iforge posthog api_key",
             },
         }
     ]
@@ -1588,7 +1588,7 @@ def test_composio_request_boundary_validates_complete_public_request_types():
             "type": "use_custom_auth",
             "auth_scheme": "API_KEY",
             "credentials": {},
-            "name": "Clawdi posthog api_key",
+            "name": "iforge posthog api_key",
         },
     }
 

@@ -442,6 +442,29 @@ describe("validateAiProviderCatalog", () => {
 		expect(result.valid).toBe(false);
 		expect(result.errors).toContain(error);
 	});
+
+	test("names the product as iforge when a managed id is not managed_by clawdi", () => {
+		const result = validateAiProviderCatalog({
+			schema_version: 1,
+			providers: [
+				{
+					id: "clawdi-managed",
+					type: "custom_openai_compatible",
+					base_url: "https://managed.example/v1",
+					models: [{ id: "gpt-5.5" }],
+					api_mode: "openai_responses",
+					auth: { type: "api_key", source: "managed" },
+					runtime_env_name: "CLAWDI_AI_API_KEY",
+				},
+			],
+			defaults: { chat_provider_id: "clawdi-managed" },
+		});
+
+		expect(result.valid).toBe(false);
+		expect(result.errors).toContain(
+			"Provider clawdi-managed with iforge-managed id must be managed_by clawdi.",
+		);
+	});
 });
 
 describe("aiProviderRuntimeCompatibility", () => {

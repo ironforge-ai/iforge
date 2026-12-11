@@ -28,7 +28,7 @@ class AppSettingSpec[T]:
 CLERK_CLI_OAUTH_SPEC = AppSettingSpec[ClerkCliOAuthSetting](
     key=CLERK_CLI_OAUTH_SETTING_KEY,
     adapter=CLERK_CLI_OAUTH_SETTING_ADAPTER,
-    description="Global Clerk Public OAuth Application configuration for the Clawdi CLI",
+    description="Global Clerk Public OAuth Application configuration for the iforge CLI",
 )
 SUPPORTED_CONNECTION_CLI_VERSIONS_SPEC = AppSettingSpec[list[str]](
     key="supported_connection_cli_versions",

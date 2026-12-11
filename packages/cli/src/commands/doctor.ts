@@ -134,7 +134,7 @@ async function checkVault(): Promise<Check> {
 
 async function checkMcp(): Promise<Check> {
 	if (!isLoggedIn()) {
-		return { name: "Clawdi MCP", ok: false, detail: "skipped (not signed in)" };
+		return { name: "iforge MCP", ok: false, detail: "skipped (not signed in)" };
 	}
 	try {
 		const api = new ApiClient();
@@ -152,10 +152,10 @@ async function checkMcp(): Promise<Check> {
 		) {
 			throw new Error("invalid JSON-RPC response");
 		}
-		return { name: "Clawdi MCP", ok: true, detail: "endpoint reachable" };
+		return { name: "iforge MCP", ok: true, detail: "endpoint reachable" };
 	} catch (e) {
 		return {
-			name: "Clawdi MCP",
+			name: "iforge MCP",
 			ok: false,
 			detail: e instanceof ApiError ? `status ${e.status}` : String(e),
 			hint: e instanceof ApiError ? e.hint : undefined,

@@ -139,6 +139,11 @@ github.com/Clawdi-AI/
 Clawdi-AI/clawdi
 # The URL-encoded form, as star-history.com requires it in README.md's chart links.
 Clawdi-AI%2Fclawdi
+# The trusted Agent Plugin catalog (backend/app/services/plugin_catalog.py) is upstream's
+# Clawdi-AI/store, read through GitHub's API and raw hosts, which the github.com/ entry above
+# does not reach. Found by the 06.5-35 brand copy scan of backend/app; a trust anchor, not copy.
+api.github.com/repos/Clawdi-AI/store/
+raw.githubusercontent.com/Clawdi-AI/store/
 
 # ---------------------------------------------------------------------------
 # C-4 -- wire-protocol schema identifiers, `clawdi.<name>.vN` (55 distinct).

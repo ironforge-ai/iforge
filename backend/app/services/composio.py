@@ -1569,7 +1569,7 @@ def _normalize_toolkit_slug(value: str | None) -> str | None:
 
 def _auth_config_name(app_name: str, suffix: str) -> str:
     clean = re.sub(r"[^a-zA-Z0-9_.-]+", "-", app_name.strip()).strip("-")
-    return f"Clawdi {clean or 'connector'} {suffix}"
+    return f"iforge {clean or 'connector'} {suffix}"
 
 
 def _auth_type_to_composio_scheme(auth_type: str) -> str:

@@ -276,27 +276,12 @@ PINNED_KEEPS: tuple[tuple[str, str, str], ...] = (
         "throw new Error(`hosted tenant PATH contains an unmanaged clawdi symlink target: ${target}`);",
         KEEP_PACKAGE_SPEC,
     ),
-    # Upstream #1004's local git transport for a verified Agent Plugin: the commit identity, the
-    # branch and the message of a repository Hermes clones from. Metadata of an upstream
-    # contract, never printed.
-    (
-        "packages/cli/src/runtime/hosted-agent-plugin-runtime.ts",
-        'GIT_AUTHOR_NAME: "Clawdi Runtime",',
-        KEEP_UPSTREAM_CONTRACT,
-    ),
-    (
-        "packages/cli/src/runtime/hosted-agent-plugin-runtime.ts",
-        'GIT_COMMITTER_NAME: "Clawdi Runtime",',
-        KEEP_UPSTREAM_CONTRACT,
-    ),
+    # Upstream #1004's local git transport for a verified Agent Plugin: the branch of a
+    # repository Hermes clones from. The commit identity and message were product-name copy
+    # with no reader and moved to iforge in 06.5-35; the lowercase branch name stays pinned.
     (
         "packages/cli/src/runtime/hosted-agent-plugin-runtime.ts",
         '["init", "--quiet", "--initial-branch=clawdi", sourceDir],',
-        KEEP_UPSTREAM_CONTRACT,
-    ),
-    (
-        "packages/cli/src/runtime/hosted-agent-plugin-runtime.ts",
-        '["-C", sourceDir, "commit", "--quiet", "-m", "Clawdi verified Agent Plugin"],',
         KEEP_UPSTREAM_CONTRACT,
     ),
     (
@@ -677,13 +662,11 @@ def classify(
         if path == pinned_path and literal in line_text:
             return label, kind
 
-    # 2. The wire header and the matched validator pair, which are text-matched off-tree.
+    # 2. The wire header and the managed WhatsApp socket key, which are text-matched off-tree.
+    #    (The validator pair's error message named the product and moved to iforge in 06.5-35.)
     if "SKILL_SYNC_PROTOCOL_HEADER" in line_text or "Skill-Sync-Protocol" in line_text:
         return KEEP_WIRE_HEADER, kind
-    if (
-        "managed WhatsApp socket metadata" in line_text
-        or "clawdi.managedWhatsAppSocket" in line_text
-    ):
+    if "clawdi.managedWhatsAppSocket" in line_text:
         return KEEP_UPSTREAM_CONTRACT, kind
 
     # 3. Text written INTO a file on a live host: a banner comment, a drop-in header key, a

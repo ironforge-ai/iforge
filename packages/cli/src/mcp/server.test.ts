@@ -212,7 +212,7 @@ describe("MCP stdio proxy", () => {
 		const handlers = createTransparentMcpHandlers(async () => ["not", "an", "mcp", "result"]);
 
 		await expect(handlers.listTools()).rejects.toThrow(
-			"Clawdi MCP tools/list returned an invalid result",
+			"iforge MCP tools/list returned an invalid result",
 		);
 	});
 });
@@ -499,7 +499,7 @@ describe("MCP stdio proxy session identity", () => {
 		});
 		try {
 			await expect(callClawdiMcp("tools/list", {})).rejects.toThrow(
-				"Clawdi MCP request failed (HTTP 404)",
+				"iforge MCP request failed (HTTP 404)",
 			);
 			expect(handshakes).toBeLessThanOrEqual(2);
 			expect(seen.filter((request) => request.rpcMethod !== "initialize")).toHaveLength(2);
@@ -522,7 +522,7 @@ describe("MCP stdio proxy session identity", () => {
 		});
 		try {
 			await expect(callClawdiMcp("tools/list", {})).rejects.toThrow(
-				"Clawdi MCP request failed (HTTP 404)",
+				"iforge MCP request failed (HTTP 404)",
 			);
 			expect(handshakes).toBe(1);
 			expect(seen.filter((request) => request.rpcMethod !== "initialize")).toHaveLength(1);

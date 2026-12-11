@@ -2084,21 +2084,21 @@ def _validate_managed_provider_contract(body: AiProviderUpsert | AiProviderRespo
     errors: list[str] = []
     accepted_api_modes = managed_provider_accepted_api_modes(body.provider_id)
     if accepted_api_modes is None:
-        errors.append(f"managed Clawdi provider must use provider_id {V2_MANAGED_AI_PROVIDER_ID}")
+        errors.append(f"managed iforge provider must use provider_id {V2_MANAGED_AI_PROVIDER_ID}")
     if body.managed_by != "clawdi":
-        errors.append("managed Clawdi provider must be managed_by clawdi")
+        errors.append("managed iforge provider must be managed_by clawdi")
     if body.type != "custom_openai_compatible":
-        errors.append("managed Clawdi provider must use custom_openai_compatible")
+        errors.append("managed iforge provider must use custom_openai_compatible")
     if accepted_api_modes is not None and body.api_mode not in accepted_api_modes:
         errors.append(
-            "managed Clawdi provider must use api_mode " + " or ".join(accepted_api_modes)
+            "managed iforge provider must use api_mode " + " or ".join(accepted_api_modes)
         )
     if body.auth.type != "api_key" or body.auth.source != "managed":
-        errors.append("managed Clawdi provider must use managed api_key auth")
+        errors.append("managed iforge provider must use managed api_key auth")
     expected_runtime_env_name = managed_provider_runtime_env_name(body.provider_id)
     if expected_runtime_env_name is not None and body.runtime_env_name != expected_runtime_env_name:
         errors.append(
-            f"managed Clawdi provider must use runtime_env_name {expected_runtime_env_name}"
+            f"managed iforge provider must use runtime_env_name {expected_runtime_env_name}"
         )
     return errors
 
