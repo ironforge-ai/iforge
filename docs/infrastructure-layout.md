@@ -15,7 +15,9 @@ it describes is the existing `backend/app/services/file_store_s3.py` and its set
 For the ownership decision this layout implements, read
 [ADR-0005](adr/0005-clawdi-owns-tenancy-billing-and-vault-the-provisioner-owns-compute.md). For the
 quoted §8.3 and §8.4 lock clauses that make the separation necessary, read
-[Hetzner terms position](hetzner-terms-position.md). For the document frame this file follows, read
+[Hetzner terms position](hetzner-terms-position.md); for the InterServer equivalent, read
+[InterServer terms position](interserver-terms-position.md); for the Synteq equivalent, read
+[Synteq terms position](synteq-terms-position.md). For the document frame this file follows, read
 [`api-compatibility.md`](api-compatibility.md).
 
 **This records what runs today, and the constraints later phases keep.** The control plane runs on
@@ -36,9 +38,10 @@ not transcribed here: writing them out would trip the guard that this paragraph 
 
 ## Vendor and account table
 
-The rows sit on two vendors, each under its own account, paid separately: Hetzner Cloud holds the
-tenant workloads in a tenant-workload project per environment, and Hostinger holds the control
-plane's VPSes. Separation is by vendor and account. The credential-names column lists the variable names under
+The rows sit on four vendors, each under its own account, paid separately: Hetzner Cloud holds the
+tenant workloads in a tenant-workload project per environment, InterServer holds the tenant VPS
+hosts of new tenants in a dedicated account, Synteq holds tenant VMs in a dedicated project of its
+own organization, and Hostinger holds the control plane's VPSes. Separation is by vendor and account. The credential-names column lists the variable names under
 which credentials **for that row** are configured. The separation property this layout rests on is
 that those name sets do not overlap: `test_infra_layout_credential_columns_are_disjoint` parses this
 table and fails if a credential appears against two rows.
@@ -46,6 +49,8 @@ table and fails if a credential appears against two rows.
 | Vendor | Account | Purpose | Payment method | Resources held | Credential names |
 |---|---|---|---|---|---|
 | Hetzner Cloud | One Hetzner account; one shared tenant-workload project per environment, each with its own token (06.4.3 D-03) | Tenant workloads only — one instance per tenant | The Hetzner invoice for that account | Tenant instances, per-tenant firewalls, per-tenant volumes; no shared private network | `hetzner_token` (the compute role's envelope-encrypted credential row, 06.4 D-19, handed to the OpenTofu run as the provider's token) |
+| InterServer | A dedicated InterServer account for tenant VPS hosts, US location, never shared with the control plane; the hosted service's provider setting selects it for new hosts while existing hosts stay on Hetzner | Tenant VPS hosts only: one KVM VPS per tenant, ordered through InterServer's management API | The InterServer invoice for that account; the terms refund nothing on a VPS after service has started ([InterServer terms position](interserver-terms-position.md)) | Tenant VPS hosts; no shared private network | `interserver_api_key`, `interserver_root_password` (the compute role's envelope-encrypted vault kinds, never settings) |
+| Synteq | A dedicated project in a Synteq organization that holds no control-plane resource, US location, for tenant VMs only; the hosted service's provider setting selects it for new hosts while existing hosts stay where they are | Tenant VMs only: one virtualized VM per tenant, ordered through Synteq's management API | The Synteq invoice for that organization, fees due in advance of each service cycle and paid with a saved card; the refund guarantee is 3 days and for new customers only, and teardown leaves a powered-off VM until the paid period ends ([Synteq terms position](synteq-terms-position.md)) | Tenant VMs; no shared private network | `synteq_api_key` (the compute role's envelope-encrypted vault kind, never a setting) |
 | Hostinger | The operator's Hostinger account; the cloud-api VPS, the billing host and the dashboard VPS | Control plane: cloud-api and its PostgreSQL, the billing service and its compute role (not rendered in production until production compute is turned on), and the dashboard | Hostinger's billing for that account, separate from Hetzner | The Kamal hosts, cloud-api's PostgreSQL with pgvector, encrypted vault ciphertext, and the object-store client settings for session and skill payloads; billing's database is not here (it is on Supabase) | `DATABASE_URL`, `VAULT_ENCRYPTION_KEY`, `ENCRYPTION_KEY`, `FILE_STORE_S3_ACCESS_KEY_ID`, `FILE_STORE_S3_SECRET_ACCESS_KEY`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` |
 
 **Retired: HashiCorp Terraform Cloud.** An earlier version of this table had a Terraform Cloud row

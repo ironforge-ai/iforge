@@ -97,7 +97,7 @@ dig +short NS iforge.dev
 | `cloud-api.iforge.dev` | the cloud API (this repository's backend, Kamal service `iforge`) | proxied `CNAME` to its host's tunnel |
 | `api.iforge.dev` | the hosted deploy API that publishes `/v2` | proxied `CNAME` to the tunnel of the host it runs on |
 | `cloud.iforge.dev` | the signed-in dashboard (`apps/web`, hosted build, Kamal service `iforge-web` from [`config/deploy.web.yml`](../../config/deploy.web.yml)) | proxied `CNAME` to its host's tunnel |
-| `assets.iforge.dev` | static assets and the channel icon base | open: a bucket custom domain is recommended, undecided (G-12) |
+| `assets.iforge.dev` | static assets and the channel icon base | R2 bucket `iforge-assets` as a custom domain (2026-12-12, G-12); the bucket is empty until licensed channel artwork exists |
 
 `assets` is the one entry that fronts a static bucket rather than an application
 origin. `iconBase` in the destinations record is a path under the same host, so

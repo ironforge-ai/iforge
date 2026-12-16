@@ -696,8 +696,9 @@ The hosted dashboard build narrows what it offers with build flags.
 `VITE_IFORGE_HOSTED_RUNTIMES` lists the runtimes the deploy wizard offers
 (unset offers every runtime), and `VITE_IFORGE_TERMINAL_WITHHELD=true` hides the
 agent terminal (`apps/web/src/lib/terminal-withheld.ts`, read by shared
-navigation without importing hosted code). The iforge hosted image is built with
-OpenClaw only and the terminal withheld. The browser sends the user's runtime
+navigation without importing hosted code). The iforge hosted image is built
+offering OpenClaw and Hermes (`openclaw,hermes`, with Hermes the default runtime)
+and the terminal withheld. The browser sends the user's runtime
 grant only to an `hdep-<label>` host exactly one label below a suffix in
 `VITE_IFORGE_RUNTIME_HOST_SUFFIXES`, so a control-plane name that shares the zone
 never receives it.

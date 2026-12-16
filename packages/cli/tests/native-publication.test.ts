@@ -265,7 +265,8 @@ describe("native publication manifests", () => {
 		writeFileSync(v2Path, v2);
 		writeFileSync(join(root, nativeAssetName("win32-arm64")), "corrupted archive");
 		expect(check().stderr).toContain("checksum mismatch for iforge-cli-win32-arm64.tar.gz");
-	});
+		// Each check() runs the live production-origins probe (~1-2s), six times in all.
+	}, 60_000);
 
 	test("the Unix installer accepts a release publishing only v2", async () => {
 		const root = await releaseFixture();

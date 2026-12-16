@@ -123,7 +123,7 @@ jobs:
           build-args: |
             VITE_IFORGE_HOSTED=true
             VITE_IFORGE_TERMINAL_WITHHELD=true
-            VITE_IFORGE_HOSTED_RUNTIMES=openclaw
+            VITE_IFORGE_HOSTED_RUNTIMES=openclaw,hermes
             VITE_IFORGE_API_URL=${{ vars.VITE_IFORGE_API_URL }}
             VITE_IFORGE_DEPLOY_API_URL=${{ vars.VITE_IFORGE_DEPLOY_API_URL }}
             VITE_CLERK_PUBLISHABLE_KEY=${{ vars.VITE_CLERK_PUBLISHABLE_KEY }}

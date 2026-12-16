@@ -61,9 +61,11 @@ const REQUIRED_BUILD_VALUES = [
 	"VITE_IFORGE_RUNTIME_HOST_SUFFIXES",
 ];
 // Beta switches baked as reviewed literals (D-20, D-24), never repository vars.
+// 06.5.3 D-21/D-20.1: hosted Hermes is offered. The runtime list is explicit so a
+// third runtime is never exposed by an empty value.
 const BETA_SWITCHES = {
 	VITE_IFORGE_TERMINAL_WITHHELD: "true",
-	VITE_IFORGE_HOSTED_RUNTIMES: "openclaw",
+	VITE_IFORGE_HOSTED_RUNTIMES: "openclaw,hermes",
 } as const;
 const PUBLIC_BUILD_VALUES = [
 	"VITE_IFORGE_API_URL",
