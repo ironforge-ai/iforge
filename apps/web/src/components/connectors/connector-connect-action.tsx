@@ -1,8 +1,10 @@
 "use client";
 
+import { connectorStateCopy } from "@iforge/shared/view";
 import { Check, Plug } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { ApiErrorPanel } from "@/components/api-error-panel";
 import { AccountAliasField } from "@/components/connectors/account-alias-field";
 import { getConnectorAuthFlow } from "@/components/connectors/auth-flow.logic";
 import { ConnectorCredentialsDialog } from "@/components/connectors/credentials-dialog";
@@ -160,9 +162,12 @@ export function ConnectorConnectAction({
 					>
 						<AccountAliasField value={alias} onChange={setAlias} disabled={connect.isPending} />
 						{connectError ? (
-							<p role="alert" className="text-sm text-destructive">
-								{connectError}
-							</p>
+							<ApiErrorPanel
+								error={connectError}
+								title={connectorStateCopy.connectStartFailed}
+								normalizer={{ isAuthError: () => false, normalizeError: () => connectError }}
+								onRetry={startConnect}
+							/>
 						) : null}
 						<DialogFooter>
 							<Button

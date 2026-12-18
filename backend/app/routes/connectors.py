@@ -39,6 +39,7 @@ from app.services.composio import (
     get_owned_account,
     invalidate_tool_router_mcp_session,
     normalize_composio_failure,
+    toolkit_allowed,
     update_account_alias,
 )
 from app.services.metrics import record_connector_auth_failure
@@ -230,6 +231,8 @@ async def get_available_app(
     record_pre_handler(request.scope)
     if not settings.composio_api_key:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Composio not configured")
+    if not toolkit_allowed(app_name):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Connector not found")
     try:
         with request_stage(request.scope, "connector_route_fetch_ms"):
             app = await get_app_by_name(app_name)
@@ -255,6 +258,8 @@ async def connect_app(
     """
     if not settings.composio_api_key:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Composio not configured")
+    if not toolkit_allowed(app_name):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Connector not found")
     redirect_url = body.redirect_url if body else None
     try:
         app = await get_app_by_name(app_name)
@@ -299,6 +304,8 @@ async def auth_fields(
     """
     if not settings.composio_api_key:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Composio not configured")
+    if not toolkit_allowed(app_name):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Connector not found")
     try:
         fields = await get_auth_fields(app_name)
     except ComposioRouteError as exc:
@@ -322,6 +329,8 @@ async def connect_credentials(
     """
     if not settings.composio_api_key:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Composio not configured")
+    if not toolkit_allowed(app_name):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Connector not found")
     if not body.credentials:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Credentials required")
     # Reject blank values up front. The SDK forwards them to Composio
@@ -419,6 +428,8 @@ async def list_app_tools(
     """List available tools/actions for a specific app."""
     if not settings.composio_api_key:
         return []
+    if not toolkit_allowed(app_name):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Connector not found")
     try:
         tools = await get_app_tools(app_name)
     except ComposioRouteError as exc:

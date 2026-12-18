@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { DeploymentOperation, HostedDeploymentStatus } from "@/hosted/billing/contracts";
 import { BillingApiError, BillingNetworkError } from "@/hosted/billing/errors";
 import { deploymentStatusFromResource, parseDeploymentStatus } from "@/hosted/deployment-status";
+import * as resolution from "@/hosted/hosted-agent-resolution";
 import {
 	canOpenHostedRuntimeUi,
 	claimedEnvIdsFromDeployments,
@@ -285,7 +286,7 @@ describe("hosted detail projection resolution", () => {
 		expect(missingProjectionRefetchInterval(notFound, parseDeploymentStatus("starting"), 3)).toBe(
 			20_000,
 		);
-		expect(missingProjectionRefetchInterval(notFound, parseDeploymentStatus("running"), 99)).toBe(
+		expect(missingProjectionRefetchInterval(notFound, parseDeploymentStatus("running"), 10)).toBe(
 			60_000,
 		);
 		expect(missingProjectionRefetchInterval(notFound, parseDeploymentStatus("stopped"), 1)).toBe(
@@ -301,6 +302,27 @@ describe("hosted detail projection resolution", () => {
 		expect(missingProjectionRefetchInterval(notFound, deploymentStatusFromResource(null), 1)).toBe(
 			false,
 		);
+	});
+
+	test("bounds every readiness poll with one shared cap on the existing ladder", () => {
+		expect(resolution.MAX_MISSING_PROJECTION_POLLS).toBe(10);
+		expect([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => resolution.readinessPollDelay(n))).toEqual([
+			5_000, 10_000, 20_000, 30_000, 60_000, 60_000, 60_000, 60_000, 60_000, 60_000,
+		]);
+		expect(resolution.readinessPollDelay(11)).toBe(false);
+		expect(resolution.readinessPollDelay(99)).toBe(false);
+		expect(resolution.missingProjectionBudgetSpent(10)).toBe(false);
+		expect(resolution.missingProjectionBudgetSpent(11)).toBe(true);
+	});
+
+	test("stops the missing-projection poll past the cap and restarts it from a manual check", () => {
+		const notFound = new ApiError(404, "Agent not found");
+		const running = parseDeploymentStatus("running");
+		expect(missingProjectionRefetchInterval(notFound, running, 11)).toBe(false);
+		expect(missingProjectionRefetchInterval(notFound, running, 99)).toBe(false);
+		expect(resolution.missingProjectionRefetchInterval(notFound, running, 11, 10)).toBe(5_000);
+		expect(resolution.missingProjectionBudgetSpent(11, 10)).toBe(false);
+		expect(resolution.missingProjectionBudgetSpent(21, 10)).toBe(true);
 	});
 
 	test("gates every Runtime UI entry point on deployment running status", () => {

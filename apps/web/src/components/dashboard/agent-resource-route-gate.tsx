@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { lazy, type ReactNode, Suspense } from "react";
 import { ApiErrorPanel } from "@/components/api-error-panel";
 import { useAgentProjectBrowseAccess } from "@/components/dashboard/agent-project-browse-access";
 import { DetailBackLink } from "@/components/detail/back-link";
@@ -15,6 +15,13 @@ import { useOpenApi } from "@/lib/api";
 import { isApiNotFoundError } from "@/lib/api-errors";
 import { shouldBlockQueryError } from "@/lib/query-state";
 import { cn } from "@/lib/utils";
+
+const IS_HOSTED_BUILD = import.meta.env.VITE_IFORGE_HOSTED === "true";
+
+// Hosted-only: tells a registering Cloud Agent apart from a missing one.
+const HostedAgentReadinessGate = IS_HOSTED_BUILD
+	? lazy(() => import("@/hosted/agents/agent-readiness-state"))
+	: null;
 
 /** Fail closed before a nested Agent route can read or mutate an account resource. */
 export function AgentResourceRouteGate({
@@ -44,6 +51,19 @@ export function AgentResourceRouteGate({
 			? agent.error
 			: null;
 
+	const agentLoadingSkeletons = (
+		<>
+			<Skeleton className="h-8 w-40" />
+			<Skeleton className="h-24 w-full rounded-lg" />
+		</>
+	);
+	const agentNotFound = (
+		<DetailNotFound
+			title="Agent not found"
+			message="This agent does not exist or is no longer available."
+		/>
+	);
+
 	if (
 		agent.isLoading ||
 		(requiredAdapterModule && agent.data !== undefined && ownershipKind === "unresolved")
@@ -51,8 +71,7 @@ export function AgentResourceRouteGate({
 		return (
 			<div className={cn(CENTERED_PAGE_WIDTH_CLASS.page, "space-y-4 px-4 lg:px-6")}>
 				<DetailBackLink href="/agents" label="Agents" mobileOnly={false} />
-				<Skeleton className="h-8 w-40" />
-				<Skeleton className="h-24 w-full rounded-lg" />
+				{agentLoadingSkeletons}
 			</div>
 		);
 	}
@@ -67,10 +86,18 @@ export function AgentResourceRouteGate({
 					mobileOnly={false}
 				/>
 				{agentMissing ? (
-					<DetailNotFound
-						title="Agent not found"
-						message="This agent does not exist or is no longer available."
-					/>
+					HostedAgentReadinessGate ? (
+						<Suspense fallback={agentLoadingSkeletons}>
+							<HostedAgentReadinessGate
+								agentId={agentId}
+								onCheckAgent={() => agent.refetch()}
+								notFound={agentNotFound}
+								loading={agentLoadingSkeletons}
+							/>
+						</Suspense>
+					) : (
+						agentNotFound
+					)
 				) : (
 					<ApiErrorPanel
 						error={blockingError}

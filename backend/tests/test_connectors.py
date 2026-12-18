@@ -443,6 +443,9 @@ def _composio_client_status_error(
     return cls(f"Error code: {status_code} - {body}", response=response, body=body)
 
 
+_LEGACY_TEST_ALLOWLIST = "gmail,posthog,twitter,hackernews,postal,team-mail,gmail-analytics"
+
+
 @pytest.fixture(autouse=True)
 def _reset_composio_app_cache(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(composio, "_toolkits_cache_lock", asyncio.Lock())
@@ -454,6 +457,9 @@ def _reset_composio_app_cache(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(composio, "_custom_auth_config_index", None)
     monkeypatch.setattr(composio, "_custom_auth_config_index_at", None)
     monkeypatch.setattr(composio, "_tool_router_session_cache", {})
+    # 06.5.7 D-09: the catalog is allowlisted, so the pre-existing tests name the slugs they use.
+    # The allowlist tests below override this with their own value or the shipped default.
+    monkeypatch.setattr(settings, "composio_toolkit_allowlist", _LEGACY_TEST_ALLOWLIST)
 
 
 @pytest.mark.asyncio
@@ -2029,3 +2035,179 @@ async def test_custom_auth_index_empty_or_malformed_scope_never_fetches(scope):
                 await composio._get_custom_auth_config_index(sdk, scope)
         else:
             assert await composio._get_custom_auth_config_index(sdk, scope) == frozenset()
+
+
+# 06.5.7 D-08/D-09: iforge offers a curated set of Composio toolkits. The allowlist is one
+# env-driven setting filtered at the catalog choke point, so every reader agrees.
+def _allowlist_catalog() -> FakeClient:
+    return FakeClient(
+        list_toolkits=[
+            _search_toolkit("gmail", "Gmail", "Email service"),
+            _search_toolkit("GOOGLECALENDAR", "Google Calendar", "Calendar service"),
+            _search_toolkit("posthog", "PostHog", "Product analytics"),
+            _search_toolkit("notion_mcp", "Notion MCP", "Notion via the provider MCP"),
+        ],
+        detail_toolkits={"posthog": _posthog_detail_toolkit()},
+    )
+
+
+def _use_catalog(monkeypatch: pytest.MonkeyPatch, fake: FakeClient) -> None:
+    monkeypatch.setattr(settings, "composio_api_key", "test-key")
+    monkeypatch.setattr(composio, "get_composio_client", lambda: fake)
+
+
+def _use_shipped_allowlist(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Undo the autouse fixture's legacy allowlist: COMPOSIO_TOOLKIT_ALLOWLIST unset."""
+    monkeypatch.setattr(
+        settings,
+        "composio_toolkit_allowlist",
+        type(settings).model_fields["composio_toolkit_allowlist"].default,
+    )
+
+
+@pytest.mark.asyncio
+async def test_allowlist_filters_the_available_catalog(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    # The shipped default is the product decision, so this test runs against it.
+    _use_catalog(monkeypatch, _allowlist_catalog())
+    _use_shipped_allowlist(monkeypatch)
+
+    response = await client.get("/v1/connectors/available")
+    assert response.status_code == 200, response.text
+    assert sorted(item["name"].casefold() for item in response.json()["items"]) == [
+        "gmail",
+        "googlecalendar",
+    ]
+    assert response.json()["total"] == 2
+
+    searched = await client.get("/v1/connectors/available", params={"search": "posthog"})
+    assert searched.status_code == 200, searched.text
+    assert searched.json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_allowlist_from_env_overrides_the_default(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    _use_catalog(monkeypatch, _allowlist_catalog())
+    monkeypatch.setattr(settings, "composio_toolkit_allowlist", " PostHog ,, ")
+
+    response = await client.get("/v1/connectors/available")
+    assert response.status_code == 200, response.text
+    assert [item["name"] for item in response.json()["items"]] == ["posthog"]
+
+
+@pytest.mark.asyncio
+async def test_empty_allowlist_allows_nothing(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    _use_catalog(monkeypatch, _allowlist_catalog())
+    monkeypatch.setattr(settings, "composio_toolkit_allowlist", "")
+
+    response = await client.get("/v1/connectors/available")
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == []
+    assert response.json()["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_allowlist_filters_metadata_and_detail(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    _use_catalog(monkeypatch, _allowlist_catalog())
+    _use_shipped_allowlist(monkeypatch)
+
+    metadata = await client.post(
+        "/v1/connectors/metadata:batchRead", json={"names": ["gmail", "posthog"]}
+    )
+    assert metadata.status_code == 200, metadata.text
+    assert [item["name"] for item in metadata.json()["items"]] == ["gmail"]
+    assert metadata.json()["missing"] == ["posthog"]
+
+    detail = await client.get("/v1/connectors/available/posthog")
+    assert detail.status_code == 404, detail.text
+
+
+class _FakeListedAccount(_FakeResponse):
+    id: str
+    created_at: str
+    status: str
+    toolkit: _FakeAuthConfigToolkit
+
+
+class _FailingComposioClient:
+    """A client any Composio call fails on, proving the allowlist answers first."""
+
+    def __getattr__(self, name: str) -> object:
+        pytest.fail(f"Composio was called ({name}) for a toolkit outside the allowlist")
+
+
+@pytest.mark.asyncio
+async def test_allowlist_blocks_connect_before_composio(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(settings, "composio_api_key", "test-key")
+    monkeypatch.setattr(composio, "get_composio_client", lambda: _FailingComposioClient())
+    _use_shipped_allowlist(monkeypatch)
+
+    connect = await client.post("/v1/connectors/posthog/connect", json={})
+    assert connect.status_code == 404, connect.text
+    fields = await client.get("/v1/connectors/posthog/auth-fields")
+    assert fields.status_code == 404, fields.text
+    credentials = await client.post(
+        "/v1/connectors/posthog/connect-credentials", json={"credentials": {"api_key": "k"}}
+    )
+    assert credentials.status_code == 404, credentials.text
+    tools = await client.get("/v1/connectors/posthog/tools")
+    assert tools.status_code == 404, tools.text
+
+
+@pytest.mark.asyncio
+async def test_allowlist_connect_still_works_for_an_allowlisted_toolkit(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    fake = FakeClient(
+        list_toolkits=[_gmail_detail_toolkit()],
+        detail_toolkits={"gmail": _gmail_detail_toolkit()},
+    )
+    _use_catalog(monkeypatch, fake)
+    _use_shipped_allowlist(monkeypatch)
+
+    response = await client.post("/v1/connectors/gmail/connect", json={})
+    assert response.status_code == 200, response.text
+    assert response.json()["connect_url"] == "https://connect.composio.dev/request_123"
+
+
+@pytest.mark.asyncio
+async def test_allowlist_hides_connected_accounts_outside_it(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    fake = FakeClient()
+    accounts = [
+        _FakeListedAccount(
+            id="ca_gmail",
+            created_at="2026-01-01T00:00:00+00:00",
+            status="ACTIVE",
+            toolkit=_FakeAuthConfigToolkit(slug="gmail"),
+        ),
+        _FakeListedAccount(
+            id="ca_posthog",
+            created_at="2026-01-01T00:00:00+00:00",
+            status="ACTIVE",
+            toolkit=_FakeAuthConfigToolkit(slug="posthog"),
+        ),
+    ]
+
+    async def list_accounts(**_kwargs):
+        return _FakePage[_FakeListedAccount](items=accounts)
+
+    monkeypatch.setattr(fake.connected_accounts, "list", list_accounts)
+    _use_catalog(monkeypatch, fake)
+    _use_shipped_allowlist(monkeypatch)
+
+    response = await client.get("/v1/connectors")
+    assert response.status_code == 200, response.text
+    assert [item["app_name"] for item in response.json()] == ["gmail"]
+    visible = await composio.get_connected_accounts("clerk_user_123")
+    assert [item.app_name for item in visible] == ["gmail"]

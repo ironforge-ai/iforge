@@ -140,19 +140,44 @@ export function resolveHostedAgentProjection<T>({
 	return { status: "unavailable", data: null, error: null };
 }
 
-const PROJECTION_MISSING_BACKOFF_MS = [5_000, 10_000, 20_000, 30_000, 60_000] as const;
+export const PROJECTION_MISSING_BACKOFF_MS = [5_000, 10_000, 20_000, 30_000, 60_000] as const;
 
-/** Bounded, foreground-only reconciliation cadence for a lagging projection. */
+/**
+ * 06.5.7 D-18: about seven minutes on the ladder above. The one cap every
+ * readiness surface uses; no surface defines its own.
+ */
+export const MAX_MISSING_PROJECTION_POLLS = 10;
+
+/**
+ * Delay before the next readiness poll, given how many polls were made in the
+ * current budget (1-based). `false` once the shared budget is spent.
+ */
+export function readinessPollDelay(pollsMade: number): number | false {
+	if (pollsMade > MAX_MISSING_PROJECTION_POLLS) return false;
+	const index = Math.min(Math.max(pollsMade - 1, 0), PROJECTION_MISSING_BACKOFF_MS.length - 1);
+	return PROJECTION_MISSING_BACKOFF_MS[index] ?? false;
+}
+
+/** True when the shared readiness budget (counted from `budgetBase`) is used up. */
+export function missingProjectionBudgetSpent(failureCount: number, budgetBase = 0): boolean {
+	return readinessPollDelay(failureCount - budgetBase) === false;
+}
+
+/**
+ * Bounded, foreground-only reconciliation cadence for a lagging projection.
+ * `budgetBase` is the failure count at the last manual check, so a check that
+ * is still 404 restarts the budget.
+ */
 export function missingProjectionRefetchInterval(
 	error: Error | null,
 	deploymentStatus: DeploymentStatus,
 	failureCount: number,
+	budgetBase = 0,
 ): number | false {
 	if (!error || !isApiNotFoundError(error)) return false;
 	if (!deploymentStatus.known) return false;
 	if (!isRunningStatus(deploymentStatus) && !isTransitionalStatus(deploymentStatus)) return false;
-	const index = Math.min(Math.max(failureCount - 1, 0), PROJECTION_MISSING_BACKOFF_MS.length - 1);
-	return PROJECTION_MISSING_BACKOFF_MS[index] ?? false;
+	return readinessPollDelay(failureCount - budgetBase);
 }
 
 /** The same authoritative gate is shared by header and inline Runtime UI actions. */

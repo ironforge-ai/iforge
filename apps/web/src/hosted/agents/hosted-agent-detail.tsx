@@ -32,6 +32,7 @@ import {
 	deploymentPrimaryLifecycleAction,
 	deploymentProvisioningPath,
 	formatShortDate,
+	hostedChannelAvailability,
 	hostedDeploymentSetupInProgress,
 	INITIAL_DEPLOYMENT_COMPLETE_PAUSE_MS,
 	INITIAL_DEPLOYMENT_REVEAL_MS,
@@ -157,6 +158,7 @@ import {
 	useUnsavedNavigationState,
 } from "@/components/unsaved-navigation-state";
 import { AgentDashboardOverview } from "@/hosted/agents/agent-dashboard-overview";
+import { agentReadinessCopy } from "@/hosted/agents/agent-readiness-state";
 import { useAgentManagedSkills } from "@/hosted/agents/agent-skills-query";
 import { DeploymentCancelAction } from "@/hosted/agents/deployment-cancel-action";
 import { HostedDeploymentDeleteAction } from "@/hosted/agents/deployment-delete-action";
@@ -166,6 +168,13 @@ import {
 	HOSTED_AGENT_SESSIONS_EMPTY_MESSAGE,
 	HOSTED_AGENT_SESSIONS_REFRESH_POLICY,
 } from "@/hosted/agents/hosted-agent-session-query";
+import {
+	ChannelNotReadyAlert,
+	ChannelsReadinessState,
+	ChannelUnavailableNote,
+	isChannelLinkNotReadyError,
+	nextProjectionBudgetBase,
+} from "@/hosted/agents/hosted-channel-states";
 import {
 	HostedTerminalPanel,
 	type HostedTerminalStatus,
@@ -265,6 +274,7 @@ import {
 import { DeploymentStatusUnavailableState } from "@/hosted/deployment-status-unavailable";
 import {
 	type HostedProjectionResolution,
+	missingProjectionBudgetSpent,
 	missingProjectionRefetchInterval,
 	resolveHostedAgentProjection,
 } from "@/hosted/hosted-agent-resolution";
@@ -588,6 +598,8 @@ export function HostedAgentDetail({
 	const $api = useOpenApi();
 	const queryClient = useQueryClient();
 	const [isCheckingProjection, setIsCheckingProjection] = useState(false);
+	// Failure count at the last manual check, so a check that is still 404 restarts the budget.
+	const [projectionBudgetBase, setProjectionBudgetBase] = useState(0);
 	const deploymentStatus = deploymentStatusFromResource(deployment.resource.status);
 	const deploymentFailure = deploymentFailurePresentation(deployment);
 	const deploymentProjectionQueryable = canQueryDeploymentProjection(deploymentStatus);
@@ -602,6 +614,7 @@ export function HostedAgentDetail({
 					query.state.error,
 					deploymentStatus,
 					query.state.fetchFailureCount,
+					projectionBudgetBase,
 				),
 				eventStreamActive,
 			),
@@ -616,12 +629,17 @@ export function HostedAgentDetail({
 	const checkProjectionAgain = async () => {
 		if (isCheckingProjection) return;
 		setIsCheckingProjection(true);
+		setProjectionBudgetBase(nextProjectionBudgetBase(agentQuery.failureCount));
 		try {
 			await agentQuery.refetch();
 		} finally {
 			setIsCheckingProjection(false);
 		}
 	};
+	const projectionBudgetSpent = missingProjectionBudgetSpent(
+		agentQuery.failureCount,
+		projectionBudgetBase,
+	);
 	const agent = projection.status === "resolved" ? projection.data : null;
 	const availableAgentTitle = agent
 		? agentDisplayName(agent)
@@ -704,6 +722,7 @@ export function HostedAgentDetail({
 			shouldShowHostedProjectionNotice(activeTab) ? (
 				<HostedProjectionNotice
 					projection={projection}
+					budgetSpent={projectionBudgetSpent}
 					isChecking={isCheckingProjection}
 					onRetry={() => {
 						void checkProjectionAgain();
@@ -800,9 +819,10 @@ export function HostedAgentDetail({
 							agentName={availableAgentTitle}
 						/>
 					) : (
-						<ChannelsSyncState
+						<ChannelsReadinessState
+							budgetSpent={projectionBudgetSpent}
 							isChecking={isCheckingDeployment || isCheckingProjection}
-							onCheckAgain={() => {
+							onCheck={() => {
 								onCheckDeploymentAgain();
 								if (cloudAgentId) void checkProjectionAgain();
 							}}
@@ -868,10 +888,12 @@ export function HostedAgentDetail({
 
 function HostedProjectionNotice({
 	projection,
+	budgetSpent,
 	isChecking,
 	onRetry,
 }: {
 	projection: HostedProjectionResolution<components["schemas"]["AgentResponse"]>;
+	budgetSpent: boolean;
 	isChecking: boolean;
 	onRetry: () => void;
 }) {
@@ -886,15 +908,13 @@ function HostedProjectionNotice({
 		);
 	}
 	if (projection.status === "missing") {
+		const copy = budgetSpent ? agentReadinessCopy.timed_out : agentReadinessCopy.registering;
 		return (
 			<Alert data-hosted="true">
 				<AlertCircle />
-				<AlertTitle>Some agent details are not ready</AlertTitle>
+				<AlertTitle>{copy.title}</AlertTitle>
 				<AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-					<span>
-						Projects, skills, vaults, and channels will appear when this agent is ready. Available
-						actions and tools still work.
-					</span>
+					<span>{copy.body}</span>
 					<Button type="button" variant="outline" size="sm" disabled={isChecking} onClick={onRetry}>
 						{isChecking ? <Spinner className="size-3.5" /> : <RefreshCw className="size-3.5" />}
 						Check again
@@ -2411,43 +2431,14 @@ function AiProviderTab({
 
 // ── Channels ─────────────────────────────────────────────────────────────────
 
-function ChannelsSyncState({
-	isChecking,
-	onCheckAgain,
-}: {
-	isChecking: boolean;
-	onCheckAgain: () => void;
-}) {
-	return (
-		<EmptyState
-			icon={isChecking ? <Spinner className="size-5" /> : Link2}
-			title="Getting channels ready"
-			description="Your agent is finishing setup. This page checks automatically and updates when channels are ready."
-			action={
-				<div className="flex flex-wrap justify-center gap-2">
-					<Button
-						type="button"
-						size="sm"
-						variant="outline"
-						disabled={isChecking}
-						onClick={onCheckAgain}
-					>
-						{isChecking ? <Spinner className="size-3.5" /> : <RefreshCw className="size-3.5" />}
-						{isChecking ? "Checking…" : "Check now"}
-					</Button>
-					<Button render={<Link to="/channels" />} nativeButton={false} size="sm" variant="outline">
-						Choose a channel while you wait
-					</Button>
-				</div>
-			}
-		/>
-	);
-}
-
 const AGENT_CHANNEL_PAIR_ACTIONS_CLASS = "flex min-h-8 w-auto items-center gap-1.5 xl:gap-2";
 
 const AGENT_CHANNEL_CARD_HEADER_CLASS =
 	"h-[7.5rem] flex-none grid-rows-[2.75rem_2rem] xl:h-20 xl:grid-rows-1";
+
+/** An unavailable card carries a badge and a note, so its header grows past the fixed card height. */
+const AGENT_CHANNEL_UNAVAILABLE_HEADER_CLASS =
+	"h-auto min-h-[7.5rem] grid-rows-[auto_auto] xl:h-auto xl:min-h-20 xl:grid-rows-1";
 
 type AgentChannelCardProps = ComponentProps<typeof ChannelCard>;
 
@@ -2505,6 +2496,11 @@ function ChannelsTab({
 		replaceExistingProviderLink: boolean;
 	} | null>(null);
 	const [customBotDialogOpen, setCustomBotDialogOpen] = useState(false);
+	// A link refused because the runtime has not registered yet (C4); Try again re-runs it.
+	const [linkNotReady, setLinkNotReady] = useState<{
+		channelId: string;
+		replaceExistingProviderLink: boolean;
+	} | null>(null);
 	const linkingAccountIdsRef = useRef<Set<string>>(new Set());
 	const [linkingAccountIds, setLinkingAccountIds] = useState<ReadonlySet<string>>(() => new Set());
 	const unlinkingLinkIdsRef = useRef<Set<string>>(new Set());
@@ -2638,6 +2634,7 @@ function ChannelsTab({
 		setLinkingAccountIds((current) => new Set(current).add(channelId));
 		try {
 			const data = await link.execute({ channelId, replaceExistingProviderLink });
+			setLinkNotReady(null);
 			acceptLinkedChannel({
 				id: data.id,
 				account_id: data.account_id,
@@ -2655,6 +2652,10 @@ function ChannelsTab({
 					channelName: accountSummaries.get(channelId)?.name ?? "Custom WhatsApp",
 					replaceExistingProviderLink,
 				});
+				return;
+			}
+			if (isChannelLinkNotReadyError(error)) {
+				setLinkNotReady({ channelId, replaceExistingProviderLink });
 				return;
 			}
 			if (error instanceof ApiError && error.status === 409) {
@@ -2755,6 +2756,16 @@ function ChannelsTab({
 	}
 	return (
 		<div data-agent-channels className={hostedAgentOverviewClasses.root}>
+			{linkNotReady ? (
+				<ChannelNotReadyAlert
+					isRetrying={linkingAccountIds.has(linkNotReady.channelId)}
+					onRetry={() =>
+						void submitLink(linkNotReady.channelId, linkNotReady.replaceExistingProviderLink).catch(
+							() => undefined,
+						)
+					}
+				/>
+			) : null}
 			<AgentChannelBotsSection
 				kind="clawdi"
 				title="iforge bots"
@@ -3000,6 +3011,8 @@ function AgentChannelBotCard({
 	onDelete: () => Promise<void>;
 }) {
 	const unavailableReason = agentChannelLinkUnavailableReason({ bot, agentType, linkedProviders });
+	// D-11 / D-22: a provider this runtime cannot use keeps its grid position but offers no Link or Pair.
+	const providerUnavailable = !hostedChannelAvailability(bot.provider, agentType).available;
 	const replacementRequired = agentProviderLinkReplacementRequired(
 		agentType,
 		bot.provider,
@@ -3054,8 +3067,17 @@ function AgentChannelBotCard({
 						visibility: bot.visibility,
 					}}
 					agentName={agentName}
+					agentType={agentType}
 					unlinking={unlinking}
 					onUnlink={onUnlink}
+				/>
+			) : providerUnavailable ? (
+				<AgentChannelCard
+					provider={bot.provider}
+					title={bot.name}
+					state={<ChannelUnavailableNote provider={bot.provider} runtime={agentType} />}
+					headerClassName={AGENT_CHANNEL_UNAVAILABLE_HEADER_CLASS}
+					actions={deleteAction}
 				/>
 			) : (
 				<AgentChannelCard
@@ -3091,6 +3113,7 @@ function ConnectedChannelGroup({
 	unlinking,
 	fallbackAccount,
 	agentName,
+	agentType,
 }: {
 	link: AgentChannelLink;
 	agentId: string;
@@ -3098,6 +3121,7 @@ function ConnectedChannelGroup({
 	unlinking: boolean;
 	fallbackAccount?: ChannelAccountSummary;
 	agentName: string;
+	agentType: HostedRuntime;
 }) {
 	const provider = link.account?.provider ?? fallbackAccount?.provider ?? "";
 	const channelName = link.account?.name ?? fallbackAccount?.name ?? "Unnamed channel";
@@ -3109,6 +3133,7 @@ function ConnectedChannelGroup({
 				agentId={agentId}
 				fallbackAccount={fallbackAccount}
 				agentName={agentName}
+				agentType={agentType}
 				unlinking={unlinking}
 				onUnlink={onUnlink}
 				pairedChatsControl={
@@ -3139,6 +3164,7 @@ function LinkedChannelRow({
 	unlinking,
 	fallbackAccount,
 	agentName,
+	agentType,
 	pairedChatsControl,
 }: {
 	link: AgentChannelLink;
@@ -3147,6 +3173,7 @@ function LinkedChannelRow({
 	unlinking: boolean;
 	fallbackAccount?: ChannelAccountSummary;
 	agentName: string;
+	agentType: HostedRuntime;
 	pairedChatsControl: React.ReactNode;
 }) {
 	const pair = useCreatePairCode(link.account_id, { agentId });
@@ -3165,6 +3192,8 @@ function LinkedChannelRow({
 	const isDiscord = provider === "discord";
 	const isWhatsApp = provider === "whatsapp";
 	const usesPairDialog = provider === "telegram" || isDiscord || isWhatsApp;
+	// A link that already exists for an unavailable provider keeps Unlink but offers no Pair.
+	const pairUnavailable = !hostedChannelAvailability(provider, agentType).available;
 	const name = account?.name ?? "Unnamed channel";
 	useEffect(() => {
 		if (!code) return;
@@ -3192,6 +3221,9 @@ function LinkedChannelRow({
 	}
 	const relationshipState = [
 		pairedChatsControl,
+		pairUnavailable ? (
+			<ChannelUnavailableNote key="unavailable" provider={provider} runtime={agentType} />
+		) : null,
 		!isNormalChannelStatus(link.status) ? (
 			<ChannelStatusBadge key="status" status={link.status} />
 		) : null,
@@ -3214,30 +3246,33 @@ function LinkedChannelRow({
 					provider={provider}
 					title={name}
 					state={relationshipState}
+					headerClassName={pairUnavailable ? AGENT_CHANNEL_UNAVAILABLE_HEADER_CLASS : undefined}
 					actions={
 						<div className={AGENT_CHANNEL_PAIR_ACTIONS_CLASS}>
-							<Button
-								type="button"
-								variant="outline"
-								size="sm"
-								className="min-w-20"
-								disabled={!usesPairDialog && creatingPairCode}
-								onClick={() => {
-									if (provider === "telegram") setTelegramPairOpen(true);
-									else if (isDiscord) setDiscordPairOpen(true);
-									else if (isWhatsApp) setWhatsappPairOpen(true);
-									else void createPairCode();
-								}}
-							>
-								{creatingPairCode ? (
-									<Spinner className="size-3.5" />
-								) : (
-									<QrCode className="size-3.5" />
-								)}
-								{creatingPairCode
-									? agentChannelSectionCopy.generating
-									: agentChannelSectionCopy.pair}
-							</Button>
+							{pairUnavailable ? null : (
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									className="min-w-20"
+									disabled={!usesPairDialog && creatingPairCode}
+									onClick={() => {
+										if (provider === "telegram") setTelegramPairOpen(true);
+										else if (isDiscord) setDiscordPairOpen(true);
+										else if (isWhatsApp) setWhatsappPairOpen(true);
+										else void createPairCode();
+									}}
+								>
+									{creatingPairCode ? (
+										<Spinner className="size-3.5" />
+									) : (
+										<QrCode className="size-3.5" />
+									)}
+									{creatingPairCode
+										? agentChannelSectionCopy.generating
+										: agentChannelSectionCopy.pair}
+								</Button>
+							)}
 							<ConfirmAction
 								title={agentChannelUnlinkCopy(name, agentName).title}
 								description={<p>{agentChannelUnlinkCopy(name, agentName).description}</p>}

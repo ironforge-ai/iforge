@@ -84,6 +84,7 @@ export * from "./provider-fields-form";
 export * from "./provider-model-binding";
 export * from "./query-state";
 export * from "./resource-identity";
+export * from "./resource-state-copy";
 export * from "./runtime-console";
 export * from "./runtime-ui-readiness";
 export * from "./session-agent-label";

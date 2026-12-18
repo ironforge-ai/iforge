@@ -1,11 +1,11 @@
 "use client";
 import { agentPluginsSurfaceClasses } from "@iforge/shared/ui";
-import { agentSurfaceCopy } from "@iforge/shared/view";
+import { agentSurfaceCopy, pluginStateCopy } from "@iforge/shared/view";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation, useRouter } from "@tanstack/react-router";
 import { AlertCircle, Blocks, RefreshCw } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiErrorPanel } from "@/components/api-error-panel";
 import { useSetBreadcrumbSegmentTitle } from "@/components/breadcrumb-title";
@@ -20,10 +20,13 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/u
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/search-input";
 import { Spinner } from "@/components/ui/spinner";
+import { agentReadinessState } from "@/hosted/agents/agent-readiness-state";
+import { useAgentDeployment } from "@/hosted/agents/deployment-hooks";
+import { missingProjectionBudgetSpent } from "@/hosted/hosted-agent-resolution";
 import type { HostedRuntime } from "@/hosted/runtimes";
 import { agentPluginDetailHref, agentSectionHref, parseAgentPathname } from "@/lib/agent-routes";
 import { useOpenApi } from "@/lib/api";
-import { normalizeApiError } from "@/lib/api-errors";
+import { isApiNotFoundError, normalizeApiError } from "@/lib/api-errors";
 import { shouldBlockQueryError } from "@/lib/query-state";
 import { AgentPluginCard, type AgentPluginPendingAction } from "./agent-plugin-card";
 import { AgentPluginDetail } from "./agent-plugin-detail";
@@ -41,6 +44,13 @@ import {
 	AGENT_PLUGIN_DESIRED_QUERY_KEY,
 	agentPluginDesiredStateQueryOptions,
 } from "./agent-plugin-query";
+import {
+	CloudAgentPluginsNotice,
+	InstalledPluginsReadiness,
+	isPluginRuntimeRequiredError,
+	isPluginRuntimeUnsupportedError,
+	PluginNotReadyAlert,
+} from "./agent-plugin-states";
 
 type PendingPluginMutation = {
 	name: string;
@@ -65,6 +75,16 @@ export function AgentPluginsSurface({
 	const [pending, setPending] = useState<PendingPluginMutation>(null);
 	const [query, setQuery] = useState("");
 	const [category, setCategory] = useState("all");
+	// Failure count at the last manual check, so a check that is still 404 restarts the budget.
+	const [missingBudgetBase, setMissingBudgetBase] = useState(0);
+	const [isCheckingInstalled, setIsCheckingInstalled] = useState(false);
+	const [notReadyState, setNotReadyState] = useState<{ agentId: string; name: string } | null>(
+		null,
+	);
+	const [unsupportedState, setUnsupportedState] = useState<{
+		agentId: string;
+		names: ReadonlySet<string>;
+	}>({ agentId, names: new Set() });
 	const groupState = useRef<{
 		agentId: string;
 		assignments: ReadonlyMap<string, AgentPluginGroup>;
@@ -81,8 +101,9 @@ export function AgentPluginsSurface({
 	}
 	const catalogQuery = api.useQuery("get", "/v1/plugin-catalog", {});
 	const desiredQuery = useQuery(
-		agentPluginDesiredStateQueryOptions(api, agentId, eventStreamActive),
+		agentPluginDesiredStateQueryOptions(api, agentId, eventStreamActive, missingBudgetBase),
 	);
+	const deployments = useAgentDeployment(agentId, eventStreamActive);
 	const installMutation = api.useMutation(
 		"put",
 		"/v1/agents/{agent_id}/agent-plugins/{plugin_name}",
@@ -104,19 +125,50 @@ export function AgentPluginsSurface({
 			.navigate({ href: agentSectionHref(agentId, "plugins"), replace: true, resetScroll: false })
 			.catch(() => toast.error("Couldn't return to plugins"));
 	};
+	/** P4 and P5: the two 409s that are states, not errors. Returns true when handled. */
+	const handleInstallConflict = (error: unknown, name: string): boolean => {
+		if (isPluginRuntimeRequiredError(error)) {
+			setNotReadyState({ agentId, name });
+			return true;
+		}
+		if (isPluginRuntimeUnsupportedError(error)) {
+			setUnsupportedState((current) => ({
+				agentId,
+				names: new Set([...(current.agentId === agentId ? current.names : []), name]),
+			}));
+			return true;
+		}
+		return false;
+	};
+	/**
+	 * 06.5.7 D-23/P6: an accepted install on a Cloud Agent is saved, not applied. Only a plugin
+	 * the read-back shows converged is announced as updated or ready.
+	 */
+	const announceSaved = async (name: string, updating: boolean) => {
+		const refreshed = await desiredQuery.refetch();
+		const converged = refreshed.data?.plugins.some(
+			(plugin) => plugin.plugin_name === name && plugin.convergence === "installed",
+		);
+		if (converged) {
+			toast.success(updating ? "Plugin updated" : "Plugin ready");
+		} else {
+			toast.success("Plugin saved", { description: pluginStateCopy.savedNotApplied.body });
+		}
+	};
 	const install = async (item: AgentPluginInventoryItem) => {
 		if (!item.catalog || mutationLock.current) return;
 		mutationLock.current = true;
 		setPending({ name: item.name, action: "install" });
+		setNotReadyState(null);
 		const updating = pluginHasUpdate(item);
 		try {
 			await installMutation.mutateAsync({
 				params: { path: { agent_id: agentId, plugin_name: item.name } },
 				body: { version: item.catalog.version },
 			});
-			await refreshDesired();
-			toast.success(updating ? "Plugin updated" : "Plugin installed");
+			await announceSaved(item.name, updating);
 		} catch (error) {
+			if (handleInstallConflict(error, item.name)) return;
 			toast.error(updating ? agentSurfaceCopy.couldnTUpdatePlugin : "Couldn't install plugin", {
 				description: normalizeApiError(error),
 			});
@@ -156,14 +208,15 @@ export function AgentPluginsSurface({
 		}
 		mutationLock.current = true;
 		setPending({ name: item.name, action: "retry" });
+		setNotReadyState(null);
 		try {
 			await installMutation.mutateAsync({
 				params: { path: { agent_id: agentId, plugin_name: item.name } },
 				body: { version: item.catalog.version },
 			});
-			await refreshDesired();
-			toast.success("Plugin installed");
+			await announceSaved(item.name, false);
 		} catch (error) {
+			if (handleInstallConflict(error, item.name)) return;
 			toast.error("Couldn't retry plugin", { description: normalizeApiError(error) });
 			throw error;
 		} finally {
@@ -178,14 +231,75 @@ export function AgentPluginsSurface({
 	const desiredError = shouldBlockQueryError(desiredQuery.error, desiredQuery.data)
 		? desiredQuery.error
 		: null;
-	const inventory = useMemo(
-		() =>
-			buildAgentPluginInventory(
-				catalogQuery.data?.plugins ?? [],
-				desiredError ? [] : (desiredQuery.data?.plugins ?? []),
-			),
-		[catalogQuery.data?.plugins, desiredError, desiredQuery.data?.plugins],
-	);
+	// 404 on the installed read: the agent row is not registered yet (D-19), a readiness state
+	// when a live deployment backs the agent, never the generic installed-plugins error.
+	const desiredNotFound = desiredError !== null && isApiNotFoundError(desiredError);
+	const readinessState = agentReadinessState({
+		deployment: deployments.deployment,
+		budgetSpent: missingProjectionBudgetSpent(desiredQuery.failureCount, missingBudgetBase),
+	});
+	const shownReadinessState = readinessState === "not_found" ? null : readinessState;
+	const installedReadinessShown =
+		desiredNotFound && !deployments.isLoading && shownReadinessState !== null;
+	const desiredGenericError =
+		desiredNotFound && (deployments.isLoading || installedReadinessShown) ? null : desiredError;
+	const checkInstalled = () => {
+		if (isCheckingInstalled) return;
+		setMissingBudgetBase(desiredQuery.failureCount);
+		setIsCheckingInstalled(true);
+		void Promise.allSettled([desiredQuery.refetch(), deployments.refetch()]).finally(() =>
+			setIsCheckingInstalled(false),
+		);
+	};
+	const installedReadiness: ReactNode =
+		installedReadinessShown && shownReadinessState ? (
+			<InstalledPluginsReadiness
+				state={shownReadinessState}
+				agentHref={agentSectionHref(agentId)}
+				isChecking={isCheckingInstalled}
+				onCheck={checkInstalled}
+			/>
+		) : null;
+	const unsupportedNames = unsupportedState.agentId === agentId ? unsupportedState.names : null;
+	const inventory = useMemo(() => {
+		const built = buildAgentPluginInventory(
+			catalogQuery.data?.plugins ?? [],
+			desiredError ? [] : (desiredQuery.data?.plugins ?? []),
+		);
+		if (!unsupportedNames?.size) return built;
+		// P5: a 409 plugin_runtime_not_supported is the server saying this runtime is not listed.
+		return built.map((item) =>
+			item.catalog && unsupportedNames.has(item.name)
+				? {
+						...item,
+						catalog: {
+							...item.catalog,
+							runtimes: item.catalog.runtimes.filter((value) => value !== runtime),
+						},
+					}
+				: item,
+		);
+	}, [
+		catalogQuery.data?.plugins,
+		desiredError,
+		desiredQuery.data?.plugins,
+		unsupportedNames,
+		runtime,
+	]);
+	const notReadyName = notReadyState?.agentId === agentId ? notReadyState.name : null;
+	const notReadyAlert = notReadyName ? (
+		<PluginNotReadyAlert
+			isRetrying={pending?.name === notReadyName}
+			onRetry={() => {
+				const item = inventory.find((entry) => entry.name === notReadyName);
+				if (item) void install(item).catch(() => undefined);
+			}}
+		/>
+	) : null;
+	const installedEmpty =
+		desiredError === null &&
+		desiredQuery.data !== undefined &&
+		desiredQuery.data.plugins.length === 0;
 	const initialLoading =
 		(desiredQuery.data === undefined && !desiredError) ||
 		(catalogQuery.data === undefined && !catalogError);
@@ -243,21 +357,25 @@ export function AgentPluginsSurface({
 	return (
 		<div data-hosted="true" data-v2="true" className={agentPluginsSurfaceClasses.root}>
 			{selectedItem ? (
-				<AgentPluginDetail
-					item={selectedItem}
-					runtime={runtime}
-					catalogError={catalogError}
-					pendingAction={pending?.name === selectedItem.name ? pending.action : null}
-					desiredStateError={desiredError !== null}
-					desiredStateRetrying={desiredQuery.isFetching}
-					mutationsBlocked={pending !== null}
-					onBack={closePlugin}
-					onInstall={install}
-					onRemove={remove}
-					onRetry={retry}
-					onRetryCatalog={() => void catalogQuery.refetch()}
-					onRetryDesired={() => void desiredQuery.refetch()}
-				/>
+				<>
+					{notReadyAlert}
+					<AgentPluginDetail
+						item={selectedItem}
+						runtime={runtime}
+						catalogError={catalogError}
+						pendingAction={pending?.name === selectedItem.name ? pending.action : null}
+						desiredStateError={desiredGenericError !== null}
+						installedReadiness={installedReadiness}
+						desiredStateRetrying={desiredQuery.isFetching}
+						mutationsBlocked={pending !== null}
+						onBack={closePlugin}
+						onInstall={install}
+						onRemove={remove}
+						onRetry={retry}
+						onRetryCatalog={() => void catalogQuery.refetch()}
+						onRetryDesired={() => void desiredQuery.refetch()}
+					/>
+				</>
 			) : (
 				<>
 					<PageHeader
@@ -269,6 +387,8 @@ export function AgentPluginsSurface({
 							</IconChip>
 						}
 					/>
+					<CloudAgentPluginsNotice />
+					{notReadyAlert}
 					{initialLoading ? (
 						<AgentPluginGridSkeleton />
 					) : (
@@ -276,7 +396,9 @@ export function AgentPluginsSurface({
 							inventory={inventory}
 							runtime={runtime}
 							catalogError={catalogError}
-							desiredError={desiredError}
+							desiredError={desiredGenericError}
+							installedReadiness={installedReadiness}
+							installedEmpty={installedEmpty}
 							desiredRetrying={desiredQuery.isFetching}
 							pending={pending}
 							query={query}
@@ -304,6 +426,8 @@ function AgentPluginCatalog({
 	runtime,
 	catalogError,
 	desiredError,
+	installedReadiness,
+	installedEmpty,
 	desiredRetrying,
 	pending,
 	query,
@@ -323,6 +447,8 @@ function AgentPluginCatalog({
 	runtime: HostedRuntime;
 	catalogError: unknown | null;
 	desiredError: unknown | null;
+	installedReadiness: ReactNode;
+	installedEmpty: boolean;
 	desiredRetrying: boolean;
 	pending: PendingPluginMutation;
 	query: string;
@@ -371,7 +497,10 @@ function AgentPluginCatalog({
 				title="Couldn't load installed plugins"
 			/>
 		) : (
-			<EmptyState icon={Blocks} title="No plugins available" />
+			<>
+				{installedReadiness}
+				<EmptyState icon={Blocks} title="No plugins available" />
+			</>
 		);
 	}
 
@@ -415,6 +544,14 @@ function AgentPluginCatalog({
 					error={catalogError}
 					onRetry={onRetryCatalog}
 					title="Couldn't load available plugins"
+				/>
+			) : null}
+			{installedReadiness}
+			{installedEmpty && !query.trim() && category === "all" ? (
+				<EmptyState
+					variant="inset"
+					title={pluginStateCopy.installedEmpty.title}
+					description={pluginStateCopy.installedEmpty.body}
 				/>
 			) : null}
 			{groups.map((group) =>

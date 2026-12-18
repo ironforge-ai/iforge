@@ -1404,9 +1404,19 @@ async def test_create_tool_router_mcp_session_uses_canonical_sdk_off_event_loop(
 
     class FakeSessions:
         def create(
-            self, *, user_id: str, mcp: bool, multi_account: ToolRouterMultiAccountConfig
+            self,
+            *,
+            user_id: str,
+            mcp: bool,
+            multi_account: ToolRouterMultiAccountConfig,
+            toolkits: list[str],
         ) -> _FakeToolRouterSession:
-            kwargs = {"user_id": user_id, "mcp": mcp, "multi_account": multi_account}
+            kwargs = {
+                "user_id": user_id,
+                "mcp": mcp,
+                "multi_account": multi_account,
+                "toolkits": toolkits,
+            }
             calls.append({"kwargs": kwargs, "thread": threading.get_ident()})
             return _FakeToolRouterSession(
                 mcp=_FakeMcpConfig(
@@ -1429,6 +1439,8 @@ async def test_create_tool_router_mcp_session_uses_canonical_sdk_off_event_loop(
         "user_id": "clerk_user_123",
         "mcp": True,
         "multi_account": {"enable": True, "require_explicit_selection": False},
+        # 06.5.7 D-09: the shipped allowlist, sorted.
+        "toolkits": ["github", "gmail", "googlecalendar", "googledrive", "notion", "slack"],
     }
     assert calls[0]["thread"] != event_loop_thread
     assert session.url == "https://app.composio.dev/tool_router/v3/trs_test/mcp"
@@ -1467,9 +1479,14 @@ async def test_create_tool_router_mcp_session_fails_closed_on_invalid_sdk_contra
 
     class FakeSessions:
         def create(
-            self, *, user_id: str, mcp: bool, multi_account: ToolRouterMultiAccountConfig
+            self,
+            *,
+            user_id: str,
+            mcp: bool,
+            multi_account: ToolRouterMultiAccountConfig,
+            toolkits: list[str],
         ) -> _FakeToolRouterSession:
-            assert user_id and mcp is True
+            assert user_id and mcp is True and toolkits
             return _FakeToolRouterSession(mcp=config)
 
     monkeypatch.setattr(

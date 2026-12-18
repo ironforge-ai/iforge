@@ -28,6 +28,11 @@ import { AccountAliasDialog } from "@/components/connectors/account-alias-dialog
 import { getConnectorAuthFlow } from "@/components/connectors/auth-flow.logic";
 import { ConnectorConnectAction } from "@/components/connectors/connector-connect-action";
 import { ConnectorIcon } from "@/components/connectors/connector-icon";
+import {
+	ConnectorsNotConfiguredState,
+	ConnectorUnavailableState,
+	connectorDetailUnavailableState,
+} from "@/components/connectors/connectors-states";
 import { DashboardSection, DashboardSectionHeader } from "@/components/dashboard/section";
 import { DetailBackLink } from "@/components/detail/back-link";
 import { EmptyState } from "@/components/empty-state";
@@ -40,7 +45,6 @@ import { ConfirmAction } from "@/components/ui/confirm-action";
 import { SearchInput } from "@/components/ui/search-input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
-import { isApiNotFoundError } from "@/lib/api-errors";
 import type { ConnectorTool } from "@/lib/api-schemas";
 import {
 	useAvailableApp,
@@ -239,15 +243,18 @@ function ConnectorDetail({ name, scope }: { name: string; scope: ResourceNavigat
 
 	// Saved accounts remain manageable even when catalog metadata is unavailable.
 	if (!app && appConnections.length === 0) {
-		const appNotFound = isApiNotFoundError(appQ.error) || !appQ.error;
+		const unavailable = connectorDetailUnavailableState(appQ.error);
 		return (
 			<div className={cn(CENTERED_PAGE_WIDTH_CLASS.page, "flex flex-col gap-4 px-4 lg:px-6")}>
 				<DetailBackLink href={collectionTarget.href} label={collectionTarget.label} />
-				{appNotFound ? (
-					<EmptyState
-						icon={Plug}
-						title="Connector unavailable"
-						description="This connector is no longer available."
+				{unavailable === "not_allowlisted" ? (
+					<ConnectorUnavailableState />
+				) : unavailable === "not_configured" ? (
+					<ConnectorsNotConfiguredState
+						isChecking={appQ.isFetching}
+						onCheck={() => {
+							void appQ.refetch();
+						}}
 					/>
 				) : (
 					<ApiErrorPanel

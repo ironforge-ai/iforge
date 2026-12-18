@@ -237,3 +237,52 @@ async def test_late_session_creation_never_publishes_after_timeout_or_cancellati
         await asyncio.gather(task, return_exceptions=True)
     assert not composio._tool_router_session_cache
     assert not composio._tool_router_session_creations
+
+
+@pytest.mark.asyncio
+async def test_tool_router_session_is_limited_to_the_allowlist(monkeypatch):
+    # 06.5.7 D-09: the agent-facing session can only reach the allowlisted toolkits.
+    calls: list[dict] = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(
+            mcp=SimpleNamespace(type="http", url="https://composio.test/mcp", headers={"x": "y"})
+        )
+
+    monkeypatch.setattr(composio.settings, "composio_toolkit_allowlist", " Slack,GMAIL ,, ")
+    monkeypatch.setattr(
+        composio,
+        "get_composio_sdk",
+        lambda: SimpleNamespace(sessions=SimpleNamespace(create=create)),
+    )
+
+    await composio._create_tool_router_mcp_session("clerk_user_123")
+
+    assert calls == [
+        {
+            "user_id": "clerk_user_123",
+            "mcp": True,
+            "multi_account": {"enable": True, "require_explicit_selection": False},
+            "toolkits": ["gmail", "slack"],
+        }
+    ]
+
+
+@pytest.mark.asyncio
+async def test_tool_router_session_is_not_created_for_an_empty_allowlist(monkeypatch):
+    calls: list[dict] = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+
+    monkeypatch.setattr(composio.settings, "composio_toolkit_allowlist", "")
+    monkeypatch.setattr(
+        composio,
+        "get_composio_sdk",
+        lambda: SimpleNamespace(sessions=SimpleNamespace(create=create)),
+    )
+
+    with pytest.raises(composio.ComposioConfigurationError):
+        await composio._create_tool_router_mcp_session("clerk_user_123")
+    assert calls == []

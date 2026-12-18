@@ -839,6 +839,11 @@ async def _create_tool_router_mcp_session(
 ) -> ComposioMcpSession:
     from composio import exceptions as composio_exceptions
 
+    # 06.5.7 D-09: the agent can reach only the allowlisted toolkits. An empty allowlist offers
+    # nothing, so no session is created and the route maps the not-configured error.
+    toolkits = sorted(settings.composio_toolkit_allowlist_slugs())
+    if not toolkits:
+        raise ComposioConfigurationError("No Composio toolkits are allowlisted")
     sdk = get_composio_sdk()
     try:
         # Cancelling to_thread cannot stop the sync SDK, but its late result is
@@ -850,6 +855,7 @@ async def _create_tool_router_mcp_session(
                 user_id=user_id,
                 mcp=True,
                 multi_account={"enable": True, "require_explicit_selection": False},
+                toolkits=toolkits,
             )
     except TimeoutError:
         raise ComposioProviderError(ComposioFailure("timeout")) from None
@@ -896,7 +902,11 @@ def _high_level_sdk_failure(exc: HighLevelComposioError) -> ComposioFailure:
 async def get_connected_accounts(user_id: str) -> list[ConnectorConnectionResponse]:
     """List active connected accounts for a Composio user."""
     accounts = await _get_active_connected_accounts(user_id)
-    return [_serialize_connected_account(account) for account in accounts]
+    return [
+        _serialize_connected_account(account)
+        for account in accounts
+        if toolkit_allowed(account.toolkit.slug)
+    ]
 
 
 async def _get_active_connected_accounts(user_id: str) -> list[_ConnectedAccount]:
@@ -909,7 +919,9 @@ async def _get_active_connected_accounts(user_id: str) -> list[_ConnectedAccount
 async def get_all_connected_accounts(user_id: str) -> list[ConnectorConnectionResponse]:
     """List all owned accounts for lifecycle management, including expired accounts."""
     return [
-        _serialize_connected_account(account) for account in await _list_connected_accounts(user_id)
+        _serialize_connected_account(account)
+        for account in await _list_connected_accounts(user_id)
+        if toolkit_allowed(account.toolkit.slug)
     ]
 
 
@@ -1743,6 +1755,17 @@ _toolkits_cache_at: datetime | None = None
 _toolkits_cache_lock = asyncio.Lock()
 
 
+def toolkit_allowed(slug: str | None) -> bool:
+    """True when iforge offers this Composio toolkit (06.5.7 D-09).
+
+    The allowlist is a security boundary, not a view: it is compared case-folded and an empty
+    allowlist allows nothing.
+    """
+    if not slug:
+        return False
+    return slug.casefold() in settings.composio_toolkit_allowlist_slugs()
+
+
 async def _get_all_toolkits() -> list[_Toolkit]:
     """Fetch and cache the Composio toolkit catalog."""
     global _toolkits_cache, _toolkits_cache_at
@@ -1783,6 +1806,8 @@ async def _get_all_toolkits() -> list[_Toolkit]:
                 raise ComposioProtocolError("Composio returned a repeated catalog cursor")
             seen_cursors.add(cursor)
 
+        # The one catalog choke point: every reader of the cache sees only allowlisted toolkits.
+        toolkits = [toolkit for toolkit in toolkits if toolkit_allowed(toolkit.slug)]
         _toolkits_cache = toolkits
         _toolkits_cache_at = now
         return toolkits

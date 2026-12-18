@@ -12,6 +12,7 @@ import {
 	Server,
 	Tag,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { ApiErrorPanel } from "@/components/api-error-panel";
 import { DetailMeta, DetailStats } from "@/components/detail/layout";
 import { IconChip } from "@/components/icon-chip";
@@ -34,6 +35,7 @@ export function AgentPluginDetail({
 	runtime,
 	catalogError,
 	desiredStateError,
+	installedReadiness = null,
 	desiredStateRetrying,
 	pendingAction,
 	mutationsBlocked,
@@ -48,6 +50,8 @@ export function AgentPluginDetail({
 	runtime: HostedRuntime;
 	catalogError: unknown | null;
 	desiredStateError: boolean;
+	/** P2: shown in place of the installed-read error when the agent is still registering. */
+	installedReadiness?: ReactNode;
 	desiredStateRetrying: boolean;
 	pendingAction: AgentPluginPendingAction;
 	mutationsBlocked: boolean;
@@ -78,6 +82,7 @@ export function AgentPluginDetail({
 					title="Store details unavailable"
 				/>
 			) : null}
+			{installedReadiness}
 			{desiredStateError ? (
 				<Alert>
 					<AlertCircle />

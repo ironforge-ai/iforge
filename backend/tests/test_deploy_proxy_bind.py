@@ -224,3 +224,20 @@ def test_no_destination_config_exists() -> None:
     assert WEB_DEPLOY_CONFIG.is_file(), "config/deploy.web.yml does not exist"
     for name in ("deploy.production.yml", "deploy.web.production.yml"):
         assert not (REPO_ROOT / "config" / name).exists(), name
+
+
+def test_workload_signing_secrets_are_named() -> None:
+    """06.5.7 D-01: production can issue workload tokens only if the backend is handed a signing
+    key. The config names the two secrets and the iforge issuer; no value is ever in this repo."""
+    env = top_level_block(_config_lines(DEPLOY_CONFIG), "env")
+    clear = _key_children(env, "clear")
+    secrets = _key_children(env, "secret")
+    assert len(clear) == 1 and len(secrets) == 1
+    secret_names = _list_items(secrets[0])
+
+    for name in ("PLATFORM_WORKLOAD_SIGNING_KEY_REFS", "PLATFORM_WORKLOAD_SIGNING_KEY_PEM"):
+        assert name in secret_names, f"env.secret does not name {name}"
+        assert not any(line.startswith(f"{name}:") for line in clear[0]), (
+            f"{name} must not be a clear env value"
+        )
+    assert "PLATFORM_WORKLOAD_ISSUER: iforge-cloud-platform" in clear[0]

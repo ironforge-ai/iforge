@@ -4,6 +4,7 @@ import { AlertCircle, Check, Clock3, Plus, RefreshCw, Trash2 } from "lucide-reac
 import { Button } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Spinner } from "@/components/ui/spinner";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
 import {
 	type AgentPluginActionState,
@@ -55,9 +56,18 @@ export function AgentPluginActions({
 }) {
 	const title = pluginDisplayName(item);
 	const removing = pendingAction === "remove";
+	// A saved plugin on a Cloud Agent has no primary action (06.5.7 D-23); the chip carries its
+	// state so the card never goes silent about a plugin that is saved but not running.
+	const savedChip =
+		!state.primaryAction && item.desired?.convergence === "not_observed" ? state.status : null;
 
 	return (
 		<div data-hosted="true" data-v2="true" className="contents">
+			{savedChip ? (
+				<StatusBadge status={savedChip.tone} title={savedChip.description}>
+					{savedChip.label}
+				</StatusBadge>
+			) : null}
 			<AgentPluginPrimaryButton
 				item={item}
 				state={state}

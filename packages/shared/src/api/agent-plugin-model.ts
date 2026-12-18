@@ -38,6 +38,22 @@ export type AgentPluginPrimaryAction = {
 	label: string;
 };
 
+/**
+ * 06.5.7 D-23: Cloud Agents have no plugin manifest consumer yet, so a saved plugin stays
+ * `not_observed` forever and cannot progress. Surfaces that render a Cloud Agent opt in with
+ * `{ cloudAgent: true }` so the UI never implies success or imminent success. The follow-on
+ * phase that wires a consumer removes this option. Connected Agents keep the default behaviour.
+ */
+export type AgentPluginSurfaceOptions = {
+	cloudAgent?: boolean;
+	/** Visible reason when a catalog entry omits the agent's runtime (UI-SPEC P5). */
+	runtimeUnsupportedReason?: (runtime: HostedRuntime) => string;
+};
+
+const SAVED_NOT_APPLIED_LABEL = "Saved, not applied";
+const SAVED_NOT_APPLIED_DESCRIPTION =
+	"iforge saved this plugin for the agent. It won't run until plugin support reaches Cloud Agents.";
+
 const EXACT_SEMVER_PATTERN =
 	/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
@@ -153,7 +169,10 @@ export function agentPluginIsStalled(
 export function agentPluginRefetchInterval(
 	plugins: readonly AgentPluginDesiredState[] | null | undefined,
 	now: Date = new Date(),
+	options: AgentPluginSurfaceOptions = {},
 ): number | false {
+	// A saved plugin on a Cloud Agent cannot change outcome, so there is nothing to poll for.
+	if (options.cloudAgent) return false;
 	if (!plugins?.some((plugin) => plugin.convergence === "not_observed")) return false;
 	return plugins.some(
 		(plugin) => plugin.convergence === "not_observed" && !agentPluginIsStalled(plugin, now),
@@ -165,6 +184,7 @@ export function agentPluginRefetchInterval(
 export function agentPluginInstallability(
 	entry: AgentPluginCatalogEntry,
 	runtime: HostedRuntime,
+	options: AgentPluginSurfaceOptions = {},
 ): AgentPluginInstallability {
 	if (!entry.installable) {
 		switch (entry.installability_reason) {
@@ -192,7 +212,9 @@ export function agentPluginInstallability(
 		return {
 			installable: false,
 			label: "Unavailable",
-			reason: "This plugin is not compatible with this agent.",
+			reason:
+				options.runtimeUnsupportedReason?.(runtime) ??
+				"This plugin is not compatible with this agent.",
 		};
 	}
 	return { installable: true, label: "Install", reason: null };
@@ -201,6 +223,7 @@ export function agentPluginInstallability(
 export function agentPluginStatusPresentation(
 	desired: AgentPluginDesiredState,
 	now: Date = new Date(),
+	options: AgentPluginSurfaceOptions = {},
 ): {
 	label: string;
 	tone: StatusTone;
@@ -220,6 +243,13 @@ export function agentPluginStatusPresentation(
 				description: observationErrorDescription(desired.observation_error_code),
 			};
 		case "not_observed":
+			if (options.cloudAgent) {
+				return {
+					label: SAVED_NOT_APPLIED_LABEL,
+					tone: "warning",
+					description: SAVED_NOT_APPLIED_DESCRIPTION,
+				};
+			}
 			return agentPluginIsStalled(desired, now)
 				? {
 						label: "Waiting for agent",
@@ -236,15 +266,18 @@ export function agentPluginStatusPresentation(
 	}
 }
 
-export function agentPluginOverviewState({
-	plugins,
-	isLoading,
-	error,
-}: {
-	plugins?: readonly AgentPluginDesiredState[];
-	isLoading: boolean;
-	error: unknown;
-}): AgentPluginOverviewState {
+export function agentPluginOverviewState(
+	{
+		plugins,
+		isLoading,
+		error,
+	}: {
+		plugins?: readonly AgentPluginDesiredState[];
+		isLoading: boolean;
+		error: unknown;
+	},
+	options: AgentPluginSurfaceOptions = {},
+): AgentPluginOverviewState {
 	if (isLoading) return { kind: "loading" };
 	if (error) return { kind: "error" };
 	if (!plugins?.length) return { kind: "ready", description: "No plugins installed" };
@@ -269,7 +302,7 @@ export function agentPluginOverviewState({
 		kind: "ready",
 		description: [
 			installed ? `${installed} installed` : null,
-			pending ? `${pending} pending` : null,
+			pending ? `${pending} ${options.cloudAgent ? "saved, not applied" : "pending"}` : null,
 			failed ? `${failed} failed` : null,
 		]
 			.filter((value): value is string => value !== null)
@@ -290,9 +323,12 @@ export function agentPluginActionState(
 	item: AgentPluginInventoryItem,
 	runtime: HostedRuntime,
 	now: Date = new Date(),
+	options: AgentPluginSurfaceOptions = {},
 ): AgentPluginActionState {
-	const status = item.desired ? agentPluginStatusPresentation(item.desired, now) : null;
-	const installability = item.catalog ? agentPluginInstallability(item.catalog, runtime) : null;
+	const status = item.desired ? agentPluginStatusPresentation(item.desired, now, options) : null;
+	const installability = item.catalog
+		? agentPluginInstallability(item.catalog, runtime, options)
+		: null;
 	const hasUpdate = pluginHasUpdate(item);
 	const installFailed = item.desired?.convergence === "failed";
 	const canInstall = Boolean(
@@ -312,9 +348,12 @@ export function agentPluginActionState(
 	} else {
 		switch (item.desired.convergence) {
 			case "not_observed":
-				primaryAction = agentPluginIsStalled(item.desired, now)
-					? { kind: "waiting", label: "Waiting for agent" }
-					: { kind: "installing", label: "Installing…" };
+				// Cloud Agents: the chip carries the saved state; no installing/waiting/retry action.
+				primaryAction = options.cloudAgent
+					? null
+					: agentPluginIsStalled(item.desired, now)
+						? { kind: "waiting", label: "Waiting for agent" }
+						: { kind: "installing", label: "Installing…" };
 				break;
 			case "failed":
 				primaryAction = canRetry

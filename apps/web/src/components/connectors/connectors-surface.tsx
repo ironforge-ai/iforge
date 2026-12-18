@@ -4,10 +4,10 @@ import { connectorsSurfaceClasses } from "@iforge/shared/ui";
 import {
 	connectorsActiveLabel,
 	connectorsAvailableLabel,
-	connectorsEmptyCopy,
 	getProjectResourceDefinition,
 	LIBRARY_COPY,
 } from "@iforge/shared/view";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Plug } from "lucide-react";
 import { parseAsString, useQueryState } from "nuqs";
 import { type ReactNode, Suspense, useEffect, useMemo } from "react";
@@ -18,6 +18,10 @@ import {
 	ConnectorCardSkeleton,
 } from "@/components/connectors/connector-card";
 import { ConnectorConnectAction } from "@/components/connectors/connector-connect-action";
+import {
+	ConnectorsNotConfiguredState,
+	connectorsListContent,
+} from "@/components/connectors/connectors-states";
 import { EmptyState } from "@/components/empty-state";
 import { ListToolbar } from "@/components/list-toolbar";
 import { PageHeader } from "@/components/page-header";
@@ -28,6 +32,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/search-input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useOpenApi } from "@/lib/api";
+import { capabilitiesQueryOptions } from "@/lib/capabilities-queries";
 import {
 	CONNECTOR_CATALOG_PAGE_SIZE,
 	type ConnectorAvailableApp,
@@ -143,6 +149,10 @@ function ConnectorsList({
 		search: debouncedQuery || undefined,
 	});
 	const connected = useConnectedAppCards();
+	// An unloaded or failed capabilities read never hides a working catalog:
+	// only an explicit `false` means the backend has no connector credentials.
+	const capabilitiesQ = useQuery(capabilitiesQueryOptions(useOpenApi()));
+	const configured = capabilitiesQ.data?.connectors_configured !== false;
 	const pageData = catalogQ.data;
 	const isCatalogLoading = catalogQ.isLoading;
 	const catalogError = shouldBlockQueryError(catalogQ.error, pageData) ? catalogQ.error : null;
@@ -179,6 +189,7 @@ function ConnectorsList({
 	// otherwise a connections-fetch failure makes the section silently
 	// disappear and the user has no signal anything went wrong.
 	const showConnectedRail =
+		configured &&
 		!debouncedQuery &&
 		(connected.isLoading || connected.connections.length > 0 || !!connectedError);
 	const headerStatus =
@@ -238,6 +249,12 @@ function ConnectorsList({
 				isLoading={isCatalogLoading}
 				error={catalogError}
 				query={debouncedQuery}
+				configured={configured}
+				isCheckingConfiguration={capabilitiesQ.isFetching}
+				onCheckConfiguration={() => {
+					void capabilitiesQ.refetch();
+					void catalogQ.refetch();
+				}}
 				onRetry={() => {
 					void catalogQ.refetch();
 				}}
@@ -312,6 +329,9 @@ function CatalogSection({
 	isLoading,
 	error,
 	query,
+	configured,
+	isCheckingConfiguration,
+	onCheckConfiguration,
 	onRetry,
 	onPrev,
 	onNext,
@@ -325,16 +345,27 @@ function CatalogSection({
 	isLoading: boolean;
 	error: Error | null;
 	query: string;
+	configured: boolean;
+	isCheckingConfiguration: boolean;
+	onCheckConfiguration: () => void;
 	onRetry: () => void;
 	onPrev: () => void;
 	onNext: () => void;
 	scope: ResourceNavigationScope;
 }) {
-	const count = !isLoading && total > 0 ? connectorsAvailableLabel(total) : undefined;
+	const count = configured && !isLoading && total > 0 ? connectorsAvailableLabel(total) : undefined;
+	const body = connectorsListContent({ configured, error, isLoading, items, query });
 	let content: ReactNode;
-	if (error) {
+	if (body.kind === "not_configured") {
+		content = (
+			<ConnectorsNotConfiguredState
+				isChecking={isCheckingConfiguration}
+				onCheck={onCheckConfiguration}
+			/>
+		);
+	} else if (body.kind === "error") {
 		content = <ApiErrorPanel error={error} onRetry={onRetry} title="Couldn't load connectors" />;
-	} else if (isLoading) {
+	} else if (body.kind === "loading") {
 		content = (
 			<div className={CONNECTOR_GRID_CLASS}>
 				{Array.from({ length: 16 }).map((_, i) => (
@@ -342,14 +373,8 @@ function CatalogSection({
 				))}
 			</div>
 		);
-	} else if (items.length === 0) {
-		content = (
-			<EmptyState
-				icon={Plug}
-				title={connectorsEmptyCopy(query).title}
-				description={connectorsEmptyCopy(query).description}
-			/>
-		);
+	} else if (body.kind === "empty") {
+		content = <EmptyState icon={Plug} title={body.title} description={body.body} />;
 	} else {
 		content = (
 			<>

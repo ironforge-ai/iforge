@@ -6,6 +6,7 @@ import httpx
 import pytest
 
 import app.services.memory_provider_mem0 as mem0_adapter
+from app.core.config import settings
 
 
 @pytest.mark.asyncio
@@ -17,6 +18,30 @@ async def test_capabilities_includes_builtin_always(client: httpx.AsyncClient):
     assert "builtin" in body["memory_providers"], (
         "BuiltinProvider must always be available — it's the default."
     )
+
+
+@pytest.mark.asyncio
+async def test_capabilities_reports_connectors_unconfigured(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(settings, "composio_api_key", "")
+    r = await client.get("/v1/capabilities")
+    assert r.status_code == 200, r.text
+    assert r.json()["connectors_configured"] is False
+
+
+@pytest.mark.asyncio
+async def test_capabilities_reports_connectors_configured(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(settings, "composio_api_key", "test-key")
+    r = await client.get("/v1/capabilities")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["connectors_configured"] is True
+    # Additive only: the existing field is unchanged and the key never names the vendor or leaks.
+    assert set(body) == {"memory_providers", "connectors_configured"}
+    assert "test-key" not in r.text
 
 
 def _patch_mem0_available(monkeypatch, *, available: bool) -> None:

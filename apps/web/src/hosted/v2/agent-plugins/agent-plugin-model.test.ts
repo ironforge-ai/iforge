@@ -73,7 +73,7 @@ describe("Agent Plugin model", () => {
 				isLoading: false,
 				error: null,
 			}),
-		).toEqual({ kind: "ready", description: "2 installed · 1 pending · 1 failed" });
+		).toEqual({ kind: "ready", description: "2 installed · 1 saved, not applied · 1 failed" });
 	});
 
 	test("merges Store and desired state without dropping historical installations", () => {
@@ -124,7 +124,7 @@ describe("Agent Plugin model", () => {
 		expect(agentPluginStatusPresentation(desired("sui"), now).label).toBe("Installed");
 		expect(
 			agentPluginStatusPresentation(desired("sui", { convergence: "not_observed" }), now).label,
-		).toBe("Installing");
+		).toBe("Saved, not applied");
 		expect(
 			agentPluginStatusPresentation(
 				desired("sui", {
@@ -139,14 +139,14 @@ describe("Agent Plugin model", () => {
 		});
 	});
 
-	test("distinguishes a stalled install from an active one", () => {
+	test("reads a stalled and an active install alike on Cloud Agents", () => {
 		const pending = desired("sui", { convergence: "not_observed" });
-		expect(agentPluginStatusPresentation(pending, new Date("2026-08-16T00:05:00Z")).label).toBe(
-			"Installing",
-		);
-		expect(agentPluginStatusPresentation(pending, new Date("2026-08-16T00:11:00Z")).label).toBe(
-			"Waiting for agent",
-		);
+		for (const at of ["2026-08-16T00:05:00Z", "2026-08-16T00:11:00Z"]) {
+			expect(agentPluginStatusPresentation(pending, new Date(at))).toMatchObject({
+				label: "Saved, not applied",
+				tone: "warning",
+			});
+		}
 	});
 
 	test("keeps one primary action coherent across the install lifecycle", () => {
@@ -157,13 +157,11 @@ describe("Agent Plugin model", () => {
 				.primaryAction;
 
 		expect(actionFor(null)).toEqual({ kind: "install", label: "Install" });
-		expect(actionFor(desired("sui", { convergence: "not_observed" }))).toEqual({
-			kind: "installing",
-			label: "Installing…",
-		});
+		// Cloud Agents: the chip carries the saved state, so no installing, waiting or retry action.
+		expect(actionFor(desired("sui", { convergence: "not_observed" }))).toBeNull();
 		expect(
 			actionFor(desired("sui", { convergence: "not_observed" }), new Date("2026-08-16T00:11:00Z")),
-		).toEqual({ kind: "waiting", label: "Waiting for agent" });
+		).toBeNull();
 		expect(actionFor(desired("sui", { version: "2.0.0" }))).toEqual({
 			kind: "installed",
 			label: "Installed",
@@ -198,7 +196,7 @@ describe("Agent Plugin model", () => {
 		).toEqual({
 			installable: false,
 			label: "Unavailable",
-			reason: "This plugin is not compatible with this agent.",
+			reason: "This plugin doesn't support Hermes agents.",
 		});
 		expect(
 			agentPluginInstallability(

@@ -200,6 +200,8 @@ async def test_connector_route_fetch_boundary(monkeypatch, caplog, route, failur
 
     app.dependency_overrides[require_user_auth_short_session] = auth
     monkeypatch.setattr(connectors.settings, "composio_api_key", "config-secret")
+    # 06.5.7 D-09: the per-toolkit route answers 404 for a toolkit outside the allowlist.
+    monkeypatch.setattr(connectors.settings, "composio_toolkit_allowlist", "example")
 
     async def fetch(*_args, **_kwargs):
         nonlocal elapsed

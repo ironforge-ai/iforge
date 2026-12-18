@@ -346,6 +346,11 @@ env:
     LLM_BASE_URL: 'https://api.redpill.ai/v1'
     LLM_MODEL: gpt-4o-mini
     MEMORY_EMBEDDING_MODEL: text-embedding-3-small
+    # 06.5.7 D-01: the `iss` of the platform workload access tokens. Set to an iforge value before
+    # any workload client exists, so no client or token is ever issued against the upstream default
+    # in production and nothing has to move; the default stays carved out in
+    # config/rebrand-allowlist.txt for other deployments.
+    PLATFORM_WORKLOAD_ISSUER: iforge-cloud-platform
   secret:
     - ADMIN_API_KEY
     - METRICS_BEARER_TOKEN
@@ -368,3 +373,9 @@ env:
     - DEPLOY_API_KEY
     - METRICS_BEARER_TOKEN
     - POSTHOG_API_KEY
+    # 06.5.7 D-01: the workload OAuth signing key. _REFS is a JSON map
+    # {"sha256:<signing_key_reference of the public key>": "env://PLATFORM_WORKLOAD_SIGNING_KEY_PEM"}
+    # and _PEM is the ES256 private key PEM with escaped newlines, which the env:// resolver
+    # unescapes. Names only here; the values live in the release checkout's .kamal/secrets.
+    - PLATFORM_WORKLOAD_SIGNING_KEY_REFS
+    - PLATFORM_WORKLOAD_SIGNING_KEY_PEM

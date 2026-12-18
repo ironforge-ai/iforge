@@ -5836,6 +5836,8 @@ export interface components {
         CapabilitiesResponse: {
             /** Memory Providers */
             memory_providers: string[];
+            /** Connectors Configured */
+            connectors_configured: boolean;
         };
         /** CatalogComponents */
         CatalogComponents: {

@@ -296,6 +296,7 @@ async def test_connector_creation_emits_once_and_repeated_reads_never_capture(
         pass
 
     monkeypatch.setattr(settings, "composio_api_key", "test-provider-key")
+    monkeypatch.setattr(settings, "composio_toolkit_allowlist", "fixture")
     monkeypatch.setattr(connectors, "connect_with_credentials", create)
     monkeypatch.setattr(connectors, "get_owned_account", owned)
     monkeypatch.setattr(connectors, "get_all_connected_accounts", accounts)
@@ -362,6 +363,7 @@ async def test_connector_analytics_metadata_failure_keeps_success_response(
         raise ComposioProtocolError("PRIVATE")
 
     monkeypatch.setattr(settings, "composio_api_key", "test-provider-key")
+    monkeypatch.setattr(settings, "composio_toolkit_allowlist", "fixture")
     monkeypatch.setattr(connectors, "connect_with_credentials", create)
     monkeypatch.setattr(connectors, "get_owned_account", owned)
     result = await connectors.connect_credentials(

@@ -4,6 +4,7 @@ import { channelDetailCopy, channelRemovalCopy, pairedChatsCopy } from "@iforge/
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { toast } from "sonner";
+import { isChannelLinkNotReadyError } from "@/hosted/agents/hosted-channel-states";
 import { activeAgentLinkForAccount } from "@/hosted/v2/channels/agent-channel-cards.logic";
 import { normalizeAgentChannelLinks } from "@/hosted/v2/channels/channel-edit-client.logic";
 import { CHANNEL_HEALTH_REFETCH_INTERVAL_MS } from "@/hosted/v2/channels/channel-health-query";
@@ -242,7 +243,8 @@ export function useCreateChannel() {
 				"id" | "name" | "provider" | "webhook_url" | "agent_link_id" | "agent_id"
 			>;
 		} catch (error) {
-			toastApiError("Couldn't add Custom bot")(error);
+			// A not-ready runtime is shown inline by the dialog (C4), not as a toast.
+			if (!isChannelLinkNotReadyError(error)) toastApiError("Couldn't add Custom bot")(error);
 			throw error;
 		}
 	});

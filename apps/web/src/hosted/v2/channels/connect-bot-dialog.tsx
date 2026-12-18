@@ -1,7 +1,7 @@
 "use client";
 
 import { connectBotDialogClasses as styles } from "@iforge/shared/ui";
-import { connectBotDialogCopy as copy } from "@iforge/shared/view";
+import { connectBotDialogCopy as copy, hostedChannelAvailability } from "@iforge/shared/view";
 
 import { Link } from "@tanstack/react-router";
 import { ExternalLink, TriangleAlert } from "lucide-react";
@@ -21,6 +21,11 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+	ChannelNotReadyAlert,
+	ChannelUnavailableNote,
+	isChannelLinkNotReadyError,
+} from "@/hosted/agents/hosted-channel-states";
 import {
 	agentProviderLinkReplacementRequired,
 	agentProviderLinkStatusUnknown,
@@ -78,6 +83,8 @@ export function ConnectBotDialog({
 	const [publicKey, setPublicKey] = useState("");
 	const [created, setCreated] = useState<CreatedCustomBot | null>(null);
 	const [submitting, setSubmitting] = useState(false);
+	// A link refused because the agent's runtime has not registered yet (C4); Try again re-runs it.
+	const [notReadyMode, setNotReadyMode] = useState<NewCustomBotLinkMode | null>(null);
 	const submitLocked = useRef(false);
 	const openRef = useRef(open);
 	const dialogSessionRef = useRef(0);
@@ -91,9 +98,16 @@ export function ConnectBotDialog({
 		setApplicationId("");
 		setPublicKey("");
 		setCreated(null);
+		setNotReadyMode(null);
 	}, [open]);
 
 	const meta = PROVIDER_META[provider];
+	// D-11 / D-22: on a Cloud Agent, a provider its runtime cannot use shows a note instead of controls.
+	const cloudRuntime =
+		agentId && (agentType === "openclaw" || agentType === "hermes") ? agentType : null;
+	const providerUnavailable = Boolean(
+		cloudRuntime && !hostedChannelAvailability(provider, cloudRuntime).available,
+	);
 	const discordSelected = provider === "discord";
 	const whatsappSelected = provider === "whatsapp";
 	const providerLinkConflict = Boolean(
@@ -127,6 +141,7 @@ export function ConnectBotDialog({
 	function changeProvider(next: ConnectableBotProvider) {
 		if (isSubmitting) return;
 		setProvider(next);
+		setNotReadyMode(null);
 		setName("");
 		setToken("");
 		setApplicationId("");
@@ -167,6 +182,7 @@ export function ConnectBotDialog({
 		setSubmitting(true);
 		const dialogSession = dialogSessionRef.current;
 		const body = buildBody(linkMode);
+		setNotReadyMode(null);
 		try {
 			const data = await create.execute(body);
 			const result: CreatedCustomBot = {
@@ -196,6 +212,14 @@ export function ConnectBotDialog({
 								: `${data.name} was added to custom bots.`,
 				});
 			}
+		} catch (error) {
+			if (isChannelLinkNotReadyError(error)) {
+				if (openRef.current && dialogSessionRef.current === dialogSession) {
+					setNotReadyMode(linkMode);
+				}
+				return;
+			}
+			throw error;
 		} finally {
 			submitLocked.current = false;
 			setSubmitting(false);
@@ -335,7 +359,15 @@ export function ConnectBotDialog({
 									Configure {meta.label}
 								</h3>
 								<div className={styles.form}>
-									{agentLinkWarning ? (
+									{notReadyMode ? (
+										<ChannelNotReadyAlert
+											isRetrying={isSubmitting}
+											onRetry={() => void submit(notReadyMode).catch(() => undefined)}
+										/>
+									) : null}
+									{providerUnavailable && cloudRuntime ? (
+										<ChannelUnavailableNote provider={provider} runtime={cloudRuntime} />
+									) : agentLinkWarning ? (
 										<Alert
 											data-agent-link-warning
 											className="border-warning/30 bg-warning-muted py-2.5"
@@ -356,7 +388,7 @@ export function ConnectBotDialog({
 											The new custom bot will be linked to this agent automatically.
 										</p>
 									) : null}
-									{whatsappSelected ? (
+									{providerUnavailable ? null : whatsappSelected ? (
 										<WhatsAppDeviceOnboarding onDone={() => handleOpenChange(false)} />
 									) : (
 										<>
@@ -465,7 +497,7 @@ export function ConnectBotDialog({
 										</>
 									)}
 
-									{!whatsappSelected ? (
+									{providerUnavailable || !whatsappSelected ? (
 										<DialogFooter>
 											<Button
 												variant="outline"
@@ -474,7 +506,7 @@ export function ConnectBotDialog({
 											>
 												{isSubmitting ? "Close" : "Cancel"}
 											</Button>
-											{providerLinkConflict ? (
+											{providerUnavailable ? null : providerLinkConflict ? (
 												<ProviderLinkReplacementConfirm
 													provider={provider}
 													targetName={name.trim()}

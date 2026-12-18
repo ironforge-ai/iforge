@@ -603,6 +603,10 @@ class Settings(BaseSettings):
 
     composio_api_key: str = ""
     composio_api_base_url: str = "https://backend.composio.dev"
+    # 06.5.7 D-08/D-09: the toolkits iforge offers, as comma-separated Composio slugs compared
+    # case-folded. An empty value allows none (fail closed). `notion_mcp` is a separate
+    # toolkit with a separate connection and is deliberately not included.
+    composio_toolkit_allowlist: str = "gmail,googlecalendar,googledrive,github,slack,notion"
 
     # File store selection. `local` stores under FILE_STORE_LOCAL_PATH.
     # `s3` uses S3-compatible object storage, including R2, via boto3.
@@ -677,6 +681,14 @@ class Settings(BaseSettings):
     # both Shared and Custom WhatsApp accounts.
     channel_whatsapp_baileys_sidecar_token: SecretStr = SecretStr("")
     channel_whatsapp_baileys_sidecar_url: str = ""
+
+    def composio_toolkit_allowlist_slugs(self) -> frozenset[str]:
+        """The allowlist as a set of stripped, case-folded, non-empty slugs."""
+        return frozenset(
+            slug
+            for item in self.composio_toolkit_allowlist.split(",")
+            if (slug := item.strip().casefold())
+        )
 
 
 settings = Settings()

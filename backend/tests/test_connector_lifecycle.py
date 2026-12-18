@@ -43,6 +43,8 @@ async def client(monkeypatch, handler):
     ) as sdk:
         monkeypatch.setattr(composio, "get_composio_client", lambda: sdk)
         monkeypatch.setattr(settings, "composio_api_key", "test")
+        # 06.5.7 D-09: the fixtures' toolkit must be on the allowlist to be listed.
+        monkeypatch.setattr(settings, "composio_toolkit_allowlist", "example")
         yield AuthContext(user=User(clerk_id="owner"))
 
 

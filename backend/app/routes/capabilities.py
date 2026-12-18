@@ -21,6 +21,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
 from app.core.auth import AuthContext, require_user_auth
+from app.core.config import settings
 from app.services.memory_provider_mem0 import mem0_available
 
 router = APIRouter(prefix="", tags=["capabilities"])
@@ -39,6 +40,11 @@ class CapabilitiesResponse(BaseModel):
     extra is installed and the `mem0` Python module imports
     cleanly. UI hides any provider not in this list."""
 
+    connectors_configured: bool
+    """06.5.7 D-18: true iff this deployment has a connector provider key.
+    The dashboard shows "Connectors aren't configured" when false instead of
+    an empty catalog. Never says which vendor."""
+
 
 @router.get("/capabilities")
 async def get_capabilities(
@@ -47,4 +53,7 @@ async def get_capabilities(
     providers = ["builtin"]
     if mem0_available():
         providers.append("mem0")
-    return CapabilitiesResponse(memory_providers=providers)
+    return CapabilitiesResponse(
+        memory_providers=providers,
+        connectors_configured=bool(settings.composio_api_key),
+    )
