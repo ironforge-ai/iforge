@@ -33,9 +33,15 @@ The fastest way to try it is hosted iforge Cloud. The whole stack is also here: 
 
 ## Quickstart
 
-> **Note:** iforge is not published to a public registry yet, so there is no one-line install today: build the CLI from source with the steps below.
+Install the CLI from npm (Node.js 24+) or with the native installer:
 
-From a checkout of this repository, with [Bun](https://bun.sh) installed:
+```bash
+npm install -g @iforge/cli
+# or
+curl -fsSL https://raw.githubusercontent.com/ironforge-ai/iforge/main/install.sh | sh
+```
+
+To build from source instead, from a checkout of this repository with [Bun](https://bun.sh) installed:
 
 ```bash
 bun install
@@ -68,10 +74,14 @@ Native installations update from checksum-verified exact GitHub Release assets.
 npm/Bun installations update through their current package manager. Hosted CLI
 transactions remain separate and select an exact npm version.
 
-Once `@iforge/cli` is published, Node.js 24+ will also let you try it without
-installing, via `npx`. It is not published yet — see
-[`config/distribution-state.txt`](config/distribution-state.txt) — so that route is
-not shown here as a runnable command.
+Node.js 24+ can also run it without installing:
+
+```bash
+npx @iforge/cli --help
+```
+
+[`config/distribution-state.txt`](config/distribution-state.txt) records that these
+public routes are live.
 
 SSH or headless environment? Keep the same Clerk login and print the PKCE URL:
 

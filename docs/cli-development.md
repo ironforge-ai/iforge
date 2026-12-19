@@ -1071,8 +1071,11 @@ with a placeholder, and the workflow publishes every real version.
 
 1. Publish the placeholder from an empty directory that holds only a
    `package.json`, never from `packages/cli`. The placeholder version
-   `0.0.0-bootstrap.0` goes under the dist-tag `bootstrap`, so it does not take
-   `latest` or `beta` and no install ever resolves to it:
+   `0.0.0-bootstrap.0` is published with `--tag bootstrap`, but npm gives the
+   first version of a new package the `latest` tag regardless of `--tag`, so
+   `latest` points at the placeholder until the first CI publish moves it.
+   Deprecate the placeholder meanwhile (step 2) so an install of the bare name
+   says where to go:
 
    ```bash
    dir=$(mktemp -d) && cd "$dir"
@@ -1081,7 +1084,8 @@ with a placeholder, and the workflow publishes every real version.
      "name": "@iforge/cli",
      "version": "0.0.0-bootstrap.0",
      "description": "Placeholder that reserves the name; the real releases come from CI.",
-     "license": "MIT"
+     "license": "MIT",
+     "repository": { "type": "git", "url": "https://github.com/ironforge-ai/iforge" }
    }
    JSON
    npm login                                        # a maintainer account that owns the @iforge org
@@ -1093,14 +1097,27 @@ with a placeholder, and the workflow publishes every real version.
    not on npm at all as a failure that points back to this section.
 
 2. Within two days of that publish, configure the trusted publisher (see
-   [Trusted publisher (OIDC)](#trusted-publisher-oidc)). With npm 11.15 or
-   later this is `npm trust github`; otherwise use the package's Access tab.
+   [Trusted publisher (OIDC)](#trusted-publisher-oidc)) and deprecate the
+   placeholder:
+
+   ```bash
+   npx -y npm@latest trust github @iforge/cli --file cli-publish.yml \
+     --repo ironforge-ai/iforge --env npm --allow-publish
+   npm deprecate @iforge/cli@0.0.0-bootstrap.0 "bootstrap placeholder; install @iforge/cli@latest"
+   ```
 
 3. Dispatch **Publish Agent v2 CLI** (`workflow_dispatch`) from `main` with
    `macos_signing=adhoc`. That publishes the version in
    `packages/cli/package.json` to `latest` (or `beta` for a prerelease) with
    provenance, and every later release is automatic. Switch back to
    `macos_signing=developer-id` once Apple notarization is available.
+   The workflow may have been disabled in the repository's Actions settings
+   (the fork's inherited workflows are); enable it before dispatching. The
+   publish job waits 60 seconds for the new version to become visible; npm can
+   take longer, so a "not visible" failure after `+ @iforge/cli@<version>` is
+   usually propagation. Check `npm view @iforge/cli@<version> version`, then
+   rerun the workflow: it verifies the existing version by integrity and never
+   republishes.
 
 ### To ship a new version (after bootstrap)
 
@@ -1169,8 +1186,16 @@ this one-time on npmjs.com:
 3. Save. Subsequent pushes to `main` with a version bump auto-publish.
 
 The same setting can be made from a terminal with `npm trust github`, which
-needs npm 11.15 or later (run `npm trust github --help` for the flags in your
-version). Configure it within two days of the placeholder publish in
+needs npm 11.15 or later and at least one permission flag:
+
+```bash
+npx -y npm@latest trust github @iforge/cli --file cli-publish.yml \
+  --repo ironforge-ai/iforge --env npm --allow-publish
+```
+
+Without `--allow-publish` (or `--allow-stage-publish`) npm refuses with "At
+least one permission flag is required". Configure it within two days of the
+placeholder publish in
 [Bootstrap](#bootstrap-one-time-before-the-workflow-can-do-anything).
 
 The OIDC publish job must remain on a GitHub-hosted runner. Do not replace its

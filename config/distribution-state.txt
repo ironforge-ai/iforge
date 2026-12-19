@@ -23,10 +23,15 @@
 # GRAMMAR: one `key=value` pair per line. Blank lines and lines whose first character is `#`
 # are skipped. `public_install_routes` accepts exactly `unavailable` or `available`.
 #
+# FLIPPED to `available` on 2026-12-19 (phase 06.5.10 plan 21): @iforge/cli 0.14.0 is on npm
+# with provenance and the iforge-cli-v0.14.0 release serves install.sh. The TO REVERSE note below
+# is kept as the record of what flipping required.
+#
 # TO REVERSE (when publishing happens): publish the package publicly, cut a release so the
 # raw installer URL resolves, flip the value below to `available`, add a
 # `public_routes_confirmed` date line, and delete the not-yet-published note from both
 # READMEs. The contract test then requires the one-liners to be present rather than absent,
 # so it fails until the documents are restored -- the flip cannot be forgotten halfway.
 
-public_install_routes=unavailable
+public_install_routes=available
+public_routes_confirmed=2026-12-19

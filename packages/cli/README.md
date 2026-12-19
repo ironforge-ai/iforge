@@ -13,9 +13,15 @@ backend + dashboard + CLI stack, use the canonical runbook in
 
 ## Quickstart
 
-> **Note:** iforge is not published to a public registry yet, so there is no one-line install today: build the CLI from source with the steps below.
+Install from npm (Node.js 24+) or with the native installer:
 
-From a checkout of the repository, with Bun installed:
+```bash
+npm install -g @iforge/cli
+# or
+curl -fsSL https://raw.githubusercontent.com/ironforge-ai/iforge/main/install.sh | sh
+```
+
+To build from source instead, from a checkout of the repository with Bun installed:
 
 ```bash
 bun install
@@ -30,11 +36,9 @@ iforge setup
 iforge doctor
 ```
 
-Self-update is unavailable for the same reason: `iforge update` resolves its
-native install route under the GitHub Release path recorded in
-[`config/distribution-state.txt`](../../config/distribution-state.txt), which
-declares `public_install_routes=unavailable`. Once publishing happens, native
-installs will update from checksum-verified exact GitHub Release assets and
+Native installs update from checksum-verified exact GitHub Release assets
+(the route recorded in
+[`config/distribution-state.txt`](../../config/distribution-state.txt)) and
 npm/Bun installs from exact npm versions. Hosted version transactions are
 separate and never invoke native self-update.
 
