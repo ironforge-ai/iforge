@@ -4358,7 +4358,7 @@ const PUBLIC_PATHS = new Set(["/health", "/ready"]);
 // Cloud sends 401; hosted (clawdi-hosted `AccountSuspendedHTTPException`) sends the same body as 403.
 const accountSuspended = readFlag("account-state", "active") === "suspended";
 const accountSuspendedProblem = {
-	type: "urn:clawdi:problem:account-suspended",
+	type: "urn:iforge:problem:account-suspended",
 	title: "Account suspended",
 	status: 401,
 	detail: "Account is suspended",

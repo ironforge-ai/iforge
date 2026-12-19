@@ -20,7 +20,7 @@ import type { RuntimeManifest } from "./manifest-contract";
 import { type HostedSkillSource, hostedSkillSourceSchema } from "./manifest-resources";
 import type { RuntimePaths } from "./paths";
 
-const CACHE_SCHEMA = "clawdi.hostedCatalogSkillArchive.v1";
+const CACHE_SCHEMA = "iforge.hostedCatalogSkillArchive.v1";
 const MAX_CACHED_ARCHIVE_BYTES = 100 * 1024 * 1024;
 const MAX_PROJECT_SKILL_ARCHIVE_BYTES = 25 * 1024 * 1024;
 

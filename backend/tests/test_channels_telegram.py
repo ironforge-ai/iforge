@@ -335,7 +335,7 @@ async def test_telegram_bot_api_get_updates_reads_paired_inbox(client: httpx.Asy
             "update_id": 1,
             "message": {
                 "message_id": 1,
-                "text": f"/clawdi_pair {pair['code']}",
+                "text": f"/iforge_pair {pair['code']}",
                 "chat": {"id": 222, "type": "private"},
             },
         },
@@ -498,8 +498,8 @@ async def test_telegram_repair_moves_chat_to_new_agent_link(
             },
         )
 
-    default_claim = await post_update(101, f"/clawdi_pair {default_pair['code']}")
-    workspace_claim = await post_update(102, f"/clawdi_pair {workspace_pair['code']}")
+    default_claim = await post_update(101, f"/iforge_pair {default_pair['code']}")
+    workspace_claim = await post_update(102, f"/iforge_pair {workspace_pair['code']}")
     inbound = await post_update(103, "shared chat update")
     assert default_claim.status_code == 200
     assert default_claim.json()["paired"] is True
@@ -568,7 +568,7 @@ async def test_telegram_unpair_archives_current_chat_route(
             "update_id": 203,
             "message": {
                 "message_id": 203,
-                "text": "/clawdi_unpair",
+                "text": "/iforge_unpair",
                 "chat": {"id": int(chat_id), "type": "private"},
             },
         },
@@ -624,7 +624,7 @@ async def test_telegram_same_provider_multiple_bots_are_account_scoped(
                 "update_id": update_id,
                 "message": {
                     "message_id": update_id,
-                    "text": f"/clawdi_pair {pair['code']}",
+                    "text": f"/iforge_pair {pair['code']}",
                     "chat": {"id": 888, "type": "private"},
                 },
             },
@@ -1271,7 +1271,7 @@ async def test_telegram_bot_api_chat_capabilities_are_agent_link_scoped(
             "message": {
                 "message_id": 2,
                 "from": {"id": 4242, "is_bot": False, "first_name": "Pairer"},
-                "text": f"/clawdi_pair {second_pair['code']}",
+                "text": f"/iforge_pair {second_pair['code']}",
                 "chat": {"id": 222, "type": "private"},
             },
         },
@@ -2065,7 +2065,7 @@ async def test_telegram_chat_menu_button_is_scoped_and_replayed_per_link(
             "message": {
                 "message_id": 2,
                 "from": {"id": 4242, "is_bot": False, "first_name": "Pairer"},
-                "text": f"/clawdi_pair {second_pair['code']}",
+                "text": f"/iforge_pair {second_pair['code']}",
                 "chat": {"id": 777, "type": "private"},
             },
         },
@@ -2098,7 +2098,7 @@ async def test_telegram_chat_menu_button_is_scoped_and_replayed_per_link(
             "message": {
                 "message_id": 3,
                 "from": {"id": 4242, "is_bot": False, "first_name": "Pairer"},
-                "text": "/clawdi_unpair",
+                "text": "/iforge_unpair",
                 "chat": {"id": 777, "type": "private"},
             },
         },
@@ -2287,9 +2287,9 @@ async def test_telegram_bot_commands_preserve_scope_language_and_delete(
     assert get_chat_scope.json()["result"] == [{"command": "deploy", "description": "Deploy"}]
     assert deleted_es.status_code == 200
     assert get_deleted_es.json()["result"] == [
-        {"command": "clawdi_pair", "description": "Pair this chat with iforge."},
-        {"command": "clawdi_unpair", "description": "Disconnect this chat from iforge."},
-        {"command": "clawdi_help", "description": "Show safe iforge pairing instructions."},
+        {"command": "iforge_pair", "description": "Pair this chat with iforge."},
+        {"command": "iforge_unpair", "description": "Disconnect this chat from iforge."},
+        {"command": "iforge_help", "description": "Show safe iforge pairing instructions."},
     ]
 
 
@@ -2358,7 +2358,7 @@ def test_telegram_binding_command_projection_follows_provider_precedence(
 
 def test_telegram_physical_commands_enforce_ownership_and_provider_limit():
     commands = [
-        {"command": "clawdi_pair", "description": "Agent conflict"},
+        {"command": "iforge_pair", "description": "Agent conflict"},
         {"command": "clawdi", "description": "Agent-owned"},
         {"command": "clawdi", "description": "Duplicate"},
     ]
@@ -2366,9 +2366,9 @@ def test_telegram_physical_commands_enforce_ownership_and_provider_limit():
     projected = telegram_router._telegram_physical_commands(commands)
 
     assert [command["command"] for command in projected] == [
-        "clawdi_pair",
-        "clawdi_unpair",
-        "clawdi_help",
+        "iforge_pair",
+        "iforge_unpair",
+        "iforge_help",
         "clawdi",
     ]
     assert projected[0]["description"] == "Pair this chat with iforge."
@@ -2694,7 +2694,7 @@ async def test_telegram_pairing_replays_stored_broad_scope_commands(
             "update_id": 51,
             "message": {
                 "message_id": 51,
-                "text": f"/clawdi_pair {pair['code']}",
+                "text": f"/iforge_pair {pair['code']}",
                 "chat": {"id": 777, "type": "private"},
                 "from": {"id": 777, "is_bot": False},
             },
@@ -2805,7 +2805,7 @@ async def test_telegram_repair_and_unpair_clear_previous_link_commands(
             "message": {
                 "message_id": 2,
                 "from": {"id": 4242, "is_bot": False, "first_name": "Pairer"},
-                "text": f"/clawdi_pair {second_pair['code']}",
+                "text": f"/iforge_pair {second_pair['code']}",
                 "chat": {"id": 777, "type": "private"},
             },
         },
@@ -2825,9 +2825,9 @@ async def test_telegram_repair_and_unpair_clear_previous_link_commands(
         json={},
     )
     assert second_get.json()["result"] == [
-        {"command": "clawdi_pair", "description": "Pair this chat with iforge."},
-        {"command": "clawdi_unpair", "description": "Disconnect this chat from iforge."},
-        {"command": "clawdi_help", "description": "Show safe iforge pairing instructions."},
+        {"command": "iforge_pair", "description": "Pair this chat with iforge."},
+        {"command": "iforge_unpair", "description": "Disconnect this chat from iforge."},
+        {"command": "iforge_help", "description": "Show safe iforge pairing instructions."},
     ]
 
     second_commands = [{"command": "second", "description": "Second link"}]
@@ -2857,7 +2857,7 @@ async def test_telegram_repair_and_unpair_clear_previous_link_commands(
             "message": {
                 "message_id": 3,
                 "from": {"id": 4242, "is_bot": False, "first_name": "Pairer"},
-                "text": "/clawdi_unpair",
+                "text": "/iforge_unpair",
                 "chat": {"id": 777, "type": "private"},
             },
         },
@@ -3973,7 +3973,7 @@ async def test_telegram_webhook_worker_does_not_retry_after_unpair(
             "update_id": 9_022,
             "message": {
                 "message_id": 9_022,
-                "text": "/clawdi_unpair",
+                "text": "/iforge_unpair",
                 "chat": {"id": 42, "type": "private"},
                 "from": {"id": 4242, "is_bot": False},
             },
@@ -4575,7 +4575,7 @@ async def test_telegram_webhook_pair_code_creates_binding(client: httpx.AsyncCli
                 "message_id": 42,
                 "message_thread_id": 321,
                 "is_topic_message": True,
-                "text": f"/clawdi_pair {pair['code']}",
+                "text": f"/iforge_pair {pair['code']}",
                 "chat": {
                     "id": 987654321,
                     "type": "private",
@@ -4621,7 +4621,7 @@ async def test_telegram_pairing_threads_share_one_chat_binding(client: httpx.Asy
                 "message": {
                     "message_id": update_id,
                     "message_thread_id": thread_id,
-                    "text": f"/clawdi_pair {pair['code']}",
+                    "text": f"/iforge_pair {pair['code']}",
                     "chat": {"id": 987654321, "type": "private"},
                     "from": {"id": 987654321, "is_bot": False},
                 },
@@ -4656,7 +4656,7 @@ async def test_telegram_pair_code_returns_server_owned_deep_link_metadata(
 
     assert response.status_code == 201
     pair = response.json()
-    assert pair["pairing_command"] == f"/clawdi_pair {pair['code']}"
+    assert pair["pairing_command"] == f"/iforge_pair {pair['code']}"
     assert pair["bot_username"] == "Clawdi_Test_Bot"
     assert pair["deep_link"] == f"https://t.me/Clawdi_Test_Bot?start={pair['code']}"
     assert pair["qr_payload"] == pair["deep_link"]
@@ -4688,7 +4688,7 @@ async def test_telegram_pair_code_omits_link_metadata_for_invalid_username(
     assert pair["bot_username"] is None
     assert pair["deep_link"] is None
     assert pair["qr_payload"] is None
-    assert pair["pairing_command"] == f"/clawdi_pair {pair['code']}"
+    assert pair["pairing_command"] == f"/iforge_pair {pair['code']}"
 
 
 @pytest.mark.asyncio
@@ -4871,7 +4871,7 @@ async def test_telegram_webhook_pair_code_sends_user_reply(
                 "message_id": 42,
                 "message_thread_id": 321,
                 "is_topic_message": True,
-                "text": f"/clawdi_pair {pair['code']}",
+                "text": f"/iforge_pair {pair['code']}",
                 "chat": {"id": 987654321, "type": "private", "username": "paco"},
                 "from": {"id": 987654321, "is_bot": False, "username": "paco"},
             },
@@ -4924,7 +4924,7 @@ async def test_telegram_general_forum_pairing_reply_omits_thread_id(
                 "message_id": 7_601,
                 "message_thread_id": 1,
                 "is_topic_message": True,
-                "text": f"/clawdi_pair {pair['code']}",
+                "text": f"/iforge_pair {pair['code']}",
                 "chat": {
                     "id": -1007601,
                     "type": "supergroup",
@@ -4973,7 +4973,7 @@ async def test_telegram_webhook_pair_command_sends_failure_replies(
                 "message_id": 43,
                 "message_thread_id": 322,
                 "is_topic_message": True,
-                "text": "/clawdi_pair",
+                "text": "/iforge_pair",
                 "chat": {
                     "id": 987654322,
                     "type": "supergroup",
@@ -4992,7 +4992,7 @@ async def test_telegram_webhook_pair_command_sends_failure_replies(
                 "message_id": 44,
                 "message_thread_id": 999,
                 "is_topic_message": False,
-                "text": "/clawdi_pair BCDFGHJKLM",
+                "text": "/iforge_pair BCDFGHJKLM",
                 "chat": {"id": 987654322, "type": "private"},
                 "from": {"id": 987654322, "is_bot": False},
             },
@@ -5005,7 +5005,7 @@ async def test_telegram_webhook_pair_command_sends_failure_replies(
         {
             "chat_id": "987654322",
             "message_thread_id": 322,
-            "text": "Usage: /clawdi_pair <code>",
+            "text": "Usage: /iforge_pair <code>",
         },
         {
             "chat_id": "987654322",
@@ -5047,7 +5047,7 @@ async def test_telegram_webhook_unpair_sends_user_reply(
                 "message_id": 45,
                 "message_thread_id": 323,
                 "is_topic_message": True,
-                "text": f"/clawdi_pair {pair['code']}",
+                "text": f"/iforge_pair {pair['code']}",
                 "chat": {"id": 987654323, "type": "private"},
                 "from": {"id": 987654323, "is_bot": False},
             },
@@ -5062,7 +5062,7 @@ async def test_telegram_webhook_unpair_sends_user_reply(
                 "message_id": 46,
                 "message_thread_id": 324,
                 "is_topic_message": True,
-                "text": "/clawdi_unpair",
+                "text": "/iforge_unpair",
                 "chat": {"id": 987654323, "type": "private"},
                 "from": {"id": 987654323, "is_bot": False},
             },
@@ -5180,7 +5180,7 @@ async def test_telegram_channel_direct_message_pairing_replies_stay_in_originati
                 "message_id": 48,
                 "direct_messages_topic": {"topic_id": 4242},
                 "is_topic_message": True,
-                "text": f"/clawdi_pair {pair['code']}",
+                "text": f"/iforge_pair {pair['code']}",
                 "chat": chat,
                 "from": {"id": 4242, "is_bot": False},
             },
@@ -5335,7 +5335,7 @@ async def test_telegram_channel_direct_message_pairing_replies_stay_in_originati
                 "message_id": 51,
                 "direct_messages_topic": {"topic_id": 4242},
                 "is_topic_message": True,
-                "text": "/clawdi_unpair",
+                "text": "/iforge_unpair",
                 "chat": chat,
                 "from": {"id": 4242, "is_bot": False},
             },
@@ -5472,7 +5472,7 @@ async def test_telegram_webhook_unpair_redelivery_does_not_duplicate_reply(
         "update_id": 7003,
         "message": {
             "message_id": 47,
-            "text": "/clawdi_unpair",
+            "text": "/iforge_unpair",
             "chat": {"id": 987654325, "type": "private"},
             "from": {"id": 4242, "is_bot": False},
         },
@@ -5526,7 +5526,7 @@ async def test_telegram_concurrent_replayed_unpair_cannot_archive_replacement_bi
         "update_id": 7_603,
         "message": {
             "message_id": 7_603,
-            "text": "/clawdi_unpair",
+            "text": "/iforge_unpair",
             "chat": {"id": int(chat_id), "type": "private"},
             "from": {"id": 4242, "is_bot": False},
         },
@@ -5535,7 +5535,7 @@ async def test_telegram_concurrent_replayed_unpair_cannot_archive_replacement_bi
         "update_id": 7_604,
         "message": {
             "message_id": 7_604,
-            "text": f"/clawdi_pair {replacement_pair['code']}",
+            "text": f"/iforge_pair {replacement_pair['code']}",
             "chat": {"id": int(chat_id), "type": "private"},
             "from": {"id": 4242, "is_bot": False},
         },
@@ -5633,7 +5633,7 @@ async def test_telegram_unpaired_private_tutorial_is_idempotent_cooled_down_and_
 ) -> None:
     expected_tutorial = (
         "This chat isn't paired yet. In iforge, open your agent's Telegram channel, "
-        "choose Pair, then use the link or send /clawdi_pair <code> here."
+        "choose Pair, then use the link or send /iforge_pair <code> here."
     )
     assert telegram_router.TELEGRAM_UNPAIRED_TUTORIAL == expected_tutorial
     _reset_fake_provider_client({"ok": True, "result": {"message_id": 106}})
@@ -5874,6 +5874,62 @@ async def test_telegram_unpaired_tutorial_avoids_groups_and_scopes_channel_dm_co
 
 
 @pytest.mark.asyncio
+async def test_telegram_unpaired_tutorial_marker_is_written_under_the_iforge_key(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _reset_fake_provider_client({"ok": True, "result": {"message_id": 108}})
+    monkeypatch.setattr("app.services.channels.httpx.AsyncClient", _FakeProviderClient)
+    created = (
+        await client.post(
+            "/v1/channels",
+            json={
+                "provider": "telegram",
+                "name": "telegram-tutorial-marker-key",
+                "provider_token": "123456:telegram-secret",
+            },
+        )
+    ).json()
+    webhook_url = f"/v1/channels/telegram/{created['id']}/webhook"
+    headers = {"x-telegram-bot-api-secret-token": created["webhook_secret"]}
+    direct_chat = {"id": -1007630, "type": "supergroup", "is_direct_messages": True}
+    for update_id in (7_630, 7_631):
+        response = await client.post(
+            webhook_url,
+            headers=headers,
+            json={
+                "update_id": update_id,
+                "message": {
+                    "message_id": update_id,
+                    "direct_messages_topic": {"topic_id": 91},
+                    "is_topic_message": True,
+                    "text": "ordinary channel DM",
+                    "chat": direct_chat,
+                    "from": {"id": 91, "is_bot": False},
+                },
+            },
+        )
+        assert response.status_code == 200
+
+    payloads = (
+        (
+            await db_session.execute(
+                select(ChannelMessage.payload).where(
+                    ChannelMessage.account_id == UUID(created["id"]),
+                    ChannelMessage.direction == MESSAGE_DIRECTION_OUTBOUND,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(payloads) == 1, "the second update is deduplicated by the marker"
+    assert "iforge_system" in payloads[0]
+    assert "clawdi_system" not in payloads[0]
+
+
+@pytest.mark.asyncio
 async def test_telegram_update_dedupe_is_account_scoped_across_repair(
     client: httpx.AsyncClient,
     channel_agent,
@@ -5914,7 +5970,7 @@ async def test_telegram_update_dedupe_is_account_scoped_across_repair(
         "update_id": 7201,
         "message": {
             "message_id": 201,
-            "text": f"/clawdi_pair {first_pair['code']}",
+            "text": f"/iforge_pair {first_pair['code']}",
             "chat": chat,
             "from": actor,
         },
@@ -5930,7 +5986,7 @@ async def test_telegram_update_dedupe_is_account_scoped_across_repair(
                 "update_id": 7202,
                 "message": {
                     "message_id": 202,
-                    "text": "/clawdi_unpair",
+                    "text": "/iforge_unpair",
                     "chat": chat,
                     "from": actor,
                 },
@@ -5952,7 +6008,7 @@ async def test_telegram_update_dedupe_is_account_scoped_across_repair(
                 "update_id": 7203,
                 "message": {
                     "message_id": 203,
-                    "text": f"/clawdi_pair {second_pair['code']}",
+                    "text": f"/iforge_pair {second_pair['code']}",
                     "chat": chat,
                     "from": actor,
                 },
@@ -6158,7 +6214,7 @@ async def test_telegram_ui_unpair_revokes_pending_polling_update_across_repair(
             "update_id": 7_642,
             "message": {
                 "message_id": 7_642,
-                "text": f"/clawdi_pair {replacement_pair['code']}",
+                "text": f"/iforge_pair {replacement_pair['code']}",
                 "chat": {"id": 441, "type": "private"},
                 "from": {"id": 4242, "is_bot": False},
             },
@@ -6513,7 +6569,7 @@ async def test_telegram_webhook_pair_reply_failure_does_not_roll_back_binding(
             "update_id": 1,
             "message": {
                 "message_id": 47,
-                "text": f"/clawdi_pair {pair['code']}",
+                "text": f"/iforge_pair {pair['code']}",
                 "chat": {"id": 987654324, "type": "private"},
                 "from": {"id": 987654324, "is_bot": False},
             },
@@ -6804,7 +6860,7 @@ async def test_telegram_webhook_unpair_archives_and_allows_repair(client: httpx.
         json={
             "message": {
                 "message_id": 1,
-                "text": f"/clawdi_pair {pair['code']}",
+                "text": f"/iforge_pair {pair['code']}",
                 "chat": {"id": 123456, "type": "private"},
             }
         },
@@ -6818,7 +6874,7 @@ async def test_telegram_webhook_unpair_archives_and_allows_repair(client: httpx.
         json={
             "message": {
                 "message_id": 2,
-                "text": "/clawdi_unpair@shared_bot",
+                "text": "/iforge_unpair@shared_bot",
                 "chat": {"id": 123456, "type": "private"},
             }
         },
@@ -6842,7 +6898,7 @@ async def test_telegram_webhook_unpair_archives_and_allows_repair(client: httpx.
         json={
             "message": {
                 "message_id": 3,
-                "text": f"/clawdi_pair {pair_again['code']}",
+                "text": f"/iforge_pair {pair_again['code']}",
                 "chat": {"id": 123456, "type": "private"},
             }
         },
@@ -6882,7 +6938,7 @@ async def test_telegram_pairing_same_agent_is_idempotent_and_consumes_code(
         json={
             "message": {
                 "message_id": 1,
-                "text": f"/clawdi_pair {first['code']}",
+                "text": f"/iforge_pair {first['code']}",
                 "chat": {"id": 111, "type": "private"},
             }
         },
@@ -6893,7 +6949,7 @@ async def test_telegram_pairing_same_agent_is_idempotent_and_consumes_code(
         json={
             "message": {
                 "message_id": 2,
-                "text": f"/clawdi_pair {second['code']}",
+                "text": f"/iforge_pair {second['code']}",
                 "chat": {"id": 111, "type": "private"},
             }
         },
@@ -6904,7 +6960,7 @@ async def test_telegram_pairing_same_agent_is_idempotent_and_consumes_code(
         json={
             "message": {
                 "message_id": 3,
-                "text": "/clawdi_unpair",
+                "text": "/iforge_unpair",
                 "chat": {"id": 111, "type": "private"},
             }
         },
@@ -6915,7 +6971,7 @@ async def test_telegram_pairing_same_agent_is_idempotent_and_consumes_code(
         json={
             "message": {
                 "message_id": 4,
-                "text": f"/clawdi_pair {second['code']}",
+                "text": f"/iforge_pair {second['code']}",
                 "chat": {"id": 111, "type": "private"},
             }
         },
@@ -6997,9 +7053,9 @@ async def test_telegram_command_sync_uses_set_my_commands(
     assert response.json()["provider"] == "telegram"
     assert _FakeProviderClient.calls[0]["url"].endswith("/bot123456:telegram-secret/setMyCommands")
     assert _FakeProviderClient.calls[0]["json"]["commands"] == [
-        {"command": "clawdi_pair", "description": "Pair this chat with iforge."},
-        {"command": "clawdi_unpair", "description": "Disconnect this chat from iforge."},
-        {"command": "clawdi_help", "description": "Show safe iforge pairing instructions."},
+        {"command": "iforge_pair", "description": "Pair this chat with iforge."},
+        {"command": "iforge_unpair", "description": "Disconnect this chat from iforge."},
+        {"command": "iforge_help", "description": "Show safe iforge pairing instructions."},
     ]
 
     _clear_fake_provider_calls()
@@ -7007,16 +7063,16 @@ async def test_telegram_command_sync_uses_set_my_commands(
         f"/v1/channels/{created['id']}/commands/sync",
         json={
             "commands": [
-                {"name": "clawdi_help", "description": "Agent conflict"},
+                {"name": "iforge_help", "description": "Agent conflict"},
                 {"name": "agent_owned", "description": "Agent command"},
             ]
         },
     )
     assert custom.status_code == 200
     assert _FakeProviderClient.calls[0]["json"]["commands"] == [
-        {"command": "clawdi_pair", "description": "Pair this chat with iforge."},
-        {"command": "clawdi_unpair", "description": "Disconnect this chat from iforge."},
-        {"command": "clawdi_help", "description": "Show safe iforge pairing instructions."},
+        {"command": "iforge_pair", "description": "Pair this chat with iforge."},
+        {"command": "iforge_unpair", "description": "Disconnect this chat from iforge."},
+        {"command": "iforge_help", "description": "Show safe iforge pairing instructions."},
         {"command": "agent_owned", "description": "Agent command"},
     ]
     account = await db_session.get(ChannelAccount, UUID(created["id"]))

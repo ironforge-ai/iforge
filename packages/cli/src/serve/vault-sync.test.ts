@@ -68,7 +68,7 @@ test("connected delivery fences identity, retains offline files, coalesces chang
 				requestStarted.resolve();
 				await requestGate;
 			}
-			expect(req.headers.get("X-Clawdi-Machine-Id")).toBe(f.machineId);
+			expect(req.headers.get("X-Iforge-Machine-Id")).toBe(f.machineId);
 			expect(new URL(req.url).searchParams.get("agent_id")).toBe(f.agentId);
 			if (status !== 200) return new Response(null, { status });
 			const etag = `"${version}"`;

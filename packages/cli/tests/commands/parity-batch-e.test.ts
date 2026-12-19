@@ -122,7 +122,7 @@ async function result(args: string[], name: string, progress?: string) {
 	const output = await cli([...args, "--json"]);
 	expect({ code: output.code, stderr: output.stderr }).toMatchObject({ code: 0 });
 	const body = JSON.parse(output.stdout);
-	expect(body.schemaVersion).toBe(`clawdi.${name}.v1`);
+	expect(body.schemaVersion).toBe(`iforge.${name}.v1`);
 	expect(output.stdout + output.stderr).not.toContain(secret);
 	if (progress) expect(output.stderr).toContain(progress);
 	return body;
@@ -427,7 +427,7 @@ test("setup and teardown report registration, integrations and daemon outcome wi
 	expect(withDaemon.code).toBe(1);
 	expect(withDaemon.stderr).toContain("Could not install daemon");
 	expect(JSON.parse(withDaemon.stdout)).toMatchObject({
-		schemaVersion: "clawdi.setup.v1",
+		schemaVersion: "iforge.setup.v1",
 		status: "partial",
 		daemon: { installed: false },
 		agents: [{ id: agentId, skill_installed: true, mcp_installed: true }],

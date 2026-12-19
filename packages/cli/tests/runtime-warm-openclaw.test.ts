@@ -70,7 +70,7 @@ esac
 			schemaVersion: "clawdi.runtime-preinstallation.v1",
 			imageFingerprint: "b".repeat(64),
 			architecture: process.arch,
-			cliPackageSpec: "clawdi@1.2.3",
+			cliPackageSpec: "@iforge/cli@1.2.3",
 			runtime: "openclaw",
 			preparedAt: "2026-10-11T00:00:00Z",
 		}),

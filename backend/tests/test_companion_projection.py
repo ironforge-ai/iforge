@@ -261,7 +261,7 @@ async def _report_cli_version(db_session, environment_id: UUID, version: str) ->
             environment_id=environment_id,
             observed_at=now,
             diagnostics={
-                "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+                "schemaVersion": "iforge.hostedRuntimeObserved.v2",
                 "reportedAt": now.isoformat(),
                 "runtimeMode": "hosted",
                 "status": "ok",

@@ -240,7 +240,7 @@ async def test_suspended_browser_and_oauth_tokens_share_public_problem_contract(
     await db_session.commit()
 
     expected = {
-        "type": "urn:clawdi:problem:account-suspended",
+        "type": "urn:iforge:problem:account-suspended",
         "title": "Account suspended",
         "status": 401,
         "detail": "Account is suspended",
@@ -758,7 +758,7 @@ async def test_oauth_revoke_rejects_session_and_legacy_api_key_auth(
         json={"refresh_token": "refresh_not_used"},
     )
 
-    raw_api_key = "clawdi_legacy_api_key_for_revoke_test"
+    raw_api_key = "iforge_legacy_api_key_for_revoke_test"
     db_session.add(
         ApiKey(
             user_id=seed_user.id,
@@ -837,7 +837,7 @@ async def test_session_share_cli_auth_ownership_and_revocation(
     session = await db_session.get(Session, uuid.UUID(session_id))
     assert session is not None
     for scopes, bound in ((["sessions:read"], False), (None, True), (None, False)):
-        key = f"clawdi_{uuid.uuid4().hex}"
+        key = f"iforge_{uuid.uuid4().hex}"
         db_session.add(
             ApiKey(
                 user_id=seed_user.id,
@@ -924,7 +924,7 @@ async def test_memory_update_cli_preserves_metadata_and_enforces_scope_owner_and
         original_created_at,
     )
     for scopes, expected in ((["memories:read"], 403), (["memories:write"], 200)):
-        key = f"clawdi_{uuid.uuid4().hex}"
+        key = f"iforge_{uuid.uuid4().hex}"
         db_session.add(
             ApiKey(
                 user_id=seed_user.id,
@@ -1005,7 +1005,7 @@ async def test_desktop_ticket_refuses_session_and_api_key(
     session = _session_token(
         clerk_oauth_signing_key, f"user_session_{uuid.uuid4().hex}", {"iss": _ISSUER}
     )
-    raw_key = "clawdi_desktop_exchange_legacy"
+    raw_key = "iforge_desktop_exchange_legacy"
     db_session.add(
         ApiKey(
             user_id=seed_user.id,

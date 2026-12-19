@@ -1,6 +1,6 @@
 {
 	"name": "@iforge/cli",
-	"version": "0.13.47",
+	"version": "0.14.0",
 	"description": "iCloud for AI Agents — cross-agent sessions, skills, memory, and vault.",
 	"license": "MIT",
 	"type": "module",

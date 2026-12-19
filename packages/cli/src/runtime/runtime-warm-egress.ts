@@ -128,7 +128,7 @@ export function warmAnonymousEgressSidecar(
 	const engine = ensureRuntimeMitmproxy(egressEngine.data, paths);
 	if (engine.status !== "ready") throw new Error("prepared egress engine is unavailable");
 	const profileBundlePath = writeEgressProfileBundle(
-		{ schemaVersion: "clawdi.egressProfiles.v1", profiles: [] },
+		{ schemaVersion: "iforge.egressProfiles.v1", profiles: [] },
 		paths,
 	);
 	ensureRuntimePlatformDirectory(paths, paths.managedSecretRoot, { mode: 0o711 });

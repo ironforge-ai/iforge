@@ -53,7 +53,7 @@ export async function agentSkillsList(agentId: string, opts: { json?: boolean } 
 		workspace.items?.some((item) => item.status === "failed");
 	if (failed) process.exitCode = 1;
 	if (wantsJson(opts)) {
-		print("clawdi.agentSkillsList.v2", { desired, workspace });
+		print("iforge.agentSkillsList.v2", { desired, workspace });
 		return;
 	}
 	for (const skill of desired.skills) {
@@ -92,7 +92,7 @@ export async function agentSkillsRead(
 				params: { path: { project_id: skill.project_id, skill_key: skill.source_skill_key } },
 			}),
 		);
-		if (wantsJson(opts)) print("clawdi.agentSkillsRead.v2", { skill, detail });
+		if (wantsJson(opts)) print("iforge.agentSkillsRead.v2", { skill, detail });
 		else console.log(stripTerminalEscapes(detail.content ?? "Skill content is unavailable."));
 		return;
 	}
@@ -101,7 +101,7 @@ export async function agentSkillsRead(
 	}
 	const { client, deploymentId } = await hostedWorkspace(agentId);
 	const detail = await client.getWorkspaceSkill(deploymentId, skillKey);
-	if (wantsJson(opts)) print("clawdi.agentSkillsRead.v2", { skill, detail });
+	if (wantsJson(opts)) print("iforge.agentSkillsRead.v2", { skill, detail });
 	else console.log(stripTerminalEscapes(detail.content));
 }
 
@@ -129,7 +129,7 @@ export async function agentSkillsInstall(agentId: string, opts: InstallOptions) 
 				params: { path: { agent_id: agentId, skill_id: opts.library } },
 			}),
 		);
-		if (wantsJson(opts)) print("clawdi.agentSkillsInstall.v2", { status: "accepted", ...result });
+		if (wantsJson(opts)) print("iforge.agentSkillsInstall.v2", { status: "accepted", ...result });
 		else
 			console.log(
 				`Library skill ${result.desired_state} request accepted. Run \`iforge agent skills list ${agentId}\` to check application.`,
@@ -173,7 +173,7 @@ export async function agentSkillsRemove(
 				params: { path: { agent_id: agentId, skill_id: skill.skill_id } },
 			}),
 		);
-		if (wantsJson(opts)) print("clawdi.agentSkillsRemove.v2", { status: "accepted", ...result });
+		if (wantsJson(opts)) print("iforge.agentSkillsRemove.v2", { status: "accepted", ...result });
 		else
 			console.log(
 				`Library skill ${result.desired_state} request accepted. Run \`iforge agent skills list ${agentId}\` to check application.`,
@@ -236,7 +236,7 @@ async function mutateGithubSkill(
 			? await client.installWorkspaceSkill(deploymentId, source, resourceVersion, requestId)
 			: await client.removeWorkspaceSkill(deploymentId, skillKey ?? "", resourceVersion, requestId);
 		if (wantsJson({ json })) {
-			print("clawdi.agentSkillsMutation.v2", {
+			print("iforge.agentSkillsMutation.v2", {
 				acceptance: "accepted",
 				request_id: requestId,
 				request_resource_version: resourceVersion,

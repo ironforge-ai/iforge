@@ -70,8 +70,8 @@ const BAILEYS_TARGETS = [
 					" * Connects to WA servers and performs:\n",
 				after:
 					"import { executeWMexQuery } from './mex.js';\n" +
-					"const CLAWDI_MANAGED_SOCKET_KEY = 'clawdi.managedWhatsAppSocket';\n" +
-					"const CLAWDI_MANAGED_SOCKET_SCHEMA = 'clawdi.managedWhatsAppSocket.v1';\n" +
+					"const CLAWDI_MANAGED_SOCKET_KEY = 'iforge.managedWhatsAppSocket';\n" +
+					"const CLAWDI_MANAGED_SOCKET_SCHEMA = 'iforge.managedWhatsAppSocket.v1';\n" +
 					"const hasExactKeys = (value, keys) => Object.keys(value).sort().join('\\0') === [...keys].sort().join('\\0');\n" +
 					"const managedSocketMetadata = (creds) => {\n" +
 					"    const additionalData = creds?.additionalData;\n" +
@@ -87,10 +87,14 @@ const BAILEYS_TARGETS = [
 					"};\n" +
 					"/**\n" +
 					" * Connects to WA servers and performs:\n",
+				// The predecessor texts are what earlier releases wrote onto live runtimes, byte for byte,
+				// so they keep the retired link-capability header text: renaming it here
+				// would make an already-patched file unrecognizable (06.5.10-08). The current patch sends
+				// no capability header.
 				predecessors: [
 					"import { executeWMexQuery } from './mex.js';\n" +
-						"const CLAWDI_MANAGED_SOCKET_KEY = 'clawdi.managedWhatsAppSocket';\n" +
-						"const CLAWDI_MANAGED_SOCKET_SCHEMA = 'clawdi.managedWhatsAppSocket.v1';\n" +
+						"const CLAWDI_MANAGED_SOCKET_KEY = 'iforge.managedWhatsAppSocket';\n" +
+						"const CLAWDI_MANAGED_SOCKET_SCHEMA = 'iforge.managedWhatsAppSocket.v1';\n" +
 						"const CLAWDI_LINK_CAPABILITY_HEADER = 'x-clawdi-whatsapp-link-capability';\n" +
 						"const hasExactKeys = (value, keys) => Object.keys(value).sort().join('\\0') === [...keys].sort().join('\\0');\n" +
 						"const managedSocketMetadata = (creds) => {\n" +

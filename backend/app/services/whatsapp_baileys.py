@@ -447,7 +447,7 @@ def prepare_whatsapp_inbound_delivery(
     if event.sequence <= 0:
         raise ValueError("whatsapp inbox event sequence must be positive")
     payload = event.payload
-    if payload.get("schemaVersion") != "clawdi.whatsappBaileysProviderEvent.v1":
+    if payload.get("schemaVersion") != "iforge.whatsappBaileysProviderEvent.v1":
         raise ValueError("whatsapp inbox event payload schema is invalid")
     key = payload.get("key")
     if not isinstance(key, dict):

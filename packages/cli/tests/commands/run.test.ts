@@ -116,7 +116,7 @@ describe("run command project folder selection", () => {
 					CLAWDI_AUTH_TOKEN: "runtime-auth-token",
 					CLAWDI_EGRESS_SECRET_FILE: "/run/clawdi/secrets/egress-secrets.json",
 					HTTPS_PROXY: "http://127.0.0.1:19090",
-					CLAWDI_PROVIDER_PLACEHOLDER_TOKEN: "clawdi-egress-placeholder",
+					CLAWDI_PROVIDER_PLACEHOLDER_TOKEN: "iforge-egress-placeholder",
 				},
 			},
 			{
@@ -147,7 +147,7 @@ describe("run command project folder selection", () => {
 			LOGNAME: "clawdi",
 		});
 		expect(child.env.HTTPS_PROXY).toBe("http://127.0.0.1:19090");
-		expect(child.env.CLAWDI_PROVIDER_PLACEHOLDER_TOKEN).toBe("clawdi-egress-placeholder");
+		expect(child.env.CLAWDI_PROVIDER_PLACEHOLDER_TOKEN).toBe("iforge-egress-placeholder");
 		expect(child.env.CLAWDI_AUTH_TOKEN).toBeUndefined();
 		expect(child.env.CLAWDI_EGRESS_SECRET_FILE).toBeUndefined();
 	});
@@ -392,7 +392,7 @@ describe("run command project folder selection", () => {
 				command: "openclaw",
 				defaultArgs: ["gateway", "run"],
 				env: {
-					CLAWDI_AI_API_KEY: "clawdi-egress-placeholder",
+					CLAWDI_AI_API_KEY: "iforge-egress-placeholder",
 				},
 				secretEnv: {},
 				secretFilePath: null,
@@ -414,7 +414,7 @@ describe("run command project folder selection", () => {
 
 		expect(calls).toHaveLength(1);
 		expect(calls[0].args).toEqual(["gateway", "run"]);
-		expect(calls[0].env.CLAWDI_AI_API_KEY).toBe("clawdi-egress-placeholder");
+		expect(calls[0].env.CLAWDI_AI_API_KEY).toBe("iforge-egress-placeholder");
 		expect(calls[0].env.CLAWDI_AUTH_TOKEN).toBeUndefined();
 		expect(calls[0].env.CLAWDI_EGRESS_SECRET_FILE).toBeUndefined();
 	});
@@ -609,7 +609,7 @@ describe("run command project folder selection", () => {
 		expect(calls[0].env.GIT_SSL_CAINFO).toBe("/etc/ssl/certs/ca-certificates.crt");
 		expect(calls[0].env.DENO_CERT).toBe("/etc/ssl/certs/ca-certificates.crt");
 		expect(calls[0].env.CODEX_CA_CERTIFICATE).toBe("/etc/ssl/certs/ca-certificates.crt");
-		expect(calls[0].env.CLAWDI_PROVIDER_PLACEHOLDER_TOKEN).toBe("clawdi-egress-placeholder");
+		expect(calls[0].env.CLAWDI_PROVIDER_PLACEHOLDER_TOKEN).toBe("iforge-egress-placeholder");
 		expect(calls[0].env.CLAWDI_EGRESS_SIDECAR_PATH).toBeUndefined();
 		expect(calls[0].env.CLAWDI_EGRESS_SIDECAR_BUNDLE).toBeUndefined();
 		expect(calls[0].env.CLAWDI_EGRESS_ALLOW_REMOTE_PROXY).toBeUndefined();
@@ -629,7 +629,7 @@ describe("run command project folder selection", () => {
 		writeFileSync(
 			egressProfileBundle,
 			JSON.stringify({
-				schemaVersion: "clawdi.egressProfiles.v1",
+				schemaVersion: "iforge.egressProfiles.v1",
 				generatedAt: "2026-06-04T00:00:00Z",
 				generation: 1,
 				instanceId: "iid_test",
@@ -691,7 +691,7 @@ describe("run command project folder selection", () => {
 		writeFileSync(
 			egressProfileBundle,
 			JSON.stringify({
-				schemaVersion: "clawdi.egressProfiles.v1",
+				schemaVersion: "iforge.egressProfiles.v1",
 				generatedAt: "2026-06-05T00:00:00Z",
 				generation: 1,
 				instanceId: "iid_test",

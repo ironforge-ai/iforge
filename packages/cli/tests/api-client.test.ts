@@ -154,7 +154,7 @@ describe("ApiClient error classification", () => {
 		globalThis.fetch = async () =>
 			new Response(
 				JSON.stringify({
-					type: "urn:clawdi:problem:account-suspended",
+					type: "urn:iforge:problem:account-suspended",
 					title: "Account suspended",
 					status: 401,
 					detail: "Account is suspended",

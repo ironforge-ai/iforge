@@ -65,7 +65,7 @@ export async function projectInviteCommand(
 	const body = unwrap(result);
 	if (opts.json) {
 		console.error("✓ Invitation sent");
-		commandResult(true, "clawdi.projectInvite.v1", {
+		commandResult(true, "iforge.projectInvite.v1", {
 			id: body.id,
 			project_id: body.project_id,
 			project_name: body.project_name,

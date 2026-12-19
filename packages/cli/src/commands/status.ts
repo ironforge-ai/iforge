@@ -37,7 +37,7 @@ export async function status(opts: { json?: boolean } = {}) {
 	const s = buildStatus();
 
 	if (wantsJson(opts)) {
-		emit({ schemaVersion: "clawdi.status.v2", ...s });
+		emit({ schemaVersion: "iforge.status.v2", ...s });
 		return;
 	}
 

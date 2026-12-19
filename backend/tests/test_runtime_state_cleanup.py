@@ -32,7 +32,7 @@ def test_persisted_runtime_state_cleanup_receipt_fails_closed() -> None:
         validate_runtime_state_cleanup_receipt(fence, cleanup_id=cleanup_id)
 
     fence.runtime_state_cleanup_receipt = {
-        "schemaVersion": "clawdi.runtimeStateCleanupReceipt.v1",
+        "schemaVersion": "iforge.runtimeStateCleanupReceipt.v1",
         "environmentReference": str(environment_id),
         "expectedDeploymentBinding": fence.deployment_id,
         "retirementId": fence.retirement_id,
@@ -44,7 +44,7 @@ def test_persisted_runtime_state_cleanup_receipt_fails_closed() -> None:
         validate_runtime_state_cleanup_receipt(fence, cleanup_id=cleanup_id)
 
     fence.runtime_state_cleanup_receipt = {
-        "schemaVersion": "clawdi.runtimeStateCleanupReceipt.v1",
+        "schemaVersion": "iforge.runtimeStateCleanupReceipt.v1",
         "environmentReference": str(uuid.uuid4()),
         "expectedDeploymentBinding": fence.deployment_id,
         "retirementId": fence.retirement_id,
@@ -53,4 +53,28 @@ def test_persisted_runtime_state_cleanup_receipt_fails_closed() -> None:
         "cleanedAt": "2026-08-13T00:00:00Z",
     }
     with pytest.raises(RuntimeError, match="receipt identity is invalid"):
+        validate_runtime_state_cleanup_receipt(fence, cleanup_id=cleanup_id)
+
+
+def test_runtime_state_cleanup_receipt_refuses_the_retired_schema_id() -> None:
+    environment_id = uuid.uuid4()
+    cleanup_id = "cleanup-receipt-retired-id"
+    fence = V2RuntimeEnvironmentFence(
+        environment_id=environment_id,
+        owner_id=uuid.uuid4(),
+        deployment_id="deployment-receipt-retired-id",
+        state="retired",
+        retirement_id="retirement-receipt-retired-id",
+        runtime_state_cleanup_id=cleanup_id,
+        runtime_state_cleanup_receipt={
+            "schemaVersion": "clawdi.runtimeStateCleanupReceipt.v1",
+            "environmentReference": str(environment_id),
+            "expectedDeploymentBinding": "deployment-receipt-retired-id",
+            "retirementId": "retirement-receipt-retired-id",
+            "cleanupId": cleanup_id,
+            "runtimeStateStatus": "absent",
+            "cleanedAt": "2026-08-13T00:00:00Z",
+        },
+    )
+    with pytest.raises(RuntimeError, match="receipt is invalid"):
         validate_runtime_state_cleanup_receipt(fence, cleanup_id=cleanup_id)

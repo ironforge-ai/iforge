@@ -447,7 +447,7 @@ a proven CLI Agent and Agent Project; browser writes and orphan Agent Projects
 fail closed. Slug-only delete is accepted only for an environment-bound API key,
 whose bound Agent resolves exactly one current Agent Project.
 
-Mixed-version behavior is selected by `X-Clawdi-Skill-Sync-Protocol`, never a
+Mixed-version behavior is selected by `x-iforge-skill-sync-protocol`, never a
 User-Agent guess. A missing header or explicit `agent-authoritative-v0` selects
 the released legacy listing, SSE, upload, delete, and download behavior;
 `agent-authoritative-v1` selects the current one-way behavior. Malformed and

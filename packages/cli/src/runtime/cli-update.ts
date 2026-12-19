@@ -24,7 +24,11 @@ import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { log, toErrorMessage } from "../serve/log";
 import { HOSTED_RUNTIME_HOME, HOSTED_RUNTIME_USER } from "./hosted-runtime-contract";
-import { hostedCliPackageSpecSchema, type RuntimeManifest } from "./manifest-contract";
+import {
+	HOSTED_CLI_PACKAGE_SPEC_PREFIX,
+	hostedCliPackageSpecSchema,
+	type RuntimeManifest,
+} from "./manifest-contract";
 import type { RuntimePaths } from "./paths";
 import { writeRuntimePlatformFileAtomic } from "./state";
 
@@ -66,7 +70,7 @@ const CLI_VERIFY_CACHE_MAX_AGE_MS = 300_000;
 const CLI_RETRY_INITIAL_BACKOFF_MS = 60_000;
 const CLI_RETRY_MAX_BACKOFF_MS = 3_600_000;
 const HOSTED_TENANT_PATH_CLI = "/usr/local/bin/clawdi";
-const HOSTED_SYSTEM_NPM_CLI = "/usr/local/lib/node_modules/clawdi/bin/clawdi.mjs";
+export const HOSTED_SYSTEM_NPM_CLI = "/usr/local/lib/node_modules/@iforge/cli/bin/iforge.mjs";
 
 const runtimeCliVerificationSchema = z
 	.object({
@@ -103,7 +107,7 @@ type RuntimeCliBad = z.infer<typeof runtimeCliBadSchema>;
 
 const runtimeCliStateSchema = z
 	.object({
-		schemaVersion: z.literal("clawdi.cliNpmBootstrapStatus.v1"),
+		schemaVersion: z.literal("iforge.cliNpmBootstrapStatus.v1"),
 		generatedAt: z.string().min(1),
 		status: z.literal("installed"),
 		source: z.literal("npm"),
@@ -165,12 +169,12 @@ export function removeHostedCliPathExposure(paths: RuntimePaths): void {
 }
 
 export function applyRuntimeCliDesiredState(
-	manifest: Pick<RuntimeManifest, "clawdiCli">,
+	manifest: Pick<RuntimeManifest, "iforgeCli">,
 	paths: RuntimePaths,
 	opts: { runningVersion?: string } = {},
 ): RuntimeCliUpdateResult {
 	const reconciliation = reconcilePendingRuntimeCliUpgrade(paths, opts.runningVersion);
-	const packageSpec = manifest.clawdiCli?.packageSpec?.trim() || null;
+	const packageSpec = manifest.iforgeCli?.packageSpec?.trim() || null;
 	if (reconciliation.selfReexec) {
 		return resultFromState(
 			"deferred",
@@ -185,9 +189,9 @@ export function applyRuntimeCliDesiredState(
 
 	const desiredVersion = exactNpmPackageVersion(packageSpec);
 	if (!desiredVersion) {
-		throw new Error(`iforge CLI packageSpec must be clawdi@<exact-semver>: ${packageSpec}`);
+		throw new Error(`iforge CLI packageSpec must be @iforge/cli@<exact-semver>: ${packageSpec}`);
 	}
-	validateRegistry(manifest.clawdiCli?.registry);
+	validateRegistry(manifest.iforgeCli?.registry);
 	const status = readRuntimeCliBootstrapStatus(paths, { strict: true });
 	let state = parseCliState(paths, status);
 	const retainedBad = state?.bad ?? null;
@@ -486,11 +490,11 @@ function writeCliState(
 		throw new Error(`iforge CLI target changed after verification: ${active.activeTarget}`);
 	}
 	const state = runtimeCliStateSchema.parse({
-		schemaVersion: "clawdi.cliNpmBootstrapStatus.v1",
+		schemaVersion: "iforge.cliNpmBootstrapStatus.v1",
 		generatedAt: new Date().toISOString(),
 		status: "installed",
 		source: "npm",
-		packageSpec: `clawdi@${active.version}`,
+		packageSpec: `${HOSTED_CLI_PACKAGE_SPEC_PREFIX}${active.version}`,
 		registry: NPM_REGISTRY,
 		npmPrefix: prefixForActiveTarget(active.activeTarget),
 		npmCache: paths.cliNpmCache,
@@ -578,9 +582,9 @@ function validateRegistry(value: string | undefined): void {
 	if (normalized !== NPM_REGISTRY) throw new Error(`unsupported iforge CLI registry: ${value}`);
 }
 
-function exactNpmPackageVersion(packageSpec: string): string | null {
+export function exactNpmPackageVersion(packageSpec: string): string | null {
 	if (!hostedCliPackageSpecSchema.safeParse(packageSpec).success) return null;
-	return packageSpec.slice("clawdi@".length);
+	return packageSpec.slice(HOSTED_CLI_PACKAGE_SPEC_PREFIX.length);
 }
 
 function installCliPackage(
@@ -697,7 +701,10 @@ function tryVerifyCliTarget(
 			return version;
 		});
 		if (target.version !== undefined && version !== target.version) return null;
-		if (!hostedCliPackageSpecSchema.safeParse(`clawdi@${version}`).success) return null;
+		if (
+			!hostedCliPackageSpecSchema.safeParse(`${HOSTED_CLI_PACKAGE_SPEC_PREFIX}${version}`).success
+		)
+			return null;
 		return {
 			activeTarget: target.activeTarget,
 			version,
@@ -766,7 +773,7 @@ function isManagedCliPrefix(paths: RuntimePaths, path: string): boolean {
 /**
  * The bin name an installed CLI package exposes.
  *
- * The npm PACKAGE spec is still `clawdi@<semver>` on the wire (`exactNpmPackageVersion` parses
+ * The npm PACKAGE spec is `@iforge/cli@<semver>` on the wire (`exactNpmPackageVersion` parses
  * it), but the BIN inside a package built from this repository is `iforge`. Only that spelling is
  * resolved: there is no already-converged host carrying the pre-rebrand bin from an earlier
  * install (iforge names only, user directive 2026-09-30).

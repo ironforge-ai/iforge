@@ -233,7 +233,7 @@ async def _seed_hosted_runtime_state(db: AsyncSession, env: Any) -> HostedRuntim
         deployment_id=deployment_id,
         instance_id=f"instance-{uuid.uuid4().hex}",
         generation=1,
-        cli_package_spec="clawdi@1.2.3-test",
+        cli_package_spec="@iforge/cli@1.2.3-test",
         locale={"language": "en", "timezone": "UTC"},
         system={},
         runtimes={
@@ -261,7 +261,7 @@ async def _seed_hosted_runtime_state(db: AsyncSession, env: Any) -> HostedRuntim
             observed_manifest_etag='"roundtrip-ready"',
             observed_source_revision="a" * 64,
             diagnostics={
-                "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+                "schemaVersion": "iforge.hostedRuntimeObserved.v2",
                 "reportedAt": now.isoformat(),
                 "runtimeMode": "hosted",
                 "status": "ok",

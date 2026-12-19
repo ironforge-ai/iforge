@@ -24,7 +24,7 @@ export type { EgressEnginePin } from "./egress-engine";
 export { egressEngineSchema } from "./egress-engine";
 
 export const RUNTIME_DESIRED_STATE_SCHEMA_VERSION = "clawdi.runtimeDesiredState.v1";
-export const HOSTED_RUNTIME_BUNDLE_V2_SCHEMA_VERSION = "clawdi.hosted-runtime.bundle.v2";
+export const HOSTED_RUNTIME_BUNDLE_V2_SCHEMA_VERSION = "iforge.hosted-runtime.bundle.v2";
 
 export const OFFICIAL_INSTALL_URLS: Record<string, string> = {
 	openclaw: "https://openclaw.ai/install-cli.sh",
@@ -192,9 +192,17 @@ export const runtimeLocaleSchema = z
 	})
 	.strict();
 
+/**
+ * The one spelling of the hosted CLI package spec. A scoped npm name carries `@` twice, so every
+ * spec is built with this prefix and read with `startsWith`/`slice`, never by splitting on `@`.
+ */
+export const HOSTED_CLI_PACKAGE_SPEC_PREFIX = "@iforge/cli@";
+
 function isHostedExactCliPackageSpec(value: string): boolean {
-	const npmVersion = /^clawdi@(.+)$/.exec(value)?.[1];
-	return npmVersion !== undefined && isHostedExactSemver(npmVersion);
+	return (
+		value.startsWith(HOSTED_CLI_PACKAGE_SPEC_PREFIX) &&
+		isHostedExactSemver(value.slice(HOSTED_CLI_PACKAGE_SPEC_PREFIX.length))
+	);
 }
 
 function isHostedExactSemver(value: string): boolean {
@@ -213,11 +221,11 @@ function isHostedExactSemver(value: string): boolean {
 export const hostedCliPackageSpecSchema = z
 	.string()
 	.max(200)
-	.refine(isHostedExactCliPackageSpec, "must be clawdi@<exact-semver>");
+	.refine(isHostedExactCliPackageSpec, "must be @iforge/cli@<exact-semver>");
 
 export const hostedCliPayloadPolicySchema = z
 	.object({
-		source: z.literal("npm:clawdi"),
+		source: z.literal("npm:@iforge/cli"),
 		packageSpec: hostedCliPackageSpecSchema,
 		registry: z.literal("https://registry.npmjs.org"),
 	})
@@ -253,7 +261,7 @@ const fileBrowserAssetSchema = z
 	})
 	.strict();
 
-const FILE_BROWSER_AUDIENCE_PREFIX = "clawdi-files:";
+const FILE_BROWSER_AUDIENCE_PREFIX = "iforge-files:";
 
 function isCanonicalFileBrowserAssetUrl(
 	url: string,
@@ -1031,7 +1039,7 @@ export interface RuntimeManifest {
 	workspaceRoot?: string;
 	runtime?: z.infer<typeof hostedRuntimeChoiceSchema>;
 	controlPlane: { apiUrl: string };
-	clawdiCli?: {
+	iforgeCli?: {
 		source?: string;
 		packageSpec?: string;
 		registry?: string;
@@ -1332,8 +1340,8 @@ function validateHostedRuntimeManifest(
 
 const hostedRuntimeBundleV2ManifestWireSchema = hostedRuntimeManifestBaseSchema
 	.safeExtend({
-		schemaVersion: z.literal("clawdi.hosted-runtime.manifest.v1"),
-		clawdiCli: hostedCliPayloadPolicySchema,
+		schemaVersion: z.literal("iforge.hosted-runtime.manifest.v1"),
+		iforgeCli: hostedCliPayloadPolicySchema,
 		agentPlugins: hostedAgentPluginsDesiredStateSchema.optional(),
 	})
 	.strict()
@@ -1360,7 +1368,7 @@ export const hostedRuntimeBundleV2ManifestSchema =
 			locale: hosted.locale,
 			runtime: selectedRuntime,
 			controlPlane: { apiUrl: hosted.controlPlane.cloudApiUrl },
-			clawdiCli: { ...hosted.clawdiCli },
+			iforgeCli: { ...hosted.iforgeCli },
 			egressEngine: hosted.egressEngine,
 			companions: hosted.companions,
 			runtimes: {

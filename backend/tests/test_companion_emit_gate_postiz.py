@@ -77,7 +77,7 @@ def _observation(active_cli_version: str | None) -> HostedRuntimeConfigObservati
     return HostedRuntimeConfigObservation(
         environment_id=ENV_ID,
         diagnostics={
-            "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+            "schemaVersion": "iforge.hostedRuntimeObserved.v2",
             "reportedAt": "2026-09-23T00:00:00+00:00",
             "runtimeMode": "hosted",
             "status": "ok",

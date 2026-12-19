@@ -59,7 +59,7 @@ describe("cloud session commands", () => {
 				),
 			);
 			expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toEqual({
-				schemaVersion: "clawdi.sessionList.v2",
+				schemaVersion: "iforge.sessionList.v2",
 				sessions: [],
 				total: 0,
 			});
@@ -141,7 +141,7 @@ describe("cloud session commands", () => {
 			Object.fromEntries(Object.entries(expectedQuery).map(([key, value]) => [key, String(value)])),
 		);
 		const payload = JSON.parse(output[0] ?? "{}");
-		expect(payload.schemaVersion).toBe("clawdi.sessionList.v2");
+		expect(payload.schemaVersion).toBe("iforge.sessionList.v2");
 		expect(payload.sessions[0].id).toBe(sessionId);
 		expect(payload.total).toBe(2);
 		expect(errors).toEqual(["Showing 1 of 2; pass --limit to see more."]);
@@ -217,7 +217,7 @@ describe("cloud session commands", () => {
 			restore();
 		}
 
-		expect(JSON.parse(output[0]).schemaVersion).toBe("clawdi.sessionSearch.v2");
+		expect(JSON.parse(output[0]).schemaVersion).toBe("iforge.sessionSearch.v2");
 		expect(JSON.parse(output[0]).sessions).toHaveLength(1);
 		expect(errors).toContain("Showing 1 of 2; pass --limit to see more.");
 	});

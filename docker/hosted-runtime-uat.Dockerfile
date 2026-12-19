@@ -36,8 +36,8 @@ COPY --from=bun /usr/local/bin/bunx /usr/local/bin/bunx
 # contract (dropping the mitmproxy pin fails convergence with "required egress
 # engine is not ready"), and the sidecar shells out to `nft -f -`. Under
 # --network host its rules land in the HOST's netfilter. They are uid-scoped --
-# one `inet clawdi_transparent_egress` table redirecting only uid 10001's
-# tcp/80,443 -- and `nft delete table inet clawdi_transparent_egress` removes
+# one `inet iforge_transparent_egress` table redirecting only uid 10001's
+# tcp/80,443 -- and `nft delete table inet iforge_transparent_egress` removes
 # them (the name is TRANSPARENT_EGRESS_TABLE). See the teardown note in
 # scripts/uat-hosted-runtime.sh.
 RUN apt-get update \
@@ -57,19 +57,18 @@ RUN apt-get update \
 RUN groupadd --gid 10001 iforge \
 	&& useradd --uid 10001 --gid 10001 --create-home --home-dir /home/iforge --shell /bin/bash iforge
 
-# The paired-fixture CLI bootstrap. The path is a fixed literal in
-# manifest-contract.ts (HOSTED_RUNTIME_PAIRED_FIXTURE_CLI_PACKAGE) — no other
-# location is accepted — and it is how a hosted runtime runs a LOCALLY BUILT
-# CLI instead of a published one.
+# The local CLI bootstrap tarball. scripts/uat-hosted-runtime.sh bootstrap
+# installs it from this fixed path, which is how a hosted runtime runs a
+# LOCALLY BUILT CLI instead of a published one.
 #
-# Using the published `clawdi` package instead would install cleanly and then
+# Using the published `@iforge/cli` package instead would install cleanly and then
 # self-reexec into a binary containing neither the companion-executor wiring
 # (#40) nor the `source` fix (#42), producing a green run whose executor is
 # missing the exact code under test. The tarball is the honest path; the
 # published package is the stand-in.
-RUN mkdir -p /usr/local/share/clawdi/bootstrap
-COPY --chown=root:root clawdi-local.tgz /usr/local/share/clawdi/bootstrap/clawdi-local.tgz
-RUN chmod 0444 /usr/local/share/clawdi/bootstrap/clawdi-local.tgz
+RUN mkdir -p /usr/local/share/iforge/bootstrap
+COPY --chown=root:root iforge-local.tgz /usr/local/share/iforge/bootstrap/iforge-local.tgz
+RUN chmod 0444 /usr/local/share/iforge/bootstrap/iforge-local.tgz
 
 # Writable state roots. CLAWDI_SERVICE_STATE_DIR derives config/ and cache/
 # from the PARENT of the path it is given, so /srv/iforge/state yields

@@ -154,14 +154,14 @@ describe("AI provider Cloud parity", () => {
 		const edited = await cli(["ai-provider", "edit", "local-only", "--label", "Local", "--json"]);
 		expect({ code: edited.code, stderr: edited.stderr }).toMatchObject({ code: 0 });
 		expect(JSON.parse(edited.stdout)).toMatchObject({
-			schemaVersion: "clawdi.aiProviderEdit.v1",
+			schemaVersion: "iforge.aiProviderEdit.v1",
 			updated: "local-only",
 			provider: { source: "local", label: "Local" },
 		});
 		const removed = await cli(["ai-provider", "rm", "local-only", "--yes", "--json"]);
 		expect({ code: removed.code, stderr: removed.stderr }).toMatchObject({ code: 0 });
 		expect(JSON.parse(removed.stdout)).toMatchObject({
-			schemaVersion: "clawdi.aiProviderRemove.v1",
+			schemaVersion: "iforge.aiProviderRemove.v1",
 			removed: "local-only",
 			source: "local",
 		});
@@ -186,7 +186,7 @@ describe("AI provider Cloud parity", () => {
 		expect({ code: result.code, stderr: result.stderr }).toMatchObject({ code: 0 });
 		expect(result.stderr).toBe("");
 		expect(JSON.parse(result.stdout)).toMatchObject({
-			schemaVersion: "clawdi.aiProviderList.v2",
+			schemaVersion: "iforge.aiProviderList.v2",
 			defaults: null,
 			providers: [
 				{ id: "openai-main", source: "cloud", label: "Cloud provider" },
@@ -230,7 +230,7 @@ describe("AI provider Cloud parity", () => {
 		]);
 		expect({ code: result.code, stderr: result.stderr }).toMatchObject({ code: 0 });
 		expect(JSON.parse(result.stdout)).toMatchObject({
-			schemaVersion: "clawdi.aiProviderEdit.v1",
+			schemaVersion: "iforge.aiProviderEdit.v1",
 			updated: "openai-main",
 			provider: { source: "cloud", label: "Updated" },
 		});
@@ -271,7 +271,7 @@ describe("AI provider Cloud parity", () => {
 		const result = await cli(["ai-provider", "rm", "openai-main", "--yes", "--json"]);
 		expect({ code: result.code, stderr: result.stderr }).toMatchObject({ code: 0 });
 		expect(JSON.parse(result.stdout)).toMatchObject({
-			schemaVersion: "clawdi.aiProviderRemove.v1",
+			schemaVersion: "iforge.aiProviderRemove.v1",
 			removed: "openai-main",
 		});
 		const deleted = calls.find((call) => call.method === "DELETE");
@@ -302,7 +302,7 @@ describe("AI provider Cloud parity", () => {
 			"/v1/ai-providers/openai-main",
 		);
 		expect(JSON.parse(result.stdout)).toMatchObject({
-			schemaVersion: "clawdi.aiProviderRemove.v1",
+			schemaVersion: "iforge.aiProviderRemove.v1",
 			removed: "openai-main",
 			source: "cloud",
 		});
@@ -348,7 +348,7 @@ describe("wallet reads", () => {
 		const result = await cli(["wallet", "transactions", "--limit", "20", "--json"]);
 		expect({ code: result.code, stderr: result.stderr }).toMatchObject({ code: 0 });
 		expect(JSON.parse(result.stdout)).toMatchObject({
-			schemaVersion: "clawdi.walletTransactions.v2",
+			schemaVersion: "iforge.walletTransactions.v2",
 			transactions: [{ id: "txn-test" }],
 			hasMore: true,
 		});
@@ -369,7 +369,7 @@ describe("wallet reads", () => {
 		const result = await cli(["wallet", "usage", "--days", "7", "--json"]);
 		expect({ code: result.code, stderr: result.stderr }).toMatchObject({ code: 0 });
 		expect(JSON.parse(result.stdout)).toMatchObject({
-			schemaVersion: "clawdi.walletUsage.v2",
+			schemaVersion: "iforge.walletUsage.v2",
 			periodStart: "2026-10-01",
 			periodEnd: "2026-10-06",
 		});
@@ -408,7 +408,9 @@ describe("wallet reads", () => {
 	test("portal prints the billing URL without making API writes", async () => {
 		const result = await cli(["wallet", "portal"]);
 		expect({ code: result.code, stderr: result.stderr }).toMatchObject({ code: 0 });
-		expect(result.stdout.trim()).toBe("https://cloud.clawdi.ai/?settings=billing-wallet");
+		// The iforge dashboard origin (the destinations authority), never a clawdi.ai URL.
+		expect(result.stdout.trim()).toBe("https://cloud.iforge.dev/?settings=billing-wallet");
+		expect(result.stdout).not.toContain("clawdi.ai");
 		expect(calls).toHaveLength(0);
 	});
 });
@@ -460,8 +462,8 @@ describe("new Cloud commands", () => {
 		expect(calls.some((call) => call.path.startsWith("/v1/vault/requests/"))).toBe(false);
 	});
 	for (const [command, option, route, schema] of [
-		["unlink", "--link", "agent-links", "clawdi.channelUnlink.v1"],
-		["unpair", "--binding", "bindings", "clawdi.channelUnpair.v1"],
+		["unlink", "--link", "agent-links", "iforge.channelUnlink.v1"],
+		["unpair", "--binding", "bindings", "iforge.channelUnpair.v1"],
 	]) {
 		test(`${command} refuses non-TTY mutation without --yes and sends the exact DELETE with it`, async () => {
 			handler = () => jsonResponse({ deleted: true });
@@ -506,7 +508,7 @@ describe("new Cloud commands", () => {
 		const result = await cli(["skill", "show", "team/skill", "--json"]);
 		expect({ code: result.code, stderr: result.stderr }).toMatchObject({ code: 0 });
 		expect(JSON.parse(result.stdout)).toMatchObject({
-			schemaVersion: "clawdi.skillShow.v1",
+			schemaVersion: "iforge.skillShow.v1",
 			project_id: projectId,
 			skill: { content: "# Instructions" },
 		});
@@ -525,7 +527,7 @@ describe("new Cloud commands", () => {
 		]);
 		expect({ code: result.code, stderr: result.stderr }).toMatchObject({ code: 0 });
 		expect(JSON.parse(result.stdout)).toMatchObject({
-			schemaVersion: "clawdi.vaultRequest.v1",
+			schemaVersion: "iforge.vaultRequest.v1",
 			id: requestId,
 			url: created.url,
 			status: "pending",

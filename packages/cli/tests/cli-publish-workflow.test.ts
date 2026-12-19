@@ -41,6 +41,10 @@ const cliDevelopmentDoc = readFileSync(
 	resolve(import.meta.dir, "../../../docs/cli-development.md"),
 	"utf8",
 );
+const managedRuntimeDoc = readFileSync(
+	resolve(import.meta.dir, "../../../docs/managed-runtime.md"),
+	"utf8",
+);
 const publishManifestCheckerPath = resolve(
 	import.meta.dir,
 	"../scripts/check-publish-manifest.mjs",
@@ -594,21 +598,43 @@ esac`,
 
 	test("keeps Hosted production semantics exact-version only", () => {
 		for (const surface of [workflow, cliDevelopmentDoc, releaseRunbookDoc, manifestContract]) {
-			expect(surface).not.toMatch(/clawdi@agent-v2(?!-)/);
+			expect(surface).not.toMatch(/(?:clawdi|@iforge\/cli)@agent-v2(?!-)/);
 		}
 		expect(workflow).toContain("npm install -g @iforge/cli@$VERSION");
 		expect(cliDevelopmentDoc).toMatch(
-			/explicitly supplies the exact\s+`clawdi@<semver>` package spec/,
+			/explicitly supplies the exact\s+`@iforge\/cli@<semver>` package spec/,
 		);
 		expect(cliDevelopmentDoc).toContain("fails closed when the exact input is missing");
-		expect(releaseRunbookDoc).toMatch(/supplies the exact\s+`clawdi@<semver>`\s+package\s+spec/);
+		expect(releaseRunbookDoc).toMatch(
+			/supplies the exact\s+`@iforge\/cli@<semver>`\s+package\s+spec/,
+		);
 		expect(releaseRunbookDoc).toMatch(/fails when the exact spec is\s+missing/);
 		for (const surface of [cliDevelopmentDoc, releaseRunbookDoc]) {
 			expect(surface).toMatch(/never\s+resolves\s+an\s+npm\s+dist-tag/);
 			expect(surface).not.toContain("resolves that candidate");
 		}
-		expect(manifestContract).toContain("must be clawdi@<exact-semver>");
-		expect(workflow).not.toContain("npm view clawdi@agent-v2");
+		expect(manifestContract).toContain("must be @iforge/cli@<exact-semver>");
+		expect(workflow).not.toContain("npm view @iforge/cli@agent-v2");
+	});
+
+	test("documents and verifies only the scoped @iforge/cli package, never upstream's", () => {
+		expect(releaseRunbookDoc).toContain('npm view "@iforge/cli@$CLI_VERSION" version');
+		expect(cliDevelopmentDoc).toContain("npm view @iforge/cli@<exact-version> version");
+		// The retired spellings: the unscoped package spec, key and source, its layout path, and
+		// an `npm view` of it. CHANGELOG.md is the one place they stay, because those releases
+		// were published under that name (D-14).
+		const retired = [
+			/clawdi@/,
+			/npm:clawdi/,
+			/clawdiCli/,
+			/npm view clawdi/,
+			/node_modules\/clawdi/,
+		];
+		for (const surface of [releaseRunbookDoc, cliDevelopmentDoc, managedRuntimeDoc]) {
+			for (const pattern of retired) expect(surface).not.toMatch(pattern);
+		}
+		expect(managedRuntimeDoc).toContain("iforgeCli.source");
+		expect(managedRuntimeDoc).toContain("`npm:@iforge/cli`");
 	});
 
 	// `native-release-manifest.ts` is the single TypeScript authority for the release
@@ -671,6 +697,116 @@ esac`,
 		for (const surface of [workflow, installScript]) {
 			expect(surface).not.toContain("clawdi-cli-");
 		}
+	});
+
+	// The release-check step runs on a runner, so the tests run its real script against a stub npm.
+	function runReleaseCheck(npmStub: string, version = "0.14.0") {
+		const dir = mkdtempSync(join(tmpdir(), "release-check-"));
+		try {
+			const bin = join(dir, "bin");
+			mkdirSync(bin);
+			writeFileSync(join(bin, "npm"), `#!/bin/bash\n${npmStub}\n`, { mode: 0o755 });
+			writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "@iforge/cli", version }));
+			const output = join(dir, "github-output");
+			writeFileSync(output, "");
+			const script = workflowDocument.jobs["release-check"]?.steps?.find(
+				(step) => step.id === "check",
+			)?.run;
+			if (typeof script !== "string") throw new Error("release-check script is missing");
+			const result = spawnSync("bash", ["-e", "-c", script], {
+				cwd: dir,
+				encoding: "utf8",
+				env: {
+					PATH: `${bin}:${process.env.PATH ?? ""}`,
+					EVENT_NAME: "workflow_dispatch",
+					PREVIOUS_SHA: "",
+					GITHUB_OUTPUT: output,
+				},
+			});
+			return { ...result, githubOutput: readFileSync(output, "utf8") };
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}
+
+	test("release check turns an npm E404 into an explicit bootstrap failure", () => {
+		const result = runReleaseCheck(
+			'echo "npm error code E404" >&2; echo "npm error 404 Not Found - GET https://registry.npmjs.org/@iforge%2fcli" >&2; exit 1',
+		);
+		expect(result.status).not.toBe(0);
+		expect(result.githubOutput).not.toContain("publish=");
+		expect(`${result.stdout}${result.stderr}`).toContain("docs/cli-development.md");
+		expect(`${result.stdout}${result.stderr}`).toContain("Bootstrap");
+	});
+
+	test("release check still fails on other registry errors without a publish verdict", () => {
+		const result = runReleaseCheck('echo "npm error code ECONNRESET" >&2; exit 1');
+		expect(result.status).not.toBe(0);
+		expect(result.githubOutput).not.toContain("publish=");
+	});
+
+	test("release check accepts npm printing one version as a JSON string", () => {
+		const published = runReleaseCheck("echo '\"0.14.0\"'");
+		expect(published.status).toBe(0);
+		expect(published.githubOutput).toContain("publish=false");
+		const unpublished = runReleaseCheck("echo '\"0.0.0-bootstrap.0\"'");
+		expect(unpublished.status).toBe(0);
+		expect(unpublished.githubOutput).toContain("publish=true");
+	});
+
+	test("release check still accepts npm printing a JSON array", () => {
+		const result = runReleaseCheck('echo \'["0.0.0-bootstrap.0", "0.13.0"]\'');
+		expect(result.status).toBe(0);
+		expect(result.githubOutput).toContain("publish=true");
+	});
+
+	test("bootstrap docs describe the one-time placeholder publish and the trusted-publisher step", () => {
+		const start = cliDevelopmentDoc.indexOf("### Bootstrap");
+		const end = cliDevelopmentDoc.indexOf("### To ship a new version");
+		expect(start).toBeGreaterThan(-1);
+		expect(end).toBeGreaterThan(start);
+		const bootstrap = cliDevelopmentDoc.slice(start, end);
+		for (const required of [
+			"0.0.0-bootstrap.0",
+			"--tag bootstrap",
+			"npm trust",
+			"macos_signing=adhoc",
+			"two days",
+			"workflow_dispatch",
+		]) {
+			expect(bootstrap).toContain(required);
+		}
+		const trusted = cliDevelopmentDoc.slice(cliDevelopmentDoc.indexOf("### Trusted publisher"));
+		expect(trusted).toContain("11.15");
+		// Upstream's `clawdi` npm package is a different product; no doc may point at it.
+		for (const surface of [bootstrap, trusted, releaseRunbookDoc]) {
+			expect(surface).not.toMatch(/npm (view|install|publish)[^\n]*\bclawdi\b(?!-)/);
+		}
+	});
+
+	test("the first iforge release entry names @iforge/cli and the package is not below it", () => {
+		const changelog = readFileSync(resolve(import.meta.dir, "../../../CHANGELOG.md"), "utf8");
+		expect(changelog).toContain("## iforge CLI v0.14.0\n\nPackage: `@iforge/cli@0.14.0`");
+		const [major = 0, minor = 0] = cliPackage.version.split(".").map(Number);
+		expect(major > 0 || minor >= 14).toBe(true);
+	});
+
+	test("publisher uses OIDC, provenance and a GitHub-hosted runner, never an npm token", () => {
+		const publish = workflowDocument.jobs["publish-immutable-artifact-with-oidc"] as WorkflowJob & {
+			environment?: string;
+		};
+		expect(publish.environment).toBe("npm");
+		expect(publish.permissions?.["id-token"]).toBe("write");
+		expect(publish["runs-on"]).toBe("ubuntu-latest");
+		const commands = (publish.steps ?? [])
+			.map((step) => step.run)
+			.filter((run): run is string => typeof run === "string");
+		const publishCommand = commands.find((run) => run.includes("npm publish"));
+		expect(publishCommand).toContain("--access public");
+		expect(publishCommand).toContain("--provenance");
+		expect(publishCommand).toContain("--ignore-scripts");
+		expect(workflow).not.toContain("NPM_TOKEN");
+		expect(workflow).not.toContain("NODE_AUTH_TOKEN");
 	});
 });
 describe("CLI publish eligibility", () => {

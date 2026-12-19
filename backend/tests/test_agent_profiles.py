@@ -351,7 +351,7 @@ async def test_profile_writes_enforce_bound_key_and_machine_fence(
     res = await cli_client.put(
         f"/v1/agents/{first.id}/profiles",
         json={"complete": True, "profiles": [{"upstream_key": "default", "is_default": True}]},
-        headers={"X-Clawdi-Machine-Id": "installation"},
+        headers={"X-Iforge-Machine-Id": "installation"},
     )
     assert res.status_code == 200, res.text
 

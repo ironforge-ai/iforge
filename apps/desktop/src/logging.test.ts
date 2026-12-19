@@ -51,7 +51,7 @@ describe("Desktop file logging", () => {
 		const messages = [
 			'{"access_token":"secret-access","refreshToken":"secret-refresh","userCode":"shortcode"}',
 			"{ authorization: 'private-header', verificationUri: 'https://example.com/?x=private' }",
-			"--token private-flag Bearer private-bearer clawdi_privatekey eyJhbGci.eyJzdWI.signature ABCD-EFGH",
+			"--token private-flag Bearer private-bearer iforge_privatekey eyJhbGci.eyJzdWI.signature ABCD-EFGH",
 			"https://user:private-password@example.com/path?unknown=private-query",
 			"user_code=private-code&device_code=private-device&code=private-oauth",
 			"Authorization: Bearer private-auth-header; Proxy-Authorization: Basic c2VjcmV0X3Bhc3M=",
@@ -59,7 +59,7 @@ describe("Desktop file logging", () => {
 		for (const message of messages) {
 			const redacted = redactDesktopLog(message);
 			expect(redacted).not.toMatch(
-				/secret-|shortcode|private-|clawdi_privatekey|eyJhbGci|ABCD-EFGH|c2VjcmV0X3Bhc3M/,
+				/secret-|shortcode|private-|iforge_privatekey|eyJhbGci|ABCD-EFGH|c2VjcmV0X3Bhc3M/,
 			);
 			expect(redactDesktopLog(redacted)).toBe(redacted);
 		}

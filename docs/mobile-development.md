@@ -119,7 +119,7 @@ real Home tab without Clerk sign-in and loads fixture data through the Cloud API
 For local Android previews, reuse the shared development-client APK:
 
 ```bash
-CLAWDI_ANDROID_DEV_APK="${XDG_CACHE_HOME:-$HOME/.cache}/clawdi/android-preview/apk/clawdi-dev.apk"
+CLAWDI_ANDROID_DEV_APK="${XDG_CACHE_HOME:-$HOME/.cache}/clawdi/android-preview/apk/iforge-dev.apk"
 scripts/mobile-e2e.sh --apk "$CLAWDI_ANDROID_DEV_APK"
 ```
 

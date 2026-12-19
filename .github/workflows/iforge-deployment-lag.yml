@@ -1,7 +1,8 @@
 name: iforge Deployment Lag
 
 # D-15 (phase 06.5): kept for manual use only. The upstream 15-minute schedule and the
-# pull_request trigger are off; run it by hand to compare the deployed image revision with main.
+# pull_request trigger are off; run it by hand to compare the deployed image revision with main
+# and the @iforge/cli npm dist-tag with packages/cli/package.json (D-21).
 on:
   workflow_dispatch:
 
@@ -25,6 +26,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: package.json
+      # The npm half of the check runs `npm view @iforge/cli dist-tags --json`.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
       - name: Check Cloud deployment lag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

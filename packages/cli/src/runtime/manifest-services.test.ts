@@ -896,7 +896,7 @@ esac
 		const env = readSystemdEnvironment(paths, "openclaw-gateway");
 		expect(env.NODE_EXTRA_CA_CERTS).toBe(paths.egressSystemCaFile);
 		expect(env.SSL_CERT_FILE).toBe(paths.egressSystemCaFile);
-		expect(env.CLAWDI_PROVIDER_PLACEHOLDER_TOKEN).toBe("clawdi-egress-placeholder");
+		expect(env.CLAWDI_PROVIDER_PLACEHOLDER_TOKEN).toBe("iforge-egress-placeholder");
 		expect(env.CLAWDI_MANAGED_CONTENT_DIGEST).toBeTruthy();
 		expect(Object.values(env)).not.toContain("sidecar-only-secret");
 		expect(readFileSync(dropIn, "utf8")).toBe(retained);

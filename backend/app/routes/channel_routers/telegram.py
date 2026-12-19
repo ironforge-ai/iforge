@@ -124,7 +124,7 @@ log = logging.getLogger(__name__)
 
 TELEGRAM_UNPAIRED_TUTORIAL = (
     "This chat isn't paired yet. In iforge, open your agent's Telegram channel, "
-    "choose Pair, then use the link or send /clawdi_pair <code> here."
+    "choose Pair, then use the link or send /iforge_pair <code> here."
 )
 TELEGRAM_UNPAIRED_TUTORIAL_COOLDOWN = timedelta(minutes=10)
 _TELEGRAM_UNPAIRED_TUTORIAL_KIND = "telegram_unpaired_tutorial"
@@ -991,7 +991,7 @@ async def _send_telegram_unpaired_tutorial(
                     ChannelMessage.external_chat_id == external_chat_id,
                     ChannelMessage.created_at
                     >= datetime.now(UTC) - TELEGRAM_UNPAIRED_TUTORIAL_COOLDOWN,
-                    ChannelMessage.payload.contains({"clawdi_system": marker}),
+                    ChannelMessage.payload.contains({"iforge_system": marker}),
                 )
                 .limit(1)
             )
@@ -1007,7 +1007,7 @@ async def _send_telegram_unpaired_tutorial(
                 direct_messages_topic_id=direct_messages_topic_id,
             )
             tutorial_payload = dict(tutorial.payload) if isinstance(tutorial.payload, dict) else {}
-            tutorial_payload["clawdi_system"] = marker
+            tutorial_payload["iforge_system"] = marker
             tutorial.payload = tutorial_payload
             await db.flush()
             return True

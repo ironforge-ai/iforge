@@ -374,7 +374,7 @@ exit 64
 						hostedRuntimeBundleResponse(
 							{
 								manifest: {
-									schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+									schemaVersion: "iforge.hosted-runtime.manifest.v1",
 									runtime: "openclaw",
 									deploymentId: "dep_init",
 									environmentId: "env_init",
@@ -385,8 +385,8 @@ exit 64
 									locale: TEST_HOSTED_LOCALE,
 									system: hostedSystemFixture(home),
 									controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-									clawdiCli: {
-										source: "npm:clawdi",
+									iforgeCli: {
+										source: "npm:@iforge/cli",
 										packageSpec: TEST_RUNNING_CLI_SPEC,
 										registry: "https://registry.npmjs.org",
 									},
@@ -536,9 +536,9 @@ exit 64
 				const cachedManifestText = readFileSync(paths.manifestLastGood, "utf-8");
 				const cachedManifest = JSON.parse(cachedManifestText);
 				expect(cachedManifest).toMatchObject({
-					schemaVersion: "clawdi.hosted-runtime.bundle.v2",
+					schemaVersion: "iforge.hosted-runtime.bundle.v2",
 					manifest: {
-						schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+						schemaVersion: "iforge.hosted-runtime.manifest.v1",
 						generation: 7,
 					},
 					channelBindings: [{ provider: "telegram" }, { provider: "discord" }],
@@ -612,7 +612,7 @@ exit 64
 			applyGeneration: number;
 			sourceRevision: string;
 			manifest: {
-				clawdiCli: { packageSpec: string };
+				iforgeCli: { packageSpec: string };
 				runtime: string;
 				system: Record<string, unknown>;
 				runtimes: Record<string, unknown>;
@@ -622,7 +622,7 @@ exit 64
 		};
 		const missingSecretRef = bundle.channelBindings[0]?.agentTokenSecretRef;
 		if (!missingSecretRef) throw new Error("golden bundle has no channel binding");
-		bundle.manifest.clawdiCli.packageSpec = TEST_RUNNING_CLI_SPEC;
+		bundle.manifest.iforgeCli.packageSpec = TEST_RUNNING_CLI_SPEC;
 		delete bundle.secretValues[missingSecretRef];
 		bundle.sourceRevision = runtimeContentSha256({
 			manifest: bundle.manifest,
@@ -1122,7 +1122,7 @@ exit 64
 			}),
 		]);
 		expect(JSON.stringify(projected.manifest)).not.toContain("wa-hermes-secret");
-		expect(JSON.stringify(projected.manifest)).not.toContain("x-clawdi-whatsapp-link-capability");
+		expect(JSON.stringify(projected.manifest)).not.toContain("x-iforge-whatsapp-link-capability");
 		expect(projected.secretValues?.[capabilitySecretRef]).toBeUndefined();
 		expect(projected.secretValues?.[credentialSecretRef]).toContain("wa-hermes-secret");
 		expect(projected.manifest.projection?.channels).toMatchObject({
@@ -1753,7 +1753,7 @@ exit 64
 		process.env.CLAWDI_RUNTIME_MODE = "hosted";
 		process.env.CLAWDI_SERVICE_STATE_DIR = state;
 		const managedMetadata = {
-			schemaVersion: "clawdi.managedWhatsAppSocket.v1",
+			schemaVersion: "iforge.managedWhatsAppSocket.v1",
 			authCert: {
 				SERIAL: 7,
 				ISSUER: "clawdi",
@@ -1867,9 +1867,9 @@ exit 64
 			me: { id: "15551234567:1@s.whatsapp.net" },
 			noiseKey: { private: { type: "Buffer", data: "AQID" } },
 			additionalData: {
-				"clawdi.managedWhatsAppSocket": managedMetadata,
-				"clawdi.managedWhatsAppCredential": {
-					schemaVersion: "clawdi.managedWhatsAppCredential.v1",
+				"iforge.managedWhatsAppSocket": managedMetadata,
+				"iforge.managedWhatsAppCredential": {
+					schemaVersion: "iforge.managedWhatsAppCredential.v1",
 					credentialId: "credential-whatsapp-1",
 				},
 			},
@@ -1879,9 +1879,9 @@ exit 64
 			me: { id: "15557654321:1@s.whatsapp.net" },
 			noiseKey: { private: { type: "Buffer", data: "BAUG" } },
 			additionalData: {
-				"clawdi.managedWhatsAppSocket": managedMetadata,
-				"clawdi.managedWhatsAppCredential": {
-					schemaVersion: "clawdi.managedWhatsAppCredential.v1",
+				"iforge.managedWhatsAppSocket": managedMetadata,
+				"iforge.managedWhatsAppCredential": {
+					schemaVersion: "iforge.managedWhatsAppCredential.v1",
 					credentialId: "credential-whatsapp-2",
 				},
 			},

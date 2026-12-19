@@ -236,7 +236,7 @@ describe("vaultResolveCommand", () => {
 			restore();
 		}
 		expect(JSON.parse(err)).toMatchObject({
-			schemaVersion: "clawdi.vaultResolve.v1",
+			schemaVersion: "iforge.vaultResolve.v1",
 			status: "error",
 			error: { code: "vault_resolve_failed", status: 500 },
 		});

@@ -54,7 +54,7 @@ describe("isBillingRequiredRefusal", () => {
 	test("401 account_suspended is not", async () => {
 		const response = new Response(
 			JSON.stringify({
-				type: "urn:clawdi:problem:account-suspended",
+				type: "urn:iforge:problem:account-suspended",
 				title: "Account suspended",
 				status: 401,
 				detail: "Account is suspended",

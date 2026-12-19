@@ -168,7 +168,7 @@ export function registerChannel(program: Command): void {
 		.option("--guild <guild-id>", "Discord guild id for guild-scoped command sync")
 		.option(
 			"--commands <json>",
-			"Command spec JSON array; defaults to clawdi_pair and clawdi_unpair",
+			"Command spec JSON array; defaults to iforge_pair and iforge_unpair",
 		)
 		.option("--json", "Output as JSON")
 		.addHelpText(

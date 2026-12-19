@@ -224,13 +224,13 @@ def test_the_hosted_only_identities_are_carve_outs_and_never_ledger_entries() ->
     carved = "\n".join(literal for _, literal, _ in coexistence.COEXISTENCE_CARVE_OUTS)
     ledger = "\n".join(literal for _, literal, _, _ in coexistence.COEXISTENCE_IDS)
 
-    for fenced in ('HOSTED_RUNTIME_HOME = "/home/clawdi"', 'HOSTED_RUNTIME_USER = "clawdi"'):
+    for fenced in ('HOSTED_RUNTIME_HOME = "/home/iforge"', 'HOSTED_RUNTIME_USER = "iforge"'):
         assert fenced in carved
         assert fenced not in ledger
     for uid_or_gid in ("HOSTED_RUNTIME_UID = 10_001", "HOSTED_RUNTIME_GID = 10_001"):
         assert uid_or_gid in carved
-    assert "/etc/clawdi" in carved
-    assert "/var/lib/clawdi" in carved
+    assert "/etc/iforge" in carved
+    assert "/var/lib/iforge" in carved
     assert "18789" in carved
     assert "18789" not in ledger
 
@@ -280,20 +280,70 @@ def test_the_state_root_authority_is_pinned_against_a_legacy_fallback() -> None:
     assert entries == [('".clawdi"', coexistence.MOVED)]
 
 
-def test_the_hosted_user_state_tree_is_a_carve_out_not_a_pending_move() -> None:
-    """The fifth resolver 03.3-01 recorded, reclassified by 03.3-02 rather than flipped.
+def test_the_hosted_user_state_tree_is_recorded_at_its_iforge_root() -> None:
+    """The hosted user-state root, quoted at the value the tree holds today (D-14).
 
-    Asserted in both registers on purpose. Present in the carve-outs is the decision; ABSENT from
+    Asserted in both registers on purpose. Present in the carve-outs is the record; ABSENT from
     the ledger is what stops a later reader restoring it as PENDING and re-promising a move that
-    P33-21 forbids -- the promise would then be unkeepable, and the guard would fail for a reason
-    that is nobody's bug.
+    no host needs: the hosted tree is not a shared machine-local namespace.
     """
-    hosted_branch = 'process.env.CLAWDI_HOME || join(userHome, ".clawdi")'
+    hosted_root = 'DEFAULT_RUNTIME_USER_CLI_STATE_ROOT = "/var/lib/iforge-user"'
     carved = {(path, literal) for path, literal, _ in coexistence.COEXISTENCE_CARVE_OUTS}
     ledger = {(path, literal) for path, literal, _, _ in coexistence.COEXISTENCE_IDS}
 
-    assert ("packages/cli/src/runtime/paths.ts", hosted_branch) in carved
-    assert ("packages/cli/src/runtime/paths.ts", hosted_branch) not in ledger
+    assert ("packages/cli/src/runtime/paths.ts", hosted_root) in carved
+    assert ("packages/cli/src/runtime/paths.ts", hosted_root) not in ledger
+
+
+def test_every_carve_out_quotes_a_literal_the_tree_holds_today() -> None:
+    """The presence assertion WINDOWS #86 asked for: a record cannot go stale silently.
+
+    The carve-outs are records, and a record that quotes a value the tree no longer holds is a
+    false statement about the tree. Eight renames passed with none of them failing, which is
+    how nineteen of twenty-six entries came to quote retired spellings.
+    """
+    assert coexistence.validate_carve_out_presence() == len(coexistence.COEXISTENCE_CARVE_OUTS)
+
+
+def test_a_carve_out_whose_literal_is_gone_is_red(monkeypatch: pytest.MonkeyPatch) -> None:
+    record = (_MCP_SERVER, 'name: "clawdi",', "a reason")
+    monkeypatch.setattr(coexistence, "COEXISTENCE_CARVE_OUTS", (record,))
+
+    with pytest.raises(coexistence.CoexistenceError) as failure:
+        coexistence.validate_carve_out_presence({_MCP_SERVER: 'name: "iforge",'})
+
+    assert _MCP_SERVER in str(failure.value)
+    assert 'name: "clawdi",' in str(failure.value)
+
+
+def test_a_carve_out_whose_literal_is_present_is_green(monkeypatch: pytest.MonkeyPatch) -> None:
+    record = (_MCP_SERVER, 'name: "iforge",', "a reason")
+    monkeypatch.setattr(coexistence, "COEXISTENCE_CARVE_OUTS", (record,))
+
+    assert coexistence.validate_carve_out_presence({_MCP_SERVER: 'name: "iforge",'}) == 1
+
+
+# The development compose file (D-16). Dev data is disposable, so the move is a MOVED row, not a
+# runbook migration: a stale volume is recreated, never converted.
+_DEV_COMPOSE_MOVED = (
+    "name: ${COMPOSE_PROJECT_NAME:-clawdi-dev}",
+    "POSTGRES_DB: ${INFRA_POSTGRES_DB:-clawdi}",
+    "POSTGRES_USER: ${INFRA_POSTGRES_USER:-clawdi}",
+    "POSTGRES_PASSWORD: ${INFRA_POSTGRES_PASSWORD:-clawdi_dev}",
+)
+
+
+def test_the_dev_compose_identity_is_recorded_moved() -> None:
+    by_id = {
+        (path, literal): (status, owner)
+        for path, literal, status, owner in coexistence.COEXISTENCE_IDS
+    }
+
+    for literal in _DEV_COMPOSE_MOVED:
+        assert by_id.get(("docker-compose.yml", literal)) == (
+            coexistence.MOVED,
+            "06.5.10-19",
+        ), literal
 
 
 def test_the_failure_report_is_sorted_by_path_then_literal(
@@ -341,8 +391,9 @@ def test_every_ledger_entry_names_an_owning_plan() -> None:
 _SCHEMA_SHAPE = re.compile(carveouts._SCHEMA_IDENTIFIER_SHAPE)
 _API_KEY_PREFIX = next(
     match.group(1)
-    for _, literal in carveouts.CARVE_OUTS
-    if (match := re.search(r'API_KEY_PREFIX = "([^"]+)"', literal))
+    for path, _retired, current, _plan in carveouts.RENAMED_LITERALS
+    if path == "backend/app/core/auth.py"
+    if (match := re.search(r'API_KEY_PREFIX = "([^"]+)"', current))
 )
 
 
@@ -361,7 +412,7 @@ def test_no_ledger_literal_carries_a_wire_protocol_carve_out() -> None:
     """The API-key prefix, the ``X-Clawdi-*`` headers and the ``clawdi.<name>.vN`` shape.
 
     Each is a name a matched client and its own backend share, so neither product can collide
-    with the other over it on a shared machine -- and each is already pinned as PRESENT by
+    with the other over it on a shared machine -- and each is already pinned by
     ``check_rebrand_carveouts.py``. An entry asserting one is ABSENT would put the two guards in
     direct contradiction, and the first one to run would decide which released clients break.
     """

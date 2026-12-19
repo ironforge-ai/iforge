@@ -162,7 +162,7 @@ async def test_send_channel_message_uses_binding(client: httpx.AsyncClient, monk
             json={
                 "message": {
                     "message_id": 42,
-                    "text": f"/clawdi_pair {pair['code']}",
+                    "text": f"/iforge_pair {pair['code']}",
                     "chat": {"id": 111, "type": "private"},
                 }
             },

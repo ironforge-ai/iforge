@@ -218,7 +218,7 @@ async def test_agent_plugin_desired_state_projects_only_exact_observed_identity(
         }
         return RuntimeObservationEventV2.model_validate(
             {
-                "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+                "schemaVersion": "iforge.hostedRuntimeObserved.v2",
                 "reportedAt": observed_at.isoformat(),
                 "runtimeMode": "hosted",
                 "status": "ok" if plugin_status == "installed" else "error",

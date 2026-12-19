@@ -60,12 +60,14 @@ from app.models.user import User
 from app.routes import runtime as runtime_routes
 from app.routes.admin import _admin_upsert_runtime_state
 from app.routes.sessions import (
+    _clawdi_cli_version,
     _runtime_observed_desired,
     _runtime_observed_health,
     _runtime_observed_provider_health,
 )
 from app.schemas.admin import AdminRuntimeStateUpsert
 from app.schemas.runtime import (
+    CLI_PACKAGE_SPEC_PREFIX,
     HostedEgressEngine,
     HostedEgressProfiles,
     HostedRuntimeMcp,
@@ -202,9 +204,11 @@ def test_hosted_filebrowser_companion_enforces_source_and_auth_binding() -> None
         AdminRuntimeStateUpsert.model_validate(redundant_kind)
 
     for field, value in (
-        ("audience", "clawdi-files:hdep_other"),
+        ("audience", "iforge-files:hdep_other"),
+        # D-19 (b), no alias: the retired audience prefix with the right deployment is refused.
+        ("audience", f"clawdi-files:{files_deployment_id}"),
         ("subject", "deployment:hdep_other:owner"),
-        ("requiredGroup", f"clawdi-files:{files_deployment_id}:{'b' * 64}"),
+        ("requiredGroup", f"iforge-files:{files_deployment_id}:{'b' * 64}"),
     ):
         invalid = json.loads(json.dumps(body))
         invalid["companions"]["filebrowser"]["auth"][field] = value
@@ -287,8 +291,8 @@ OPTIONAL_RUNTIME_STATE_FIELDS = (
     "mcp",
     "skills",
 )
-TEST_CLI_PACKAGE_SPEC = "clawdi@1.2.3-test"
-TEST_HOSTED_INTEGRATIONS_CLI_PACKAGE_SPEC = "clawdi@1.2.5-test"
+TEST_CLI_PACKAGE_SPEC = "@iforge/cli@1.2.3-test"
+TEST_HOSTED_INTEGRATIONS_CLI_PACKAGE_SPEC = "@iforge/cli@1.2.5-test"
 
 
 @pytest.mark.parametrize(
@@ -797,7 +801,7 @@ async def test_runtime_only_bundle_is_explicitly_unmanaged(
         },
         {
             **next(iter(_runtime_state(provider_mode="unmanaged").values())),
-            "run": {"env": {"OPENAI_API_KEY": "clawdi-egress-placeholder"}},
+            "run": {"env": {"OPENAI_API_KEY": "iforge-egress-placeholder"}},
         },
         {
             **next(iter(_runtime_state(provider_mode="unmanaged").values())),
@@ -884,11 +888,11 @@ def test_unmanaged_health_requires_exact_empty_applied_provider_set():
             observed_manifest_etag=etag,
             observed_source_revision=source_revision,
             diagnostics={
-                "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+                "schemaVersion": "iforge.hostedRuntimeObserved.v2",
                 "reportedAt": now.isoformat(),
                 "runtimeMode": "hosted",
                 "status": "ok",
-                "activeCliVersion": TEST_CLI_PACKAGE_SPEC.split("@", 1)[1],
+                "activeCliVersion": TEST_CLI_PACKAGE_SPEC.removeprefix(CLI_PACKAGE_SPEC_PREFIX),
                 "applied": {
                     "etag": etag,
                     "sourceRevision": source_revision,
@@ -955,11 +959,11 @@ def test_managed_health_compares_agent_facing_provider_ids():
         observed_manifest_etag=etag,
         observed_source_revision=source_revision,
         diagnostics={
-            "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+            "schemaVersion": "iforge.hostedRuntimeObserved.v2",
             "reportedAt": now.isoformat(),
             "runtimeMode": "hosted",
             "status": "ok",
-            "activeCliVersion": TEST_CLI_PACKAGE_SPEC.split("@", 1)[1],
+            "activeCliVersion": TEST_CLI_PACKAGE_SPEC.removeprefix(CLI_PACKAGE_SPEC_PREFIX),
             "applied": {
                 "etag": etag,
                 "sourceRevision": source_revision,
@@ -1025,15 +1029,15 @@ async def _runtime_state_audit_count(db: AsyncSession, environment_id) -> int:
 @pytest.mark.parametrize(
     ("cli_package_spec", "accepted"),
     [
-        ("clawdi@0.0.1-test", True),
-        ("clawdi@1.2.3-test.1", True),
-        ("clawdi@1.2.3-rc-1.2", True),
-        ("clawdi@1.2.3-beta..1", False),
-        ("clawdi@1.2.3-beta.", False),
-        ("clawdi@1.2.3-.beta", False),
-        ("clawdi@1.2.3-01", False),
-        ("clawdi@1.2.3-1٢", False),
-        ("clawdi@1.2.3+build.1", False),
+        ("@iforge/cli@0.0.1-test", True),
+        ("@iforge/cli@1.2.3-test.1", True),
+        ("@iforge/cli@1.2.3-rc-1.2", True),
+        ("@iforge/cli@1.2.3-beta..1", False),
+        ("@iforge/cli@1.2.3-beta.", False),
+        ("@iforge/cli@1.2.3-.beta", False),
+        ("@iforge/cli@1.2.3-01", False),
+        ("@iforge/cli@1.2.3-1٢", False),
+        ("@iforge/cli@1.2.3+build.1", False),
     ],
 )
 def test_cli_package_spec_semver_contract_vectors(cli_package_spec, accepted):
@@ -1042,6 +1046,82 @@ def test_cli_package_spec_semver_contract_vectors(cli_package_spec, accepted):
         return
     with pytest.raises(ValueError):
         validate_clawdi_cli_package_spec(cli_package_spec)
+
+
+@pytest.mark.parametrize(
+    "cli_package_spec",
+    [
+        "@iforge/cli@1.2.3",
+        "@iforge/cli@1.2.3-beta.1",
+    ],
+)
+def test_cli_package_spec_accepts_only_the_exact_scoped_package(cli_package_spec):
+    assert CLI_PACKAGE_SPEC_PREFIX == "@iforge/cli@"
+    assert validate_clawdi_cli_package_spec(cli_package_spec) == cli_package_spec
+
+
+@pytest.mark.parametrize(
+    ("package_spec", "version"),
+    [
+        ("@iforge/cli@1.2.3", "1.2.3"),
+        ("@iforge/cli@1.2.3-beta.1", "1.2.3-beta.1"),
+        ("clawdi@1.2.3", None),
+        ("@iforge/cli@", None),
+        ("", None),
+    ],
+)
+def test_session_cli_version_is_read_only_from_the_scoped_prefix(package_spec, version):
+    assert _clawdi_cli_version(package_spec) == version
+
+
+@pytest.mark.parametrize(
+    "cli_package_spec",
+    [
+        # The retired unscoped package is upstream's, never ours (D-05).
+        "clawdi@1.2.3",
+        "@iforge/cli@latest",
+        "@iforge/cli@1.2.3+b",
+        "@iforge/cli-evil@1.2.3",
+        "@iforge/clix@1.2.3",
+        "iforge-cli@1.2.3",
+        "iforge@1.2.3",
+        "@iforge/cli@^1.2.3",
+        "@iforge/cli@",
+        "git+https://github.com/iforge/cli.git#1.2.3",
+        "https://example.test/@iforge/cli@1.2.3.tgz",
+        " @iforge/cli@1.2.3",
+        "@IFORGE/cli@1.2.3",
+        None,
+    ],
+)
+def test_cli_package_spec_rejects_lookalikes_ranges_and_the_retired_spec(cli_package_spec):
+    with pytest.raises(ValueError, match="exact-semver"):
+        validate_clawdi_cli_package_spec(cli_package_spec)
+
+
+@pytest.mark.asyncio
+async def test_admin_runtime_state_rejects_an_over_length_cli_package_spec(
+    admin_client,
+    db_session,
+    seed_user,
+):
+    env = await create_env_with_project(
+        db_session,
+        user_id=seed_user.id,
+        machine_id=f"runtime-cli-long-{uuid4().hex[:8]}",
+        machine_name="Runtime CLI over length",
+        agent_type="openclaw",
+    )
+    over_length = f"{CLI_PACKAGE_SPEC_PREFIX}1.2.3-{'a' * 200}"
+    assert len(over_length) > 200
+    response = await admin_client.put(
+        f"/v1/admin/environments/{env.id}/runtime-state",
+        headers=_AUTH,
+        json=_runtime_state_body(str(env.id), cli_package_spec=over_length),
+    )
+
+    assert response.status_code == 422, response.text
+    assert "cli_package_spec" in response.text
 
 
 @pytest.mark.parametrize("url", TEST_INVALID_EGRESS_ENGINE_URLS)
@@ -1112,7 +1192,7 @@ async def test_dashboard_dev_seed_runtime_state_validates_and_serves_manifest(
     assert response.status_code == 200, response.text
     assert response.headers["content-type"] == RUNTIME_BUNDLE_V2_MEDIA_TYPE
     payload = response.json()
-    assert payload["schemaVersion"] == "clawdi.hosted-runtime.bundle.v2"
+    assert payload["schemaVersion"] == "iforge.hosted-runtime.bundle.v2"
     manifest = payload["manifest"]
     assert manifest["runtime"] == runtime
     assert "bridge" not in manifest
@@ -1210,12 +1290,13 @@ async def test_admin_runtime_state_requires_only_official_install_source(
 @pytest.mark.parametrize(
     "cli_package_spec",
     [
-        "clawdi@agent-v2",
-        "clawdi@latest",
-        "clawdi@beta",
-        "clawdi@^1.2.3",
-        "clawdi@1.2.x",
-        "clawdi@1.2.3+build.1",
+        "clawdi@1.2.3",
+        "@iforge/cli@agent-v2",
+        "@iforge/cli@latest",
+        "@iforge/cli@beta",
+        "@iforge/cli@^1.2.3",
+        "@iforge/cli@1.2.x",
+        "@iforge/cli@1.2.3+build.1",
         "file:/tmp/clawdi.tgz",
         "/tmp/clawdi.tgz",
         "clawdi",
@@ -1250,11 +1331,11 @@ async def test_admin_runtime_state_rejects_non_exact_cli_package_spec(
 @pytest.mark.parametrize(
     "cli_package_spec",
     [
-        "clawdi@0.0.1-test",
-        "clawdi@1.2.3-test.1",
-        "clawdi@1.2.3-rc.1",
-        "clawdi@1.2.3",
-        "clawdi@2.0.0",
+        "@iforge/cli@0.0.1-test",
+        "@iforge/cli@1.2.3-test.1",
+        "@iforge/cli@1.2.3-rc.1",
+        "@iforge/cli@1.2.3",
+        "@iforge/cli@2.0.0",
     ],
 )
 async def test_admin_runtime_state_accepts_exact_cli_package_spec(
@@ -1335,7 +1416,7 @@ async def test_admin_upsert_runtime_state_and_manifest_omit_channels(
     assert response.headers["cache-control"] == "no-store, no-transform"
     payload = response.json()
     manifest = payload["manifest"]
-    assert manifest["schemaVersion"] == "clawdi.hosted-runtime.manifest.v1"
+    assert manifest["schemaVersion"] == "iforge.hosted-runtime.manifest.v1"
     assert manifest["runtime"] == "openclaw"
     assert set(manifest["runtimes"]) == {"openclaw"}
     assert manifest["locale"] == TEST_LOCALE
@@ -1352,11 +1433,12 @@ async def test_admin_upsert_runtime_state_and_manifest_omit_channels(
         },
     }
     assert "personality" not in manifest
-    assert manifest["clawdiCli"] == {
-        "source": "npm:clawdi",
+    assert manifest["iforgeCli"] == {
+        "source": "npm:@iforge/cli",
         "packageSpec": TEST_CLI_PACKAGE_SPEC,
         "registry": "https://registry.npmjs.org",
     }
+    assert "clawdiCli" not in manifest
     assert manifest["deploymentId"] == expected["deployment_id"]
     assert manifest["environmentId"] == str(env.id)
     assert manifest["instanceId"] == expected["instance_id"]
@@ -1547,7 +1629,7 @@ async def test_stale_runtime_state_generation_returns_current_generation_without
             json={
                 **body,
                 "generation": 6,
-                "cli_package_spec": "clawdi@1.2.3-test",
+                "cli_package_spec": "@iforge/cli@1.2.3-test",
             },
         )
 
@@ -1586,7 +1668,7 @@ async def test_equal_generation_material_conflict_returns_current_generation_wit
         response = await admin_client.put(
             f"/v1/admin/environments/{environment_id}/runtime-state",
             headers=_AUTH,
-            json={**body, "cli_package_spec": "clawdi@1.2.4-test"},
+            json={**body, "cli_package_spec": "@iforge/cli@1.2.4-test"},
         )
 
         assert response.status_code == 409, response.text
@@ -1682,7 +1764,7 @@ async def test_admin_runtime_state_binds_and_advances_apply_generation_at_same_c
         json={
             **body,
             "generation": 4,
-            "cli_package_spec": "clawdi@1.2.4-test",
+            "cli_package_spec": "@iforge/cli@1.2.4-test",
             "runtimes": checkpoint_runtimes,
             "mcp": {"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}},
             "skills": {"entries": {"clawdi": {"enabled": True, "version": 2}}},
@@ -1694,7 +1776,7 @@ async def test_admin_runtime_state_binds_and_advances_apply_generation_at_same_c
     assert state is not None
     assert state.generation == 4
     assert state.apply_generation == 3
-    assert state.cli_package_spec == "clawdi@1.2.4-test"
+    assert state.cli_package_spec == "@iforge/cli@1.2.4-test"
     assert state.runtimes["openclaw"]["primary_model"]["model"] == "gpt-checkpoint-next"
     assert state.mcp == {"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}}
     assert state.skills == {"entries": {"clawdi": {"enabled": True, "version": 2}}}
@@ -1720,8 +1802,8 @@ async def test_concurrent_same_generation_runtime_state_updates_allow_one_winner
     sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
     try:
         candidate_specs = (
-            "clawdi@1.2.3-test",
-            "clawdi@1.2.4-test",
+            "@iforge/cli@1.2.3-test",
+            "@iforge/cli@1.2.4-test",
         )
         candidate_bodies = [
             AdminRuntimeStateUpsert.model_validate(
@@ -1825,8 +1907,8 @@ async def test_concurrent_initial_conflicting_runtime_state_upserts_return_gener
     )
     body = _runtime_state_body(str(env.id))
     candidate_specs = (
-        "clawdi@1.2.3-test",
-        "clawdi@1.2.4-test",
+        "@iforge/cli@1.2.3-test",
+        "@iforge/cli@1.2.4-test",
     )
     audit_count = await _runtime_state_audit_count(db_session, env.id)
     queue = sync_events.subscribe(seed_user.id, frozenset(), environment_id=env.id)
@@ -1894,7 +1976,7 @@ async def test_cli_package_spec_change_updates_etag_audit_and_invalidation(
 
     queue = sync_events.subscribe(seed_user.id, frozenset(), environment_id=env.id)
     try:
-        updated_spec = "clawdi@1.2.4-test"
+        updated_spec = "@iforge/cli@1.2.4-test"
         updated = await admin_client.put(
             f"/v1/admin/environments/{env.id}/runtime-state",
             headers=_AUTH,
@@ -1925,7 +2007,7 @@ async def test_cli_package_spec_change_updates_etag_audit_and_invalidation(
     assert changed.status_code == 200, changed.text
     assert changed.headers["etag"] != initial.headers["etag"]
     assert changed.json()["manifest"]["generation"] == 8
-    assert changed.json()["manifest"]["clawdiCli"]["packageSpec"] == updated_spec
+    assert changed.json()["manifest"]["iforgeCli"]["packageSpec"] == updated_spec
     latest = audit.json()["items"][0]
     assert latest["details"]["cli_package_spec"] == updated_spec
     assert latest["details"]["previous_generation"] == 7
@@ -2031,7 +2113,7 @@ async def test_admin_runtime_state_rejects_cli_desired_state_authority(
             "locale": TEST_LOCALE,
             "system": TEST_SYSTEM,
             "runtimes": _runtime_state(),
-            "clawdi_cli": {"packageSpec": "clawdi@1.2.3-test"},
+            "clawdi_cli": {"packageSpec": "@iforge/cli@1.2.3-test"},
         },
     )
 
@@ -2671,7 +2753,7 @@ async def test_runtime_manifest_etag_ignores_heartbeat_liveness(
                 "last_revision_seen": 1,
                 "queue_depth": 0,
                 "runtime_observed": {
-                    "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+                    "schemaVersion": "iforge.hostedRuntimeObserved.v2",
                     "reportedAt": "2026-06-11T00:00:00+00:00",
                     "runtimeMode": "hosted",
                     "status": "ok",
@@ -2882,9 +2964,9 @@ async def test_admin_runtime_state_upsert_writes_redacted_audit_event(
 @pytest.mark.parametrize(
     "cli_package_spec",
     [
-        "clawdi@latest",
-        "clawdi@beta",
-        "clawdi@1.2.3+build.1",
+        "@iforge/cli@latest",
+        "@iforge/cli@beta",
+        "@iforge/cli@1.2.3+build.1",
     ],
 )
 async def test_runtime_manifest_rejects_non_exact_stored_cli_package_spec(
@@ -4219,7 +4301,11 @@ async def test_runtime_manifest_requires_exact_v2_media_type(admin_client, db_se
         )
         unsupported = await client.get(
             "/v1/runtime/manifest",
-            headers={"Accept": "application/vnd.clawdi.runtime-bundle.v3+json"},
+            headers={"Accept": "application/vnd.iforge.runtime-bundle.v3+json"},
+        )
+        retired_media_type = await client.get(
+            "/v1/runtime/manifest",
+            headers={"Accept": "application/vnd.clawdi.runtime-bundle.v2+json"},
         )
     app.dependency_overrides.clear()
     assert missing_accept.status_code == 406
@@ -4234,7 +4320,7 @@ async def test_runtime_manifest_requires_exact_v2_media_type(admin_client, db_se
         "channelBindings",
         "secretValues",
     }
-    assert body["schemaVersion"] == "clawdi.hosted-runtime.bundle.v2"
+    assert body["schemaVersion"] == "iforge.hosted-runtime.bundle.v2"
     assert set(body["channelBindings"][0]) == {
         "provider",
         "accountKey",
@@ -4251,6 +4337,7 @@ async def test_runtime_manifest_requires_exact_v2_media_type(admin_client, db_se
     assert bundle_not_modified.headers["cache-control"] == "no-store, no-transform"
     assert bundle_not_modified.headers["vary"] == expected_vary
     assert unsupported.status_code == 406
+    assert retired_media_type.status_code == 406
     assert unsupported.headers["cache-control"] == "no-store"
     assert unsupported.headers["vary"] == "Accept, Origin"
 
@@ -4596,15 +4683,15 @@ async def test_runtime_manifest_without_capability_header_serves_bootstrap_only_
         "channelBindings",
         "secretValues",
     }
-    assert body["schemaVersion"] == "clawdi.hosted-runtime.bundle.v2"
+    assert body["schemaVersion"] == "iforge.hosted-runtime.bundle.v2"
     assert body["applyGeneration"] == 9
     assert body["channelBindings"] == []
     assert body["secretValues"] == {}
     assert body["manifest"] == {
-        "schemaVersion": "clawdi.hosted-runtime.manifest.v1",
+        "schemaVersion": "iforge.hosted-runtime.manifest.v1",
         "environmentId": str(env.id),
-        "clawdiCli": {
-            "source": "npm:clawdi",
+        "iforgeCli": {
+            "source": "npm:@iforge/cli",
             "packageSpec": state.cli_package_spec,
             "registry": "https://registry.npmjs.org",
         },
@@ -4727,7 +4814,7 @@ async def test_runtime_manifest_keeps_historical_reserved_plugin_inert(
         }
     assert legacy_client.headers["etag"] == capable_client.headers["etag"]
     assert legacy_client.json()["sourceRevision"] == capable_client.json()["sourceRevision"]
-    assert capable_client.json()["manifest"]["clawdiCli"]["packageSpec"] == state.cli_package_spec
+    assert capable_client.json()["manifest"]["iforgeCli"]["packageSpec"] == state.cli_package_spec
     assert capable_not_modified.status_code == 304
     assert capable_not_modified.headers["etag"] == capable_client.headers["etag"]
     assert capable_client.headers["vary"] == f"Accept, {RUNTIME_CAPABILITIES_HEADER}, Origin"

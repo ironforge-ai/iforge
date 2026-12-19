@@ -78,7 +78,7 @@ describe("ai-provider CLI process e2e", () => {
 			});
 			expect(tested.code).toBe(0);
 			expect(JSON.parse(tested.stdout)).toMatchObject({
-				schemaVersion: "clawdi.aiProviderTest.v1",
+				schemaVersion: "iforge.aiProviderTest.v1",
 				auth: { status: "available" },
 				provider_probe: { status: "skipped" },
 			});
@@ -93,7 +93,7 @@ describe("ai-provider CLI process e2e", () => {
 			);
 			expect(liveTested.code).toBe(0);
 			expect(JSON.parse(liveTested.stdout)).toMatchObject({
-				schemaVersion: "clawdi.aiProviderTest.v1",
+				schemaVersion: "iforge.aiProviderTest.v1",
 				provider_probe: { status: "ok" },
 			});
 			expect(liveTested.stdout).not.toContain(SECRET);

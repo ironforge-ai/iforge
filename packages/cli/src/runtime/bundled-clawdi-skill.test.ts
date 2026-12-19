@@ -15,6 +15,13 @@ describe("bundled Clawdi skill context routing", () => {
 		expect(genericSkill).not.toContain("iforge Cloud");
 	});
 
+	it("names the iforge memory list schema id and no other brand's schema ids", () => {
+		expect(genericSkill).toContain("`iforge.memoryList.v2`");
+		const ids = genericSkill.match(/\b[a-z]+\.[a-zA-Z]+\.v\d+\b/g) ?? [];
+		expect(ids.length).toBeGreaterThan(0);
+		for (const id of ids) expect(id.startsWith("iforge.")).toBe(true);
+	});
+
 	it("keeps the generic and hosted context policy aligned", () => {
 		expect(section(hostedSkill, "Context Routing")).toBe(section(genericSkill, "Context Routing"));
 	});

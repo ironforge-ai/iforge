@@ -14,9 +14,9 @@ renderer setting would add invalidation paths that can be missed.
 
 ## Decision
 
-`application/vnd.clawdi.runtime-bundle.v2+json` is the immutable renderer
+`application/vnd.iforge.runtime-bundle.v2+json` is the immutable renderer
 contract for Agent v2. A client requesting that exact representation receives
-one strict `clawdi.hosted-runtime.bundle.v2` response containing the hosted
+one strict `iforge.hosted-runtime.bundle.v2` response containing the hosted
 manifest, sanitized Telegram, Discord, and WhatsApp channel bindings, merged
 secret values, and a deterministic `sourceRevision`.
 

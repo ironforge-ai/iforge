@@ -6,7 +6,7 @@ import { normalizeDeniedCommands, readHostPolicy } from "../runtime/host-policy"
 import { detectRuntimeMode } from "../runtime/paths";
 
 interface Capabilities {
-	schemaVersion: "clawdi.capabilities.v1";
+	schemaVersion: "iforge.capabilities.v1";
 	cliVersion: string;
 	fullCliSurface: true;
 	runtimeMode: "local" | "hosted";
@@ -35,7 +35,7 @@ function buildCapabilities(commands: string[]): Capabilities {
 			: "local-self-update";
 
 	return {
-		schemaVersion: "clawdi.capabilities.v1",
+		schemaVersion: "iforge.capabilities.v1",
 		cliVersion: getCliVersion(),
 		fullCliSurface: true,
 		runtimeMode,
@@ -57,7 +57,7 @@ function buildCapabilities(commands: string[]): Capabilities {
 export async function capabilitiesCommand(opts: { json?: boolean }, commands: string[]) {
 	const capabilities = buildCapabilities(commands);
 	if (wantsJson(opts)) {
-		emit({ schemaVersion: "clawdi.capabilities.v1", capabilities });
+		emit({ schemaVersion: "iforge.capabilities.v1", capabilities });
 		return;
 	}
 

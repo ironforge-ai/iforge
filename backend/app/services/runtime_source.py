@@ -59,6 +59,7 @@ from app.schemas.ai_provider import AiProviderModel
 from app.schemas.native_provider import native_provider
 from app.schemas.plugin_catalog import RESERVED_AGENT_PLUGIN_NAMES
 from app.schemas.runtime import (
+    CLI_PACKAGE_SPEC_PREFIX,
     POSTIZ_MAX_RETIRED_INSTALLATIONS,
     HostedAgentPlugins,
     HostedCodexProviderProjection,
@@ -122,13 +123,13 @@ from app.services.whatsapp_baileys import (
     whatsapp_self_identity_from_config,
 )
 
-RUNTIME_BUNDLE_V2_MEDIA_TYPE = "application/vnd.clawdi.runtime-bundle.v2+json"
-RUNTIME_BUNDLE_V2_SCHEMA_VERSION = "clawdi.hosted-runtime.bundle.v2"
+RUNTIME_BUNDLE_V2_MEDIA_TYPE = "application/vnd.iforge.runtime-bundle.v2+json"
+RUNTIME_BUNDLE_V2_SCHEMA_VERSION = "iforge.hosted-runtime.bundle.v2"
 # Renderer contract: bump this value whenever emitted desired-state material changes.
 # A bump makes each Agent render and backfill once on its next manifest poll, spreading
 # the fleet work naturally. Forgetting it can make an old ETag return 304 indefinitely.
-RUNTIME_SOURCE_RENDERER_REVISION = "runtime-source.v5"
-RUNTIME_CAPABILITIES_HEADER = "X-Clawdi-Runtime-Capabilities"
+RUNTIME_SOURCE_RENDERER_REVISION = "runtime-source.v7"
+RUNTIME_CAPABILITIES_HEADER = "X-Iforge-Runtime-Capabilities"
 RUNTIME_AGENT_PLUGINS_MANIFEST_CAPABILITY = "agent-plugins-manifest-v1"
 RUNTIME_AGENT_PLUGIN_GITHUB_RELEASE_SOURCE_CAPABILITY = "agent-plugin-github-release-source-v1"
 LEGACY_BOOTSTRAP_PROJECTION_REVISION = "legacy-bootstrap-cli.v1"
@@ -324,12 +325,9 @@ class _InstallationProjection:
     agent_name: str | None
 
 
-# Some reporters send the npm package spec rather than the bare version. Mirrors
-# `project_runtime_skills.py`'s `removeprefix`; an unstripped spec is unparseable, which would
-# fail a current runtime closed.
-_CLI_PACKAGE_SPEC_PREFIX = "clawdi@"
-
-
+# Some reporters send the npm package spec rather than the bare version, so the reported value is
+# stripped through CLI_PACKAGE_SPEC_PREFIX; an unstripped spec is unparseable, which would fail a
+# current runtime closed.
 def _reported_cli_version(
     observation: HostedRuntimeConfigObservation | None,
 ) -> tuple[str | None, CompanionEmitOmission | None]:
@@ -357,7 +355,7 @@ def _reported_cli_version(
         # `activeCliVersion: str | None` on the wire: "reported, but named no version" is
         # representable and is not the same event as "never reported".
         return None, CompanionEmitOmission.NULL_REPORTED_VERSION
-    return observed.active_cli_version.removeprefix(_CLI_PACKAGE_SPEC_PREFIX), None
+    return observed.active_cli_version.removeprefix(CLI_PACKAGE_SPEC_PREFIX), None
 
 
 def _gate_companion_kinds(
@@ -1316,7 +1314,7 @@ def render_runtime_source(
     }
 
     manifest: dict[str, Any] = {
-        "schemaVersion": "clawdi.hosted-runtime.manifest.v1",
+        "schemaVersion": "iforge.hosted-runtime.manifest.v1",
         "deploymentId": state.deployment_id,
         "environmentId": str(environment_id),
         "instanceId": state.instance_id,
@@ -1328,8 +1326,8 @@ def render_runtime_source(
             exclude={"hermesDashboardAuth"}, exclude_none=True, mode="json"
         ),
         "controlPlane": {"cloudApiUrl": public_api_url.rstrip("/")},
-        "clawdiCli": {
-            "source": "npm:clawdi",
+        "iforgeCli": {
+            "source": "npm:@iforge/cli",
             "packageSpec": cli_package_spec,
             "registry": "https://registry.npmjs.org",
         },
@@ -1644,10 +1642,10 @@ def render_legacy_bootstrap_runtime_bundle(
             apply_generation=state.apply_generation,
         ),
         "manifest": {
-            "schemaVersion": "clawdi.hosted-runtime.manifest.v1",
+            "schemaVersion": "iforge.hosted-runtime.manifest.v1",
             "environmentId": str(environment_id),
-            "clawdiCli": {
-                "source": "npm:clawdi",
+            "iforgeCli": {
+                "source": "npm:@iforge/cli",
                 "packageSpec": cli_package_spec,
                 "registry": "https://registry.npmjs.org",
             },

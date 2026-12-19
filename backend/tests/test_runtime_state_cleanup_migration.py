@@ -75,7 +75,7 @@ def test_runtime_state_cleanup_migration_extends_retired_fence_once() -> None:
 
         _run_alembic(database_url, "upgrade", CLEANUP_REVISION)
         receipt = {
-            "schemaVersion": "clawdi.runtimeStateCleanupReceipt.v1",
+            "schemaVersion": "iforge.runtimeStateCleanupReceipt.v1",
             "environmentReference": str(environment_id),
             "expectedDeploymentBinding": "deployment-cleanup",
             "retirementId": "retirement-cleanup",

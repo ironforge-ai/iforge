@@ -130,7 +130,7 @@ interface DaemonStatusReport {
 }
 
 interface DaemonDoctorReport {
-	schemaVersion: "clawdi.daemonDoctor.v2";
+	schemaVersion: "iforge.daemonDoctor.v2";
 	entrypoint: string | null;
 	node: string;
 	cli_version: string;
@@ -427,7 +427,7 @@ export async function serveStatus(opts: ServeStatusOpts): Promise<void> {
 	}
 	const agents = targets.map(buildStatusReport);
 	if (opts.json) {
-		emit({ schemaVersion: "clawdi.daemonStatus.v1", agents });
+		emit({ schemaVersion: "iforge.daemonStatus.v1", agents });
 		return;
 	}
 	for (const [i, report] of agents.entries()) {
@@ -464,7 +464,7 @@ function printAgentStatus(report: DaemonStatusReport): void {
 	}
 	if (health.version) {
 		// Surface daemon-vs-CLI version drift. After a `bun install
-		// -g clawdi@latest` the dist/index.js gets replaced;
+		// -g @iforge/cli@latest` the dist/index.js gets replaced;
 		// auto-restart picks it up within seconds, but until it
 		// fires the user can't tell which version is actually
 		// running. Spelling the gap out beats a silent stale state.
@@ -633,7 +633,7 @@ function buildDoctorReport(): DaemonDoctorReport {
 		};
 	});
 	return {
-		schemaVersion: "clawdi.daemonDoctor.v2",
+		schemaVersion: "iforge.daemonDoctor.v2",
 		entrypoint: process.argv[1] ?? null,
 		node: process.execPath,
 		cli_version: cliVersion,
@@ -664,7 +664,7 @@ export async function serveRpc(method: string, opts: ServeRpcOpts): Promise<void
 	);
 	const rpcTarget = resolveRpcClientConfig(opts);
 	const result = await callControlRpc(normalizedMethod, {}, rpcTarget);
-	emit({ schemaVersion: "clawdi.daemonRpc.v1", method: normalizedMethod, result });
+	emit({ schemaVersion: "iforge.daemonRpc.v1", method: normalizedMethod, result });
 }
 
 function normalizeRpcMethod(method: string): string {

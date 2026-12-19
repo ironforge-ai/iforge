@@ -1391,7 +1391,7 @@ async def test_whatsapp_unpaired_traffic_is_silent_and_replayed_command_replies_
             3,
             "replayed-unpair",
             "15550001111@s.whatsapp.net",
-            "/clawdi_unpair",
+            "/iforge_unpair",
         )
 
         async def consume() -> None:
@@ -1401,8 +1401,8 @@ async def test_whatsapp_unpaired_traffic_is_silent_and_replayed_command_replies_
         await asyncio.gather(consume(), consume())
 
         for help_event in (
-            event(4, "help-dm", "15550001111@s.whatsapp.net", "/clawdi_help"),
-            event(5, "help-group", "120363000000000000@g.us", "/clawdi_help"),
+            event(4, "help-dm", "15550001111@s.whatsapp.net", "/iforge_help"),
+            event(5, "help-group", "120363000000000000@g.us", "/iforge_help"),
         ):
 
             async def consume_help() -> None:
@@ -1419,7 +1419,7 @@ async def test_whatsapp_unpaired_traffic_is_silent_and_replayed_command_replies_
             6,
             "unknown-control",
             "15550001111@s.whatsapp.net",
-            "/clawdi_unknown",
+            "/iforge_unknown",
         )
 
         async def consume_unknown() -> None:
@@ -1441,7 +1441,7 @@ async def test_whatsapp_unpaired_traffic_is_silent_and_replayed_command_replies_
         channel_control_help_reply(),
     ]
     assert transport.outbound_messages[3].conversation == (
-        "Unknown command: /clawdi_unknown. Use /clawdi_help for instructions."
+        "Unknown command: /iforge_unknown. Use /iforge_help for instructions."
     )
     await db_session.rollback()
     command_messages = list(
@@ -1530,7 +1530,7 @@ async def test_whatsapp_unpair_ack_uses_post_unpair_account_send(
                 participant_alt=None,
                 push_name=None,
                 message_timestamp=None,
-                message_proto=whatsapp_text_message_proto("/clawdi_unpair"),
+                message_proto=whatsapp_text_message_proto("/iforge_unpair"),
             ),
         )
     finally:
@@ -1596,7 +1596,7 @@ async def test_whatsapp_concurrent_replayed_pair_mutates_and_replies_once(
         participant_alt=None,
         push_name="Alice",
         message_timestamp=None,
-        message_proto=whatsapp_text_message_proto(f"/clawdi_pair {code}"),
+        message_proto=whatsapp_text_message_proto(f"/iforge_pair {code}"),
     )
 
     async def consume() -> None:
@@ -1614,7 +1614,7 @@ async def test_whatsapp_concurrent_replayed_pair_mutates_and_replies_once(
             participant_alt=None,
             push_name="Alice",
             message_timestamp=None,
-            message_proto=whatsapp_text_message_proto("/clawdi_help"),
+            message_proto=whatsapp_text_message_proto("/iforge_help"),
         )
 
         async def consume_help() -> None:

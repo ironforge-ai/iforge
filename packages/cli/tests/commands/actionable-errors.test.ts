@@ -186,7 +186,7 @@ describe("actionable CLI errors", () => {
 		expect(result.status).toBe(4);
 		expect(result.stdout).toBe("");
 		expect(JSON.parse(result.stderr)).toMatchObject({
-			schemaVersion: "clawdi.walletStatus.v2",
+			schemaVersion: "iforge.walletStatus.v2",
 			status: "error",
 			error: { code: "not_signed_in", message: "Not signed in. Run `iforge auth login` first." },
 		});
@@ -226,7 +226,7 @@ describe("actionable CLI errors", () => {
 		expect(result.status).toBe(4);
 		expect(result.stdout).toBe("");
 		expect(JSON.parse(result.stderr)).toEqual({
-			schemaVersion: "clawdi.deploy.v2",
+			schemaVersion: "iforge.deploy.v2",
 			status: "authorization_required",
 			authorization: { command: "iforge auth login" },
 		});

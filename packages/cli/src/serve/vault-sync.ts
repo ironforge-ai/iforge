@@ -211,7 +211,7 @@ export function prepareConnectedVaultSync(input: {
 								current();
 								const headers = new Headers(init.headers);
 								headers.set("Authorization", `Bearer ${token}`);
-								headers.set("X-Clawdi-Machine-Id", machineId);
+								headers.set("X-Iforge-Machine-Id", machineId);
 								return fetch(url, {
 									...init,
 									headers,

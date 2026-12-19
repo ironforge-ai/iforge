@@ -1,4 +1,4 @@
-name: ${COMPOSE_PROJECT_NAME:-clawdi-dev}
+name: ${COMPOSE_PROJECT_NAME:-iforge-dev}
 
 # Dev-only infrastructure. Brings up a Postgres 16 image with pgvector +
 # pg_trgm so local dev doesn't have to install those extensions by hand.
@@ -24,9 +24,9 @@ services:
     image: pgvector/pgvector:pg16
     restart: unless-stopped
     environment:
-      POSTGRES_DB: ${INFRA_POSTGRES_DB:-clawdi}
-      POSTGRES_USER: ${INFRA_POSTGRES_USER:-clawdi}
-      POSTGRES_PASSWORD: ${INFRA_POSTGRES_PASSWORD:-clawdi_dev}
+      POSTGRES_DB: ${INFRA_POSTGRES_DB:-iforge}
+      POSTGRES_USER: ${INFRA_POSTGRES_USER:-iforge}
+      POSTGRES_PASSWORD: ${INFRA_POSTGRES_PASSWORD:-iforge_dev}
     ports:
       - "${INFRA_POSTGRES_HOST:-127.0.0.1}:${INFRA_POSTGRES_PORT:-5433}:5432"
     volumes:

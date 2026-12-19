@@ -6,7 +6,7 @@ Date: 2026-08-01
 iforge uses one generic, default-allow, profile-driven egress engine for model
 providers and native channels. Runtime traffic for ports 80 and 443 is directed
 to a runtime-fetched `mitmdump`; `packages/cli/egress-addon/iforge_egress_addon.py`
-interprets `clawdi.egressProfiles.v1`. The addon is not a channel connector and
+interprets `iforge.egressProfiles.v1`. The addon is not a channel connector and
 contains no provider names, provider hostnames, placeholder formats, or product
 routes.
 

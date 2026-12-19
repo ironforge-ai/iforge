@@ -178,7 +178,7 @@ export async function aiProviderListCommand(opts: AiProviderListOptions = {}): P
 	];
 	if (opts.json) {
 		emit({
-			schemaVersion: "clawdi.aiProviderList.v2",
+			schemaVersion: "iforge.aiProviderList.v2",
 			providers,
 			defaults: catalog.defaults ?? null,
 		});
@@ -229,7 +229,7 @@ export async function aiProviderAddCommand(
 		opts,
 	);
 	writeAiProviderCatalog(next);
-	printMutationResult("added", provider, opts.json, "clawdi.aiProviderAdd.v1");
+	printMutationResult("added", provider, opts.json, "iforge.aiProviderAdd.v1");
 }
 
 export async function aiProviderEditCommand(
@@ -288,7 +288,7 @@ export async function aiProviderEditCommand(
 		}
 		if (opts.json)
 			emit({
-				schemaVersion: "clawdi.aiProviderEdit.v1",
+				schemaVersion: "iforge.aiProviderEdit.v1",
 				updated: providerId,
 				provider: { ...saved, source: "cloud" },
 			});
@@ -300,7 +300,7 @@ export async function aiProviderEditCommand(
 		"updated",
 		{ ...updated, source: "local" },
 		opts.json,
-		"clawdi.aiProviderEdit.v1",
+		"iforge.aiProviderEdit.v1",
 	);
 }
 
@@ -364,7 +364,7 @@ export async function aiProviderRemoveCommand(
 	}
 	if (opts.json) {
 		emit({
-			schemaVersion: "clawdi.aiProviderRemove.v1",
+			schemaVersion: "iforge.aiProviderRemove.v1",
 			removed: providerId,
 			source: cloud ? "cloud" : "local",
 		});
@@ -384,7 +384,7 @@ export async function aiProviderValidateCommand(
 	});
 	if (opts.json) {
 		emit(
-			{ schemaVersion: "clawdi.aiProviderValidate.v1", ...result },
+			{ schemaVersion: "iforge.aiProviderValidate.v1", ...result },
 			result.valid ? console.log : console.error,
 		);
 		if (!result.valid) process.exitCode = 1;
@@ -427,7 +427,7 @@ export async function aiProviderExportCommand(opts: AiProviderExportOptions = {}
 		console.log(chalk.green(`✓ Exported AI provider catalog to ${opts.out}`));
 		return;
 	}
-	emit({ schemaVersion: "clawdi.aiProviderExport.v2", catalog: exportPayload });
+	emit({ schemaVersion: "iforge.aiProviderExport.v2", catalog: exportPayload });
 }
 
 export async function aiProviderImportCommand(
@@ -472,7 +472,7 @@ export async function aiProviderImportCommand(
 	if (secretImport) writePrivateFile(secretImport.out, secretImport.content);
 	if (opts.json) {
 		emit({
-			schemaVersion: "clawdi.aiProviderImport.v1",
+			schemaVersion: "iforge.aiProviderImport.v1",
 			imported: incoming.providers.length,
 		});
 		return;
@@ -506,7 +506,7 @@ export async function aiProviderTestCommand(
 		provider_probe: providerProbe,
 	};
 	if (opts.json) {
-		emit({ schemaVersion: "clawdi.aiProviderTest.v1", ...result });
+		emit({ schemaVersion: "iforge.aiProviderTest.v1", ...result });
 		return;
 	}
 	console.log(`Provider: ${provider.id}`);
@@ -552,7 +552,7 @@ export async function aiProviderImportAuthCommand(
 	writeAiProviderCatalog(upsertAiProvider(catalog, nextProvider, true));
 	if (opts.json) {
 		emit({
-			schemaVersion: "clawdi.aiProviderImportAuth.v1",
+			schemaVersion: "iforge.aiProviderImportAuth.v1",
 			provider_id: providerId,
 			auth: nextProvider.auth,
 		});
@@ -613,7 +613,7 @@ export async function aiProviderConnectCommand(
 		dry_run: Boolean(opts.dryRun),
 	};
 	if (opts.dryRun) {
-		emit({ schemaVersion: "clawdi.aiProviderOAuthStart.v1", ...request });
+		emit({ schemaVersion: "iforge.aiProviderOAuthStart.v1", ...request });
 		return;
 	}
 	try {
@@ -631,7 +631,7 @@ export async function aiProviderConnectCommand(
 			}),
 		);
 		if (opts.json) {
-			emit({ schemaVersion: "clawdi.aiProviderOAuthStart.v1", ...started });
+			emit({ schemaVersion: "iforge.aiProviderOAuthStart.v1", ...started });
 			return;
 		}
 		console.log(chalk.green(`✓ Started OAuth for ${providerId}`));
@@ -686,7 +686,7 @@ export async function aiProviderCompleteOAuthCommand(
 	const completion = parseOAuthCompletion(opts);
 	const updated = await completeProviderOAuth(providerId, completion);
 	if (opts.json) {
-		emit({ schemaVersion: "clawdi.aiProviderOAuthComplete.v1", ...updated });
+		emit({ schemaVersion: "iforge.aiProviderOAuthComplete.v1", ...updated });
 		return;
 	}
 	console.log(chalk.green(`✓ Connected OAuth profile for ${providerId}`));

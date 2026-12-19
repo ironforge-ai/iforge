@@ -142,7 +142,7 @@ class HostedRuntimeUnsupportedCompanionV1(_StrictObservedWireModel):
 
 
 class HostedRuntimeObservedV2(_StrictObservedWireModel):
-    schema_version: Literal["clawdi.hostedRuntimeObserved.v2"] = Field(alias="schemaVersion")
+    schema_version: Literal["iforge.hostedRuntimeObserved.v2"] = Field(alias="schemaVersion")
     reported_at: datetime = Field(alias="reportedAt")
     runtime_mode: Literal["hosted"] = Field(alias="runtimeMode")
     status: RuntimeObservedStatus

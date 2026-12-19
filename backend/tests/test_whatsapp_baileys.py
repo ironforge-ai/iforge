@@ -77,7 +77,7 @@ def _physical_provider_event_payload(
     if participant_alt:
         key["participantAlt"] = participant_alt
     payload: dict[str, Any] = {
-        "schemaVersion": "clawdi.whatsappBaileysProviderEvent.v1",
+        "schemaVersion": "iforge.whatsappBaileysProviderEvent.v1",
         "key": key,
         "messageProtoBase64": base64.b64encode(whatsapp_text_message_proto(text)).decode("ascii"),
     }
@@ -630,6 +630,25 @@ def test_prepare_whatsapp_inbound_delivery_preserves_group_participant():
     assert prepared.timestamp == 1_700_000_001
     assert whatsapp_message_proto_bytes(prepared.payload, prepared.text) == message_proto
     assert whatsapp_text_from_message_proto(message_proto) == "hello group"
+
+
+def test_prepare_whatsapp_inbound_delivery_refuses_the_retired_provider_event_id():
+    payload = _physical_provider_event_payload(
+        remote_jid="10000000001@s.whatsapp.net",
+        message_id="retired-1",
+        text="hello",
+    )
+    payload["schemaVersion"] = "clawdi.whatsappBaileysProviderEvent.v1"
+    with pytest.raises(ValueError, match="payload schema is invalid"):
+        prepare_whatsapp_inbound_delivery(
+            WhatsAppInboxPumpEvent(
+                sequence=15,
+                external_chat_id="10000000001@s.whatsapp.net",
+                provider_message_id="retired-1",
+                text="hello",
+                payload=payload,
+            )
+        )
 
 
 def test_whatsapp_inbox_requires_exact_provider_proto():

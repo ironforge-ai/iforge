@@ -143,7 +143,7 @@ describe("ai-provider commands", () => {
 				expect(stdout).toHaveBeenCalledTimes(allowNoAuthPublic ? 1 : 0);
 				expect(stderr).toHaveBeenCalledTimes(allowNoAuthPublic ? 0 : 1);
 				expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject({
-					schemaVersion: "clawdi.aiProviderValidate.v1",
+					schemaVersion: "iforge.aiProviderValidate.v1",
 					valid: allowNoAuthPublic,
 				});
 				expect(process.exitCode).toBe(allowNoAuthPublic ? 0 : 1);
@@ -320,7 +320,7 @@ describe("ai-provider commands", () => {
 			redirect_uri: "http://localhost:1455/auth/callback",
 		});
 		expect(lastCommandJson(output())).toMatchObject({
-			schemaVersion: "clawdi.aiProviderOAuthStart.v1",
+			schemaVersion: "iforge.aiProviderOAuthStart.v1",
 			auth_url: "https://oauth.example/authorize?state=state-123",
 		});
 		expect(output()).not.toContain("codex login");
@@ -619,7 +619,7 @@ describe("ai-provider commands", () => {
 		expect(captured[0].url).toBe("https://api.openai.com/v1/models");
 		expect(captured[0].headers.authorization).toBe("Bearer sk-test-secret");
 		expect(lastCommandJson(output())).toMatchObject({
-			schemaVersion: "clawdi.aiProviderTest.v1",
+			schemaVersion: "iforge.aiProviderTest.v1",
 			provider_probe: { status: "ok" },
 		});
 		expect(output()).not.toContain("sk-test-secret");
@@ -651,7 +651,7 @@ describe("ai-provider commands", () => {
 
 		expect(captured).toHaveLength(0);
 		expect(lastCommandJson(output())).toMatchObject({
-			schemaVersion: "clawdi.aiProviderTest.v1",
+			schemaVersion: "iforge.aiProviderTest.v1",
 			auth: { status: "available" },
 		});
 		expect(output()).toContain("live probe disabled");
@@ -698,7 +698,7 @@ describe("ai-provider commands", () => {
 		const providerProbe = captured.find((request) => request.path === "/v1/models");
 		expect(providerProbe?.headers.authorization).toBe("Bearer sk-vault-secret");
 		expect(lastCommandJson(output())).toMatchObject({
-			schemaVersion: "clawdi.aiProviderTest.v1",
+			schemaVersion: "iforge.aiProviderTest.v1",
 			provider_probe: { status: "ok" },
 		});
 		expect(output()).toContain("iforge://...");
@@ -757,7 +757,7 @@ describe("ai-provider commands", () => {
 		const providerProbe = captured.find((request) => request.path === "/v1/models");
 		expect(providerProbe?.headers.authorization).toBe("Bearer sk-managed-secret");
 		expect(lastCommandJson(output())).toMatchObject({
-			schemaVersion: "clawdi.aiProviderTest.v1",
+			schemaVersion: "iforge.aiProviderTest.v1",
 			provider_probe: { status: "ok" },
 		});
 		expect(output()).not.toContain("sk-managed-secret");
@@ -814,7 +814,7 @@ describe("ai-provider commands", () => {
 		const providerProbe = captured.find((request) => request.path === "/v1/models");
 		expect(providerProbe?.headers.authorization).toBe("Bearer sk-runtime-managed");
 		expect(lastCommandJson(output())).toMatchObject({
-			schemaVersion: "clawdi.aiProviderTest.v1",
+			schemaVersion: "iforge.aiProviderTest.v1",
 			provider_probe: { status: "ok" },
 		});
 		expect(output()).toContain("managed api_key:env:CLAWDI_AI_API_KEY");

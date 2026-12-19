@@ -189,7 +189,7 @@ async def _create_user_with_channel_agent(
                     deployment_id=deployment_id,
                     instance_id=f"instance-{uuid4().hex}",
                     generation=1,
-                    cli_package_spec="clawdi@1.2.3-test",
+                    cli_package_spec="@iforge/cli@1.2.3-test",
                     locale={"language": "en", "timezone": "UTC"},
                     system={},
                     runtimes={
@@ -399,11 +399,11 @@ async def _converge_hosted_runtime(
     observation.observed_manifest_etag = etag
     observation.observed_source_revision = source_revision
     observation.diagnostics = {
-        "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+        "schemaVersion": "iforge.hostedRuntimeObserved.v2",
         "reportedAt": observed_at.isoformat(),
         "runtimeMode": "hosted",
         "status": "ok",
-        "activeCliVersion": state.cli_package_spec.removeprefix("clawdi@"),
+        "activeCliVersion": state.cli_package_spec.removeprefix("@iforge/cli@"),
         "applied": {
             "etag": etag,
             "sourceRevision": source_revision,
@@ -591,8 +591,8 @@ class _StatefulDiscordCommandClient(_FakeProviderClient):
     commands_by_path: dict[str, list[dict[str, Any]]] = {}
     delete_statuses_by_id: dict[str, list[int]] = {}
     created_ids = {
-        "clawdi_pair": "900000000000000001",
-        "clawdi_unpair": "900000000000000002",
+        "iforge_pair": "900000000000000001",
+        "iforge_unpair": "900000000000000002",
     }
 
     @classmethod
@@ -849,7 +849,7 @@ async def _pair_telegram_chat(
             "message": {
                 "message_id": update_id,
                 "from": {"id": 4242, "is_bot": False, "first_name": "Pairer"},
-                "text": f"/clawdi_pair {pair['code']}",
+                "text": f"/iforge_pair {pair['code']}",
                 "chat": {
                     "id": int(chat_id) if chat_id.lstrip("-").isdigit() else chat_id,
                     **({"type": chat_type} if chat_type is not None else {}),
@@ -892,7 +892,7 @@ async def _create_paired_discord_channel(
     ).json()
     paired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "discord-pair-interaction",
@@ -907,7 +907,7 @@ async def _create_paired_discord_channel(
                 "user": {"id": "discord-pair-user"},
             },
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -931,7 +931,7 @@ async def _record_discord_interaction(
 ) -> httpx.Response:
     return await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": interaction_id,
@@ -986,8 +986,8 @@ async def _paired_telegram_shared_chat(
             },
         )
 
-    assert (await post_update(201, f"/clawdi_pair {default_pair['code']}")).json()["paired"] is True
-    assert (await post_update(202, f"/clawdi_pair {workspace_pair['code']}")).json()[
+    assert (await post_update(201, f"/iforge_pair {default_pair['code']}")).json()["paired"] is True
+    assert (await post_update(202, f"/iforge_pair {workspace_pair['code']}")).json()[
         "paired"
     ] is True
     return created, workspace_pair, "888"

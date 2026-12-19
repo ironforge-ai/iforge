@@ -124,7 +124,7 @@ export async function sessionList(opts: SessionListOpts) {
 	}
 
 	if (opts.json) {
-		emit({ schemaVersion: "clawdi.sessionList.v2", sessions: shown, total: collected.length });
+		emit({ schemaVersion: "iforge.sessionList.v2", sessions: shown, total: collected.length });
 		return;
 	}
 
@@ -230,7 +230,7 @@ async function sessionListUploaded(opts: SessionListOpts): Promise<void> {
 		console.error(`Showing ${page.items.length} of ${page.total}; pass --limit to see more.`);
 	}
 	if (wantsJson(opts)) {
-		emit({ schemaVersion: "clawdi.sessionList.v2", sessions: page.items, total: page.total });
+		emit({ schemaVersion: "iforge.sessionList.v2", sessions: page.items, total: page.total });
 		return;
 	}
 	if (page.items.length === 0) {
@@ -296,7 +296,7 @@ export async function sessionSearch(query: string, opts: CloudSessionOpts = {}):
 
 	if (wantsJson(opts)) {
 		emit({
-			schemaVersion: "clawdi.sessionSearch.v2",
+			schemaVersion: "iforge.sessionSearch.v2",
 			sessions: page.items,
 			total: page.total,
 			query: trimmedQuery,
@@ -328,7 +328,7 @@ export async function sessionRead(sessionId: string, opts: { json?: boolean } = 
 		: [];
 
 	if (wantsJson(opts)) {
-		emit({ schemaVersion: "clawdi.sessionRead.v2", session: detail, messages });
+		emit({ schemaVersion: "iforge.sessionRead.v2", session: detail, messages });
 		return;
 	}
 
@@ -369,7 +369,7 @@ export async function sessionExtract(sessionId: string, opts: SessionExtractOpts
 		);
 
 		if (wantsJson(opts)) {
-			emit({ schemaVersion: "clawdi.sessionExtract.v2", sessionId, ...result });
+			emit({ schemaVersion: "iforge.sessionExtract.v2", sessionId, ...result });
 			return;
 		}
 
@@ -382,7 +382,7 @@ export async function sessionExtract(sessionId: string, opts: SessionExtractOpts
 			if (wantsJson(opts)) {
 				emit(
 					{
-						schemaVersion: "clawdi.sessionExtract.v2",
+						schemaVersion: "iforge.sessionExtract.v2",
 						sessionId,
 						error: "not_configured",
 						message: "Memory extraction is not configured on this deployment.",
@@ -433,7 +433,7 @@ export async function sessionRm(
 		throw new Error("Could not delete the uploaded session. Please retry or run `iforge doctor`.");
 	}
 	if (opts.json) {
-		emit({ schemaVersion: "clawdi.sessionRm.v1", id: sessionId, status: "deleted" });
+		emit({ schemaVersion: "iforge.sessionRm.v1", id: sessionId, status: "deleted" });
 	} else {
 		console.log(`Permanently deleted uploaded session ${sessionId}.`);
 	}
@@ -484,7 +484,7 @@ export async function sessionShareCreate(
 			body: { scope, position },
 		}),
 	);
-	if (wantsJson(opts)) emit({ schemaVersion: "clawdi.sessionShare.v2", share });
+	if (wantsJson(opts)) emit({ schemaVersion: "iforge.sessionShare.v2", share });
 	else console.log(share.share_url);
 }
 
@@ -508,7 +508,7 @@ export async function sessionShareList(
 		console.error(`Showing ${result.items.length} of ${result.total}; pass --limit to see more.`);
 	}
 	if (wantsJson(opts)) {
-		emit({ schemaVersion: "clawdi.sessionShares.v2", ...result });
+		emit({ schemaVersion: "iforge.sessionShares.v2", ...result });
 		return;
 	}
 	for (const link of result.items) {
@@ -539,7 +539,7 @@ export async function sessionShareRevoke(
 		}),
 	);
 	if (wantsJson(opts)) {
-		emit({ schemaVersion: "clawdi.sessionUnshare.v2", id: shareId, status: "revoked" });
+		emit({ schemaVersion: "iforge.sessionUnshare.v2", id: shareId, status: "revoked" });
 	} else {
 		console.log(`Revoked snapshot link ${sanitizeMetadata(shareId)}.`);
 	}

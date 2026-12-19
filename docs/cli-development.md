@@ -69,7 +69,7 @@ Homebrew launcher:
 iforge update --native-bootstrap --min-version 0.16.6 --json
 ```
 
-The `clawdi.nativeBootstrap.v1` envelope reports `installed`,
+The `iforge.nativeBootstrap.v1` envelope reports `installed`,
 `already-current`, `upgraded`, `foreign-owner`, or `failed`, together with the
 selected version and stable launcher path. A foreign launcher is never replaced;
 network or activation failures leave the active version untouched.
@@ -139,15 +139,15 @@ The new Cloud resource commands emit these envelopes:
 
 | Command | JSON result |
 | --- | --- |
-| `agent list --json` | `{schemaVersion: "clawdi.agentList.v1", agents: [{id, name, display_name, agent_type, machine_name, last_seen_at, kind, deployment_status}]}` |
-| `agent rm <agent-id> --yes --json` | `{schemaVersion: "clawdi.agentRm.v1", id, status: "disconnected"}` |
-| `agent start/stop/restart <agent-id> --json` | `{schemaVersion: "clawdi.agentStart.v1" / "clawdi.agentStop.v1" / "clawdi.agentRestart.v1", id, deployment_id, operation_name, status: "accepted" / "succeeded"}` |
-| `agent plugins list <agent-id> --json` | `{schemaVersion: "clawdi.agentPluginsList.v1", agent_id, plugins: [...]}` |
-| `agent plugins install <agent-id> <plugin-name> --json` | `{schemaVersion: "clawdi.agentPluginsInstall.v1", status: "accepted", ...desiredState}` |
-| `agent plugins rm <agent-id> <plugin-name> --yes --json` | `{schemaVersion: "clawdi.agentPluginsRm.v1", status: "accepted", ...desiredAbsence}` |
-| `session rm <session-id> --yes --json` | `{schemaVersion: "clawdi.sessionRm.v1", id, status: "deleted"}` |
-| `session list --uploaded --json` | `{schemaVersion: "clawdi.sessionList.v2", sessions: [...], total}` |
-| `project rm <project> --yes --json` | `{schemaVersion: "clawdi.projectRm.v1", id, status: "archived"}` |
+| `agent list --json` | `{schemaVersion: "iforge.agentList.v1", agents: [{id, name, display_name, agent_type, machine_name, last_seen_at, kind, deployment_status}]}` |
+| `agent rm <agent-id> --yes --json` | `{schemaVersion: "iforge.agentRm.v1", id, status: "disconnected"}` |
+| `agent start/stop/restart <agent-id> --json` | `{schemaVersion: "iforge.agentStart.v1" / "iforge.agentStop.v1" / "iforge.agentRestart.v1", id, deployment_id, operation_name, status: "accepted" / "succeeded"}` |
+| `agent plugins list <agent-id> --json` | `{schemaVersion: "iforge.agentPluginsList.v1", agent_id, plugins: [...]}` |
+| `agent plugins install <agent-id> <plugin-name> --json` | `{schemaVersion: "iforge.agentPluginsInstall.v1", status: "accepted", ...desiredState}` |
+| `agent plugins rm <agent-id> <plugin-name> --yes --json` | `{schemaVersion: "iforge.agentPluginsRm.v1", status: "accepted", ...desiredAbsence}` |
+| `session rm <session-id> --yes --json` | `{schemaVersion: "iforge.sessionRm.v1", id, status: "deleted"}` |
+| `session list --uploaded --json` | `{schemaVersion: "iforge.sessionList.v2", sessions: [...], total}` |
+| `project rm <project> --yes --json` | `{schemaVersion: "iforge.projectRm.v1", id, status: "archived"}` |
 
 Cloud Agent commands accept the stable Agent UUID from `agent list`, rather than
 a deployment ID or local adapter type. `agent list` joins deployments by that UUID:
@@ -183,25 +183,25 @@ successful mutations emit their command-specific success status.
 
 | Command | Schema version and result fields |
 | --- | --- |
-| `memory add`, `memory rm` | `clawdi.memoryAdd.v1` (`id`, `category`, `status`); `clawdi.memoryRm.v1` (`id`, `status`) |
-| `skill add`, `skill install`, `skill rm` | `clawdi.skillAdd.v1`, `clawdi.skillInstall.v1` (`project_id` and upload/install metadata); `clawdi.skillRm.v1` (`project_id`, `skill_key`, `status`) |
-| `vault set`, `vault import`, `vault rm` | `clawdi.vaultSet.v1`, `clawdi.vaultImport.v1`, `clawdi.vaultRm.v1` (`project_id`, `vault_id`, `vault`, `section`, `keys`, `status`) |
-| `vault attach`, `vault detach` | `clawdi.vaultAttach.v1`, `clawdi.vaultDetach.v1` (`project_id`, `vault_id`, `vault`, `status`, `attached_project_count` when changed) |
-| `project share`, `project invite` | `clawdi.projectShare.v1` (`project_id` and link metadata, including the one-time `url`); `clawdi.projectInvite.v1` (invitation metadata) |
-| `project share-links` | `clawdi.projectShareLinks.v1` (`project_id`, `links` for listing; `project_id`, `id`, `status: "revoked"` for revocation) |
-| `project invites` | `clawdi.projectInvites.v1` (`project_id`, `invitations` for listing; `project_id`, `id`, `status: "canceled"` for cancellation or `status: "declined"` on a declined prompt) |
-| `agent projects link`, `agent projects unlink`, `agent projects move` | `clawdi.agentProjectsLink.v1` (binding metadata); `clawdi.agentProjectsUnlink.v1` (`agent_id`, `project_id`, `id`, `status`); `clawdi.agentProjectsMove.v1` (`agent_id`, `items`, `status`) |
-| `inbox decline`, `inbox forget` | `clawdi.inboxDecline.v1` (`id`, `status`); `clawdi.inboxForget.v1` (`project_id`, `status`, `removed_skill_count`) |
-| `daemon status` | `clawdi.daemonStatus.v1` (`agents`, each containing `agent`, `state_dir`, `health`, `supervisor`) |
-| `setup` | `clawdi.setup.v1` (`status`, `agents`, `daemon: {installed}`, `dashboard_url`) |
-| `uninstall` | `clawdi.uninstall.v1` (`status`, `steps`) |
-| `teardown` | `clawdi.teardown.v1` (`status`, `agents`) |
+| `memory add`, `memory rm` | `iforge.memoryAdd.v1` (`id`, `category`, `status`); `iforge.memoryRm.v1` (`id`, `status`) |
+| `skill add`, `skill install`, `skill rm` | `iforge.skillAdd.v1`, `iforge.skillInstall.v1` (`project_id` and upload/install metadata); `iforge.skillRm.v1` (`project_id`, `skill_key`, `status`) |
+| `vault set`, `vault import`, `vault rm` | `iforge.vaultSet.v1`, `iforge.vaultImport.v1`, `iforge.vaultRm.v1` (`project_id`, `vault_id`, `vault`, `section`, `keys`, `status`) |
+| `vault attach`, `vault detach` | `iforge.vaultAttach.v1`, `iforge.vaultDetach.v1` (`project_id`, `vault_id`, `vault`, `status`, `attached_project_count` when changed) |
+| `project share`, `project invite` | `iforge.projectShare.v1` (`project_id` and link metadata, including the one-time `url`); `iforge.projectInvite.v1` (invitation metadata) |
+| `project share-links` | `iforge.projectShareLinks.v1` (`project_id`, `links` for listing; `project_id`, `id`, `status: "revoked"` for revocation) |
+| `project invites` | `iforge.projectInvites.v1` (`project_id`, `invitations` for listing; `project_id`, `id`, `status: "canceled"` for cancellation or `status: "declined"` on a declined prompt) |
+| `agent projects link`, `agent projects unlink`, `agent projects move` | `iforge.agentProjectsLink.v1` (binding metadata); `iforge.agentProjectsUnlink.v1` (`agent_id`, `project_id`, `id`, `status`); `iforge.agentProjectsMove.v1` (`agent_id`, `items`, `status`) |
+| `inbox decline`, `inbox forget` | `iforge.inboxDecline.v1` (`id`, `status`); `iforge.inboxForget.v1` (`project_id`, `status`, `removed_skill_count`) |
+| `daemon status` | `iforge.daemonStatus.v1` (`agents`, each containing `agent`, `state_dir`, `health`, `supervisor`) |
+| `setup` | `iforge.setup.v1` (`status`, `agents`, `daemon: {installed}`, `dashboard_url`) |
+| `uninstall` | `iforge.uninstall.v1` (`status`, `steps`) |
+| `teardown` | `iforge.teardown.v1` (`status`, `agents`) |
 
 Project share-link inventories display the complete link UUID. Revocation uses
 `project share-links <project> --revoke <uuid>`; token prefixes are not accepted.
-`daemon rpc` wraps its response in `clawdi.daemonRpc.v1` with `method` and `result`.
+`daemon rpc` wraps its response in `iforge.daemonRpc.v1` with `method` and `result`.
 
-`agent reconnect --json` lists candidates in `clawdi.agentReconnectCandidates.v1`.
+`agent reconnect --json` lists candidates in `iforge.agentReconnectCandidates.v1`.
 Reconnecting an Agent uses the shared confirmation prompt or `--yes`;
 `--confirm-takeover` separately authorizes disconnecting a recently active
 installation on another machine.
@@ -240,18 +240,18 @@ not switch modes.
 
 | Command | JSON result |
 | --- | --- |
-| `doctor --json` | `{schemaVersion: "clawdi.doctor.v2", status, checks, failed}` |
-| `session list --json` | `{schemaVersion: "clawdi.sessionList.v2", sessions, total}` |
-| `session search --json` | `{schemaVersion: "clawdi.sessionSearch.v2", sessions, total, query}` |
-| `memory list --json` | `{schemaVersion: "clawdi.memoryList.v2", memories, total}` |
-| `memory search --json` | `{schemaVersion: "clawdi.memorySearch.v2", memories, total, query}` |
-| `project list --json` | `{schemaVersion: "clawdi.projectList.v2", projects, ownedProjects, sharedProjects, environmentProjects, hiddenEnvironmentProjectCount}` |
-| `deploy --json` | `{schemaVersion: "clawdi.deploy.v2", requestId, deploymentId, operationName, deployRequestId, computePlanSlug, aiProvider, primaryModel, payment}` |
-| `wallet status --json` | `{schemaVersion: "clawdi.walletStatus.v2", balanceUsd, x402Enabled, x402PaymentStatus, x402PaymentAttempt, x402PaymentAuthority, binding}` |
-| `wallet transactions --json` | `{schemaVersion: "clawdi.walletTransactions.v2", transactions, hasMore}` |
-| `wallet usage --json` | `{schemaVersion: "clawdi.walletUsage.v2", periodStart, periodEnd, totalUsd, totalRequests, availability, byDay}` |
-| `ai-provider list --json` | `{schemaVersion: "clawdi.aiProviderList.v2", providers, defaults}` |
-| `ai-provider export --json` | `{schemaVersion: "clawdi.aiProviderExport.v2", catalog}` |
+| `doctor --json` | `{schemaVersion: "iforge.doctor.v2", status, checks, failed}` |
+| `session list --json` | `{schemaVersion: "iforge.sessionList.v2", sessions, total}` |
+| `session search --json` | `{schemaVersion: "iforge.sessionSearch.v2", sessions, total, query}` |
+| `memory list --json` | `{schemaVersion: "iforge.memoryList.v2", memories, total}` |
+| `memory search --json` | `{schemaVersion: "iforge.memorySearch.v2", memories, total, query}` |
+| `project list --json` | `{schemaVersion: "iforge.projectList.v2", projects, ownedProjects, sharedProjects, environmentProjects, hiddenEnvironmentProjectCount}` |
+| `deploy --json` | `{schemaVersion: "iforge.deploy.v2", requestId, deploymentId, operationName, deployRequestId, computePlanSlug, aiProvider, primaryModel, payment}` |
+| `wallet status --json` | `{schemaVersion: "iforge.walletStatus.v2", balanceUsd, x402Enabled, x402PaymentStatus, x402PaymentAttempt, x402PaymentAuthority, binding}` |
+| `wallet transactions --json` | `{schemaVersion: "iforge.walletTransactions.v2", transactions, hasMore}` |
+| `wallet usage --json` | `{schemaVersion: "iforge.walletUsage.v2", periodStart, periodEnd, totalUsd, totalRequests, availability, byDay}` |
+| `ai-provider list --json` | `{schemaVersion: "iforge.aiProviderList.v2", providers, defaults}` |
+| `ai-provider export --json` | `{schemaVersion: "iforge.aiProviderExport.v2", catalog}` |
 
 ```bash
 scripts/test.sh cli tests/commands/cloud-resources.test.ts tests/commands/confirmation.test.ts
@@ -557,10 +557,10 @@ equivalent is `PATCH /v1/oauth_applications/<application_id>` with
 `{"device_authorization_grant_enabled": true}`. Desktop uses the same device
 authorization flow through `iforge auth login --desktop`. This machine mode
 opens `verification_uri_complete` (or `verification_uri` when unavailable) in the
-system browser and emits `clawdi.desktopLogin.progress.v1` on stderr with
+system browser and emits `iforge.desktopLogin.progress.v1` on stderr with
 `verificationUri`, `userCode`, and `expiresAt`, so Desktop can display the code
 for confirmation. Approval completes the CLI command, which emits one
-`clawdi.desktopLogin.v1` result on stdout without tokens. No local callback
+`iforge.desktopLogin.v1` result on stdout without tokens. No local callback
 listener is used.
 Desktop opens the Dashboard in the system browser independently of CLI sign-in;
 see the [Desktop browser architecture](../apps/desktop/README.md). Instances without Clerk OAuth must enable it for
@@ -1015,13 +1015,13 @@ registry attestation read API.
 
 The CLI workflow neither calls nor checks out the Hosted repository. An operator
 verifies the exact package publication, then explicitly supplies the exact
-`clawdi@<semver>` package spec to the separate Hosted image workflow. That
+`@iforge/cli@<semver>` package spec to the separate Hosted image workflow. That
 workflow fails closed when the exact input is missing, verifies registry
 integrity, signatures, and provenance, never resolves an npm dist-tag, and runs
 its image/CLI pairing smoke before publishing the image. The `beta` tag is npm
 publication metadata for prereleases, not an operator gate or rollout
 authority. The CLI workflow does not coordinate with the Hosted repository.
-Cloud-owned Hosted manifests select `clawdi@<exact-semver>` only. The runtime
+Cloud-owned Hosted manifests select `@iforge/cli@<exact-semver>` only. The runtime
 installs that exact public version directly and never calls `npm view` for
 Hosted desired state.
 
@@ -1065,19 +1065,42 @@ still useful for reproducing old preview environments.
 ### Bootstrap (one-time, before the workflow can do anything)
 
 npm's trusted-publisher OIDC requires the package to already exist on the
-registry before it'll accept a GitHub Action as a publisher. So the very
-first version has to be published manually:
+registry before it will accept a GitHub Action as a publisher, and
+`@iforge/cli` has never been published. So the package is created once by hand
+with a placeholder, and the workflow publishes every real version.
 
-```bash
-cd packages/cli
-npm login                    # use a maintainer account that owns the org
-bun run build                # produces dist/
-NPM_TAG=$(node -e "const p=require('./package.json'); console.log(p.version.includes('-') ? 'beta' : 'latest')")
-npm publish --access public --tag "$NPM_TAG"  # plain publish, no --provenance
-```
+1. Publish the placeholder from an empty directory that holds only a
+   `package.json`, never from `packages/cli`. The placeholder version
+   `0.0.0-bootstrap.0` goes under the dist-tag `bootstrap`, so it does not take
+   `latest` or `beta` and no install ever resolves to it:
 
-After the first publish, configure trusted publisher (next section); subsequent
-releases are automatic.
+   ```bash
+   dir=$(mktemp -d) && cd "$dir"
+   cat > package.json <<'JSON'
+   {
+     "name": "@iforge/cli",
+     "version": "0.0.0-bootstrap.0",
+     "description": "Placeholder that reserves the name; the real releases come from CI.",
+     "license": "MIT"
+   }
+   JSON
+   npm login                                        # a maintainer account that owns the @iforge org
+   npm publish --access public --tag bootstrap      # plain publish, no --provenance
+   ```
+
+   npm prints one published version as a bare JSON string, not an array. The
+   workflow's release check accepts both shapes, and treats a package that is
+   not on npm at all as a failure that points back to this section.
+
+2. Within two days of that publish, configure the trusted publisher (see
+   [Trusted publisher (OIDC)](#trusted-publisher-oidc)). With npm 11.15 or
+   later this is `npm trust github`; otherwise use the package's Access tab.
+
+3. Dispatch **Publish Agent v2 CLI** (`workflow_dispatch`) from `main` with
+   `macos_signing=adhoc`. That publishes the version in
+   `packages/cli/package.json` to `latest` (or `beta` for a prerelease) with
+   provenance, and every later release is automatic. Switch back to
+   `macos_signing=developer-id` once Apple notarization is available.
 
 ### To ship a new version (after bootstrap)
 
@@ -1085,7 +1108,7 @@ releases are automatic.
 2. Merge to `main`.
 3. Client CI runs the full CLI suite. The publish workflow builds, typechecks,
    checks the native lifecycle, packs and installs one artifact, and verifies its SHA-256 in both jobs. It creates or completes
-   `clawdi-cli-v<version>` as a draft, uploads the verified native assets and
+   `iforge-cli-v<version>` as a draft, uploads the verified native assets and
    installers, then publishes the GitHub release.
 4. Only after the GitHub release is complete does the job publish the npm tarball
    from GitHub-hosted `ubuntu-latest` with
@@ -1094,8 +1117,10 @@ releases are automatic.
    current run's tarball directly with npm `dist.integrity`. Integrity drift
    requires a version bump or a rerun of the original workflow.
 5. Watch the Actions tab; on green,
-   `npm view clawdi@<exact-version> version` reflects the new number. A
-   prerelease updates `beta`; a stable release updates `latest`.
+   `npm view @iforge/cli@<exact-version> version` reflects the new number. A
+   prerelease updates `beta`; a stable release updates `latest`. The manual
+   **iforge Deployment Lag** workflow also compares that dist-tag with
+   `packages/cli/package.json` and fails when they differ.
 
 Stop here for this release workflow. Hosted rollout selects the approved exact
 version through its Cloud manifest. The `beta` tag is publication metadata;
@@ -1142,6 +1167,11 @@ this one-time on npmjs.com:
 2. Select GitHub Actions, enter `ironforge-ai/iforge`, workflow
    `cli-publish.yml`, environment `npm`
 3. Save. Subsequent pushes to `main` with a version bump auto-publish.
+
+The same setting can be made from a terminal with `npm trust github`, which
+needs npm 11.15 or later (run `npm trust github --help` for the flags in your
+version). Configure it within two days of the placeholder publish in
+[Bootstrap](#bootstrap-one-time-before-the-workflow-can-do-anything).
 
 The OIDC publish job must remain on a GitHub-hosted runner. Do not replace its
 `ubuntu-latest` runner with `vars.CI_RUNNER`, Blacksmith, or another self-hosted

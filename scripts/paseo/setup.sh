@@ -102,7 +102,7 @@ fi
 WEB_PORT=$((BASE))
 BACKEND_PORT=$((BASE + 1))
 PG_PORT=$((BASE + 2))
-COMPOSE_PROJECT="clawdi-${BASE}"
+COMPOSE_PROJECT="iforge-${BASE}"
 WEB_PUBLIC_URL="${WEB_PUBLIC_URL:-http://localhost:${WEB_PORT}}"
 API_PUBLIC_URL="${API_PUBLIC_URL:-http://localhost:${BACKEND_PORT}}"
 CORS_ORIGINS_VALUE="$(
@@ -253,7 +253,7 @@ PY
 
 backend_source_env="$(first_existing "$ROOT/backend/.env" || true)"
 backend_overrides="$(cat <<EOF
-DATABASE_URL=postgresql+asyncpg://clawdi:clawdi_dev@127.0.0.1:${PG_PORT}/clawdi
+DATABASE_URL=postgresql+asyncpg://iforge:iforge_dev@127.0.0.1:${PG_PORT}/iforge
 CORS_ORIGINS=${CORS_ORIGINS_VALUE}
 PUBLIC_API_URL=${API_PUBLIC_URL}
 WEB_ORIGIN=${WEB_PUBLIC_URL}

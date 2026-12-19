@@ -681,7 +681,7 @@ async def test_unbound_cli_key_sees_owned_and_shared(db_session, seed_user, seed
     api_key = ApiKey(
         user_id=seed_user.id,
         key_hash=("u" + nonce + "x" * (64 - len(nonce) - 1)),
-        key_prefix=f"clawdi_{nonce[:4]}",
+        key_prefix=f"iforge_{nonce[:4]}",
         label="unbound-cli",
         environment_id=None,
     )

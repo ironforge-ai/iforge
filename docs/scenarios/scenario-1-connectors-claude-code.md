@@ -37,9 +37,9 @@ Login happens once. Token persists in `~/.iforge/config`.
 
 ```bash
 $ iforge setup
-✓ Registered clawdi MCP server in Claude Code
+✓ Registered iforge MCP server in Claude Code
   → wrote to ~/.claude.json: {"type":"stdio","command":"iforge","args":["mcp","stdio"]}
-✓ Registered clawdi MCP server in Cursor
+✓ Registered iforge MCP server in Cursor
   → wrote to ~/.cursor/mcp.json
 ```
 
@@ -47,7 +47,7 @@ Under the hood, `iforge setup` calls `claude mcp add-json` to register a stdio M
 
 ```bash
 # What iforge setup does internally for Claude Code:
-claude mcp add-json clawdi '{"type":"stdio","command":"iforge","args":["mcp","stdio"]}' --scope user
+claude mcp add-json iforge '{"type":"stdio","command":"iforge","args":["mcp","stdio"]}' --scope user
 ```
 
 This tells Claude Code: "whenever you start, spawn `iforge mcp stdio` as a local MCP server." The registration persists in `~/.claude.json` — no need to repeat.
@@ -115,7 +115,7 @@ iforge run -- claude
   │
   └── 2. exec(claude)
         Launch Claude Code.
-        Claude Code reads ~/.claude.json, finds registered clawdi MCP server,
+        Claude Code reads ~/.claude.json, finds registered iforge MCP server,
         spawns "iforge mcp stdio" as a child process.
         The MCP server reads ~/.iforge/config for auth token,
         connects to iforge API, exposes tools:

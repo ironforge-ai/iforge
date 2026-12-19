@@ -219,7 +219,7 @@ async def test_retry_state_clears_on_terminal_outcomes(
                 "update_id": 200,
                 "message": {
                     "message_id": 200,
-                    "text": "a-inline" if terminal == "inline" else "/clawdi_unpair",
+                    "text": "a-inline" if terminal == "inline" else "/iforge_unpair",
                     "chat": {"id": 42, "type": "private"},
                     "from": {"id": 4242, "is_bot": False},
                 },

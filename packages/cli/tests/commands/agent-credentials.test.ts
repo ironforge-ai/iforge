@@ -133,7 +133,7 @@ describe("agent credential profiles", () => {
 
 		expect(captured).toHaveLength(0);
 		expect(JSON.parse(out)).toMatchObject({
-			schemaVersion: "clawdi.agentCredentialsImport.v1",
+			schemaVersion: "iforge.agentCredentialsImport.v1",
 			source: "keychain",
 			dry_run: true,
 		});

@@ -122,7 +122,7 @@ channels:
           command_env: DISCORD_PAIR_COMMAND
 
 outputs:
-  dotenv: .env.clawdi.channels
+  dotenv: .env.iforge.channels
 ```
 
 ## Field Semantics
@@ -311,7 +311,7 @@ The managed projection is Link-scoped and fail-closed:
    synthetic credential under the account row lock. There is no public credential
    authority API.
 2. Runtime convergence embeds strict namespaced metadata under
-   `creds.additionalData["clawdi.managedWhatsAppSocket"]` and writes that one
+   `creds.additionalData["iforge.managedWhatsAppSocket"]` and writes that one
    synthetic `creds.json` into the stock OpenClaw or Hermes auth directory with
    private permissions. The metadata contains only its schema and public Noise
    trust material; it never contains the Link bearer or a websocket URL, and
@@ -410,7 +410,7 @@ boundary.
 ## Open Questions
 
 - Whether `iforge run` should automatically load `outputs.dotenv`, or whether
-  users should pass `--env-file .env.clawdi.channels` explicitly.
+  users should pass `--env-file .env.iforge.channels` explicitly.
 - Whether the backend should expose a user API to update private channel
   account config after creation. Today the manifest can create or reuse private
   bots, but not reconcile changed provider config without deletion.

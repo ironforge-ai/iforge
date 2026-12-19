@@ -408,7 +408,7 @@ export function commitRuntimeAppliedState(input: {
 	const mcpConflicts = runtimeMcpConflicts(input.convergence.mcpConflicts ?? []);
 	const serviceWithdrawals = runtimeServiceWithdrawals(input.convergence.serviceWithdrawals ?? []);
 	const applied = runtimeAppliedStateSchema.parse({
-		schemaVersion: "clawdi.runtimeAppliedState.v2",
+		schemaVersion: "iforge.runtimeAppliedState.v2",
 		appliedAt: new Date().toISOString(),
 		instanceId: input.convergence.manifest.instanceId,
 		etag: input.etag,
@@ -633,8 +633,8 @@ function ensureRuntimeWatchNotificationSubscription(
 
 function runtimeWatchEvent<T extends RuntimeWatchEventPayload>(
 	payload: T,
-): { schemaVersion: "clawdi.runtimeWatchEvent.v1" } & T {
-	return { schemaVersion: "clawdi.runtimeWatchEvent.v1", ...payload };
+): { schemaVersion: "iforge.runtimeWatchEvent.v1" } & T {
+	return { schemaVersion: "iforge.runtimeWatchEvent.v1", ...payload };
 }
 
 type RuntimeWatchEvent = ReturnType<typeof runtimeWatchEvent>;
@@ -1921,7 +1921,7 @@ async function applyRuntimeDesiredState(
 }
 
 function prepareRuntimeCliPolicy(
-	policy: Pick<RuntimeManifestLoad["manifest"], "clawdiCli">,
+	policy: Pick<RuntimeManifestLoad["manifest"], "iforgeCli">,
 	paths: RuntimePaths,
 ): RuntimeCliUpdateResult {
 	try {
@@ -2173,14 +2173,14 @@ async function runWatchContainerCompanionMaintenance(input: {
 }
 
 function runtimeCliUpdateError(
-	manifest: Pick<RuntimeManifestLoad["manifest"], "clawdiCli">,
+	manifest: Pick<RuntimeManifestLoad["manifest"], "iforgeCli">,
 	paths: ReturnType<typeof getRuntimePaths>,
 	error: unknown,
 ): RuntimeCliUpdateResult {
-	const rawRegistry = manifest.clawdiCli?.registry;
+	const rawRegistry = manifest.iforgeCli?.registry;
 	return {
 		status: "error",
-		packageSpec: manifest.clawdiCli?.packageSpec?.trim() || null,
+		packageSpec: manifest.iforgeCli?.packageSpec?.trim() || null,
 		registry: typeof rawRegistry === "string" && rawRegistry.trim() ? rawRegistry.trim() : null,
 		npmPrefix: paths.cliNpmPrefix,
 		npmCache: paths.cliNpmCache,
@@ -2276,7 +2276,7 @@ export async function runtimeWatch(opts: RuntimeWatchOptions = {}) {
 					const message = error instanceof Error ? error.message : String(error);
 					emitRuntimeWatchEvent(
 						{
-							schemaVersion: "clawdi.runtimeWatchEvent.v1",
+							schemaVersion: "iforge.runtimeWatchEvent.v1",
 							status: "error",
 							stage: "companion-executor",
 							error: message,
@@ -2402,7 +2402,7 @@ export async function runtimeWatch(opts: RuntimeWatchOptions = {}) {
 					const message = error instanceof Error ? error.message : String(error);
 					emitRuntimeWatchEvent(
 						{
-							schemaVersion: "clawdi.runtimeWatchEvent.v1",
+							schemaVersion: "iforge.runtimeWatchEvent.v1",
 							status: "error",
 							stage: "companion-maintenance",
 							error: message,

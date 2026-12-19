@@ -198,7 +198,7 @@ export const egressProfileInputBundleSchema = z.object({
 });
 
 export const egressProfileBundleSchema = z.object({
-	schemaVersion: z.literal("clawdi.egressProfiles.v1"),
+	schemaVersion: z.literal("iforge.egressProfiles.v1"),
 	generatedAt: z.string().min(1),
 	generation: z.number().int().nonnegative(),
 	instanceId: z.string().min(1),
@@ -238,7 +238,7 @@ export function buildEgressProfileBundle(input: {
 	profiles?: EgressProfileInputBundle;
 }): EgressProfileBundle {
 	return {
-		schemaVersion: "clawdi.egressProfiles.v1",
+		schemaVersion: "iforge.egressProfiles.v1",
 		generatedAt: input.generatedAt,
 		generation: input.generation,
 		instanceId: input.instanceId,

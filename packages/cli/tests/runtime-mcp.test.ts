@@ -442,7 +442,7 @@ install -D -m 700 '${fixtureBinary}' "$prefix/bin/openclaw"
 		ensureRuntimeStateDirs(paths);
 		writeRuntimeAppliedState(
 			{
-				schemaVersion: "clawdi.runtimeAppliedState.v2",
+				schemaVersion: "iforge.runtimeAppliedState.v2",
 				appliedAt: "2026-07-28T00:00:00.000Z",
 				instanceId: "iid_mcp_ownership",
 				etag: '"legacy-applied"',
@@ -719,7 +719,7 @@ install -D -m 700 '${fixtureBinary}' "$prefix/bin/openclaw"
 		expect(transparentEgressEnv).toContain(`CLAWDI_RUNTIME_GID="${TEST_PROCESS_GID}"`);
 		expect(transparentEgressEnv).toContain('CLAWDI_EGRESS_UID="10002"');
 		expect(transparentEgressEnv).toContain('CLAWDI_EGRESS_GID="10002"');
-		expect(transparentEgressEnv).toContain('CLAWDI_EGRESS_NFT_TABLE="clawdi_transparent_egress"');
+		expect(transparentEgressEnv).toContain('CLAWDI_EGRESS_NFT_TABLE="iforge_transparent_egress"');
 		expect(transparentEgressEnv).toContain(
 			`CLAWDI_EGRESS_PROFILE_BUNDLE="${getRuntimePaths().egressProfileBundle}"`,
 		);
@@ -734,7 +734,7 @@ install -D -m 700 '${fixtureBinary}' "$prefix/bin/openclaw"
 		expect(openclawUnit).not.toContain("\nWorkingDirectory=");
 		expect(openclawUnit).not.toContain("user=clawdi");
 		expect(openclawUnit).not.toContain("sk-managed-provider");
-		expect(openclawEnv).toContain('CLAWDI_AI_API_KEY="clawdi-egress-placeholder"');
+		expect(openclawEnv).toContain('CLAWDI_AI_API_KEY="iforge-egress-placeholder"');
 		expect(openclawEnv).not.toMatch(/^OPENAI_API_KEY=/m);
 		expect(openclawEnv).not.toContain("sk-managed-provider");
 		expect(openclawEnv).not.toContain(dirname(paths.cliManagedBin));

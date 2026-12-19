@@ -73,6 +73,7 @@ describe("channel commands", () => {
 
 		expect(captured[0]).toMatchObject({ method: "GET", path: "/v1/channels" });
 		expect(JSON.parse(out)).toMatchObject({
+			schemaVersion: "iforge.channelList.v1",
 			channels: [{ id: "channel-private", visibility: "private" }],
 		});
 	});
@@ -329,7 +330,7 @@ describe("channel commands", () => {
 							agent_token: null,
 							code: "BCDFGHJKLM",
 							expires_at: new Date().toISOString(),
-							pairing_command: "/clawdi_pair BCDFGHJKLM",
+							pairing_command: "/iforge_pair BCDFGHJKLM",
 						},
 						201,
 					),
@@ -364,7 +365,7 @@ describe("channel commands", () => {
 							agent_token: null,
 							code: "BCDFGHJKLM",
 							expires_at: new Date().toISOString(),
-							pairing_command: "/clawdi_pair BCDFGHJKLM",
+							pairing_command: "/iforge_pair BCDFGHJKLM",
 						},
 						201,
 					),
@@ -395,7 +396,7 @@ describe("channel commands", () => {
 							agent_token: null,
 							code: "NPQRSTVWXY",
 							expires_at: new Date().toISOString(),
-							pairing_command: "/clawdi_pair NPQRSTVWXY",
+							pairing_command: "/iforge_pair NPQRSTVWXY",
 							discord_install_url:
 								"https://discord.com/oauth2/authorize?client_id=123456789012345678&integration_type=0&permissions=309237763136&scope=bot%20applications.commands",
 							discord_user_install_url:
@@ -410,7 +411,7 @@ describe("channel commands", () => {
 		);
 		restore();
 
-		expect(out).toContain("Send this in the external chat: /clawdi_pair NPQRSTVWXY");
+		expect(out).toContain("Send this in the external chat: /iforge_pair NPQRSTVWXY");
 		expect(out).not.toContain("/bot_pair");
 	});
 
@@ -501,14 +502,14 @@ describe("channel commands", () => {
 				response: () =>
 					jsonResponse({
 						provider: "discord",
-						commands: [{ name: "clawdi_pair", description: "Pair this chat with Clawdi." }],
+						commands: [{ name: "iforge_pair", description: "Pair this chat with Clawdi." }],
 					}),
 			},
 		]);
 		const out = await captureStdout(() =>
 			channelSyncCommandsCommand("channel-1", {
 				guild: "guild-1",
-				commands: '[{"name":"clawdi_pair","description":"Pair"}]',
+				commands: '[{"name":"iforge_pair","description":"Pair"}]',
 				json: true,
 			}),
 		);
@@ -519,7 +520,7 @@ describe("channel commands", () => {
 			path: "/v1/channels/channel-1/commands/sync",
 			body: {
 				guild_id: "guild-1",
-				commands: [{ name: "clawdi_pair", description: "Pair" }],
+				commands: [{ name: "iforge_pair", description: "Pair" }],
 			},
 		});
 		expect(JSON.parse(out)).toMatchObject({ sync: { provider: "discord" } });
@@ -540,7 +541,7 @@ describe("channel commands", () => {
 
 		expect(captured[0]).toMatchObject({ method: "DELETE", path: "/v1/channels/channel-1" });
 		expect(JSON.parse(out)).toEqual({
-			schemaVersion: "clawdi.channelDelete.v1",
+			schemaVersion: "iforge.channelDelete.v1",
 			account_id: "channel-1",
 			deleted: true,
 		});

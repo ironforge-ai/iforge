@@ -193,8 +193,8 @@ function credsJson(secret = "managed-secret", credentialId?: string): string {
 	return JSON.stringify({
 		advSecretKey: secret,
 		additionalData: {
-			"clawdi.managedWhatsAppSocket": {
-				schemaVersion: "clawdi.managedWhatsAppSocket.v1",
+			"iforge.managedWhatsAppSocket": {
+				schemaVersion: "iforge.managedWhatsAppSocket.v1",
 				authCert: {
 					SERIAL: 7,
 					ISSUER: "clawdi",
@@ -206,8 +206,8 @@ function credsJson(secret = "managed-secret", credentialId?: string): string {
 			},
 			...(credentialId
 				? {
-						"clawdi.managedWhatsAppCredential": {
-							schemaVersion: "clawdi.managedWhatsAppCredential.v1",
+						"iforge.managedWhatsAppCredential": {
+							schemaVersion: "iforge.managedWhatsAppCredential.v1",
 							credentialId,
 						},
 					}
@@ -229,8 +229,8 @@ describe("managed WhatsApp auth directories", () => {
 		expect(readdirSync(path)).toEqual(["creds.json"]);
 		expect(JSON.parse(readFileSync(join(path, "creds.json"), "utf8"))).toMatchObject({
 			additionalData: {
-				"clawdi.managedWhatsAppCredential": {
-					schemaVersion: "clawdi.managedWhatsAppCredential.v1",
+				"iforge.managedWhatsAppCredential": {
+					schemaVersion: "iforge.managedWhatsAppCredential.v1",
 					credentialId: "credential-test",
 				},
 			},
@@ -248,10 +248,10 @@ describe("managed WhatsApp auth directories", () => {
 		const cases = [
 			JSON.stringify({ advSecretKey: "user-secret" }),
 			JSON.stringify({
-				additionalData: { "clawdi.managedWhatsAppSocket": {} },
+				additionalData: { "iforge.managedWhatsAppSocket": {} },
 			}),
 			credsJson("user-secret", "credential-test").replace(
-				"clawdi.managedWhatsAppCredential.v1",
+				"iforge.managedWhatsAppCredential.v1",
 				"invalid",
 			),
 		];

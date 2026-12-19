@@ -64,7 +64,7 @@ export async function projectShareCommand(
 
 	if (opts.json) {
 		console.error("✓ Viewer project link ready");
-		commandResult(true, "clawdi.projectShare.v1", {
+		commandResult(true, "iforge.projectShare.v1", {
 			project_id: projectId,
 			id: body.id,
 			url: body.url,

@@ -16,7 +16,7 @@ automatically. npm and Homebrew installations are kept; use their uninstall comm
 to remove those packages.
 
 For scripts, use `iforge uninstall --yes --json`. Non-interactive shells require
-`--yes`; `--json` alone does not confirm removal. The `clawdi.uninstall.v1` envelope
+`--yes`; `--json` alone does not confirm removal. The `iforge.uninstall.v1` envelope
 contains a `steps` array with each step's status and message. Cleanup continues after
 a failure and exits nonzero if any step failed. Integration cleanup uses local ownership
 records even after sign-out or an account switch, and preserves user-owned Skills.

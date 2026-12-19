@@ -337,7 +337,7 @@ class Settings(BaseSettings):
     # bucket and the third concurrent login 429s.
     trust_forwarded_for: bool = False
 
-    database_url: str = "postgresql+asyncpg://clawdi:clawdi_dev@localhost:5433/clawdi"
+    database_url: str = "postgresql+asyncpg://iforge:iforge_dev@localhost:5433/iforge"
 
     # Ordinary SQLAlchemy pool per process. Budget API processes for the
     # separate two-connection control pool and LISTEN connection as well.
@@ -597,7 +597,7 @@ class Settings(BaseSettings):
     platform_legacy_admin_auth_enabled: bool = True
     # This authorization server is independent from tenant -> Hosted OAuth.
     platform_workload_signing_key_refs: dict[str, str] = {}
-    platform_workload_issuer: str = "clawdi-cloud-platform"
+    platform_workload_issuer: str = "iforge-cloud-platform"
     # Exact RFC 7523 assertion audience. Empty derives from PUBLIC_API_URL.
     platform_workload_token_endpoint: str = ""
 

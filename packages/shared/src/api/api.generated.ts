@@ -4515,10 +4515,10 @@ export interface components {
         AccountSuspendedProblem: {
             /**
              * Type
-             * @default urn:clawdi:problem:account-suspended
+             * @default urn:iforge:problem:account-suspended
              * @constant
              */
-            type: "urn:clawdi:problem:account-suspended";
+            type: "urn:iforge:problem:account-suspended";
             /**
              * Title
              * @default Account suspended
@@ -8950,7 +8950,7 @@ export interface components {
              * Schemaversion
              * @constant
              */
-            schemaVersion: "clawdi.hostedRuntimeObserved.v2";
+            schemaVersion: "iforge.hostedRuntimeObserved.v2";
             /**
              * Reportedat
              * Format: date-time
@@ -10365,7 +10365,7 @@ export interface components {
              * Schemaversion
              * @constant
              */
-            schemaVersion: "clawdi.hostedRuntimeObserved.v2";
+            schemaVersion: "iforge.hostedRuntimeObserved.v2";
             /**
              * Reportedat
              * Format: date-time
@@ -10701,7 +10701,7 @@ export interface components {
              * Schemaversion
              * @constant
              */
-            schemaVersion: "clawdi.runtimeStateCleanupReceipt.v1";
+            schemaVersion: "iforge.runtimeStateCleanupReceipt.v1";
             /**
              * Environmentreference
              * Format: uuid
@@ -15056,7 +15056,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 local_session_id: string;
@@ -15093,7 +15093,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 local_session_id: string;
@@ -15132,7 +15132,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 local_session_id: string;
@@ -15170,7 +15170,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 local_session_id: string;
@@ -15534,7 +15534,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -15569,7 +15569,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 agent_id: string;
@@ -15633,7 +15633,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -16225,7 +16225,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 agent_id: string;
@@ -16260,7 +16260,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -16445,7 +16445,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 local_session_id: string;
@@ -16559,7 +16559,7 @@ export interface operations {
                 profile_key?: string | null;
             };
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 local_session_id: string;
@@ -16654,7 +16654,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 agent_id: string;
@@ -16691,7 +16691,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 agent_id: string;
@@ -16729,7 +16729,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 agent_id: string;
@@ -17290,7 +17290,7 @@ export interface operations {
                 environment_id?: string | null;
             };
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -17356,7 +17356,7 @@ export interface operations {
                 agent_id?: string | null;
             };
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -17389,7 +17389,7 @@ export interface operations {
                 agent_id?: string | null;
             };
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -17433,7 +17433,7 @@ export interface operations {
             };
             header?: {
                 "If-None-Match"?: string | null;
-                "X-Clawdi-Skill-Sync-Protocol"?: string | null;
+                "X-Iforge-Skill-Sync-Protocol"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -17464,8 +17464,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Skill-Sync-Protocol"?: string | null;
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Skill-Sync-Protocol"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path?: never;
             cookie?: never;
@@ -17500,7 +17500,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Skill-Sync-Protocol"?: string | null;
+                "X-Iforge-Skill-Sync-Protocol"?: string | null;
             };
             path: {
                 skill_key: string;
@@ -17564,7 +17564,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Skill-Sync-Protocol"?: string | null;
+                "X-Iforge-Skill-Sync-Protocol"?: string | null;
             };
             path: {
                 skill_key: string;
@@ -17630,8 +17630,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Skill-Sync-Protocol"?: string | null;
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Skill-Sync-Protocol"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 project_id: string;
@@ -17774,7 +17774,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Skill-Sync-Protocol"?: string | null;
+                "X-Iforge-Skill-Sync-Protocol"?: string | null;
             };
             path: {
                 project_id: string;
@@ -17843,8 +17843,8 @@ export interface operations {
                 expected_content_hash?: string | null;
             };
             header?: {
-                "X-Clawdi-Skill-Sync-Protocol"?: string | null;
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Skill-Sync-Protocol"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 project_id: string;
@@ -17913,7 +17913,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 agent_id: string;
@@ -17953,7 +17953,7 @@ export interface operations {
                 project_id?: string | null;
             };
             header?: {
-                "X-Clawdi-Machine-Id"?: string | null;
+                "X-Iforge-Machine-Id"?: string | null;
             };
             path: {
                 agent_id: string;
@@ -17985,7 +17985,7 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "X-Clawdi-Skill-Sync-Protocol"?: string | null;
+                "X-Iforge-Skill-Sync-Protocol"?: string | null;
             };
             path?: never;
             cookie?: never;

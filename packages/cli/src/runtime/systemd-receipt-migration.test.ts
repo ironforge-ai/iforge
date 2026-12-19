@@ -32,7 +32,7 @@ const gateway = "openclaw-gateway.service";
 const daemon = "iforge-daemon.service";
 const base = "[Service]\nExecStart=/usr/bin/openclaw gateway run\nKillMode=process\n";
 const oom = gatewayOomProtectionLines("openclaw", 4 * 1024 ** 3).join("\n");
-const environment = 'CLAWDI_AI_API_KEY="clawdi-egress-placeholder"\n';
+const environment = 'CLAWDI_AI_API_KEY="iforge-egress-placeholder"\n';
 
 function fixture(
 	options: {
@@ -112,7 +112,7 @@ esac
 function commit(paths: RuntimePaths, activated: Record<string, string>): void {
 	writeRuntimeAppliedState(
 		{
-			schemaVersion: "clawdi.runtimeAppliedState.v2",
+			schemaVersion: "iforge.runtimeAppliedState.v2",
 			appliedAt: new Date().toISOString(),
 			instanceId: "receipt-fixture",
 			etag: "receipt-fixture",

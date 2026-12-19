@@ -88,7 +88,7 @@ export async function agentLifecycle(
 		const status = operation.done ? "succeeded" : "accepted";
 		if (opts.json) {
 			emit({
-				schemaVersion: `clawdi.agent${action[0]?.toUpperCase()}${action.slice(1)}.v1`,
+				schemaVersion: `iforge.agent${action[0]?.toUpperCase()}${action.slice(1)}.v1`,
 				id: agentId,
 				deployment_id: deployment.resource.id,
 				operation_name: operation.name,
@@ -151,7 +151,7 @@ export async function removeCloudAgent(agentId: string, opts: AgentRemoveOptions
 		const status = operation && !operation.done ? "accepted" : "deleted";
 		if (opts.json) {
 			emit({
-				schemaVersion: "clawdi.agentRm.v1",
+				schemaVersion: "iforge.agentRm.v1",
 				id: agentId,
 				status,
 				deployment_id: deployment.resource.id,

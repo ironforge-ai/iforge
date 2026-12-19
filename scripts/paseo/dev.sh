@@ -24,14 +24,14 @@ CORS_ORIGINS="$(
     "http://localhost:${WEB_RUNTIME_PORT}" \
     "http://127.0.0.1:${WEB_RUNTIME_PORT}"
 )"
-DATABASE_URL="postgresql+asyncpg://clawdi:clawdi_dev@127.0.0.1:${PG_PORT}/clawdi"
+DATABASE_URL="postgresql+asyncpg://iforge:iforge_dev@127.0.0.1:${PG_PORT}/iforge"
 
 export COMPOSE_PROJECT_NAME
 export INFRA_POSTGRES_HOST=127.0.0.1
 export INFRA_POSTGRES_PORT="${PG_PORT}"
-export INFRA_POSTGRES_DB=clawdi
-export INFRA_POSTGRES_USER=clawdi
-export INFRA_POSTGRES_PASSWORD=clawdi_dev
+export INFRA_POSTGRES_DB=iforge
+export INFRA_POSTGRES_USER=iforge
+export INFRA_POSTGRES_PASSWORD=iforge_dev
 
 export WEB_PUBLIC_URL="$WEB_URL"
 export API_PUBLIC_URL="$API_URL"

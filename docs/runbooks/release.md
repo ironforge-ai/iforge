@@ -13,7 +13,7 @@ Kamal host log retention and the one-time journald rollout prerequisite are in
   `iforge-YYYY-MM-DD-2`, `-3`, and so on for additional releases that same
   day.
 - CLI/npm changes use semver GitHub releases and npm package versions:
-  `iforge-cli-vX.Y.Z` and `clawdi@X.Y.Z`.
+  `iforge-cli-vX.Y.Z` and `@iforge/cli@X.Y.Z`.
 - GitHub generated notes seed the release body. Keep PR labels accurate; use
   `skip-changelog` for implementation-only PRs, then review and edit the body
   before treating it as final release copy.
@@ -276,13 +276,13 @@ before the executable is removed. No root cleanup script is installed.
 ### Discord reserved-command cutover
 
 The pair-code endpoint owns the safe cutover. Before it can return instructions
-that mention `/clawdi_pair`, it checks a persisted reserved-command version and
+that mention `/iforge_pair`, it checks a persisted reserved-command version and
 reconciles only the reserved command namespace in the global scope. It lists
-the existing commands, upserts and validates both `clawdi_pair` and
-`clawdi_unpair`, and only then deletes the exact legacy `bot_pair` and
-`bot_unpair` chat-input command IDs. This ordering avoids a destructive partial
-provider update if either new-command upsert fails; it does not make the legacy
-names accepted input aliases. A DELETE 404 for an exact ID from the preceding
+the existing commands, upserts and validates both `iforge_pair` and
+`iforge_unpair`, and only then deletes the exact legacy `bot_pair`,
+`bot_unpair` and pre-rebrand pair, unpair and help chat-input command IDs. This
+ordering avoids a destructive partial provider update if either new-command
+upsert fails; it does not make the legacy names accepted input aliases. A DELETE 404 for an exact ID from the preceding
 list is an idempotent success because another reconciliation has already
 removed it. Unrelated global commands are never deleted or resubmitted.
 For an existing account with a configured legacy `guild_id`, the same request
@@ -305,11 +305,15 @@ curl -sS -X POST \
   -H "X-Admin-Key: $ADMIN_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{}' \
-  | jq -e '.commands | map(.name) | sort == ["clawdi_pair", "clawdi_unpair"]'
+  | jq -e '.commands | map(.name) | sort == ["iforge_pair", "iforge_unpair"]'
 ```
 
+The rebrand cutover runs this sync for every live Discord account (and re-registers
+`/iforge_pair`, `/iforge_unpair` and `/iforge_help` on each Telegram account with
+`iforge channel sync-commands`), because the command names changed with the brand.
+
 Done: the command exits 0 for each account and the response contains exactly
-the two upserted `clawdi_*` command names. This response is not the complete
+the two upserted `iforge_*` command names. This response is not the complete
 Discord command set; unrelated commands in the reconciled scope remain intact.
 
 Discord scopes are independent. If an operator previously used an explicit
@@ -317,26 +321,30 @@ Discord scopes are independent. If an operator previously used an explicit
 discoverable from account state and should be reconciled separately with
 `{"guild_id":"<discord-guild-id>"}` during the controlled cleanup.
 
-3. For CLI releases, verify npm after the workflow succeeds:
+3. For CLI releases, verify npm after the workflow succeeds. The very first
+   `@iforge/cli` release needs the one-time
+   [bootstrap](../cli-development.md#bootstrap-one-time-before-the-workflow-can-do-anything)
+   before the workflow can publish. The manual **iforge Deployment Lag**
+   workflow also fails when a dist-tag differs from `packages/cli/package.json`.
 
    ```bash
    CLI_VERSION='<exact-version>'
-   test "$(npm view "clawdi@$CLI_VERSION" version)" = "$CLI_VERSION"
-   npm view iforge dist-tags
+   test "$(npm view "@iforge/cli@$CLI_VERSION" version)" = "$CLI_VERSION"
+   npm view @iforge/cli dist-tags
    ```
 
    Done: the exact version exists from the verified CLI artifact and the
    version-derived standard channel points to it: `beta` for a prerelease or
    `latest` for a stable release. The Hosted image repository has a separate
    artifact-validation boundary. An operator supplies the exact
-   `clawdi@<semver>` package spec to its workflow. The workflow
+   `@iforge/cli@<semver>` package spec to its workflow. The workflow
    fails when the exact spec is missing, verifies registry integrity,
    signatures, provenance, and image compatibility, and never resolves an npm
    dist-tag. It does not select the production desired version.
 
    Hosted rollout resolves `agent_v2_cli_package_spec` from its database,
    persists that exact value in deployment/bootstrap/runtime state, and projects
-   it unchanged into `clawdiCli.packageSpec`. The runtime verifies the trusted
+   it unchanged into `iforgeCli.packageSpec`. The runtime verifies the trusted
    bootstrap handoff matches the manifest, installs that exact package, and
    re-execs before applying the manifest when the CLI changes.
 
@@ -354,7 +362,7 @@ discoverable from account state and should be reconciled separately with
    is missing or damaged; users own subsequent upgrades and healthy versions.
 
    The backend terminal Codex environment-name cutover may deploy after
-   `clawdi@0.13.69` is published. Existing deployments do not need to converge
+   CLI `0.13.69` is published. Existing deployments do not need to converge
    first: each deployment switches to `CLAWDI_AI_API_KEY` only when its desired
    version is at least `0.13.69` and strict v2 diagnostics report that exact
    desired version plus the current apply generation and instance. Observation
@@ -363,14 +371,14 @@ discoverable from account state and should be reconciled separately with
    `OPENAI_API_KEY`.
 
    Managed provider egress rewrites require the public
-   `Bearer clawdi-egress-placeholder` authorization value as an explicit intent
+   `Bearer iforge-egress-placeholder` authorization value as an explicit intent
    marker. Requests with a user token or no authorization header are not
    rewritten, which prevents accidental BYOK or unmanaged credential
    replacement. This is not process or security isolation: any pod process that
    deliberately sends the public marker can opt in, and resulting usage is
    charged to that deployment user's wallet.
 
-   The one-time `clawdi@0.13.36` direct-cut gate completed before Agent v2
+   The one-time CLI `0.13.36` direct-cut gate completed before Agent v2
    became publicly enabled on 2026-08-12; it is not a current release step.
    Later Hosted CLI rollouts still require the exact artifact, registry
    identity, and provenance checks above. A missing or invalid desired package

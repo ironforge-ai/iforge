@@ -116,7 +116,7 @@ curl -sS -X POST http://localhost:8000/v1/admin/auth/keys \
   | jq -r .raw_key
 ```
 
-Use the printed `clawdi_...` key:
+Use the printed `iforge_...` key:
 
 ```bash
 bun run packages/cli/src/index.ts config set apiUrl http://localhost:8000

@@ -129,7 +129,7 @@ async def cleanup_retired_runtime_state(
         )
 
     receipt = RuntimeStateCleanupReceipt(
-        schemaVersion="clawdi.runtimeStateCleanupReceipt.v1",
+        schemaVersion="iforge.runtimeStateCleanupReceipt.v1",
         environmentReference=environment_id,
         expectedDeploymentBinding=expected_deployment_binding,
         retirementId=retirement_id,

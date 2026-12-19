@@ -432,7 +432,7 @@ function printPushResult(
 			...(scan.modules.includes("skills") ? { skills } : {}),
 		};
 	});
-	emit({ schemaVersion: "clawdi.push.v1", dryRun, agents, totals, errors });
+	emit({ schemaVersion: "iforge.push.v1", dryRun, agents, totals, errors });
 }
 
 /**

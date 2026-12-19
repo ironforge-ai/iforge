@@ -558,7 +558,7 @@ describe("runtime manifest datasource", () => {
 				response: () =>
 					hostedRuntimeBundleResponse({
 						manifest: {
-							schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+							schemaVersion: "iforge.hosted-runtime.manifest.v1",
 							runtime: "openclaw",
 							deploymentId: "dep_test",
 							environmentId: "env_test",
@@ -571,8 +571,8 @@ describe("runtime manifest datasource", () => {
 							controlPlane: {
 								cloudApiUrl: "https://cloud-api.test",
 							},
-							clawdiCli: {
-								source: "npm:clawdi",
+							iforgeCli: {
+								source: "npm:@iforge/cli",
 								packageSpec: TEST_RUNNING_CLI_SPEC,
 								registry: "https://registry.npmjs.org",
 							},
@@ -620,8 +620,8 @@ describe("runtime manifest datasource", () => {
 			expect(loaded.manifest.workspaceRoot).toBeUndefined();
 			expect(loaded.manifest.environmentId).toBe("env_test");
 			expect(loaded.manifest.controlPlane.apiUrl).toBe("https://cloud-api.test");
-			expect(loaded.manifest.clawdiCli?.source).toBe("npm:clawdi");
-			expect(loaded.manifest.clawdiCli?.packageSpec).toBe(TEST_RUNNING_CLI_SPEC);
+			expect(loaded.manifest.iforgeCli?.source).toBe("npm:@iforge/cli");
+			expect(loaded.manifest.iforgeCli?.packageSpec).toBe(TEST_RUNNING_CLI_SPEC);
 			expect(loaded.manifest.projection?.skills).toEqual({
 				entries: { iforge: { enabled: true, version: 1 } },
 			});
@@ -663,7 +663,7 @@ describe("runtime manifest datasource", () => {
 		process.env.CLAWDI_SERVICE_STATE_DIR = state;
 		process.env.CLAWDI_RUN_DIR = run;
 		process.env.CLAWDI_AUTH_TOKEN = "auth-token";
-		const packageSpec = "/usr/local/share/clawdi/bootstrap/clawdi-1.2.3-test.tgz";
+		const packageSpec = "/usr/local/share/iforge/bootstrap/iforge-1.2.3-test.tgz";
 		const { restore } = mockFetch([
 			{
 				method: "GET",
@@ -678,13 +678,18 @@ describe("runtime manifest datasource", () => {
 			if (!("errors" in loaded)) throw new Error("expected remote manifest rejection");
 			expect(loaded.mode).toBe("manifest-rejected");
 			expect(loaded.stage).toBe("network");
-			expect(loaded.errors.join("\n")).toContain("must be clawdi@<exact-semver>");
+			expect(loaded.errors.join("\n")).toContain("must be @iforge/cli@<exact-semver>");
 		} finally {
 			restore();
 		}
 	});
 
-	for (const packageSpec of ["clawdi@latest", "clawdi"]) {
+	for (const packageSpec of [
+		"@iforge/cli@latest",
+		"@iforge/cli-evil@1.2.3",
+		"clawdi@1.2.3",
+		"clawdi",
+	]) {
 		it(`rejects ${packageSpec} from a remote hosted manifest`, async () => {
 			const home = join(root, "home", "clawdi");
 			const state = join(root, "var", "lib", "clawdi");
@@ -706,7 +711,7 @@ describe("runtime manifest datasource", () => {
 				const loaded = await loadRuntimeManifest(getRuntimePaths());
 				expect("errors" in loaded).toBe(true);
 				if (!("errors" in loaded)) throw new Error("expected remote manifest rejection");
-				expect(loaded.errors.join("\n")).toContain("must be clawdi@<exact-semver>");
+				expect(loaded.errors.join("\n")).toContain("must be @iforge/cli@<exact-semver>");
 			} finally {
 				restore();
 			}
@@ -775,7 +780,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 				response: () =>
 					hostedRuntimeBundleResponse({
 						manifest: {
-							schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+							schemaVersion: "iforge.hosted-runtime.manifest.v1",
 							runtime: "hermes",
 							deploymentId: "dep_direct_hermes",
 							environmentId: "env_direct_hermes",
@@ -788,8 +793,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 							controlPlane: {
 								cloudApiUrl: "https://cloud-api.test",
 							},
-							clawdiCli: {
-								source: "npm:clawdi",
+							iforgeCli: {
+								source: "npm:@iforge/cli",
 								packageSpec: TEST_RUNNING_CLI_SPEC,
 								registry: "https://registry.npmjs.org",
 							},
@@ -857,13 +862,13 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 				join(paths.systemdSystemRoot, "iforge-runtime-sidecar.service"),
 			);
 			expect(managedProvider.key_env).toBe("CLAWDI_AI_API_KEY");
-			expect(hermesEnv).toContain('CLAWDI_AI_API_KEY="clawdi-egress-placeholder"');
+			expect(hermesEnv).toContain('CLAWDI_AI_API_KEY="iforge-egress-placeholder"');
 			expect(hermesEnv).not.toMatch(/^OPENAI_API_KEY=/m);
-			expect(hermesDashboardEnv).toContain('CLAWDI_AI_API_KEY="clawdi-egress-placeholder"');
+			expect(hermesDashboardEnv).toContain('CLAWDI_AI_API_KEY="iforge-egress-placeholder"');
 			expect(hermesDashboardEnv).not.toMatch(/^OPENAI_API_KEY=/m);
-			expect(hermesRunEnv.CLAWDI_AI_API_KEY).toBe("clawdi-egress-placeholder");
+			expect(hermesRunEnv.CLAWDI_AI_API_KEY).toBe("iforge-egress-placeholder");
 			expect(hermesRunEnv.OPENAI_API_KEY).toBeUndefined();
-			expect(hermesDashboardRunEnv.CLAWDI_AI_API_KEY).toBe("clawdi-egress-placeholder");
+			expect(hermesDashboardRunEnv.CLAWDI_AI_API_KEY).toBe("iforge-egress-placeholder");
 			expect(hermesDashboardRunEnv.OPENAI_API_KEY).toBeUndefined();
 			expectEgressProfileBundleUsesSecretRef(
 				convergence.outputs.egressProfileBundle,
@@ -874,7 +879,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 				throw new Error("expected managed provider egress profile bundle");
 			}
 			const egressProfileBundle = readFileSync(convergence.outputs.egressProfileBundle, "utf-8");
-			expect(egressProfileBundle).toContain('"value": "clawdi-egress-placeholder"');
+			expect(egressProfileBundle).toContain('"value": "iforge-egress-placeholder"');
 			expect(readSystemdUserServiceConfig(paths, "hermes-gateway")).not.toContain("sk-runtime");
 			expect(
 				readSystemdUserServiceConfig(paths, `${RUNTIME_SYSTEMD_OWNED_NAME_PREFIX}hermes-dashboard`),
@@ -978,7 +983,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 				response: () =>
 					hostedRuntimeBundleResponse({
 						manifest: {
-							schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+							schemaVersion: "iforge.hosted-runtime.manifest.v1",
 							runtime: "openclaw",
 							deploymentId: "dep_chat_provider",
 							environmentId: "env_chat_provider",
@@ -991,8 +996,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 							controlPlane: {
 								cloudApiUrl: "https://cloud-api.test",
 							},
-							clawdiCli: {
-								source: "npm:clawdi",
+							iforgeCli: {
+								source: "npm:@iforge/cli",
 								packageSpec: TEST_RUNNING_CLI_SPEC,
 								registry: "https://registry.npmjs.org",
 							},
@@ -1075,7 +1080,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 				response: () =>
 					hostedRuntimeBundleResponse({
 						manifest: {
-							schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+							schemaVersion: "iforge.hosted-runtime.manifest.v1",
 							runtime: "openclaw",
 							deploymentId: "dep_codex_provider",
 							environmentId: "env_codex_provider",
@@ -1088,8 +1093,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 							controlPlane: {
 								cloudApiUrl: "https://cloud-api.test",
 							},
-							clawdiCli: {
-								source: "npm:clawdi",
+							iforgeCli: {
+								source: "npm:@iforge/cli",
 								packageSpec: TEST_RUNNING_CLI_SPEC,
 								registry: "https://registry.npmjs.org",
 							},
@@ -1169,7 +1174,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 			manifestPath,
 			JSON.stringify({
 				manifest: {
-					schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+					schemaVersion: "iforge.hosted-runtime.manifest.v1",
 					runtime: "openclaw",
 					deploymentId: "dep_hosted_provider_secret",
 					environmentId: "env_hosted_provider_secret",
@@ -1180,8 +1185,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 					locale: TEST_HOSTED_LOCALE,
 					system: hostedSystemFixture(home),
 					controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-					clawdiCli: {
-						source: "npm:clawdi",
+					iforgeCli: {
+						source: "npm:@iforge/cli",
 						packageSpec: TEST_RUNNING_CLI_SPEC,
 						registry: "https://registry.npmjs.org",
 					},
@@ -1225,7 +1230,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 		const runConfig = JSON.parse(
 			readFileSync(join(getRuntimePaths().runConfigRoot, "openclaw.json"), "utf-8"),
 		);
-		expect(runConfig.env.CLAWDI_AI_API_KEY).toBe("clawdi-egress-placeholder");
+		expect(runConfig.env.CLAWDI_AI_API_KEY).toBe("iforge-egress-placeholder");
 		expect(runConfig.env.OPENAI_API_KEY).toBeUndefined();
 		expect(runConfig.secretEnv).toEqual({
 			OPENCLAW_GATEWAY_TOKEN: "secret://runtime/openclaw/gateway-token",
@@ -1301,7 +1306,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 		};
 		const loaded = parseHostedRuntimeBundleV2(
 			{
-				schemaVersion: "clawdi.hosted-runtime.bundle.v2",
+				schemaVersion: "iforge.hosted-runtime.bundle.v2",
 				sourceRevision: "f".repeat(64),
 				manifest: fixture.manifest,
 				channelBindings: [],
@@ -1338,7 +1343,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 			manifestPath,
 			JSON.stringify({
 				manifest: {
-					schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+					schemaVersion: "iforge.hosted-runtime.manifest.v1",
 					runtime: "openclaw",
 					deploymentId: "dep_selected_runtime",
 					environmentId: "env_selected_runtime",
@@ -1349,8 +1354,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 					locale: TEST_HOSTED_LOCALE,
 					system: hostedSystemFixture(home),
 					controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-					clawdiCli: {
-						source: "npm:clawdi",
+					iforgeCli: {
+						source: "npm:@iforge/cli",
 						packageSpec: TEST_RUNNING_CLI_SPEC,
 						registry: "https://registry.npmjs.org",
 					},
@@ -1385,7 +1390,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 			manifestPath,
 			JSON.stringify({
 				manifest: {
-					schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+					schemaVersion: "iforge.hosted-runtime.manifest.v1",
 					runtime: "openclaw",
 					deploymentId: "dep_disabled_sibling",
 					environmentId: "env_disabled_sibling",
@@ -1396,8 +1401,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 					locale: TEST_HOSTED_LOCALE,
 					system: hostedSystemFixture(home),
 					controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-					clawdiCli: {
-						source: "npm:clawdi",
+					iforgeCli: {
+						source: "npm:@iforge/cli",
 						packageSpec: TEST_RUNNING_CLI_SPEC,
 						registry: "https://registry.npmjs.org",
 					},
@@ -1451,7 +1456,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 				response: () =>
 					hostedRuntimeBundleResponse({
 						manifest: {
-							schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+							schemaVersion: "iforge.hosted-runtime.manifest.v1",
 							runtime: "hermes",
 							deploymentId: "dep_custom_auth",
 							environmentId: "env_custom_auth",
@@ -1462,8 +1467,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 							locale: TEST_HOSTED_LOCALE,
 							system: hostedHermesSystemFixture(home),
 							controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-							clawdiCli: {
-								source: "npm:clawdi",
+							iforgeCli: {
+								source: "npm:@iforge/cli",
 								packageSpec: TEST_RUNNING_CLI_SPEC,
 								registry: "https://registry.npmjs.org",
 							},
@@ -1504,7 +1509,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 		const egressEngine = seedMitmproxyCache(paths);
 		const payload = (generation: number): HostedRuntimeResponseFixture => ({
 			manifest: {
-				schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+				schemaVersion: "iforge.hosted-runtime.manifest.v1",
 				runtime: "openclaw",
 				deploymentId: "dep_same_token",
 				environmentId: "env_same_token",
@@ -1516,8 +1521,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 				system: hostedSystemFixture(home),
 				controlPlane: { cloudApiUrl: "https://cloud-api.test" },
 				egressEngine,
-				clawdiCli: {
-					source: "npm:clawdi",
+				iforgeCli: {
+					source: "npm:@iforge/cli",
 					packageSpec: TEST_RUNNING_CLI_SPEC,
 					registry: "https://registry.npmjs.org",
 				},
@@ -1781,7 +1786,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 				response: () =>
 					hostedRuntimeBundleResponse({
 						manifest: {
-							schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+							schemaVersion: "iforge.hosted-runtime.manifest.v1",
 							runtime: "hermes",
 							deploymentId: "dep_workspace",
 							environmentId: "env_workspace",
@@ -1792,8 +1797,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 							locale: TEST_HOSTED_LOCALE,
 							system: hostedHermesSystemFixture(home, workspace),
 							controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-							clawdiCli: {
-								source: "npm:clawdi",
+							iforgeCli: {
+								source: "npm:@iforge/cli",
 								packageSpec: TEST_RUNNING_CLI_SPEC,
 								registry: "https://registry.npmjs.org",
 							},
@@ -1840,7 +1845,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 			manifestPath,
 			JSON.stringify({
 				manifest: {
-					schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+					schemaVersion: "iforge.hosted-runtime.manifest.v1",
 					runtime: "hermes",
 					deploymentId: "dep_legacy_api_url",
 					environmentId: "env_legacy_api_url",
@@ -1851,8 +1856,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 					locale: TEST_HOSTED_LOCALE,
 					system: hostedSystemFixture(home),
 					controlPlane: { apiUrl: "https://api.test" },
-					clawdiCli: {
-						source: "npm:clawdi",
+					iforgeCli: {
+						source: "npm:@iforge/cli",
 						packageSpec: TEST_RUNNING_CLI_SPEC,
 						registry: "https://registry.npmjs.org",
 					},
@@ -1911,7 +1916,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 			manifestPath,
 			JSON.stringify({
 				manifest: {
-					schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+					schemaVersion: "iforge.hosted-runtime.manifest.v1",
 					runtime: "hermes",
 					deploymentId: "dep_runtime_workspace",
 					environmentId: "env_runtime_workspace",
@@ -1922,8 +1927,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 					locale: TEST_HOSTED_LOCALE,
 					system: hostedHermesSystemFixture(home, join(home, "system-workspace")),
 					controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-					clawdiCli: {
-						source: "npm:clawdi",
+					iforgeCli: {
+						source: "npm:@iforge/cli",
 						packageSpec: TEST_RUNNING_CLI_SPEC,
 						registry: "https://registry.npmjs.org",
 					},
@@ -1997,12 +2002,12 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 		expect(sidecarUnit).toContain(`ExecStart="${paths.cliManagedBin}" "runtime" "sidecar"`);
 		expect(sidecarEnv).toContain(`CLAWDI_EGRESS_ENV_FILE="${paths.egressTransparentEnv}"`);
 		expect(transparentEgressEnv).toContain(
-			'CLAWDI_EGRESS_TRANSPORT_VERSION="clawdi-transparent-egress-v1"',
+			'CLAWDI_EGRESS_TRANSPORT_VERSION="iforge-transparent-egress-v1"',
 		);
 		expect(transparentEgressEnv).toContain(
 			`CLAWDI_EGRESS_TRANSPARENT_PORT="${TRANSPARENT_EGRESS_PORT}"`,
 		);
-		expect(transparentEgressEnv).toContain('CLAWDI_EGRESS_NFT_TABLE="clawdi_transparent_egress"');
+		expect(transparentEgressEnv).toContain('CLAWDI_EGRESS_NFT_TABLE="iforge_transparent_egress"');
 		expect(transparentEgressEnv).toContain(`CLAWDI_RUNTIME_UID="${TEST_PROCESS_UID}"`);
 		expect(transparentEgressEnv).toContain(`CLAWDI_RUNTIME_GID="${TEST_PROCESS_GID}"`);
 		expect(transparentEgressEnv).toContain('CLAWDI_EGRESS_UID="10002"');
@@ -2104,7 +2109,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 		}
 		writeRuntimeAppliedState(
 			{
-				schemaVersion: "clawdi.runtimeAppliedState.v2",
+				schemaVersion: "iforge.runtimeAppliedState.v2",
 				appliedAt: "2026-07-13T05:00:00.000Z",
 				instanceId: previousManifest.instanceId,
 				etag: testBundleEtag("manifest-generation-1"),
@@ -2488,7 +2493,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 		const desiredPayload = hostedRuntimeWatchLocalePayload(home, 1);
 		writeRuntimeAppliedState(
 			{
-				schemaVersion: "clawdi.runtimeAppliedState.v2",
+				schemaVersion: "iforge.runtimeAppliedState.v2",
 				appliedAt: "2026-07-13T05:00:00.000Z",
 				instanceId: "iid_watch_locale",
 				etag: testBundleEtag("generation-reset-previous"),
@@ -2533,7 +2538,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 				response: () =>
 					hostedRuntimeBundleResponse({
 						manifest: {
-							schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+							schemaVersion: "iforge.hosted-runtime.manifest.v1",
 							runtime: "openclaw",
 							deploymentId: "dep_manifest_only",
 							environmentId: "env_manifest_only",
@@ -2544,8 +2549,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 							locale: TEST_HOSTED_LOCALE,
 							system: hostedSystemFixture(home),
 							controlPlane: {},
-							clawdiCli: {
-								source: "npm:clawdi",
+							iforgeCli: {
+								source: "npm:@iforge/cli",
 								packageSpec: TEST_RUNNING_CLI_SPEC,
 								registry: "https://registry.npmjs.org",
 							},
@@ -2593,7 +2598,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 				response: () =>
 					hostedRuntimeBundleResponse({
 						manifest: {
-							schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+							schemaVersion: "iforge.hosted-runtime.manifest.v1",
 							runtime: "openclaw",
 							deploymentId: "dep_test",
 							environmentId: "env_test",
@@ -2607,8 +2612,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 								cloudApiUrl: "https://cloud-api.test",
 							},
 							egressEngine: mitmproxy,
-							clawdiCli: {
-								source: "npm:clawdi",
+							iforgeCli: {
+								source: "npm:@iforge/cli",
 								packageSpec: TEST_RUNNING_CLI_SPEC,
 								registry: "https://registry.npmjs.org",
 							},
@@ -2732,7 +2737,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 				response: () =>
 					hostedRuntimeBundleResponse({
 						manifest: {
-							schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+							schemaVersion: "iforge.hosted-runtime.manifest.v1",
 							runtime: "openclaw",
 							deploymentId: "dep_sync",
 							environmentId: "env_sync",
@@ -2745,8 +2750,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 							controlPlane: {
 								cloudApiUrl: "https://cloud-api.test",
 							},
-							clawdiCli: {
-								source: "npm:clawdi",
+							iforgeCli: {
+								source: "npm:@iforge/cli",
 								packageSpec: TEST_RUNNING_CLI_SPEC,
 								registry: "https://registry.npmjs.org",
 							},
@@ -2850,7 +2855,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 			manifestPath,
 			JSON.stringify({
 				manifest: {
-					schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+					schemaVersion: "iforge.hosted-runtime.manifest.v1",
 					runtime: "openclaw",
 					deploymentId: "dep_no_secret_ref",
 					environmentId: "env_no_secret_ref",
@@ -2861,8 +2866,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 					locale: TEST_HOSTED_LOCALE,
 					system: hostedSystemFixture(home),
 					controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-					clawdiCli: {
-						source: "npm:clawdi",
+					iforgeCli: {
+						source: "npm:@iforge/cli",
 						packageSpec: TEST_RUNNING_CLI_SPEC,
 						registry: "https://registry.npmjs.org",
 					},
@@ -2902,7 +2907,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 			manifestPath,
 			JSON.stringify({
 				manifest: {
-					schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+					schemaVersion: "iforge.hosted-runtime.manifest.v1",
 					runtime: "hermes",
 					deploymentId: "dep_bad_mitm",
 					environmentId: "env_bad_mitm",
@@ -2913,8 +2918,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 					locale: TEST_HOSTED_LOCALE,
 					system: hostedSystemFixture(home),
 					controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-					clawdiCli: {
-						source: "npm:clawdi",
+					iforgeCli: {
+						source: "npm:@iforge/cli",
 						packageSpec: TEST_RUNNING_CLI_SPEC,
 						registry: "https://registry.npmjs.org",
 					},

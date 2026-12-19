@@ -59,8 +59,8 @@ export interface RuntimeManifestLoad {
 	etag?: string;
 }
 
-export const HOSTED_RUNTIME_BUNDLE_V2_MEDIA_TYPE = "application/vnd.clawdi.runtime-bundle.v2+json";
-const HOSTED_RUNTIME_CAPABILITIES_HEADER = "x-clawdi-runtime-capabilities";
+export const HOSTED_RUNTIME_BUNDLE_V2_MEDIA_TYPE = "application/vnd.iforge.runtime-bundle.v2+json";
+const HOSTED_RUNTIME_CAPABILITIES_HEADER = "x-iforge-runtime-capabilities";
 export const HOSTED_AGENT_PLUGIN_MANIFEST_CAPABILITY = "agent-plugins-manifest-v1";
 export const HOSTED_AGENT_PLUGIN_GITHUB_RELEASE_SOURCE_CAPABILITY =
 	"agent-plugin-github-release-source-v1";
@@ -326,7 +326,7 @@ interface RuntimeManifestSourceOptions {
 }
 
 interface RuntimeManifestCliOptions extends RuntimeManifestSourceOptions {
-	prepareCli: (policy: Pick<RuntimeManifest, "clawdiCli">) => RuntimeCliUpdateResult;
+	prepareCli: (policy: Pick<RuntimeManifest, "iforgeCli">) => RuntimeCliUpdateResult;
 }
 
 export interface RuntimeManifestCliPreparation {
@@ -342,10 +342,10 @@ const runtimeCliEnvelopeSchema = z.object({
 	sourceRevision: z.string().regex(/^[a-f0-9]{64}$/),
 	applyGeneration: z.number().int().positive().safe().optional(),
 	manifest: z.object({
-		schemaVersion: z.literal("clawdi.hosted-runtime.manifest.v1"),
+		schemaVersion: z.literal("iforge.hosted-runtime.manifest.v1"),
 		instanceId: z.string().min(1),
 		generation: z.number().int().positive().safe(),
-		clawdiCli: hostedCliPayloadPolicySchema,
+		iforgeCli: hostedCliPayloadPolicySchema,
 	}),
 });
 
@@ -405,7 +405,7 @@ export async function loadRemoteRuntimeManifest(
 			assertRuntimeApplyIdentityMatchesManifest(header, applyContext);
 			const continuityErrors = manifestContinuityErrors(header, paths);
 			if (continuityErrors.length) throw new Error(continuityErrors.join("; "));
-			const cliPreparation = opts.prepareCli({ clawdiCli: header.clawdiCli });
+			const cliPreparation = opts.prepareCli({ iforgeCli: header.iforgeCli });
 			if (
 				cliPreparation.selfReexec ||
 				!["current", "not_requested"].includes(cliPreparation.status)

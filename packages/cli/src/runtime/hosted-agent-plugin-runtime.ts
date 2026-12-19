@@ -611,7 +611,7 @@ function desiredReceipt(
 		installations[name] = { ...plugin.installation, nativeId };
 	}
 	return {
-		schemaVersion: "clawdi.hostedAgentPluginReceipts.v2",
+		schemaVersion: "iforge.hostedAgentPluginReceipts.v2",
 		runtime: prepared.runtime,
 		installations,
 	};

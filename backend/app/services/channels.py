@@ -138,19 +138,19 @@ def _is_object_dict(value: object) -> TypeGuard[dict[object, object]]:
 _JSON_VALUE_ADAPTER: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 _HTTP_EXCEPTION_DETAIL_ADAPTER: TypeAdapter[str] = TypeAdapter(StrictStr)
 
-PAIR_COMMAND = "/clawdi_pair"
-UNPAIR_COMMAND = "/clawdi_unpair"
-HELP_COMMAND = "/clawdi_help"
+PAIR_COMMAND = "/iforge_pair"
+UNPAIR_COMMAND = "/iforge_unpair"
+HELP_COMMAND = "/iforge_help"
 CHANNEL_CONTROL_HELP_REPLY_TEMPLATE = (
     "To connect this chat to an agent:\n"
     "1. Open {web_origin}.\n"
     "2. Choose your agent, open Channels, and select Pair.\n"
-    "3. Send /clawdi_pair <code> here.\n\n"
-    "To disconnect this chat, send /clawdi_unpair."
+    "3. Send /iforge_pair <code> here.\n\n"
+    "To disconnect this chat, send /iforge_unpair."
 )
-DISCORD_PAIR_COMMAND_NAME = "clawdi_pair"
-DISCORD_UNPAIR_COMMAND_NAME = "clawdi_unpair"
-DISCORD_HELP_COMMAND_NAME = "clawdi_help"
+DISCORD_PAIR_COMMAND_NAME = "iforge_pair"
+DISCORD_UNPAIR_COMMAND_NAME = "iforge_unpair"
+DISCORD_HELP_COMMAND_NAME = "iforge_help"
 DISCORD_RESERVED_COMMAND_NAMES = frozenset(
     {
         DISCORD_PAIR_COMMAND_NAME,
@@ -158,7 +158,11 @@ DISCORD_RESERVED_COMMAND_NAMES = frozenset(
         DISCORD_HELP_COMMAND_NAME,
     }
 )
-DISCORD_LEGACY_RESERVED_COMMAND_NAMES = frozenset({"bot_pair", "bot_unpair"})
+# Command names an earlier release registered; a sync deletes any of them still on the account.
+# The `clawdi_*` trio is the pre-rebrand pair/unpair/help set (06.5.10-18).
+DISCORD_LEGACY_RESERVED_COMMAND_NAMES = frozenset(
+    {"bot_pair", "bot_unpair", *(f"clawdi_{name}" for name in ("pair", "unpair", "help"))}
+)
 _DISCORD_UNPAIRED_TUTORIAL_KIND = "discord_unpaired_tutorial"
 _DISCORD_UNPAIRED_TUTORIAL_SUCCESS_COOLDOWN = timedelta(minutes=10)
 _DISCORD_UNPAIRED_TUTORIAL_FAILURE_BACKOFF = timedelta(seconds=30)
@@ -173,7 +177,7 @@ TELEGRAM_BOT_USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{5,32}bot$", re.IGNORE
 TELEGRAM_BOT_TOKEN_PATTERN = re.compile(r"[0-9]+:[A-Za-z0-9_-]+")
 DEFAULT_CHANNEL_COMMANDS: tuple[JsonObject, ...] = (
     {
-        "name": "clawdi_pair",
+        "name": "iforge_pair",
         "description": "Pair this chat with iforge.",
         "options": [
             {
@@ -185,12 +189,12 @@ DEFAULT_CHANNEL_COMMANDS: tuple[JsonObject, ...] = (
         ],
     },
     {
-        "name": "clawdi_unpair",
+        "name": "iforge_unpair",
         "description": "Disconnect this chat from iforge.",
         "options": [],
     },
     {
-        "name": "clawdi_help",
+        "name": "iforge_help",
         "description": "Show safe iforge pairing instructions.",
         "options": [],
     },
@@ -201,9 +205,9 @@ DISCORD_GUILD_INSTALL = 0
 DISCORD_USER_INSTALL = 1
 DISCORD_GUILD_INTERACTION_CONTEXT = 0
 DISCORD_BOT_DM_INTERACTION_CONTEXT = 1
-DISCORD_RESERVED_COMMAND_VERSION = 4
+DISCORD_RESERVED_COMMAND_VERSION = 5
 DISCORD_RESERVED_COMMAND_VERSION_CONFIG_KEY = "discord_reserved_command_version"
-TELEGRAM_RESERVED_COMMAND_VERSION = 1
+TELEGRAM_RESERVED_COMMAND_VERSION = 2
 TELEGRAM_RESERVED_COMMAND_VERSION_CONFIG_KEY = "telegram_reserved_command_version"
 DISCORD_INSTALL_CONFIG_VERSION = 2
 DISCORD_INSTALL_CONFIG_VERSION_CONFIG_KEY = "discord_install_config_version"
@@ -2437,7 +2441,7 @@ def parse_channel_control_command(text: str | None) -> ChannelControlCommand | N
         if code is not None and PAIR_CODE_PATTERN.fullmatch(code):
             return ChannelControlCommand(kind="pair", code=code)
         return None
-    if not trimmed.startswith("/clawdi_"):
+    if not trimmed.startswith("/iforge_"):
         return None
     head, separator, rest = trimmed.partition(" ")
     command = head.split("@", 1)[0]
@@ -2737,7 +2741,7 @@ def discord_control_reply_for_command(
         return f"{scope_title} unpaired. This Discord {scope} is no longer connected to an agent."
     if result.pair_failed_reason == DISCORD_GUILD_USE_INTERACTION:
         return (
-            "Use the /clawdi_pair or /clawdi_unpair slash command; "
+            "Use the /iforge_pair or /iforge_unpair slash command; "
             "pairing a server requires Manage Server permission."
         )
     if result.pair_failed_reason == DISCORD_GUILD_PERMISSION_DENIED:
@@ -2757,7 +2761,7 @@ def discord_control_reply_for_command(
     if command is not None and command.kind == "unpair" and not result.unpaired:
         return f"This {scope} is not paired."
     if command is not None and command.kind == "pair" and result.pair_failed_reason == "usage":
-        return "Usage: /clawdi_pair <code>"
+        return "Usage: /iforge_pair <code>"
     if command is not None and command.kind == "unknown" and command.command:
         return f"Unknown command: {command.command}. Use {HELP_COMMAND} for instructions."
     return pairing_reply_for_command(command, result)
@@ -7339,10 +7343,10 @@ async def _record_discord_unpaired_message_and_maybe_instruct(
 
     tutorial = (
         "This Discord server is not paired. Create a Discord pairing code in iforge, "
-        "then run /clawdi_pair <code>."
+        "then run /iforge_pair <code>."
         if guild_id is not None
         else "This Discord chat is not paired. Create a Discord pairing code in iforge, "
-        "then run /clawdi_pair <code>."
+        "then run /iforge_pair <code>."
     )
     if account.visibility == CHANNEL_VISIBILITY_PUBLIC and account.user_id is None:
         now = datetime.now(UTC)

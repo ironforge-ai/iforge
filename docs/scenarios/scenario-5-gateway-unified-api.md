@@ -79,7 +79,7 @@ import openai
 
 client = openai.OpenAI(
     base_url="https://gateway.example.test/openai/v1",
-    api_key="clawdi_..."
+    api_key="iforge_..."
 )
 ```
 

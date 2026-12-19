@@ -87,7 +87,7 @@ function setup() {
 		},
 	};
 	const state = (): RuntimeAppliedState => ({
-		schemaVersion: "clawdi.runtimeAppliedState.v2",
+		schemaVersion: "iforge.runtimeAppliedState.v2",
 		appliedAt: new Date().toISOString(),
 		instanceId: manifest.instanceId,
 		etag: `"sha256:${"a".repeat(64)}"`,

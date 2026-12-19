@@ -275,8 +275,8 @@ app.add_middleware(
         "Content-Type",
         "X-Request-ID",
         "X-Correlation-ID",
-        "X-Clawdi-Environment-Id",
-        "X-Clawdi-Token",
+        "X-Iforge-Environment-Id",
+        "X-Iforge-Token",
         "Idempotency-Key",
         # The operator console (/admin) authenticates with nothing else — it
         # sends `X-Admin-Key` on every request (admin-client.ts). Omitting it

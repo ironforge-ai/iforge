@@ -59,7 +59,7 @@ export async function projectListCommand(opts: {
 			ownerHandle: s.owner_handle ?? null,
 		}));
 		emit({
-			schemaVersion: "clawdi.projectList.v2",
+			schemaVersion: "iforge.projectList.v2",
 			projects: filteredVisibleProjects.map((s) => ({
 				id: s.id,
 				slug: s.slug,

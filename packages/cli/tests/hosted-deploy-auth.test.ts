@@ -95,7 +95,7 @@ describe("Hosted deploy auth boundary", () => {
 		const now = Date.parse("2026-07-28T00:00:00Z");
 		expect(() =>
 			assertHostedDeployAccessToken(
-				{ token: "clawdi_cloud_user_key", expiresAt: "2026-07-28T00:05:00Z" },
+				{ token: "iforge_cloud_user_key", expiresAt: "2026-07-28T00:05:00Z" },
 				now,
 			),
 		).toThrow("legacy iforge API key");
@@ -105,6 +105,14 @@ describe("Hosted deploy auth boundary", () => {
 				now,
 			),
 		).toThrow("expired");
+	});
+
+	test("does not treat a retired-prefix token as an API key", () => {
+		const now = Date.parse("2026-07-28T00:00:00Z");
+		const token = "clawdi_cloud_user_key";
+		expect(assertHostedDeployAccessToken({ token, expiresAt: "2026-07-28T00:05:00Z" }, now)).toBe(
+			token,
+		);
 	});
 
 	test("reuses one refreshed Clerk token for Cloud and Hosted requests", async () => {
@@ -159,8 +167,8 @@ describe("Hosted deploy auth boundary", () => {
 			fetch: async (request) => {
 				authorizations.push(request.headers.get("authorization") ?? "");
 				requestUrls.push(request.url);
-				expect(request.headers.has("X-Clawdi-Machine-ID")).toBe(false);
-				expect(request.headers.has("X-Clawdi-Skill-Sync-Protocol")).toBe(false);
+				expect(request.headers.has("X-Iforge-Machine-ID")).toBe(false);
+				expect(request.headers.has("X-Iforge-Skill-Sync-Protocol")).toBe(false);
 				return request.url.endsWith("/v1/ai-providers")
 					? Response.json({ providers: [] })
 					: Response.json([]);

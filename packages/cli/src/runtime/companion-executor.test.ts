@@ -34,7 +34,7 @@ import { getRuntimePaths, type RuntimePaths } from "./paths";
 /** 46 characters of `[A-Za-z0-9_-]`, inside the manifest schema's 43..128 bound. */
 const SENTINEL_SECRET = "SENTINEL_COMPANION_SECRET_DO_NOT_LEAK_00000000";
 const ACCESS_REVISION = "a".repeat(64);
-const AUDIENCE = "clawdi-files:dep-test";
+const AUDIENCE = "iforge-files:dep-test";
 
 const AUTH: CompanionAuthMaterial = {
 	method: "jwt",

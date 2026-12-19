@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import * as lagScript from "../../../scripts/iforge-deployment-lag";
 import { deployedRevision, deploymentLag, main } from "../../../scripts/iforge-deployment-lag";
 import type { RevisionSnapshot } from "../../../scripts/whatsapp-sidecar-deployment-revision";
 
@@ -324,6 +325,8 @@ describe("Cloud deployment lag", () => {
 				await main({
 					github: deployedGithub(),
 					lag: () => ({ commit: pendingSha, ageSeconds }),
+					cliVersion: "0.14.0",
+					npmView: () => ({ latest: "0.14.0" }),
 				}),
 			).toBe(expected);
 			expect(output.mock.calls[0]?.[0]).toContain(
@@ -342,6 +345,8 @@ describe("Cloud deployment lag", () => {
 					github: async () => {
 						throw new Error("Private API error with token");
 					},
+					cliVersion: "0.14.0",
+					npmView: () => ({ latest: "0.14.0" }),
 				}),
 			).toBe(1);
 			expect(output.mock.calls).toEqual([
@@ -350,5 +355,84 @@ describe("Cloud deployment lag", () => {
 		} finally {
 			output.mockRestore();
 		}
+	});
+});
+
+describe("@iforge/cli npm dist-tag lag", () => {
+	const idleLag = () => ({ commit: null, ageSeconds: 0 });
+
+	async function run(cliVersion: string, npmView: (args: string[]) => unknown) {
+		const log = spyOn(console, "log").mockImplementation(() => {});
+		try {
+			const code = await main({ github: deployedGithub(), lag: idleLag, cliVersion, npmView });
+			return { code, log: log.mock.calls.map((call) => String(call[0])) };
+		} finally {
+			log.mockRestore();
+		}
+	}
+
+	test("a stable version matching latest passes and says so", async () => {
+		const calls: string[][] = [];
+		const result = await run("0.14.0", (args) => {
+			calls.push(args);
+			return { latest: "0.14.0" };
+		});
+		expect(result.code).toBe(0);
+		expect(result.log).toContain("@iforge/cli latest is 0.14.0");
+		expect(calls).toEqual([["dist-tags", "--json"]]);
+	});
+
+	test("a stable version behind latest fails with the drift line", async () => {
+		const result = await run("0.14.0", () => ({ latest: "0.13.9" }));
+		expect(result.code).toBe(1);
+		expect(result.log).toContain(
+			"::error::@iforge/cli latest is 0.13.9, packages/cli/package.json is 0.14.0",
+		);
+	});
+
+	test("a prerelease checks beta, not latest", async () => {
+		const passing = await run("0.15.0-beta.1", () => ({ latest: "0.14.0", beta: "0.15.0-beta.1" }));
+		expect(passing.code).toBe(0);
+		expect(passing.log).toContain("@iforge/cli beta is 0.15.0-beta.1");
+		const drifted = await run("0.15.0-beta.1", () => ({ latest: "0.15.0-beta.1", beta: "0.14.9" }));
+		expect(drifted.code).toBe(1);
+		expect(drifted.log).toContain(
+			"::error::@iforge/cli beta is 0.14.9, packages/cli/package.json is 0.15.0-beta.1",
+		);
+	});
+
+	test("a 404 from the npm reader fails as not on npm", async () => {
+		const result = await run("0.14.0", () => {
+			throw Object.assign(new Error("npm error code E404"), { code: "E404" });
+		});
+		expect(result.code).toBe(1);
+		expect(result.log).toContain("::error::@iforge/cli is not on npm");
+	});
+
+	test("an npm failure does not hide the backend check, and the reverse", async () => {
+		const log = spyOn(console, "log").mockImplementation(() => {});
+		try {
+			const code = await main({
+				github: deployedGithub(),
+				lag: () => ({ commit: pendingSha, ageSeconds: 3601 }),
+				cliVersion: "0.14.0",
+				npmView: () => ({ latest: "0.13.9" }),
+			});
+			expect(code).toBe(1);
+			const lines = log.mock.calls.map((call) => String(call[0]));
+			expect(lines.some((line) => line.includes("::error::Cloud backend inputs"))).toBe(true);
+			expect(lines.some((line) => line.includes("::error::@iforge/cli latest is 0.13.9"))).toBe(
+				true,
+			);
+		} finally {
+			log.mockRestore();
+		}
+	});
+
+	test("the default version is read from packages/cli/package.json", () => {
+		const manifest = JSON.parse(readFileSync(join(repoRoot, "packages/cli/package.json"), "utf8"));
+		expect((lagScript as { readCliVersion?: () => string }).readCliVersion?.()).toBe(
+			manifest.version,
+		);
 	});
 });

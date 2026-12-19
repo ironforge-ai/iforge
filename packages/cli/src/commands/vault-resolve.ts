@@ -73,7 +73,7 @@ export async function vaultResolveCommand(
 		if (opts.json) {
 			emit(
 				{
-					schemaVersion: "clawdi.vaultResolve.v1",
+					schemaVersion: "iforge.vaultResolve.v1",
 					status: "error",
 					error: { code: "vault_resolve_failed", status: r.status, message: safeMessage },
 				},
@@ -112,7 +112,7 @@ export async function vaultResolveCommand(
 
 	const hit = unwrap(result);
 	if (opts.json) {
-		emit({ schemaVersion: "clawdi.vaultResolve.v1", ...hit });
+		emit({ schemaVersion: "iforge.vaultResolve.v1", ...hit });
 		return;
 	}
 

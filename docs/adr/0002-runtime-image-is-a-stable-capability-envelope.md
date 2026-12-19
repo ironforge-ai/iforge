@@ -32,7 +32,7 @@ Hosted mode is an explicit CLI contract selected by
 `IFORGE_RUNTIME_MODE=hosted`; it is not inferred from image files. The hosted
 command policy is built into the CLI. The image substrate supplies mode and
 runtime-user facts; the provisioner atomically delivers the root-owned strict
-`0400` `/etc/clawdi/runtime-context.json`, containing the apply tuple, exact CLI
+`0400` `/etc/iforge/runtime-context.json`, containing the apply tuple, exact CLI
 bootstrap identity, and typed manifest URL plus bootstrap bearer. The fetched
 manifest independently owns later exact CLI package selection. On the current
 Incus substrate, the Incus file API atomically replaces that single file; no
@@ -121,7 +121,7 @@ envelope to provide `setpriv` and reserve the configured IDs.
   prerelease under the standard npm `beta` dist-tag. `beta` is
   non-authoritative publication metadata, not a Hosted rollout selector.
 - The Hosted image workflow takes an operator-supplied exact
-  `clawdi@<semver>` package spec and performs no npm dist-tag lookup. A CLI-only
+  `@iforge/cli@<semver>` package spec and performs no npm dist-tag lookup. A CLI-only
   change first validates that package against the current digest-pinned image
   and reuses the digest when the pairing smoke passes; it builds a new image
   only after a validate-only failure demonstrates image incompatibility.

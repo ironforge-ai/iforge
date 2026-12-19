@@ -85,7 +85,7 @@ function commitActivation(paths: RuntimePaths, snapshot: SystemdUnitSnapshot): v
 	writeFileSync(
 		paths.appliedState,
 		JSON.stringify({
-			schemaVersion: "clawdi.runtimeAppliedState.v2",
+			schemaVersion: "iforge.runtimeAppliedState.v2",
 			appliedAt: new Date().toISOString(),
 			instanceId: "oom-fixture",
 			etag: "oom-fixture",

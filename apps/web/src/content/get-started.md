@@ -89,7 +89,7 @@ they run `iforge push`. Don't start `iforge daemon run` in your shell; it never 
 iforge push --modules sessions --all-agents --all --json
 ```
 
-Read `totals.sessions` from the JSON result (`clawdi.push.v1`). For the summary,
+Read `totals.sessions` from the JSON result (`iforge.push.v1`). For the summary,
 N = `new + updated + unchanged`; report `failed` and any `errors` too.
 
 ## Check

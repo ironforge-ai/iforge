@@ -119,7 +119,7 @@ export type NativeBootstrapStatus =
 	| "failed";
 
 export interface NativeBootstrapResult {
-	schemaVersion: "clawdi.nativeBootstrap.v1";
+	schemaVersion: "iforge.nativeBootstrap.v1";
 	status: NativeBootstrapStatus;
 	version: string | null;
 	launcher: string;
@@ -289,7 +289,7 @@ export async function update(
 	if (managedBy) {
 		if (json) {
 			emit({
-				schemaVersion: "clawdi.update.v2",
+				schemaVersion: "iforge.update.v2",
 				current,
 				latest: null,
 				upgradeAvailable: false,
@@ -313,7 +313,7 @@ export async function update(
 		const message = `Could not reach ${REGISTRY_URL}`;
 		if (json) {
 			emit({
-				schemaVersion: "clawdi.update.v2",
+				schemaVersion: "iforge.update.v2",
 				current,
 				latest: null,
 				error: { code: "registry_unreachable", message },
@@ -327,7 +327,7 @@ export async function update(
 	const upgradeAvailable = isNewer(latest, current);
 	const report = (installed: boolean) => {
 		if (json) {
-			emit({ schemaVersion: "clawdi.update.v2", current, latest, upgradeAvailable, installed });
+			emit({ schemaVersion: "iforge.update.v2", current, latest, upgradeAvailable, installed });
 		}
 	};
 	const print = json ? console.error : console.log;
@@ -470,7 +470,7 @@ export async function nativeBootstrap(
 
 	if (!isAbsolute(configuredPrefix)) {
 		return emitResult({
-			schemaVersion: "clawdi.nativeBootstrap.v1",
+			schemaVersion: "iforge.nativeBootstrap.v1",
 			status: "failed",
 			version: null,
 			launcher,
@@ -479,7 +479,7 @@ export async function nativeBootstrap(
 	}
 	if (!identity) {
 		return emitResult({
-			schemaVersion: "clawdi.nativeBootstrap.v1",
+			schemaVersion: "iforge.nativeBootstrap.v1",
 			status: "failed",
 			version: null,
 			launcher,
@@ -488,7 +488,7 @@ export async function nativeBootstrap(
 	}
 	if (platform !== "win32" && platform !== "darwin" && platform !== "linux") {
 		return emitResult({
-			schemaVersion: "clawdi.nativeBootstrap.v1",
+			schemaVersion: "iforge.nativeBootstrap.v1",
 			status: "failed",
 			version: identity.version,
 			launcher,
@@ -497,7 +497,7 @@ export async function nativeBootstrap(
 	}
 	if (identity.target.startsWith("win32-") !== (platform === "win32")) {
 		return emitResult({
-			schemaVersion: "clawdi.nativeBootstrap.v1",
+			schemaVersion: "iforge.nativeBootstrap.v1",
 			status: "failed",
 			version: identity.version,
 			launcher,
@@ -506,7 +506,7 @@ export async function nativeBootstrap(
 	}
 	if (opts.nativeTarget !== undefined && opts.nativeTarget !== identity.target) {
 		return emitResult({
-			schemaVersion: "clawdi.nativeBootstrap.v1",
+			schemaVersion: "iforge.nativeBootstrap.v1",
 			status: "failed",
 			version: identity.version,
 			launcher,
@@ -518,7 +518,7 @@ export async function nativeBootstrap(
 	);
 	if (requestedVersions.some((version) => !isValidSemver(version))) {
 		return emitResult({
-			schemaVersion: "clawdi.nativeBootstrap.v1",
+			schemaVersion: "iforge.nativeBootstrap.v1",
 			status: "failed",
 			version: identity.version,
 			launcher,
@@ -532,7 +532,7 @@ export async function nativeBootstrap(
 	const inspected = inspectNativeLauncher(launcher, identity.target, platform);
 	if (inspected.status === "foreign-owner") {
 		return emitResult({
-			schemaVersion: "clawdi.nativeBootstrap.v1",
+			schemaVersion: "iforge.nativeBootstrap.v1",
 			status: "foreign-owner",
 			version: inspected.version,
 			launcher,
@@ -541,7 +541,7 @@ export async function nativeBootstrap(
 	}
 	if (inspected.ownership && compareSemver(inspected.ownership.version, requested) >= 0) {
 		return emitResult({
-			schemaVersion: "clawdi.nativeBootstrap.v1",
+			schemaVersion: "iforge.nativeBootstrap.v1",
 			status: "already-current",
 			version: inspected.ownership.version,
 			launcher,
@@ -549,7 +549,7 @@ export async function nativeBootstrap(
 	}
 	if (!evaluateHostPolicyForCommand("update").allowed) {
 		return emitResult({
-			schemaVersion: "clawdi.nativeBootstrap.v1",
+			schemaVersion: "iforge.nativeBootstrap.v1",
 			status: "failed",
 			version: inspected.ownership?.version ?? identity.version,
 			launcher,
@@ -561,7 +561,7 @@ export async function nativeBootstrap(
 		opts.nativeLockTimeoutMs === undefined ? undefined : Number(opts.nativeLockTimeoutMs);
 	if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs < 0)) {
 		return emitResult({
-			schemaVersion: "clawdi.nativeBootstrap.v1",
+			schemaVersion: "iforge.nativeBootstrap.v1",
 			status: "failed",
 			version: inspected.ownership?.version ?? identity.version,
 			launcher,
@@ -593,7 +593,7 @@ export async function nativeBootstrap(
 	});
 	if (result.status === "installed") {
 		return emitResult({
-			schemaVersion: "clawdi.nativeBootstrap.v1",
+			schemaVersion: "iforge.nativeBootstrap.v1",
 			status: inspected.ownership ? "upgraded" : "installed",
 			version: result.installedVersion,
 			launcher,
@@ -602,14 +602,14 @@ export async function nativeBootstrap(
 	if (result.status === "no_update") {
 		const current = inspectNativeLauncher(launcher, identity.target, platform).ownership;
 		return emitResult({
-			schemaVersion: "clawdi.nativeBootstrap.v1",
+			schemaVersion: "iforge.nativeBootstrap.v1",
 			status: "already-current",
 			version: current?.version ?? inspected.ownership?.version ?? requested,
 			launcher,
 		});
 	}
 	return emitResult({
-		schemaVersion: "clawdi.nativeBootstrap.v1",
+		schemaVersion: "iforge.nativeBootstrap.v1",
 		status: "failed",
 		version: inspected.ownership?.version ?? identity.version,
 		launcher,

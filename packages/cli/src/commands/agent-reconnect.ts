@@ -24,7 +24,7 @@ interface AgentReconnectOpts extends LocalAgentSetupOpts {
 	confirmTakeover?: boolean;
 }
 
-const DESKTOP_CANDIDATES_SCHEMA = "clawdi.agentReconnectCandidates.v1";
+const DESKTOP_CANDIDATES_SCHEMA = "iforge.agentReconnectCandidates.v1";
 
 export async function agentReconnect(
 	agentId: string | undefined,

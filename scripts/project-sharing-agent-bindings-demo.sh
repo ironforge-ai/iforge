@@ -28,7 +28,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PDM_BIN="${PDM_BIN:-pdm}"
 BUN_BIN="${BUN_BIN:-bun}"
-DEFAULT_DATABASE_URL="postgresql+asyncpg://clawdi:clawdi_dev@localhost:5433/clawdi"
+DEFAULT_DATABASE_URL="postgresql+asyncpg://iforge:iforge_dev@localhost:5433/iforge"
 EFFECTIVE_DATABASE_URL=""
 DATABASE_URL_SOURCE=""
 
@@ -105,7 +105,7 @@ resolve_database_url() {
   local pg_port=""
   if pg_port="$(read_env_file_value "$ROOT/.paseo/ports.env" PG_PORT)" || \
      pg_port="$(read_env_file_value "$ROOT/.paseo/ports.env" INFRA_POSTGRES_PORT)"; then
-    EFFECTIVE_DATABASE_URL="postgresql+asyncpg://clawdi:clawdi_dev@127.0.0.1:${pg_port}/clawdi"
+    EFFECTIVE_DATABASE_URL="postgresql+asyncpg://iforge:iforge_dev@127.0.0.1:${pg_port}/iforge"
     DATABASE_URL_SOURCE=".paseo/ports.env"
     return
   fi

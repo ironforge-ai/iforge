@@ -54,7 +54,7 @@ function installation(version: string, digest: string) {
 
 function appliedState(): RuntimeAppliedState {
 	return {
-		schemaVersion: "clawdi.runtimeAppliedState.v2",
+		schemaVersion: "iforge.runtimeAppliedState.v2",
 		appliedAt: "2026-08-15T00:00:00.000Z",
 		instanceId: "runtime-agent-plugin-observation",
 		etag: `"sha256:${sourceRevision}"`,
@@ -118,7 +118,7 @@ function writeAppliedManifest(
 function writeReceipt(paths: RuntimePaths, desired: ReturnType<typeof installation>): void {
 	writeHostedAgentPluginReceipt(
 		{
-			schemaVersion: "clawdi.hostedAgentPluginReceipts.v2",
+			schemaVersion: "iforge.hostedAgentPluginReceipts.v2",
 			runtime: "openclaw",
 			installations: {
 				clawdi: {

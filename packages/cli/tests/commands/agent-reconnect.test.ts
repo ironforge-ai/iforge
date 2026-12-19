@@ -101,7 +101,7 @@ describe("agent reconnect", () => {
 		await agentReconnect(undefined, { json: true });
 
 		expect(JSON.parse(output.join("\n"))).toEqual({
-			schemaVersion: "clawdi.agentReconnectCandidates.v1",
+			schemaVersion: "iforge.agentReconnectCandidates.v1",
 			agents: [
 				{
 					id: agentId,

@@ -60,7 +60,7 @@ async def test_notifications_commit_rollback_and_listener_recovery(db_session):
 
 async def make_session_key(db, user):
     session = Session(user_id=user.id, local_session_id=uuid4().hex, started_at=datetime.now(UTC))
-    token = f"clawdi_{uuid4().hex}"
+    token = f"iforge_{uuid4().hex}"
     key = ApiKey(
         user_id=user.id,
         key_hash=hashlib.sha256(token.encode()).hexdigest(),

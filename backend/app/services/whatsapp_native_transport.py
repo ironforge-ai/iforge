@@ -276,7 +276,7 @@ class WhatsAppBaileysSidecarClient:
         payload = await self._request_json("GET", _HEALTH_PATH, session_scoped=False)
         active_sessions = payload.get("activeSessions")
         if (
-            payload.get("schemaVersion") != "clawdi.whatsapp.sidecar-health.v1"
+            payload.get("schemaVersion") != "iforge.whatsapp.sidecar-health.v1"
             or payload.get("ready") is not True
             or not isinstance(active_sessions, int)
             or isinstance(active_sessions, bool)
@@ -325,7 +325,7 @@ class WhatsAppBaileysSidecarClient:
             [item for item in pairing if isinstance(item, str)] if isinstance(pairing, list) else []
         )
         if (
-            payload.get("schemaVersion") != "clawdi.whatsapp.sidecar-capabilities.v1"
+            payload.get("schemaVersion") != "iforge.whatsapp.sidecar-capabilities.v1"
             or not isinstance(pairing, list)
             or len(pairing_strings) != len(pairing)
             or len(pairing_strings) != len(set(pairing_strings))

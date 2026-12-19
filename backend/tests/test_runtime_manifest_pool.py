@@ -289,7 +289,7 @@ async def test_manifest_checkout_failure_cancels_sibling_and_remains_retryable(m
         ) as client:
             async with asyncio.timeout(5):
                 response = await client.get(
-                    "/v1/runtime/manifest", headers={"Authorization": "Bearer clawdi_test"}
+                    "/v1/runtime/manifest", headers={"Authorization": "Bearer iforge_test"}
                 )
             assert response.status_code == 503, response.text
             assert response.json() == {"detail": "Database capacity temporarily unavailable"}

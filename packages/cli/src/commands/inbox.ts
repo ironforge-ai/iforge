@@ -207,7 +207,7 @@ export async function inboxListCommand(opts: { json?: boolean }): Promise<void> 
 
 	if (opts.json) {
 		emit({
-			schemaVersion: "clawdi.inboxList.v1",
+			schemaVersion: "iforge.inboxList.v1",
 			invitations: items,
 			local_share_tokens: localShares.map(safeLocalShare),
 		});
@@ -373,7 +373,7 @@ export async function inboxJoinCommand(projectId: string, opts: JoinOpts): Promi
 		await removeToken(ticket.project_id, ticket.token);
 		if (opts.json) {
 			emit({
-				schemaVersion: "clawdi.inboxJoin.v1",
+				schemaVersion: "iforge.inboxJoin.v1",
 				status: "unavailable",
 				project_id: ticket.project_id,
 				local_ticket_removed: true,
@@ -391,7 +391,7 @@ export async function inboxJoinCommand(projectId: string, opts: JoinOpts): Promi
 			await removeToken(ticket.project_id, ticket.token);
 			if (opts.json) {
 				emit({
-					schemaVersion: "clawdi.inboxJoin.v1",
+					schemaVersion: "iforge.inboxJoin.v1",
 					status: "already_owner",
 					project_id: ticket.project_id,
 					local_ticket_removed: true,
@@ -436,7 +436,7 @@ export async function inboxJoinCommand(projectId: string, opts: JoinOpts): Promi
 	await removeToken(ticket.project_id, ticket.token);
 	if (opts.json) {
 		emit({
-			schemaVersion: "clawdi.inboxJoin.v1",
+			schemaVersion: "iforge.inboxJoin.v1",
 			status: "joined",
 			...body,
 			local_ticket_removed: true,
@@ -464,7 +464,7 @@ export async function inboxDeclineCommand(
 			action: "decline this invitation",
 		}))
 	) {
-		commandResult(opts.json, "clawdi.inboxDecline.v1", {
+		commandResult(opts.json, "iforge.inboxDecline.v1", {
 			id: validatedInvitationId,
 			status: "cancelled",
 		});
@@ -480,7 +480,7 @@ export async function inboxDeclineCommand(
 		),
 	);
 	message(opts.json, `${chalk.green("✓")} Invitation declined.`);
-	commandResult(opts.json, "clawdi.inboxDecline.v1", {
+	commandResult(opts.json, "iforge.inboxDecline.v1", {
 		id: validatedInvitationId,
 		status: "declined",
 	});
@@ -507,7 +507,7 @@ export async function inboxForgetCommand(
 			action: "forget this local share",
 		}))
 	) {
-		commandResult(opts.json, "clawdi.inboxForget.v1", {
+		commandResult(opts.json, "iforge.inboxForget.v1", {
 			project_id: projectId,
 			status: "cancelled",
 		});
@@ -558,7 +558,7 @@ export async function inboxForgetCommand(
 			"  This only affects this device. To leave the project on the server, run `iforge project leave <project> --yes`.",
 		),
 	);
-	commandResult(opts.json, "clawdi.inboxForget.v1", {
+	commandResult(opts.json, "iforge.inboxForget.v1", {
 		project_id: projectId,
 		status: "forgotten",
 		removed_skill_count: removed,
@@ -581,7 +581,7 @@ async function acceptAnonymousUrl(
 	if (existing) {
 		if (opts.json) {
 			emit({
-				schemaVersion: "clawdi.inboxAccept.v1",
+				schemaVersion: "iforge.inboxAccept.v1",
 				status: "already_redeemed",
 				membership_changed: false,
 				local_share_token: safeLocalShare(existing),
@@ -627,7 +627,7 @@ async function acceptAnonymousUrl(
 	await addToken(record);
 	if (opts.json) {
 		emit({
-			schemaVersion: "clawdi.inboxAccept.v1",
+			schemaVersion: "iforge.inboxAccept.v1",
 			status: "redeemed",
 			membership_changed: false,
 			share: body,
@@ -700,7 +700,7 @@ async function acceptUrl(
 			if (localTicket) await removeToken(localTicket.project_id, localTicket.token);
 			if (opts.json) {
 				emit({
-					schemaVersion: "clawdi.inboxJoin.v1",
+					schemaVersion: "iforge.inboxJoin.v1",
 					status: "already_owner",
 					local_ticket_removed: Boolean(localTicket),
 				});
@@ -734,7 +734,7 @@ async function acceptUrl(
 	if (localTicket) await removeToken(localTicket.project_id, localTicket.token);
 	if (opts.json) {
 		emit({
-			schemaVersion: "clawdi.inboxJoin.v1",
+			schemaVersion: "iforge.inboxJoin.v1",
 			status: "joined",
 			...body,
 			local_ticket_removed: Boolean(localTicket),
@@ -773,7 +773,7 @@ async function acceptInvitation(
 	const body = unwrap(result);
 	if (opts.json) {
 		emit({
-			schemaVersion: "clawdi.inboxAccept.v1",
+			schemaVersion: "iforge.inboxAccept.v1",
 			status: "joined",
 			...body,
 			next_command: `iforge pull --project ${body.project_id}`,

@@ -54,7 +54,7 @@ export async function vaultRequest(
 	// Select metadata explicitly: secret values never belong in command output.
 	let status = created.status;
 	const result = () => ({
-		schemaVersion: "clawdi.vaultRequest.v1",
+		schemaVersion: "iforge.vaultRequest.v1",
 		id: created.id,
 		url: created.url,
 		status,
@@ -194,7 +194,7 @@ export async function vaultSet(key: string, opts: VaultSetOptions = {}) {
 
 	const value = await readVaultSetValue(key, opts);
 	if (value === null) {
-		commandResult(opts.json, "clawdi.vaultSet.v1", {
+		commandResult(opts.json, "iforge.vaultSet.v1", {
 			vault: vaultSlug,
 			section,
 			keys: [field],
@@ -231,7 +231,7 @@ export async function vaultSet(key: string, opts: VaultSetOptions = {}) {
 			`  Reference: ${buildExactClawdiReference(targetProject.projectId, vaultSlug, section, field)}`,
 		),
 	);
-	commandResult(opts.json, "clawdi.vaultSet.v1", {
+	commandResult(opts.json, "iforge.vaultSet.v1", {
 		project_id: targetProject.projectId,
 		vault_id: vaultId,
 		vault: vaultSlug,
@@ -296,7 +296,7 @@ export async function vaultList(opts: { json?: boolean; project?: string } = {})
 					: [],
 			});
 		}
-		emit({ schemaVersion: "clawdi.vaultList.v2", vaults: out });
+		emit({ schemaVersion: "iforge.vaultList.v2", vaults: out });
 		return;
 	}
 
@@ -378,7 +378,7 @@ export async function vaultAttach(vaultSlugArg: string, opts: VaultProjectOption
 				`Vault "${sanitizeMetadata(vaultSlug)}" is already available in ${formatProjectTarget(targetProject)}.`,
 			),
 		);
-		commandResult(opts.json, "clawdi.vaultAttach.v1", {
+		commandResult(opts.json, "iforge.vaultAttach.v1", {
 			project_id: targetProject.projectId,
 			vault_id: vault.id,
 			vault: vaultSlug,
@@ -401,7 +401,7 @@ export async function vaultAttach(vaultSlugArg: string, opts: VaultProjectOption
 			`  Keys in this vault are now available from ${attachedCount} project${attachedCount === 1 ? "" : "s"} and remain one shared key set.`,
 		),
 	);
-	commandResult(opts.json, "clawdi.vaultAttach.v1", {
+	commandResult(opts.json, "iforge.vaultAttach.v1", {
 		project_id: targetProject.projectId,
 		vault_id: vault.id,
 		vault: vaultSlug,
@@ -431,7 +431,7 @@ export async function vaultDetach(vaultSlugArg: string, opts: VaultProjectOption
 				`Vault "${sanitizeMetadata(vaultSlug)}" is not attached to ${formatProjectTarget(targetProject)}.`,
 			),
 		);
-		commandResult(opts.json, "clawdi.vaultDetach.v1", {
+		commandResult(opts.json, "iforge.vaultDetach.v1", {
 			project_id: targetProject.projectId,
 			vault_id: vault.id,
 			vault: vaultSlug,
@@ -445,7 +445,7 @@ export async function vaultDetach(vaultSlugArg: string, opts: VaultProjectOption
 			{ yes: opts.yes, action: "detach this vault" },
 		))
 	) {
-		commandResult(opts.json, "clawdi.vaultDetach.v1", {
+		commandResult(opts.json, "iforge.vaultDetach.v1", {
 			project_id: targetProject.projectId,
 			vault: vaultSlug,
 			status: "cancelled",
@@ -474,7 +474,7 @@ export async function vaultDetach(vaultSlugArg: string, opts: VaultProjectOption
 			`  No keys were deleted. This vault remains attached to ${remainingCount} project${remainingCount === 1 ? "" : "s"}.`,
 		),
 	);
-	commandResult(opts.json, "clawdi.vaultDetach.v1", {
+	commandResult(opts.json, "iforge.vaultDetach.v1", {
 		project_id: targetProject.projectId,
 		vault_id: vault.id,
 		vault: vaultSlug,
@@ -542,7 +542,7 @@ export async function vaultImport(file: string, opts: VaultImportOptions = {}) {
 					: "No keys found in file.",
 			),
 		);
-		commandResult(opts.json, "clawdi.vaultImport.v1", {
+		commandResult(opts.json, "iforge.vaultImport.v1", {
 			vault: vaultSlug,
 			section,
 			keys: [],
@@ -566,7 +566,7 @@ export async function vaultImport(file: string, opts: VaultImportOptions = {}) {
 			action: `import these keys to ${target}`,
 		}))
 	) {
-		commandResult(opts.json, "clawdi.vaultImport.v1", {
+		commandResult(opts.json, "iforge.vaultImport.v1", {
 			vault: vaultSlug,
 			section,
 			keys: Object.keys(fields).sort(),
@@ -603,7 +603,7 @@ export async function vaultImport(file: string, opts: VaultImportOptions = {}) {
 			),
 		);
 	}
-	commandResult(opts.json, "clawdi.vaultImport.v1", {
+	commandResult(opts.json, "iforge.vaultImport.v1", {
 		project_id: targetProject.projectId,
 		vault_id: vaultId,
 		vault: vaultSlug,
@@ -646,7 +646,7 @@ export async function vaultRm(key: string, opts: VaultRmOptions = {}) {
 			{ yes: opts.yes, action: "delete this vault key" },
 		))
 	) {
-		commandResult(opts.json, "clawdi.vaultRm.v1", {
+		commandResult(opts.json, "iforge.vaultRm.v1", {
 			vault: vaultSlug,
 			section,
 			keys: [field],
@@ -674,7 +674,7 @@ export async function vaultRm(key: string, opts: VaultRmOptions = {}) {
 			? ` globally from shared ${target} (${attachedProjectIds.length} projects attached)`
 			: ` from ${target}`;
 	message(opts.json, chalk.green(`✓ Deleted ${normalizedKey}${suffix}`));
-	commandResult(opts.json, "clawdi.vaultRm.v1", {
+	commandResult(opts.json, "iforge.vaultRm.v1", {
 		project_id: targetProject.projectId,
 		vault_id: vault.id,
 		vault: vaultSlug,

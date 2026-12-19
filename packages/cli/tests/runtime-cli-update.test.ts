@@ -16,10 +16,9 @@ import {
 } from "node:fs";
 
 import { dirname, join } from "node:path";
-
 import { getCliVersion } from "../src/lib/version";
-
 import { readRuntimeAppliedState, writeRuntimeAppliedState } from "../src/runtime/applied-state";
+import * as cliUpdate from "../src/runtime/cli-update";
 
 import {
 	applyRuntimeCliDesiredState,
@@ -148,7 +147,7 @@ chmod +x "$prefix/bin/iforge"
 		seedCurrentCliInstall(state, "1.2.3-test");
 		writeFileSync(join(run, "secrets", "auth-token"), "file-runtime-token\n");
 		let runtimeGeneration = 13;
-		let desiredCliPackageSpec = "clawdi@1.2.3-test";
+		let desiredCliPackageSpec = "@iforge/cli@1.2.3-test";
 		const { captured, restore } = mockFetch([
 			{
 				method: "GET",
@@ -161,7 +160,7 @@ chmod +x "$prefix/bin/iforge"
 					return hostedRuntimeBundleResponse(
 						{
 							manifest: {
-								schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+								schemaVersion: "iforge.hosted-runtime.manifest.v1",
 								runtime: "openclaw",
 								deploymentId: "dep_cli_update",
 								environmentId: "env_cli_update",
@@ -172,8 +171,8 @@ chmod +x "$prefix/bin/iforge"
 								locale: TEST_HOSTED_LOCALE,
 								system: hostedSystemFixture(home),
 								controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-								clawdiCli: {
-									source: "npm:clawdi",
+								iforgeCli: {
+									source: "npm:@iforge/cli",
 									packageSpec: desiredCliPackageSpec,
 									registry: "https://registry.npmjs.org",
 								},
@@ -263,7 +262,7 @@ chmod +x "$prefix/bin/iforge"
 			writeFileSync(systemctlLog, "");
 			process.exitCode = undefined;
 			runtimeGeneration = 14;
-			desiredCliPackageSpec = `clawdi@${currentVersion}`;
+			desiredCliPackageSpec = `@iforge/cli@${currentVersion}`;
 			await runtimeWatch({ once: true, json: true });
 
 			if (process.exitCode !== undefined && process.exitCode !== 0) {
@@ -276,7 +275,7 @@ chmod +x "$prefix/bin/iforge"
 			const activeTarget = readlinkSync(active);
 			expect(readlinkSync(active)).toBe(activeTarget);
 			const status = JSON.parse(readFileSync(getRuntimePaths().cliBootstrapStatus, "utf-8"));
-			expect(status.packageSpec).toBe(`clawdi@${currentVersion}`);
+			expect(status.packageSpec).toBe(`@iforge/cli@${currentVersion}`);
 			expect(status.activePath).toBe(active);
 			expect(status.activeTarget).toBe(activeTarget);
 			expect(status.npmPrefix.startsWith(join(getRuntimePaths().cliNpmPrefix, "packages"))).toBe(
@@ -290,7 +289,7 @@ chmod +x "$prefix/bin/iforge"
 			expect(event.handoff).toBe("cli_reexec");
 			expect(event.selfReexec).toBe(true);
 			expect(event.cliUpdate.status).toBe("installed");
-			expect(event.cliUpdate.packageSpec).toBe(`clawdi@${currentVersion}`);
+			expect(event.cliUpdate.packageSpec).toBe(`@iforge/cli@${currentVersion}`);
 			expect(event.systemdUnitsChanged).toBe(false);
 			expect(JSON.stringify(currentTestApplyContext)).toBe(runtimeContextBefore);
 			expect(event.systemdApply).toEqual({
@@ -691,7 +690,7 @@ chmod +x "$prefix/bin/iforge"
 					hostedRuntimeBundleResponse(
 						{
 							manifest: {
-								schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+								schemaVersion: "iforge.hosted-runtime.manifest.v1",
 								runtime: "openclaw",
 								deploymentId: "dep_cli_mitm",
 								environmentId: "env_cli_mitm",
@@ -703,9 +702,9 @@ chmod +x "$prefix/bin/iforge"
 								system: hostedSystemFixture(home),
 								controlPlane: { cloudApiUrl: "https://cloud-api.test" },
 								egressEngine: mitmproxy,
-								clawdiCli: {
-									source: "npm:clawdi",
-									packageSpec: `clawdi@${currentVersion}`,
+								iforgeCli: {
+									source: "npm:@iforge/cli",
+									packageSpec: `@iforge/cli@${currentVersion}`,
 									registry: "https://registry.npmjs.org",
 								},
 								runtimes: {
@@ -766,7 +765,7 @@ chmod +x "$prefix/bin/iforge"
 				`BindReadOnlyPaths=${cachedMitmproxyBinary(paths, mitmproxy)}:${paths.egressServiceBinary}:norbind`,
 			);
 			expect(transparentEgressEnv).toContain(
-				'CLAWDI_EGRESS_TRANSPORT_VERSION="clawdi-transparent-egress-v1"',
+				'CLAWDI_EGRESS_TRANSPORT_VERSION="iforge-transparent-egress-v1"',
 			);
 			expect(transparentEgressEnv).toContain(`CLAWDI_EGRESS_ADDON_PATH="${paths.egressAddon}"`);
 		} finally {
@@ -836,7 +835,7 @@ chmod +x "$prefix/bin/iforge"
 			process.env.CLAWDI_RUNTIME_MODE = "hosted";
 			process.env.CLAWDI_SERVICE_STATE_DIR = state;
 			process.env.CLAWDI_RUN_DIR = run;
-			const desiredSpec = `clawdi@${desiredVersion}`;
+			const desiredSpec = `@iforge/cli@${desiredVersion}`;
 			seedCurrentCliInstall(state, currentVersion);
 			const previousUmask = process.umask(0o002);
 
@@ -891,7 +890,12 @@ chmod +x "$prefix/bin/iforge"
 				expect(pending.verification).toBeDefined();
 				const npmCalls = readFileSync(npmLog, "utf-8").trim().split("\n");
 				expect(npmCalls.some((call) => call.startsWith("view "))).toBe(false);
-				expect(npmCalls.some((call) => call.includes(desiredSpec))).toBe(true);
+				const installCall = npmCalls.find((call) => call.startsWith("install "));
+				expect(installCall).toBeDefined();
+				expect(installCall).toContain(" --ignore-scripts ");
+				expect(installCall?.endsWith(` --registry https://registry.npmjs.org ${desiredSpec}`)).toBe(
+					true,
+				);
 
 				if (action !== "downgrades") {
 					expect(completePendingRuntimeCliUpgrade(paths, desiredVersion)).toEqual({
@@ -985,7 +989,7 @@ exit 64
 		chmodSync(activeTarget, 0o700);
 		const manifest = cliManifest("1.2.3");
 		const bootstrap = {
-			schemaVersion: "clawdi.cliNpmBootstrapStatus.v1",
+			schemaVersion: "iforge.cliNpmBootstrapStatus.v1",
 			generatedAt: "2026-09-06T00:00:00Z",
 			status: "installed",
 			source: "npm",
@@ -1159,5 +1163,34 @@ exit 64
 			if (previousPath === undefined) delete process.env.PATH;
 			else process.env.PATH = previousPath;
 		}
+	});
+});
+
+describe("hosted CLI package identity", () => {
+	it("keeps the hosted system npm layout under the scoped package directory", () => {
+		expect(cliUpdate.HOSTED_SYSTEM_NPM_CLI).toBe(
+			"/usr/local/lib/node_modules/@iforge/cli/bin/iforge.mjs",
+		);
+	});
+
+	it.each([
+		["@iforge/cli@1.2.3", "1.2.3"],
+		["@iforge/cli@1.2.3-rc.1", "1.2.3-rc.1"],
+		["@iforge/cli@0.14.85", "0.14.85"],
+	])("reads the exact version of %s without splitting on @", (spec, version) => {
+		expect(cliUpdate.exactNpmPackageVersion(spec)).toBe(version);
+	});
+
+	it.each([
+		"clawdi@1.2.3",
+		"@iforge/cli@latest",
+		"@iforge/cli@1.2.3+b",
+		"@iforge/cli-evil@1.2.3",
+		"@iforge/clix@1.2.3",
+		"iforge-cli@1.2.3",
+		"@iforge/cli@^1.2.3",
+		"@iforge/cli",
+	])("refuses %s as a self-update spec", (spec) => {
+		expect(cliUpdate.exactNpmPackageVersion(spec)).toBeNull();
 	});
 });

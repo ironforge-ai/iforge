@@ -101,7 +101,7 @@ def create_embedding_worker_app(
                 detail="Embedding capacity temporarily unavailable",
                 headers={
                     "Retry-After": "1",
-                    "X-Clawdi-Embedding-Rejection": "capacity",
+                    "X-Iforge-Embedding-Rejection": "capacity",
                 },
             ) from None
 

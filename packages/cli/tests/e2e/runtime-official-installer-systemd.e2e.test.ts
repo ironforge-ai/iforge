@@ -529,7 +529,7 @@ exec /usr/bin/systemctl "$@"
 			const sourceRevision = createHash("sha256").update(`virgin-${runtime}-bundle`).digest("hex");
 			const etag = `"sha256:${sourceRevision}"`;
 			const hostedManifest = {
-				schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+				schemaVersion: "iforge.hosted-runtime.manifest.v1",
 				runtime,
 				deploymentId: `hdep_virgin${runtime}`,
 				environmentId: `env_virgin_${runtime}`,
@@ -568,9 +568,9 @@ exec /usr/bin/systemctl "$@"
 					url: "https://downloads.mitmproxy.org/12.2.3/mitmproxy-12.2.3-linux-x86_64.tar.gz",
 					sha256: "2e95286b618fa6fd33e5e62a78c2e5112571d85f42ec2bac29b97ee242bdb5c5",
 				},
-				clawdiCli: {
-					source: "npm:clawdi",
-					packageSpec: `clawdi@${getCliVersion()}`,
+				iforgeCli: {
+					source: "npm:@iforge/cli",
+					packageSpec: `@iforge/cli@${getCliVersion()}`,
 					registry: "https://registry.npmjs.org",
 				},
 				runtimes: {
@@ -621,7 +621,7 @@ exec /usr/bin/systemctl "$@"
 				recovery: { cacheManifest: true, allowOfflineBoot: true },
 			};
 			const bundle = {
-				schemaVersion: "clawdi.hosted-runtime.bundle.v2",
+				schemaVersion: "iforge.hosted-runtime.bundle.v2",
 				sourceRevision,
 				applyGeneration: 1,
 				manifest: hostedManifest,
@@ -1224,7 +1224,7 @@ test("projects a large OpenClaw provider model-list reduction through the public
 	process.env.OPENCLAW_CONFIG_PATH = configPath;
 	process.env.OPENCLAW_AGENT_DIR = activeAgentDir;
 	process.env.OPENCLAW_STATE_DIR = openClawStateDir;
-	process.env.CLAWDI_AI_API_KEY = "clawdi-egress-placeholder";
+	process.env.CLAWDI_AI_API_KEY = "iforge-egress-placeholder";
 	process.env.CLAWDI_RUNTIME_MODE = "hosted";
 	process.env.CLAWDI_RUNTIME_USER = HOSTED_RUNTIME_USER;
 	process.env.CLAWDI_RUNTIME_UID = String(runtimeUid);
@@ -1719,10 +1719,10 @@ test("runs Files as the tenant while preserving platform isolation", () => {
 	mkdirSync(legacyEnvironmentRoot, { recursive: true });
 	writeFileSync(legacyEnvironmentPath, legacyEnvironmentContent);
 	chownTreeWithoutFollowingLinks(join(runtimeHome, ".iforge"), runtimeUid, runtimeGid);
-	const systemNpmCli = "/usr/local/lib/node_modules/clawdi/bin/clawdi.mjs";
+	const systemNpmCli = "/usr/local/lib/node_modules/@iforge/cli/bin/iforge.mjs";
 	mkdirSync(dirname(systemNpmCli), { recursive: true });
 	writeFileSync(systemNpmCli, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-	symlinkSync("../lib/node_modules/clawdi/bin/clawdi.mjs", "/usr/local/bin/clawdi");
+	symlinkSync("../lib/node_modules/@iforge/cli/bin/iforge.mjs", "/usr/local/bin/clawdi");
 	const tenantClawdi = () =>
 		spawnSync(
 			"runuser",
@@ -1846,9 +1846,9 @@ http.createServer((request, response) => {
 					userIdentifier: "sub",
 					groupsClaim: "groups",
 					secret: "s".repeat(43),
-					audience: "clawdi-files:hdep_real_filebrowser_systemd",
+					audience: "iforge-files:hdep_real_filebrowser_systemd",
 					subject: "deployment:hdep_real_filebrowser_systemd:owner",
-					requiredGroup: `clawdi-files:hdep_real_filebrowser_systemd:${"a".repeat(64)}`,
+					requiredGroup: `iforge-files:hdep_real_filebrowser_systemd:${"a".repeat(64)}`,
 					accessRevision: "a".repeat(64),
 				},
 			},
@@ -1925,7 +1925,7 @@ http.createServer((request, response) => {
 		join(paths.systemdEnvRoot, "openclaw-gateway.service.env"),
 		"utf8",
 	);
-	expect(gatewayEnv).toContain('CLAWDI_AI_API_KEY="clawdi-egress-placeholder"');
+	expect(gatewayEnv).toContain('CLAWDI_AI_API_KEY="iforge-egress-placeholder"');
 	expect(gatewayEnv).not.toMatch(/^OPENAI_API_KEY=/m);
 	expect(gatewayEnv).not.toContain("sk-iforge-provider");
 	const projectedOpenClawConfig = JSON.parse(readFileSync(openClawConfig, "utf8")) as {
@@ -2291,7 +2291,7 @@ function renameFixtureLoad(paths: ReturnType<typeof getRuntimePaths>): RuntimeMa
 				applyReceiptId: "systemd-rename-receipt",
 				bootNonce: "systemd-rename-boot",
 			},
-			cliPackageSpec: "clawdi@1.2.3",
+			cliPackageSpec: "@iforge/cli@1.2.3",
 			manifestSource: {
 				type: "http",
 				url: "https://runtime.test/v1/runtime/manifest?environment_id=env_systemd_rename",
@@ -2898,10 +2898,10 @@ function behavioralGuardLoad(input: {
 		[codexApiKeyRef]: "behavioral-e2e-codex-api-key",
 	};
 	const parsed = hostedRuntimeBundleV2Schema.parse({
-		schemaVersion: "clawdi.hosted-runtime.bundle.v2",
+		schemaVersion: "iforge.hosted-runtime.bundle.v2",
 		sourceRevision,
 		manifest: {
-			schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+			schemaVersion: "iforge.hosted-runtime.manifest.v1",
 			runtime: "hermes",
 			deploymentId: "hdep_behaviorale2eguards",
 			environmentId: "env_behavioral_e2e_guards",
@@ -2929,9 +2929,9 @@ function behavioralGuardLoad(input: {
 				url: "https://downloads.mitmproxy.org/12.2.3/mitmproxy-12.2.3-linux-x86_64.tar.gz",
 				sha256: "2e95286b618fa6fd33e5e62a78c2e5112571d85f42ec2bac29b97ee242bdb5c5",
 			},
-			clawdiCli: {
-				source: "npm:clawdi",
-				packageSpec: `clawdi@${getCliVersion()}`,
+			iforgeCli: {
+				source: "npm:@iforge/cli",
+				packageSpec: `@iforge/cli@${getCliVersion()}`,
 				registry: "https://registry.npmjs.org",
 			},
 			runtimes: {

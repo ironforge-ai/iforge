@@ -223,7 +223,7 @@ continues to prove default upstream trust, managed trust selection, dedicated
 WebSocket header routing, unchanged HTTP/media options, and auth reconstruction.
 
 The CLI embeds validated Link metadata under
-`creds.additionalData["clawdi.managedWhatsAppSocket"]`. Patched `makeSocket`
+`creds.additionalData["iforge.managedWhatsAppSocket"]`. Patched `makeSocket`
 strictly validates exact keys, schema, selector shape, safe serial, trimmed
 issuer, and 32-byte public key. A present malformed value fails before a
 network connection. A valid value derives a copy used only by

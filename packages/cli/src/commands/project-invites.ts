@@ -37,7 +37,7 @@ export async function projectInvitesCommand(
 				action: "cancel this project invitation",
 			}))
 		) {
-			commandResult(opts.json, "clawdi.projectInvites.v1", {
+			commandResult(opts.json, "iforge.projectInvites.v1", {
 				project_id: projectId,
 				id: invitationId,
 				status: "declined",
@@ -55,7 +55,7 @@ export async function projectInvitesCommand(
 		);
 		message(opts.json, `${chalk.green("✓")} Invitation canceled.`);
 		message(opts.json, chalk.gray("  The recipient will no longer see it in their inbox."));
-		commandResult(opts.json, "clawdi.projectInvites.v1", {
+		commandResult(opts.json, "iforge.projectInvites.v1", {
 			project_id: projectId,
 			id: invitationId,
 			status: "canceled",
@@ -70,7 +70,7 @@ export async function projectInvitesCommand(
 		),
 	);
 	if (opts.json) {
-		commandResult(true, "clawdi.projectInvites.v1", { project_id: projectId, invitations: items });
+		commandResult(true, "iforge.projectInvites.v1", { project_id: projectId, invitations: items });
 		return;
 	}
 	if (items.length === 0) {

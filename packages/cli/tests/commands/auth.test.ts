@@ -462,13 +462,13 @@ describe("authLogin authentication boundary", () => {
 		);
 		expect(stdout).toHaveLength(1);
 		expect(JSON.parse(stdout[0] ?? "")).toEqual({
-			schemaVersion: "clawdi.desktopLogin.v1",
+			schemaVersion: "iforge.desktopLogin.v1",
 			status: "authenticated",
 			user: { id: "cloud-user", email: "user@example.test" },
 		});
 		expect(stderr).toHaveLength(1);
 		expect(JSON.parse(stderr[0] ?? "")).toMatchObject({
-			schemaVersion: "clawdi.desktopLogin.progress.v1",
+			schemaVersion: "iforge.desktopLogin.progress.v1",
 			verificationUri: "https://accounts.example.test/device?user_code=ABCD-EFGH",
 			userCode: "ABCD-EFGH",
 			expiresAt: expect.any(String),
@@ -506,7 +506,7 @@ describe("authLogin authentication boundary", () => {
 			await authDesktopSessionMachine();
 			expect(stdout).toHaveLength(1);
 			expect(JSON.parse(stdout[0] ?? "")).toEqual({
-				schemaVersion: "clawdi.desktopSession.v1",
+				schemaVersion: "iforge.desktopSession.v1",
 				status: "ticket",
 				ticket: "single-use-fixture",
 				expiresIn: 60,
@@ -543,7 +543,7 @@ describe("authLogin authentication boundary", () => {
 			stdout.length = 0;
 			await authDesktopSessionMachine({ sessionUser: "user_fixture", sessionId: "sess_fixture" });
 			expect(JSON.parse(stdout[0] ?? "")).toEqual({
-				schemaVersion: "clawdi.desktopSession.v1",
+				schemaVersion: "iforge.desktopSession.v1",
 				status: "signed-in",
 				expiresIn: 0,
 				accountId: "user_fixture",
@@ -555,7 +555,7 @@ describe("authLogin authentication boundary", () => {
 			await authDesktopSignOutMachine("sess_fixture");
 			expect(captured.at(-1)?.body).toEqual({ session_id: "sess_fixture" });
 			expect(JSON.parse(stdout.at(-1) ?? "")).toEqual({
-				schemaVersion: "clawdi.desktopSignOut.v1",
+				schemaVersion: "iforge.desktopSignOut.v1",
 				status: "revoked",
 			});
 		} finally {
@@ -629,7 +629,7 @@ describe("authLogin authentication boundary", () => {
 		}
 		expect(stdout).toHaveLength(1);
 		expect(JSON.parse(stdout[0] ?? "")).toEqual({
-			schemaVersion: "clawdi.desktopLogin.v1",
+			schemaVersion: "iforge.desktopLogin.v1",
 			status: "cancelled",
 		});
 		expect(captured.map((request) => request.path)).toEqual([
@@ -653,7 +653,7 @@ describe("authLogin authentication boundary", () => {
 			restore();
 		}
 		expect(JSON.parse(stdout[0] ?? "")).toEqual({
-			schemaVersion: "clawdi.desktopLogin.v1",
+			schemaVersion: "iforge.desktopLogin.v1",
 			status: "cancelled",
 		});
 		expect(captured.some((request) => request.path === "/oauth/token")).toBe(false);

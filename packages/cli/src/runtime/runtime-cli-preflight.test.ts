@@ -66,7 +66,7 @@ function setup(body: unknown, etag = `"sha256:${revision}"`) {
 	);
 	const result: RuntimeCliUpdateResult = {
 		status: "installed",
-		packageSpec: "clawdi@1.2.3-test",
+		packageSpec: "@iforge/cli@1.2.3-test",
 		registry: "https://registry.npmjs.org",
 		npmPrefix: paths.cliNpmPrefix,
 		npmCache: paths.cliNpmCache,
@@ -87,7 +87,7 @@ test("hands over to the requested CLI before parsing fields unknown to the runni
 		applyContext,
 		prepareCli: (policy) => {
 			calls++;
-			expect(policy.clawdiCli?.packageSpec).toBe("clawdi@1.2.3-test");
+			expect(policy.iforgeCli?.packageSpec).toBe("@iforge/cli@1.2.3-test");
 			return result;
 		},
 	});
@@ -117,9 +117,9 @@ test.each([
 			...golden,
 			manifest: {
 				...manifest,
-				clawdiCli: {
-					source: "npm:clawdi",
-					packageSpec: "clawdi@1.2.3",
+				iforgeCli: {
+					source: "npm:@iforge/cli",
+					packageSpec: "@iforge/cli@1.2.3",
 					registry: "https://untrusted.test",
 				},
 			},

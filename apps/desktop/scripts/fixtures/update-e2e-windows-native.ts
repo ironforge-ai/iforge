@@ -40,7 +40,7 @@ if (args[0] === "--serve") {
 		case "agent detect":
 			console.log(
 				JSON.stringify({
-					schemaVersion: "clawdi.agentDetection.v1",
+					schemaVersion: "iforge.agentDetection.v1",
 					agents: [
 						{
 							type: "claude_code",
@@ -58,7 +58,7 @@ if (args[0] === "--serve") {
 			const running = windowsTaskRunning();
 			console.log(
 				JSON.stringify({
-					schemaVersion: "clawdi.daemonDoctor.v2",
+					schemaVersion: "iforge.daemonDoctor.v2",
 					cli_version: "0.0.0-smoke",
 					singleton_unit_installed: windowsTaskInstalled(),
 					singleton_unit_running: running,
@@ -88,14 +88,14 @@ if (args[0] === "--serve") {
 			stopWindowsTask();
 			break;
 		case "auth desktop-sign-out":
-			console.log(JSON.stringify({ schemaVersion: "clawdi.desktopSignOut.v1", status: "revoked" }));
+			console.log(JSON.stringify({ schemaVersion: "iforge.desktopSignOut.v1", status: "revoked" }));
 			break;
 		case "uninstall --yes":
 		case "daemon uninstall":
 			uninstallWindowsTask(root);
 			if (args[0] === "uninstall")
 				console.log(
-					JSON.stringify({ schemaVersion: "clawdi.uninstall.v1", status: "completed", steps: [] }),
+					JSON.stringify({ schemaVersion: "iforge.uninstall.v1", status: "completed", steps: [] }),
 				);
 			break;
 		default:

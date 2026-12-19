@@ -49,8 +49,8 @@ from tests.hosted_runtime_fixtures import (
 _ADMIN_KEY = "test-platform-admin-secret"
 _CLERK_ISSUER = "https://platform-tests.clerk.example.test"
 _ADMIN_AUTH = {"X-Admin-Key": _ADMIN_KEY}
-_TEST_CLI_PACKAGE_SPEC = "clawdi@1.2.3-test"
-_TEST_HOSTED_INTEGRATIONS_CLI_PACKAGE_SPEC = "clawdi@1.2.5-test"
+_TEST_CLI_PACKAGE_SPEC = "@iforge/cli@1.2.3-test"
+_TEST_HOSTED_INTEGRATIONS_CLI_PACKAGE_SPEC = "@iforge/cli@1.2.5-test"
 _TEST_LOCALE = {"language": "en", "timezone": "America/Los_Angeles"}
 _TEST_SYSTEM = {}
 _TEST_SECRET_VALUES = {
@@ -719,6 +719,41 @@ async def test_platform_runtime_state_accepts_and_projects_filebrowser_companion
 
 
 @pytest.mark.asyncio
+async def test_platform_runtime_state_cli_package_spec_is_the_scoped_iforge_package(
+    platform_client,
+    db_session,
+    seed_user,
+):
+    owner = _clerk_owner(seed_user)
+    agent_id = uuid.uuid4()
+    provider_id = CANONICAL_CODEX_TOOL_PROVIDER_ID
+    await ensure_canonical_codex_tool_provider(db_session, seed_user)
+    created = await _create_platform_agent(
+        platform_client,
+        owner,
+        agent_id,
+        key="cli-spec-agent-create",
+    )
+    assert created.status_code == 200, created.text
+
+    body = _runtime_body(owner, agent_id, provider_id=provider_id)
+    retired = await platform_client.put(
+        f"/v1/platform/agents/{agent_id}/runtime-state",
+        headers=_headers("cli-spec-retired"),
+        json={**body, "cli_package_spec": "clawdi@1.2.3"},
+    )
+    assert retired.status_code == 422, retired.text
+    assert "cli_package_spec" in retired.text
+
+    accepted = await platform_client.put(
+        f"/v1/platform/agents/{agent_id}/runtime-state",
+        headers=_headers("cli-spec-scoped"),
+        json={**body, "cli_package_spec": "@iforge/cli@1.2.3"},
+    )
+    assert accepted.status_code == 200, accepted.text
+
+
+@pytest.mark.asyncio
 async def test_platform_runtime_state_accepts_only_omitted_or_null_agent_plugins(
     platform_client,
     db_session,
@@ -1281,7 +1316,7 @@ async def test_platform_existing_resources_reject_owner_mismatch(
         agent_type="openclaw",
         os="linux",
     )
-    raw_key = f"clawdi_{uuid.uuid4().hex}"
+    raw_key = f"iforge_{uuid.uuid4().hex}"
     other_key = ApiKey(
         user_id=other.id,
         key_hash=hashlib.sha256(raw_key.encode()).hexdigest(),

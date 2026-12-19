@@ -18,6 +18,7 @@ import { applyRuntimeManifestLoad } from "../src/commands/runtime";
 import {
 	adoptableWarmEgress,
 	egressSnapshotPaths,
+	initializeAnonymousEgressSnapshot,
 	publishEgressSnapshot,
 	waitForEgressSnapshot,
 } from "../src/runtime/egress-snapshot";
@@ -90,7 +91,7 @@ function fixture(withPin = true) {
 			schemaVersion: "clawdi.runtime-preinstallation.v1",
 			imageFingerprint: "b".repeat(64),
 			architecture: process.arch,
-			cliPackageSpec: "clawdi@1.2.3",
+			cliPackageSpec: "@iforge/cli@1.2.3",
 			runtime: "hermes",
 			...(withPin ? { egressEngine: pin } : {}),
 			preparedAt: "2026-10-10T00:00:00Z",
@@ -161,14 +162,14 @@ test("receipt egress pin generates a private CA, starts anonymous egress and sea
 	expect(readFileSync(f.paths.egressSystemCaFile, "utf8")).toContain(certificate.trim());
 	warmAnonymousEgressSidecar(f.paths, f.identity);
 	expect(JSON.parse(readFileSync(f.files.warm, "utf8"))).toMatchObject({
-		schemaVersion: "clawdi.egressWarm.v1",
+		schemaVersion: "iforge.egressWarm.v1",
 		identity: expect.stringMatching(/^[a-f0-9]{64}$/),
 	});
 	expect(statSync(f.files.warm).mode & 0o777).toBe(0o600);
 	expect(JSON.parse(readFileSync(f.files.input, "utf8"))).toEqual({
-		schemaVersion: "clawdi.egressSnapshot.v1",
+		schemaVersion: "iforge.egressSnapshot.v1",
 		claimed: false,
-		profiles: { schemaVersion: "clawdi.egressProfiles.v1", profiles: [] },
+		profiles: { schemaVersion: "iforge.egressProfiles.v1", profiles: [] },
 		secrets: {},
 	});
 	// Exercise the real addon against the snapshot emitted by warm-up. Only the
@@ -206,6 +207,40 @@ with patch.object(addon.os, "fstat", side_effect=root_owned):
 	await generateAnonymousEgressCa(f.paths, f.identity.gid);
 	expect(readFileSync(f.paths.egressCaCert, "utf8")).toBe(before);
 });
+
+test("warm-up refuses an existing snapshot written under the retired snapshot id", () => {
+	const f = fixture();
+	write(
+		f.files.input,
+		`${JSON.stringify({
+			schemaVersion: "clawdi.egressSnapshot.v1",
+			claimed: false,
+			profiles: { schemaVersion: "iforge.egressProfiles.v1", profiles: [] },
+			secrets: {},
+		})}\n`,
+		0o640,
+	);
+	expect(() => initializeAnonymousEgressSnapshot(f.paths)).toThrow(
+		"runtime warm refuses non-anonymous egress state",
+	);
+});
+
+test.skipIf(process.getuid?.() !== 0)(
+	"a warm marker under the retired id is not adopted",
+	async () => {
+		process.umask(0);
+		const f = fixture();
+		await generateAnonymousEgressCa(f.paths, f.identity.gid);
+		warmAnonymousEgressSidecar(f.paths, f.identity);
+		expect(adoptableWarmEgress(f.paths)).toBe(true);
+		const marker = JSON.parse(readFileSync(f.files.warm, "utf8"));
+		write(
+			f.files.warm,
+			`${JSON.stringify({ ...marker, schemaVersion: "clawdi.egressWarm.v1" })}\n`,
+		);
+		expect(adoptableWarmEgress(f.paths)).toBe(false);
+	},
+);
 
 test("receipt without optional assets keeps egress warm-up inactive", async () => {
 	const f = fixture(false);
@@ -272,7 +307,7 @@ test.skipIf(process.getuid?.() !== 0).each([false, true])(
 			writeFileSync(envFile, tenantEnv);
 			publishEgressSnapshot(
 				paths,
-				{ schemaVersion: "clawdi.egressProfiles.v1", profiles: [] },
+				{ schemaVersion: "iforge.egressProfiles.v1", profiles: [] },
 				{},
 				true,
 			);

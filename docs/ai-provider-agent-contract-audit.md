@@ -40,8 +40,8 @@ no Codex `model`, `models`, or `model_catalog_json`; it writes only
 and Responses transport.
 
 The remaining fixed terminal fields are intentionally repeated under
-`clawdi.hosted-runtime.manifest.v1`. The running CLI strictly parses that shape
-before it can install and re-exec `clawdiCli.packageSpec`, so removing a v1
+`iforge.hosted-runtime.manifest.v1`. The running CLI strictly parses that shape
+before it can install and re-exec `iforgeCli.packageSpec`, so removing a v1
 required field would prevent an older CLI from reaching its upgrade. The CLI
 therefore validates but ignores the compatibility-only v1 `primary_model`. It
 also accepts legacy terminal-Codex `OPENAI_API_KEY` and provider `models` on
@@ -83,8 +83,8 @@ is the first picker-visible model after
 so it is the current upstream-owned default. iforge does not encode that model
 choice.
 
-Deployment is two-stage. Phase A publishes the dual-read/canonical-write
-`clawdi@0.13.69`; the backend continues to emit legacy `OPENAI_API_KEY`. Phase B
+Deployment is two-stage. Phase A publishes the dual-read/canonical-write CLI
+`0.13.69`; the backend continues to emit legacy `OPENAI_API_KEY`. Phase B
 is a separate backend change gated on the exact CLI being published, desired
 package specs advancing, and `activeCliVersion` proving that the current running
 CLI is that exact version. Installed CLI diagnostics are not execution authority.

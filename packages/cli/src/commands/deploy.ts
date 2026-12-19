@@ -301,7 +301,7 @@ type DeployFlowEvent = {
 };
 
 export type DeployAutomationResult = {
-	schema_version: "clawdi.deploy.v1";
+	schema_version: "iforge.deploy.v1";
 	status: "payment_required" | "accepted" | "succeeded";
 	request_id: string;
 	deployment_id: string | null;
@@ -1243,7 +1243,7 @@ export async function runDeployFlow(
 	}
 
 	const result: DeployAutomationResult = {
-		schema_version: "clawdi.deploy.v1",
+		schema_version: "iforge.deploy.v1",
 		status: completed ? "succeeded" : paymentRequired ? "payment_required" : "accepted",
 		request_id: requestId,
 		deployment_id: deploymentId,
@@ -1365,7 +1365,7 @@ function deployMachineResult(result: DeployAutomationResult): {
 				? { kind: "card", checkoutUrl: result.payment.checkout_url }
 				: result.payment;
 	return {
-		schemaVersion: "clawdi.deploy.v2",
+		schemaVersion: "iforge.deploy.v2",
 		status: result.status,
 		requestId: result.request_id,
 		deploymentId: result.deployment_id,
@@ -1418,12 +1418,12 @@ export async function deployCommand(
 			emit(
 				authorizationRequired
 					? {
-							schemaVersion: "clawdi.deploy.v2",
+							schemaVersion: "iforge.deploy.v2",
 							status: "authorization_required",
 							authorization: { command: "iforge auth login" },
 						}
 					: {
-							schemaVersion: "clawdi.deploy.v2",
+							schemaVersion: "iforge.deploy.v2",
 							status: "error",
 							error: safe,
 						},

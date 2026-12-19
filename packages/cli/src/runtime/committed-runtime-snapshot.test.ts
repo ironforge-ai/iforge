@@ -90,7 +90,7 @@ function fixture(allowOfflineBoot = false) {
 	removeHashedSnapshots(paths);
 	writeRuntimeAppliedState(
 		{
-			schemaVersion: "clawdi.runtimeAppliedState.v2",
+			schemaVersion: "iforge.runtimeAppliedState.v2",
 			appliedAt: new Date().toISOString(),
 			instanceId: load.manifest.instanceId,
 			generation: load.manifest.generation,

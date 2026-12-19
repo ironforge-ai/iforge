@@ -289,16 +289,9 @@ PINNED_KEEPS: tuple[tuple[str, str, str], ...] = (
         'process.env.CLAWDI_HOME || join(userHome, ".clawdi")',
         KEEP_COEXISTENCE_CARVE_OUT,
     ),
-    # Upstream sync step 3 (06.1-08). The hosted Baileys credential metadata key: the sibling of
-    # `clawdi.managedWhatsAppSocket` in the same hosted-to-CLI credential contract
-    # (`creds.additionalData[...]`), written by the hosted side and read back here. The versioned
-    # schema id on the next line is already a wire-schema keep; the unversioned key is not, so it
-    # is pinned rather than described by a wider rule.
-    (
-        "packages/cli/src/runtime/whatsapp-upstream-contract.ts",
-        'export const CLAWDI_MANAGED_WHATSAPP_CREDENTIAL_METADATA_KEY = "clawdi.managedWhatsAppCredential";',
-        KEEP_UPSTREAM_CONTRACT,
-    ),
+    # The hosted Baileys credential metadata key pin was retired in 06.5.10-16: the key moved to
+    # `iforge.managedWhatsAppCredential`, so no source line carries the legacy spelling any more
+    # (`scripts/check_rebrand_carveouts.py` pins the new value in the opposite direction).
     (
         "packages/cli/src/commands/teardown.ts",
         'p.log.info("Hermes: clawdi entry not present in config.yaml");',
@@ -662,12 +655,11 @@ def classify(
         if path == pinned_path and literal in line_text:
             return label, kind
 
-    # 2. The wire header and the managed WhatsApp socket key, which are text-matched off-tree.
-    #    (The validator pair's error message named the product and moved to iforge in 06.5-35.)
+    # 2. The wire header, which is text-matched off-tree. (The validator pair's error message
+    #    named the product and moved to iforge in 06.5-35. The managed WhatsApp socket key rule
+    #    that sat here moved with the key in 06.5.10-16.)
     if "SKILL_SYNC_PROTOCOL_HEADER" in line_text or "Skill-Sync-Protocol" in line_text:
         return KEEP_WIRE_HEADER, kind
-    if "clawdi.managedWhatsAppSocket" in line_text:
-        return KEEP_UPSTREAM_CONTRACT, kind
 
     # 3. Text written INTO a file on a live host: a banner comment, a drop-in header key, a
     #    generated block heading, or a unit Description. Ahead of the identifier rule on

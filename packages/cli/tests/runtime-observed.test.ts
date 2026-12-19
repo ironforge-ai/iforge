@@ -223,7 +223,7 @@ fi
 			paths,
 		);
 		const appliedState = {
-			schemaVersion: "clawdi.runtimeAppliedState.v2" as const,
+			schemaVersion: "iforge.runtimeAppliedState.v2" as const,
 			appliedAt: "2026-08-12T04:21:24.000Z",
 			instanceId: "iid-watch-restart",
 			etag: '"watch-restart"',
@@ -472,7 +472,7 @@ printf 'ActiveState=active\\nSubState=running\\n'
 		writeFileSync(
 			paths.manifestLastGood,
 			JSON.stringify({
-				schemaVersion: "clawdi.hosted-runtime.bundle.v2",
+				schemaVersion: "iforge.hosted-runtime.bundle.v2",
 				sourceRevision: "a".repeat(64),
 				manifest: cached.manifest,
 				channelBindings: [],
@@ -510,7 +510,7 @@ printf 'ActiveState=active\\nSubState=running\\n'
 		);
 		writeRuntimeAppliedState(
 			{
-				schemaVersion: "clawdi.runtimeAppliedState.v2",
+				schemaVersion: "iforge.runtimeAppliedState.v2",
 				appliedAt: "2026-07-13T06:00:00.000Z",
 				instanceId: "iid-provider-observed",
 				etag: testBundleEtag("provider-observed"),
@@ -579,7 +579,7 @@ printf 'ActiveState=active\\nSubState=running\\n'
 		writeFileSync(
 			paths.manifestLastGood,
 			JSON.stringify({
-				schemaVersion: "clawdi.hosted-runtime.bundle.v2",
+				schemaVersion: "iforge.hosted-runtime.bundle.v2",
 				sourceRevision: "c".repeat(64),
 				manifest: cached.manifest,
 				channelBindings: [],

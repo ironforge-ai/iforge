@@ -119,7 +119,7 @@ async def test_api_keys_are_denied_and_recover_without_credential_mutation(
         assert response.headers["cache-control"] == "no-store, private"
         assert response.headers["www-authenticate"] == "Bearer"
         assert response.json() == {
-            "type": "urn:clawdi:problem:account-suspended",
+            "type": "urn:iforge:problem:account-suspended",
             "title": "Account suspended",
             "status": 401,
             "detail": "Account is suspended",

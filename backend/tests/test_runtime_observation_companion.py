@@ -97,7 +97,7 @@ def _payload(
     captured = captured_at or datetime.now(UTC)
     return RuntimeObservationEventV2.model_validate(
         {
-            "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+            "schemaVersion": "iforge.hostedRuntimeObserved.v2",
             "reportedAt": captured.isoformat(),
             "runtimeMode": "hosted",
             "status": status,

@@ -169,62 +169,101 @@ def test_carve_out_guard_rejects_a_renamed_enforcing_pin_pattern() -> None:
         carveouts.validate_carve_outs(contents=contents)
 
 
-def test_carve_out_guard_rejects_a_renamed_api_key_prefix() -> None:
-    """Test 4 (red, C-6). Every key already in the database carries the ``clawdi_`` prefix.
-
-    ``auth.py`` validates presented tokens against the constant, so flipping it rejects the
-    entire installed base at once.
-    """
-    contents = _real_contents()
+def test_renamed_literal_guard_rejects_an_api_key_prefix_that_fell_back() -> None:
+    """Test 4 (red, C-6, moved to RENAMED_LITERALS by 06.5.10-17). Every key in the database is
+    revoked by migration e5a2c9d3f7b1 and ``auth.py`` validates presented tokens against the
+    constant, so a constant that fell back to the retired prefix would accept no key a renamed
+    backend mints."""
     path = "backend/app/core/auth.py"
-    contents[path] = contents[path].replace(
-        'API_KEY_PREFIX = "clawdi_"', 'API_KEY_PREFIX = "iforge_"'
-    )
+    entry = next(entry for entry in carveouts.RENAMED_LITERALS if entry[0] == path)
+    _path, retired, current, plan = entry
+    assert retired == 'API_KEY_PREFIX = "clawdi_"'
+    assert current == 'API_KEY_PREFIX = "iforge_"'
+    assert plan == "06.5.10-17"
+
+    contents = _renamed_contents()
+    contents[path] = contents[path].replace(current, retired)
 
     with pytest.raises(carveouts.CarveOutError, match="backend/app/core/auth.py"):
-        carveouts.validate_carve_outs(contents=contents)
+        carveouts.validate_renamed_literals(contents=contents)
 
 
-def test_carve_out_guard_rejects_a_renamed_wire_protocol_schema_identifier() -> None:
-    """Test 5 (red, C-4). The ``clawdi.<name>.vN`` literals are pydantic discriminators.
-
-    They are persisted in Postgres JSONB and in on-disk runtime state, so a rename makes every
-    already-written row fail its own ``Literal[...]`` validation on read.
-    """
-    contents = _real_contents()
+def test_renamed_literal_guard_rejects_a_discriminator_that_names_the_retired_schema_id() -> None:
+    """Test 5 (red, C-4, moved to RENAMED_LITERALS by 06.5.10-15). The observed-v2 discriminator
+    is a pydantic ``Literal`` the runtime posts and the backend validates, and it is persisted in
+    JSONB, so it moves with a data migration. A discriminator that fell back to the retired id
+    would refuse every observation a renamed runtime posts."""
     path = "backend/app/schemas/runtime_observation.py"
-    contents[path] = contents[path].replace(
-        "clawdi.hostedRuntimeObserved.v2", "iforge.hostedRuntimeObserved.v2"
-    )
+    entry = next(entry for entry in carveouts.RENAMED_LITERALS if entry[0] == path)
+    _path, retired, current, plan = entry
+    assert "clawdi.hostedRuntimeObserved.v2" in retired
+    assert "iforge.hostedRuntimeObserved.v2" in current
+    assert plan == "06.5.10-15"
+
+    contents = _renamed_contents()
+    contents[path] = contents[path].replace(current, retired)
 
     with pytest.raises(carveouts.CarveOutError, match="runtime_observation.py"):
-        carveouts.validate_carve_outs(contents=contents)
+        carveouts.validate_renamed_literals(contents=contents)
 
 
-def test_carve_out_guard_rejects_a_renamed_sentry_scrub_entry() -> None:
-    """Test 5b (red, C-5 / T-03.1-02). The phase's highest-severity latent finding.
-
-    ``backend/app/core/sentry.py`` scrubs ``x_clawdi_token`` (dash-normalized since upstream
-    #1596). A header rename without a matching scrubber edit starts shipping the auth token to
-    Sentry -- and nothing in the application would fail. Only the carve-out catches it.
-    """
-    contents = _real_contents()
+def test_renamed_literal_guard_rejects_a_sentry_scrubber_that_names_the_retired_token_header() -> (
+    None
+):
+    """Test 5b (red, C-5 / T-03.1-02, moved to RENAMED_LITERALS by 06.5.10-08). The scrubber moves
+    with the wire header: ``backend/app/core/sentry.py`` must scrub ``x_iforge_token`` and no
+    longer name ``x_clawdi_token``. A scrubber that fell back to the retired name would stop
+    covering the renamed token header and ship the auth token to Sentry, and nothing in the
+    application would fail. Only this guard catches it."""
     path = "backend/app/core/sentry.py"
-    contents[path] = contents[path].replace("x_clawdi_token", "x_iforge_token")
+    entry = next(entry for entry in carveouts.RENAMED_LITERALS if entry[0] == path)
+    _path, retired, current, plan = entry
+    assert "x_clawdi_token" in retired
+    assert "x_iforge_token" in current
+    assert plan == "06.5.10-08"
+
+    contents = _renamed_contents()
+    contents[path] = contents[path].replace(current, retired)
 
     with pytest.raises(carveouts.CarveOutError, match="backend/app/core/sentry.py"):
-        carveouts.validate_carve_outs(contents=contents)
+        carveouts.validate_renamed_literals(contents=contents)
 
 
-def test_carve_out_guard_rejects_a_renamed_discord_gateway_jwt_claim() -> None:
-    """Test 5c (red, C-9). ``clawdi_discord_gateway`` is the ``sub``/``aud`` pair in tokens
-    that have already been issued; renaming it invalidates them mid-flight."""
-    contents = _real_contents()
+def test_renamed_literal_guard_rejects_a_discord_gateway_jwt_claim_that_regressed() -> None:
+    """Test 5c (red, C-9, moved to RENAMED_LITERALS by 06.5.10-18). The ``sub``/``aud`` pair in
+    gateway tokens is ``iforge_discord_gateway``. Tokens are short-lived, so the retired value
+    ages out inside its TTL; a constant that fell back to it would mint tokens the renamed
+    verifier no longer shares a spelling with."""
     path = "backend/app/routes/channel_routers/discord.py"
-    contents[path] = contents[path].replace("clawdi_discord_gateway", "iforge_discord_gateway")
+    entry = next(entry for entry in carveouts.RENAMED_LITERALS if entry[0] == path)
+    _path, retired, current, plan = entry
+    assert "clawdi_discord_gateway" in retired
+    assert "iforge_discord_gateway" in current
+    assert plan == "06.5.10-18"
+
+    contents = _renamed_contents()
+    contents[path] = contents[path].replace(current, retired)
 
     with pytest.raises(carveouts.CarveOutError, match="discord.py"):
-        carveouts.validate_carve_outs(contents=contents)
+        carveouts.validate_renamed_literals(contents=contents)
+
+
+def test_renamed_literal_guard_rejects_a_channel_payload_marker_that_regressed() -> None:
+    """Test 5d (red, C-8, moved to RENAMED_LITERALS by 06.5.10-18). The dedup marker is read and
+    written as ``iforge_system``; Alembic revision f6b3d1e8a4c2 renamed the rows at rest. A writer
+    that fell back to the retired key would dedup against nothing."""
+    path = "backend/app/routes/channel_routers/telegram.py"
+    entry = next(entry for entry in carveouts.RENAMED_LITERALS if entry[0] == path)
+    _path, retired, current, plan = entry
+    assert "clawdi_system" in retired
+    assert "iforge_system" in current
+    assert plan == "06.5.10-18"
+
+    contents = _renamed_contents()
+    contents[path] = contents[path].replace(current, retired)
+
+    with pytest.raises(carveouts.CarveOutError, match="telegram.py"):
+        carveouts.validate_renamed_literals(contents=contents)
 
 
 def test_carve_out_guard_rejects_a_path_that_is_absent_from_the_supplied_contents() -> None:
@@ -237,10 +276,15 @@ def test_carve_out_guard_rejects_a_path_that_is_absent_from_the_supplied_content
 
 
 def test_carve_out_inventory_is_broad_and_every_named_path_still_exists() -> None:
-    """Test 6 (coverage floor). Fewer than twenty literals is not a guard, it is a sample."""
-    assert len(carveouts.CARVE_OUTS) >= 20
+    """Test 6 (coverage floor). Fewer than twenty literals is not a guard, it is a sample.
 
-    missing = [path for path, _ in carveouts.CARVE_OUTS if not (_REPO_ROOT / path).is_file()]
+    A literal that moves from ``CARVE_OUTS`` to ``RENAMED_LITERALS`` (D-18) is still a pinned
+    site, so the floor counts both and a rename never shrinks the guard below it.
+    """
+    pinned = (*carveouts.CARVE_OUTS, *(entry[:2] for entry in carveouts.RENAMED_LITERALS))
+    assert len(pinned) >= 20
+
+    missing = [path for path, _ in pinned if not (_REPO_ROOT / path).is_file()]
     assert missing == []
 
 
@@ -256,6 +300,187 @@ def test_alembic_revision_files_are_still_at_their_original_paths() -> None:
 
     assert verified == len(carveouts.ALEMBIC_REVISION_FILES)
     assert verified >= 2
+
+
+_URN_PATH = "backend/app/schemas/problem.py"
+
+
+def _renamed_contents(*, retired_too: bool = False, current_too: bool = True) -> dict[str, str]:
+    """Injected file text for every ``RENAMED_LITERALS`` path: the current literal, optionally
+    with the retired one alongside it (or the current one dropped)."""
+    lines_by_path: dict[str, list[str]] = {}
+    for path, retired, current, _plan in carveouts.RENAMED_LITERALS:
+        # Several entries can name one file (06.5.10-16), so lines accumulate per path.
+        lines = lines_by_path.setdefault(path, [])
+        if current_too:
+            lines.append(current)
+        if retired_too:
+            lines.append(retired)
+    return {path: "\n".join(lines) + "\n" for path, lines in lines_by_path.items()}
+
+
+def test_renamed_literal_green() -> None:
+    """D-18. The path holds the current literal and not the retired one: the rename is proven."""
+    proven = carveouts.validate_renamed_literals(contents=_renamed_contents())
+
+    assert proven == len(carveouts.RENAMED_LITERALS)
+    assert proven >= 1
+    assert any(path == _URN_PATH for path, *_ in carveouts.RENAMED_LITERALS)
+
+
+def test_renamed_literal_old_still_present_is_red() -> None:
+    """The retired literal returning is the failure T-06.5.10-10 names; the message carries the
+    path, the retired literal and the plan that owns the rename."""
+    contents = _renamed_contents(retired_too=True)
+    path, retired, _current, plan = carveouts.RENAMED_LITERALS[0]
+
+    with pytest.raises(carveouts.CarveOutError) as caught:
+        carveouts.validate_renamed_literals(contents=contents)
+
+    message = str(caught.value)
+    assert path in message
+    assert retired in message
+    assert plan in message
+
+
+def test_renamed_literal_new_missing_is_red() -> None:
+    """A rename that lost its new name is as broken as one that kept the old."""
+    contents = _renamed_contents(current_too=False)
+    path, _retired, current, _plan = carveouts.RENAMED_LITERALS[0]
+
+    with pytest.raises(carveouts.CarveOutError) as caught:
+        carveouts.validate_renamed_literals(contents=contents)
+
+    assert path in str(caught.value)
+    assert current in str(caught.value)
+
+
+def test_renamed_literal_path_absent_from_contents_is_red() -> None:
+    """A renamed literal whose file moved is a defect, not a pass."""
+    path = carveouts.RENAMED_LITERALS[0][0]
+    contents = _renamed_contents()
+    del contents[path]
+
+    with pytest.raises(carveouts.CarveOutError, match=path):
+        carveouts.validate_renamed_literals(contents=contents)
+
+
+def test_no_entry_is_both_carved_and_renamed() -> None:
+    """A (path, literal) pair that is required present in CARVE_OUTS and required absent in
+    RENAMED_LITERALS would make the two guards contradict each other."""
+    carved = set(carveouts.CARVE_OUTS)
+    retired = {(path, retired) for path, retired, _current, _plan in carveouts.RENAMED_LITERALS}
+
+    assert not carved & retired
+    assert (
+        _URN_PATH,
+        'ACCOUNT_SUSPENDED_PROBLEM_TYPE = "urn:iforge:problem:account-suspended"',
+    ) in {(path, current) for path, _retired, current, _plan in carveouts.RENAMED_LITERALS}
+
+
+def test_the_real_tree_proves_every_renamed_literal() -> None:
+    """The renamed problem type is current at its owning path and the retired one is gone."""
+    assert carveouts.validate_renamed_literals() == len(carveouts.RENAMED_LITERALS)
+
+
+_RENAMED_ID = ("clawdi.share.v1", "iforge.share.v1", "06.5.10-99", ("docs/designs/",))
+
+
+def _id_scan(found: dict[str, list[str]]):
+    """A scan seam: ``found`` maps an identifier to the files that carry it outside the guards
+    and outside the entry's allowed paths."""
+
+    def scan(identifier: str, allowed: tuple[str, ...]) -> list[str]:
+        return found.get(identifier, [])
+
+    return scan
+
+
+def test_renamed_schema_id_green(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The current id resolves and the retired id resolves nowhere outside its allowed paths."""
+    monkeypatch.setattr(carveouts, "RENAMED_SCHEMA_IDENTIFIERS", (_RENAMED_ID,))
+
+    proven = carveouts.validate_renamed_schema_identifiers(
+        scan=_id_scan({"iforge.share.v1": ["backend/app/schemas/share.py"]})
+    )
+
+    assert proven == 1
+
+
+def test_renamed_schema_id_retired_still_resolves_is_red(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The retired id coming back names the id, the first path and the owning plan."""
+    monkeypatch.setattr(carveouts, "RENAMED_SCHEMA_IDENTIFIERS", (_RENAMED_ID,))
+    found = {
+        "iforge.share.v1": ["backend/app/schemas/share.py"],
+        "clawdi.share.v1": ["packages/cli/src/share.ts", "backend/app/other.py"],
+    }
+
+    with pytest.raises(carveouts.CarveOutError) as caught:
+        carveouts.validate_renamed_schema_identifiers(scan=_id_scan(found))
+
+    message = str(caught.value)
+    assert "clawdi.share.v1" in message
+    assert "packages/cli/src/share.ts" in message
+    assert "06.5.10-99" in message
+
+
+def test_renamed_schema_id_current_missing_is_red(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A rename whose new id resolves nowhere is a rename that was never made."""
+    monkeypatch.setattr(carveouts, "RENAMED_SCHEMA_IDENTIFIERS", (_RENAMED_ID,))
+
+    with pytest.raises(carveouts.CarveOutError) as caught:
+        carveouts.validate_renamed_schema_identifiers(scan=_id_scan({}))
+
+    assert "iforge.share.v1" in str(caught.value)
+    assert "06.5.10-99" in str(caught.value)
+
+
+def test_renamed_ids_leave_the_must_resolve_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    """C-4 demands the retired spelling resolve; a renamed id must not be demanded there, or the
+    two guards would contradict each other."""
+    monkeypatch.setattr(carveouts, "RENAMED_SCHEMA_IDENTIFIERS", (_RENAMED_ID,))
+    everything_but_the_renamed_one = set(carveouts.SCHEMA_IDENTIFIERS) - {"clawdi.share.v1"}
+    monkeypatch.setattr(
+        carveouts, "_scan_schema_identifiers", lambda: everything_but_the_renamed_one
+    )
+
+    assert carveouts.validate_schema_identifiers() == len(carveouts.SCHEMA_IDENTIFIERS)
+
+
+def test_renamed_schema_id_scan_excludes_the_allowed_paths_and_the_guards(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The real scan is ``git grep -Il -F``; exit 1 means no file, any other non-zero is git
+    failing and must raise rather than read as a clean tree."""
+    calls: list[list[str]] = []
+
+    def fake_run(command: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 1, stdout="", stderr="")
+
+    monkeypatch.setattr(carveouts.subprocess, "run", fake_run)
+    assert carveouts._grep_schema_identifier("clawdi.share.v1", ("docs/designs/",)) == []
+
+    command = calls[0]
+    assert command[:5] == ["git", "grep", "-Il", "-F", "-e"]
+    assert "clawdi.share.v1" in command
+    assert ":(exclude)docs/designs/" in command
+    assert ":(exclude)scripts/check_rebrand_carveouts.py" in command
+
+    monkeypatch.setattr(
+        carveouts.subprocess,
+        "run",
+        lambda command, **_kwargs: subprocess.CompletedProcess(command, 128, "", "fatal: boom"),
+    )
+    with pytest.raises(carveouts.CarveOutError, match="boom"):
+        carveouts._grep_schema_identifier("clawdi.share.v1", ())
+
+    monkeypatch.setattr(
+        carveouts.subprocess,
+        "run",
+        lambda command, **_kwargs: subprocess.CompletedProcess(command, 0, "a.py\nb.py\n", ""),
+    )
+    assert carveouts._grep_schema_identifier("clawdi.share.v1", ()) == ["a.py", "b.py"]
 
 
 @_NEEDS_GIT
@@ -370,60 +595,19 @@ def test_a_substring_entry_matches_anywhere_including_inside_the_path() -> None:
     assert residual.find_residual([text_hit, path_hit], allowlist) == []
 
 
-# The X-2 unit-name glob as plan 03.1-13 narrowed it. Kept as one constant so the two
-# directional cases below and the binding assertion cannot drift apart.
-_NARROWED_UNIT_NAME_GLOB = r"clawdi-\*(?:\.service)?(?![\w.-])"
+# The X-2 unit-name glob. Plan 03.1-13 narrowed it so it stopped covering pack artifacts, and
+# plan 06.5.10-19 retired it: `docs/managed-runtime.md` and the runtime-projection doc now say
+# `iforge-*`, so the rule it fenced no longer appears in any document.
+_RETIRED_UNIT_NAME_GLOB = r"clawdi-\*(?:\.service)?(?![\w.-])"
 
 
-def test_the_narrowed_unit_name_glob_still_covers_every_unit_naming_rule() -> None:
-    """Test 12b (X-2, green direction). `clawdi-*` was a bare SUBSTRING entry, and those
-    eight characters spell a systemd unit-name glob and a tarball glob alike -- which is how
-    a fence written for unit names came to cover six lines of docs/cli-development.md. The
-    narrowing must not cost the nine managed-runtime sites that state the naming rule.
-    """
-    hits = [
-        "docs/managed-runtime.md:168:        SystemUnits[systemd/system/clawdi-*.service"
-        " or /run/systemd/system]",
-        "docs/managed-runtime.md:202:and env. iforge support processes use `clawdi-*`"
-        " service names; OpenClaw and",
-        "docs/managed-runtime.md:255:`clawdi-*` names.",
-        "docs/managed-runtime.md:1226:service installer, systemd must run it only as an"
-        " explicit `clawdi-*`",
-        "docs/plans/runtime-projection-boundary.md:152:iforge-owned support and"
-        " compatibility units keep `clawdi-*` names;",
-    ]
-    allowlist = residual.load_allowlist(f"re:{_NARROWED_UNIT_NAME_GLOB}\n")
-
-    assert residual.find_residual(hits, allowlist) == []
-
-
-def test_the_narrowed_unit_name_glob_no_longer_covers_a_pack_artifact() -> None:
-    """Test 12c (X-2, RED case -- the defect itself).
-
-    These three lines are what docs/cli-development.md said before plan 03.1-13 measured
-    the packer (`bun pm pack --dry-run` and `npm pack --dry-run` both emit
-    `iforge-cli-0.13.47.tgz`) and rewrote them. The residual guard cannot prove this
-    direction any more, because the lines no longer exist in the tree -- so a green guard is
-    NOT evidence the narrowing worked, and this injected case is the only thing that is.
-    """
-    hits = [
-        "docs/cli-development.md:73:tar -tzf clawdi-*.tgz | head",
-        "docs/cli-development.md:74:bun install -g ./clawdi-*.tgz",
-        "docs/cli-development.md:126:  bun install -g /tmp/clawdi-*.tgz",
-    ]
-    allowlist = residual.load_allowlist(f"re:{_NARROWED_UNIT_NAME_GLOB}\n")
-
-    assert residual.find_residual(hits, allowlist) == hits
-
-
-def test_the_real_allowlist_carries_the_narrowed_unit_name_glob() -> None:
-    """Test 12d. Binds the two directional cases above to the shipped authority: they prove
-    a property of a pattern, and only this assertion proves the shipped file uses it.
-    Re-widening the entry back to the bare substring fails here rather than silently.
+def test_the_retired_unit_name_glob_is_gone_from_the_real_allowlist() -> None:
+    """Test 12d. The glob fenced unit-naming prose that now reads `iforge-*`. Reintroducing the
+    entry, narrowed or as the bare substring, would re-fence a rule nothing states any more.
     """
     entries = residual.load_allowlist(residual.ALLOWLIST.read_text(encoding="utf-8"))
 
-    assert ("re", _NARROWED_UNIT_NAME_GLOB) in entries
+    assert ("re", _RETIRED_UNIT_NAME_GLOB) not in entries
     assert ("sub", "clawdi-*") not in entries
 
 
@@ -1276,13 +1460,14 @@ def test_the_brand_copy_scan_refuses_a_pathspec_that_has_stopped_resolving() -> 
         )
 
 
-def test_a_wire_header_keeps_its_capitalized_word_through_the_existing_c5_fence() -> None:
-    """The allowlist is the same authority for both scans: the C-5 header entry that fences
-    ``X-Clawdi-Machine-Id`` in the main scan fences it here too, and copy beside it does not
-    ride along."""
+def test_an_upstream_url_keeps_its_capitalized_word_through_the_existing_c3_fence() -> None:
+    """The allowlist is the same authority for both scans: the C-3 entry that fences the upstream
+    `Clawdi-AI` GitHub org in the main scan fences it here too, and copy beside it does not ride
+    along. (This case first pinned a C-5 wire header; 06.5.10-08 renamed every `X-Clawdi-*` header
+    and retired that fence, so the same property is held on a class that is still permanent.)"""
     allowlist = residual.load_allowlist(_ALLOWLIST_TEXT)
     hits = [
-        'packages/cli/src/lib/api-client.ts:30:const MACHINE_ID_HEADER = "X-Clawdi-Machine-Id";',
+        'packages/cli/src/lib/upstream.ts:9:const UPSTREAM = "https://github.com/Clawdi-AI/clawdi";',
         'packages/shared/src/view/welcome-wallet.ts:50:\treturn "Welcome to Clawdi";',
     ]
 
@@ -1848,3 +2033,69 @@ def test_the_brand_string_classifier_is_wired_into_the_canonical_test_run() -> N
     uncommented = "\n".join(line for line in runner.split("\n") if not line.strip().startswith("#"))
 
     assert "scripts/rewrite_brand_strings.py" in uncommented
+
+
+def _changelog_history_boundary(lines: list[str]) -> int:
+    """The 1-based line of the first entry the CHANGELOG banner says was published pre-rename."""
+    banner = "\n".join(lines[:12])
+    named = re.search(r"at or below CLI v(\d+\.\d+\.\d+)", banner)
+    assert named, "the CHANGELOG history banner no longer names its first pre-rename entry"
+    heading = f"## iforge CLI v{named.group(1)}"
+    for number, line in enumerate(lines, start=1):
+        if line.startswith(heading):
+            return number
+    raise AssertionError(f"no '{heading}' entry in CHANGELOG.md")
+
+
+def test_the_retired_cli_spec_key_and_source_hold_no_blanket_fence() -> None:
+    """The retired `clawdi@` spec, `npm:clawdi` source and `clawdiCli` key hold no fence.
+
+    Plan 06.5.10-14 moved the CLI to `@iforge/cli`. Those three were permanent allowlist
+    entries while the CLI still spoke them; keeping a fixed-substring entry for any of them
+    would let a new documentation or code line name the package upstream publishes without the
+    residual scanner noticing. The CHANGELOG history that does name them stays fenced by
+    line-pattern entries below.
+    """
+    text = (residual.ROOT / "config" / "rebrand-allowlist.txt").read_text(encoding="utf-8")
+    entries = residual.load_allowlist(text)
+
+    for retired in ("clawdi@", "npm:clawdi", "clawdiCli"):
+        assert ("sub", retired) not in entries, retired
+    assert not [
+        value
+        for kind, value in entries
+        if kind == "path" and residual._allows("path", value, "", "CHANGELOG.md")
+    ], "a path fence over CHANGELOG.md would exempt every line, including new entries"
+
+
+def test_the_changelog_history_fences_never_reach_above_the_first_pre_rename_entry() -> None:
+    """RESEARCH anti-pattern: no blanket CHANGELOG fence. Line-pattern history fences only.
+
+    A fence naming `CHANGELOG.md` lines may cover only entries the banner calls pre-rename.
+    Applying every such fence to every line above the first of those entries must match
+    nothing, so a new entry that names the retired package fails the residual scan instead of
+    hiding behind a history fence.
+    """
+    root = residual.ROOT
+    entries = residual.load_allowlist(
+        (root / "config" / "rebrand-allowlist.txt").read_text(encoding="utf-8")
+    )
+    lines = (root / "CHANGELOG.md").read_text(encoding="utf-8").splitlines()
+    boundary = _changelog_history_boundary(lines)
+
+    fences = [value for kind, value in entries if kind == "re" and "CHANGELOG" in value]
+    assert fences, "the CHANGELOG history is no longer fenced by line-pattern entries"
+
+    for number, text in enumerate(lines[: boundary - 1], start=1):
+        hit = f"CHANGELOG.md:{number}:{text}"
+        covering = [value for value in fences if re.search(value, hit)]
+        assert not covering, f"CHANGELOG.md:{number} sits above the history boundary: {covering}"
+
+    history_package_lines = [
+        f"CHANGELOG.md:{number}:{text}"
+        for number, text in enumerate(lines[boundary - 1 :], start=boundary)
+        if "`clawdi@" in text
+    ]
+    assert history_package_lines, "no pre-rename entry names its published package any more"
+    for hit in history_package_lines:
+        assert any(re.search(value, hit) for value in fences), hit

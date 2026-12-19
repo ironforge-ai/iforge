@@ -27,7 +27,7 @@ export const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [100, 400, 1600] as const;
 const USER_AGENT = `clawdi-cli/${getCliVersion()}`;
-const MACHINE_ID_HEADER = "X-Clawdi-Machine-Id";
+const MACHINE_ID_HEADER = "X-Iforge-Machine-Id";
 const MACHINE_ID_MAX_LENGTH = 200;
 
 function apiResponseDetail(body: string): string {

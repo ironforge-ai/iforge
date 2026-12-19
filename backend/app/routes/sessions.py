@@ -74,6 +74,7 @@ from app.models.usage_event import UsageEvent
 from app.schemas.agent_profile import ProfileKey
 from app.schemas.common import Paginated
 from app.schemas.runtime import (
+    CLI_PACKAGE_SPEC_PREFIX,
     HostedRuntimePlatformMcpServer,
     HostedRuntimeStdioMcpServer,
     PersistedHostedRuntimeBundledSkillEntry,
@@ -1833,10 +1834,11 @@ def _runtime_observed_provider_health(
 
 
 def _clawdi_cli_version(package_spec: str) -> str | None:
-    prefix = "clawdi@"
-    if not package_spec.startswith(prefix) or len(package_spec) == len(prefix):
+    if not package_spec.startswith(CLI_PACKAGE_SPEC_PREFIX) or len(package_spec) == len(
+        CLI_PACKAGE_SPEC_PREFIX
+    ):
         return None
-    return package_spec[len(prefix) :]
+    return package_spec.removeprefix(CLI_PACKAGE_SPEC_PREFIX)
 
 
 def _runtime_desired_provider_binding(
@@ -2050,7 +2052,7 @@ def _bounded_runtime_observed(value: object) -> object:
     if encoded_size <= _MAX_RUNTIME_OBSERVED_BYTES:
         return value
     return {
-        "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+        "schemaVersion": "iforge.hostedRuntimeObserved.v2",
         "reportedAt": datetime.now(UTC).isoformat(),
         "runtimeMode": "hosted",
         "status": "error",

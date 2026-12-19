@@ -16,7 +16,7 @@ const UNIT = `${RUNTIME_SYSTEM_UNIT_SIDECAR}.service`;
 const DIGEST_LINE = /^CLAWDI_MANAGED_CONTENT_DIGEST=.*$\n?/m;
 const warmMarkerSchema = z
 	.object({
-		schemaVersion: z.literal("clawdi.egressWarm.v1"),
+		schemaVersion: z.literal("iforge.egressWarm.v1"),
 		identity: z.string().regex(/^[a-f0-9]{64}$/),
 	})
 	.strict();
@@ -57,7 +57,7 @@ export function publishEgressSnapshot(
 		paths,
 		input,
 		`${JSON.stringify({
-			schemaVersion: "clawdi.egressSnapshot.v1",
+			schemaVersion: "iforge.egressSnapshot.v1",
 			claimed,
 			profiles,
 			secrets,
@@ -72,11 +72,11 @@ export function initializeAnonymousEgressSnapshot(paths: RuntimePaths): void {
 	if (existsSync(files.input)) {
 		const anonymous = z
 			.object({
-				schemaVersion: z.literal("clawdi.egressSnapshot.v1"),
+				schemaVersion: z.literal("iforge.egressSnapshot.v1"),
 				claimed: z.literal(false),
 				profiles: z
 					.object({
-						schemaVersion: z.literal("clawdi.egressProfiles.v1"),
+						schemaVersion: z.literal("iforge.egressProfiles.v1"),
 						profiles: z.array(z.never()),
 					})
 					.strict(),
@@ -95,7 +95,7 @@ export function initializeAnonymousEgressSnapshot(paths: RuntimePaths): void {
 	writeRuntimePlatformFileAtomic(paths, files.enabled, "v1\n", { mode: 0o600 });
 	publishEgressSnapshot(
 		paths,
-		{ schemaVersion: "clawdi.egressProfiles.v1", profiles: [] },
+		{ schemaVersion: "iforge.egressProfiles.v1", profiles: [] },
 		{},
 		false,
 	);
@@ -171,7 +171,7 @@ export function recordWarmEgress(paths: RuntimePaths): void {
 	writeRuntimePlatformFileAtomic(
 		paths,
 		egressSnapshotPaths(paths).warm,
-		`${JSON.stringify({ schemaVersion: "clawdi.egressWarm.v1", identity })}\n`,
+		`${JSON.stringify({ schemaVersion: "iforge.egressWarm.v1", identity })}\n`,
 		{ mode: 0o600 },
 	);
 }

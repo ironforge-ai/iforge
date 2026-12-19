@@ -60,7 +60,7 @@ function healthyAppliedRuntimePaths(enabledRuntimes: string[] = []) {
 	mkdirSync(paths.serviceStateRoot);
 	writeRuntimeAppliedState(
 		{
-			schemaVersion: "clawdi.runtimeAppliedState.v2",
+			schemaVersion: "iforge.runtimeAppliedState.v2",
 			appliedAt: "2026-08-19T00:00:00.000Z",
 			instanceId: "hri_watch_error",
 			etag: '"bundle-applied"',
@@ -161,7 +161,7 @@ esac
 		chmodSync(paths.serviceStateRoot, 0o700);
 		writeRuntimeAppliedState(
 			{
-				schemaVersion: "clawdi.runtimeAppliedState.v2",
+				schemaVersion: "iforge.runtimeAppliedState.v2",
 				appliedAt: "2026-07-13T06:00:00.000Z",
 				instanceId: "hri_observed",
 				etag: '"bundle-applied"',
@@ -185,11 +185,11 @@ esac
 		writeFileSync(
 			paths.cliBootstrapStatus,
 			JSON.stringify({
-				schemaVersion: "clawdi.cliNpmBootstrapStatus.v1",
+				schemaVersion: "iforge.cliNpmBootstrapStatus.v1",
 				generatedAt: "2026-07-13T06:00:00.000Z",
 				status: "installed",
 				source: "npm",
-				packageSpec: "clawdi@0.0.0-stale",
+				packageSpec: "@iforge/cli@0.0.0-stale",
 				registry: "https://registry.npmjs.org",
 				npmPrefix: paths.cliNpmPrefix,
 				npmCache: paths.cliNpmCache,
@@ -211,7 +211,7 @@ esac
 		chmodSync(paths.cliBootstrapStatus, 0o600);
 
 		const observed = await readHostedRuntimeObserved(paths);
-		expect(observed?.schemaVersion).toBe("clawdi.hostedRuntimeObserved.v2");
+		expect(observed?.schemaVersion).toBe("iforge.hostedRuntimeObserved.v2");
 		expect(observed?.activeCliVersion).toBe(getCliVersion());
 		expect(observed?.cli?.version).toBe("0.0.0-stale");
 		expect(observed?.applied).toEqual({
@@ -488,7 +488,7 @@ esac
 			try {
 				await runtimeStatus({ json: true });
 				expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toMatchObject({
-					schemaVersion: "clawdi.runtimeStatus.v1",
+					schemaVersion: "iforge.runtimeStatus.v1",
 					status: { status: "ok" },
 				});
 			} finally {
@@ -769,7 +769,7 @@ esac
 				const parent = readRuntimeAppliedState(paths);
 				if (!parent) throw new Error("Expected applied fixture");
 				const healthyEvent = {
-					schemaVersion: "clawdi.runtimeWatchEvent.v1",
+					schemaVersion: "iforge.runtimeWatchEvent.v1",
 					status: "applied",
 					instanceId: parent.instanceId,
 					generation: parent.generation,
@@ -782,7 +782,7 @@ esac
 					cliUpdate: { selfReexec: false },
 				};
 				const successfulPoll = {
-					schemaVersion: "clawdi.runtimeWatchEvent.v1",
+					schemaVersion: "iforge.runtimeWatchEvent.v1",
 					status: "not_modified",
 					instanceId: parent.instanceId,
 					generation: parent.generation,
@@ -1345,7 +1345,7 @@ describe("hosted runtime observed v2 unsupported companions", () => {
 		mkdirSync(paths.serviceStateRoot, { recursive: true });
 		writeRuntimeAppliedState(
 			{
-				schemaVersion: "clawdi.runtimeAppliedState.v2",
+				schemaVersion: "iforge.runtimeAppliedState.v2",
 				appliedAt: "2026-07-13T06:00:00.000Z",
 				instanceId: "hri_unsupported",
 				etag: '"bundle-applied"',

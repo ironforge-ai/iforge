@@ -1888,7 +1888,7 @@ async def test_one_bot_account_can_link_and_pair_chats_to_multiple_agents(
                 "update_id": update_id,
                 "message": {
                     "message_id": update_id,
-                    "text": f"/clawdi_pair {code}",
+                    "text": f"/iforge_pair {code}",
                     "chat": {"id": chat_id, "type": "private"},
                     "from": {"id": chat_id},
                 },
@@ -3345,9 +3345,9 @@ async def test_public_bot_account_is_admin_managed_even_for_seed_owner(
     assert len(_FakeProviderClient.calls) == 1
     assert _FakeProviderClient.calls[0]["url"].endswith("/bot123456:telegram-secret/setMyCommands")
     assert _FakeProviderClient.calls[0]["json"]["commands"] == [
-        {"command": "clawdi_pair", "description": "Pair this chat with iforge."},
-        {"command": "clawdi_unpair", "description": "Disconnect this chat from iforge."},
-        {"command": "clawdi_help", "description": "Show safe iforge pairing instructions."},
+        {"command": "iforge_pair", "description": "Pair this chat with iforge."},
+        {"command": "iforge_unpair", "description": "Disconnect this chat from iforge."},
+        {"command": "iforge_help", "description": "Show safe iforge pairing instructions."},
     ]
     account = (
         await db_session.execute(
@@ -3751,7 +3751,7 @@ async def test_public_preset_channel_links_and_bindings_are_user_scoped(
             "update_id": 7001,
             "message": {
                 "message_id": 7001,
-                "text": f"/clawdi_pair {pair_body['code']}",
+                "text": f"/iforge_pair {pair_body['code']}",
                 "chat": {"id": 99001, "type": "private", "first_name": "A"},
             },
         },
@@ -4105,7 +4105,7 @@ async def test_group_pairing_can_only_be_changed_by_pairing_actor(
     paired_a = await client.post(
         f"/v1/channels/telegram/{account_id}/webhook",
         headers={"x-telegram-bot-api-secret-token": webhook_secret},
-        json=group_command(8101, f"/clawdi_pair {pair_a.json()['code']}", 1111),
+        json=group_command(8101, f"/iforge_pair {pair_a.json()['code']}", 1111),
     )
     assert paired_a.status_code == 200
     assert paired_a.json()["paired"] is True
@@ -4125,7 +4125,7 @@ async def test_group_pairing_can_only_be_changed_by_pairing_actor(
     bob_unpair = await client.post(
         f"/v1/channels/telegram/{account_id}/webhook",
         headers={"x-telegram-bot-api-secret-token": webhook_secret},
-        json=group_command(8102, "/clawdi_unpair", 2222),
+        json=group_command(8102, "/iforge_unpair", 2222),
     )
     assert bob_unpair.status_code == 200
     assert bob_unpair.json()["unpaired"] is False
@@ -4149,7 +4149,7 @@ async def test_group_pairing_can_only_be_changed_by_pairing_actor(
     bob_takeover = await client.post(
         f"/v1/channels/telegram/{account_id}/webhook",
         headers={"x-telegram-bot-api-secret-token": webhook_secret},
-        json=group_command(8103, f"/clawdi_pair {pair_b.json()['code']}", 2222),
+        json=group_command(8103, f"/iforge_pair {pair_b.json()['code']}", 2222),
     )
     assert bob_takeover.status_code == 200
     assert bob_takeover.json()["paired"] is False
@@ -4182,7 +4182,7 @@ async def test_group_pairing_can_only_be_changed_by_pairing_actor(
     alice_unpair = await client.post(
         f"/v1/channels/telegram/{account_id}/webhook",
         headers={"x-telegram-bot-api-secret-token": webhook_secret},
-        json=group_command(8104, "/clawdi_unpair", 1111),
+        json=group_command(8104, "/iforge_unpair", 1111),
     )
     assert alice_unpair.status_code == 200
     assert alice_unpair.json()["unpaired"] is True
@@ -4206,12 +4206,12 @@ async def test_group_pairing_can_only_be_changed_by_pairing_actor(
                 concurrent.post(
                     f"/v1/channels/telegram/{account_id}/webhook",
                     headers={"x-telegram-bot-api-secret-token": webhook_secret},
-                    json=group_command(8105, f"/clawdi_pair {pair_a_again.json()['code']}", 1111),
+                    json=group_command(8105, f"/iforge_pair {pair_a_again.json()['code']}", 1111),
                 ),
                 concurrent.post(
                     f"/v1/channels/telegram/{account_id}/webhook",
                     headers={"x-telegram-bot-api-secret-token": webhook_secret},
-                    json=group_command(8106, f"/clawdi_pair {pair_b.json()['code']}", 2222),
+                    json=group_command(8106, f"/iforge_pair {pair_b.json()['code']}", 2222),
                 ),
             )
     finally:
@@ -4275,7 +4275,7 @@ async def test_group_pairing_requires_external_actor(
             "update_id": 8201,
             "message": {
                 "message_id": 8201,
-                "text": f"/clawdi_pair {pair['code']}",
+                "text": f"/iforge_pair {pair['code']}",
                 "chat": {"id": -99003, "type": "supergroup", "title": "Ops"},
             },
         },
@@ -4326,7 +4326,7 @@ async def test_pair_code_binding_race_returns_controlled_failure(
         json={
             "message": {
                 "message_id": 1,
-                "text": f"/clawdi_pair {pair['code']}",
+                "text": f"/iforge_pair {pair['code']}",
                 "chat": {"id": 123456, "type": "private"},
             }
         },
@@ -4706,8 +4706,8 @@ async def test_whatsapp_pair_code_returns_click_to_chat_for_bound_public_managed
 
     assert response.status_code == 201, response.text
     pair = response.json()
-    expected = f"https://wa.me/15551234567?text=%2Fclawdi_pair%20{pair['code']}"
-    assert pair["pairing_command"] == f"/clawdi_pair {pair['code']}"
+    expected = f"https://wa.me/15551234567?text=%2Fiforge_pair%20{pair['code']}"
+    assert pair["pairing_command"] == f"/iforge_pair {pair['code']}"
     assert pair["deep_link"] == expected
     assert pair["qr_payload"] == expected
     assert sidecar.health_calls == 1
@@ -4743,10 +4743,10 @@ async def test_whatsapp_pair_code_uses_durable_phone_when_sidecar_is_unavailable
 
     assert response.status_code == 201, response.text
     pair = response.json()
-    expected = f"https://wa.me/15551234567?text=%2Fclawdi_pair%20{pair['code']}"
+    expected = f"https://wa.me/15551234567?text=%2Fiforge_pair%20{pair['code']}"
     assert pair["deep_link"] == expected
     assert pair["qr_payload"] == expected
-    assert pair["pairing_command"] == f"/clawdi_pair {pair['code']}"
+    assert pair["pairing_command"] == f"/iforge_pair {pair['code']}"
     assert sidecar.health_calls == 0
 
 
@@ -4791,17 +4791,17 @@ async def test_whatsapp_pair_code_never_links_to_a_private_custom_identity(
 
 
 def test_parse_channel_control_command_matches_strict_canonical_shapes():
-    assert parse_channel_control_command("/clawdi_pair ABCDEF1234").code == "ABCDEF1234"
-    assert parse_channel_control_command("/clawdi_pair@shared_bot ABC123").code == "ABC123"
-    assert parse_channel_control_command("/clawdi_pair ABC123 thanks").code == ""
-    assert parse_channel_control_command("/clawdi_pair ABC123\n•").code == ""
-    assert parse_channel_control_command("/clawdi_pair").code == ""
-    assert parse_channel_control_command("/clawdi_unpair").kind == "unpair"
-    assert parse_channel_control_command("/clawdi_unpair@shared_bot").kind == "unpair"
-    assert parse_channel_control_command("/clawdi_unpair now").kind == "unknown"
-    assert parse_channel_control_command("/clawdi_help").kind == "help"
-    assert parse_channel_control_command("/clawdi_help@shared_bot").kind == "help"
-    assert parse_channel_control_command("/clawdi_help now").kind == "unknown"
+    assert parse_channel_control_command("/iforge_pair ABCDEF1234").code == "ABCDEF1234"
+    assert parse_channel_control_command("/iforge_pair@shared_bot ABC123").code == "ABC123"
+    assert parse_channel_control_command("/iforge_pair ABC123 thanks").code == ""
+    assert parse_channel_control_command("/iforge_pair ABC123\n•").code == ""
+    assert parse_channel_control_command("/iforge_pair").code == ""
+    assert parse_channel_control_command("/iforge_unpair").kind == "unpair"
+    assert parse_channel_control_command("/iforge_unpair@shared_bot").kind == "unpair"
+    assert parse_channel_control_command("/iforge_unpair now").kind == "unknown"
+    assert parse_channel_control_command("/iforge_help").kind == "help"
+    assert parse_channel_control_command("/iforge_help@shared_bot").kind == "help"
+    assert parse_channel_control_command("/iforge_help now").kind == "unknown"
     assert parse_channel_control_command("/start BCDFGHJKLM").code == "BCDFGHJKLM"
     assert parse_channel_control_command("/start@shared_bot BCDFGHJKLM").code == "BCDFGHJKLM"
     # Pending codes issued before the shorter-code rollout remain claimable
@@ -4812,10 +4812,17 @@ def test_parse_channel_control_command_matches_strict_canonical_shapes():
     assert parse_channel_control_command("/start") is None
     assert parse_channel_control_command("hello world") is None
 
-    unknown = parse_channel_control_command("/clawdi_foo bar")
+    unknown = parse_channel_control_command("/iforge_foo bar")
     assert unknown is not None
     assert unknown.kind == "unknown"
-    assert unknown.command == "/clawdi_foo"
+    assert unknown.command == "/iforge_foo"
+
+
+def test_parse_channel_control_command_does_not_recognise_the_retired_commands():
+    retired = "clawdi"
+    assert parse_channel_control_command(f"/{retired}_pair ABCDEF1234") is None
+    assert parse_channel_control_command(f"/{retired}_unpair") is None
+    assert parse_channel_control_command(f"/{retired}_help") is None
 
 
 def test_channel_control_help_reply_is_shared_safe_plain_text(monkeypatch):
@@ -4824,8 +4831,8 @@ def test_channel_control_help_reply_is_shared_safe_plain_text(monkeypatch):
         "To connect this chat to an agent:\n"
         "1. Open https://console.example.test.\n"
         "2. Choose your agent, open Channels, and select Pair.\n"
-        "3. Send /clawdi_pair <code> here.\n\n"
-        "To disconnect this chat, send /clawdi_unpair."
+        "3. Send /iforge_pair <code> here.\n\n"
+        "To disconnect this chat, send /iforge_unpair."
     )
     command = channel_service.ChannelControlCommand(kind="help")
     result = channel_service.InboundBindingResult(binding=None, command_handled=True)
@@ -5196,7 +5203,7 @@ async def test_same_external_chat_id_is_isolated_across_channel_providers(
             "update_id": 401,
             "message": {
                 "message_id": 401,
-                "text": f"/clawdi_pair {pair_codes['telegram']}",
+                "text": f"/iforge_pair {pair_codes['telegram']}",
                 "chat": {"id": shared_chat_id, "type": "private"},
             },
         },
@@ -5204,7 +5211,7 @@ async def test_same_external_chat_id_is_isolated_across_channel_providers(
     discord = created_by_provider["discord"]
     await client.post(
         f"/v1/channels/discord/{discord['id']}/webhook",
-        headers={"x-clawdi-channel-secret": discord["webhook_secret"]},
+        headers={"x-iforge-channel-secret": discord["webhook_secret"]},
         json={
             "type": 2,
             "id": "discord-shared-msg",
@@ -5215,7 +5222,7 @@ async def test_same_external_chat_id_is_isolated_across_channel_providers(
             "authorizing_integration_owners": {"1": "shared-discord-sender"},
             "user": {"id": "shared-discord-sender"},
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair_codes["discord"]}],
             },
         },
@@ -5233,7 +5240,7 @@ async def test_same_external_chat_id_is_isolated_across_channel_providers(
             participant_alt=None,
             push_name=None,
             message_timestamp=1_700_000_000,
-            message_proto=whatsapp_text_message_proto(f"/clawdi_pair {pair_codes['whatsapp']}"),
+            message_proto=whatsapp_text_message_proto(f"/iforge_pair {pair_codes['whatsapp']}"),
         ),
     )
 

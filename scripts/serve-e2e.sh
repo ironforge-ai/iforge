@@ -28,7 +28,7 @@ BACKEND_DIR="$REPO_ROOT/backend"
 TEST_LABEL="serve_e2e"
 TEST_PORT="${TEST_PORT:-18765}"
 SCRATCH=$(mktemp -d -t clawdi-serve-e2e.XXXXXX)
-LOG_DIR=/tmp/clawdi-serve-e2e-last
+LOG_DIR=/tmp/iforge-serve-e2e-last
 rm -rf "$LOG_DIR"
 mkdir -p "$LOG_DIR"
 BACKEND_PID=""
@@ -219,7 +219,7 @@ UPLOAD_RESP="$LOG_DIR/project-upload.json"
 UPLOAD_HTTP=$(curl -s -o "$UPLOAD_RESP" -w '%{http_code}' \
   -X POST "http://127.0.0.1:$TEST_PORT/v1/projects/$PROJECT_ID/skills/upload" \
   -H "Authorization: Bearer $RAW_KEY" \
-  -H "X-Clawdi-Skill-Sync-Protocol: agent-authoritative-v1" \
+  -H "X-Iforge-Skill-Sync-Protocol: agent-authoritative-v1" \
   -F "skill_key=e2e-hello" \
   -F "file=@$TAR")
 rm -f "$TAR"

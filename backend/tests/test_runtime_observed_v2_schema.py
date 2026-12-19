@@ -13,7 +13,7 @@ from app.schemas.runtime_observed import HostedRuntimeObserved, HostedRuntimeObs
 
 def _payload() -> dict:
     return {
-        "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+        "schemaVersion": "iforge.hostedRuntimeObserved.v2",
         "reportedAt": "2026-07-13T00:00:00Z",
         "runtimeMode": "hosted",
         "status": "ok",
@@ -48,6 +48,15 @@ def test_runtime_observed_v2_is_strict_and_applied_is_complete() -> None:
     projected["applied"]["projectedProviderIds"] = ["target-specific"]
     with pytest.raises(ValidationError):
         adapter.validate_python(projected)
+
+
+def test_runtime_observed_v2_rejects_the_retired_schema_id() -> None:
+    """D-19 (b), no alias: the Literal accepts only the renamed id, so a runtime still posting
+    the retired spelling is refused instead of being quietly accepted."""
+    retired = _payload()
+    retired["schemaVersion"] = "clawdi.hostedRuntimeObserved.v2"
+    with pytest.raises(ValidationError):
+        TypeAdapter(HostedRuntimeObserved).validate_python(retired)
 
 
 def test_runtime_observed_v2_columns_come_from_applied_authority() -> None:
@@ -226,7 +235,7 @@ def test_unsupported_companion_kind_pattern_admits_a_well_formed_unknown_kind() 
 # equality is the whole reason this plan is ordered before the CLI emitter.
 # --------------------------------------------------------------------------
 
-_OBSERVED_CLI_PACKAGE_SPEC = "clawdi@1.2.3-test"
+_OBSERVED_CLI_PACKAGE_SPEC = "@iforge/cli@1.2.3-test"
 _OBSERVED_CLI_VERSION = "1.2.3-test"
 _OBSERVED_INSTANCE_ID = "iid-observed"
 _OBSERVED_SOURCE_REVISION = "b" * 64
@@ -240,7 +249,7 @@ _OBSERVED_REPORTED_AT = "2026-07-13T00:00:00Z"
 def _heartbeat_observed(*, unsupported: list[dict] | None = None) -> dict:
     """A v2 observation. `unsupported=None` omits the key entirely."""
     payload: dict = {
-        "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+        "schemaVersion": "iforge.hostedRuntimeObserved.v2",
         "reportedAt": _OBSERVED_REPORTED_AT,
         "runtimeMode": "hosted",
         "status": "ok",
@@ -358,7 +367,7 @@ async def test_observation_without_the_field_stores_byte_identical_diagnostics(
     diagnostics = await _stored_diagnostics(client, db_session, observed)
 
     assert diagnostics == {
-        "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+        "schemaVersion": "iforge.hostedRuntimeObserved.v2",
         "reportedAt": _OBSERVED_REPORTED_AT,
         "runtimeMode": "hosted",
         "status": "ok",

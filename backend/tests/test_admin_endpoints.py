@@ -763,7 +763,7 @@ async def test_admin_mint_lazy_creates_user(admin_client, db_session):
         json={"target_clerk_id": novel_clerk_id, "label": "first-deploy"},
     )
     assert r.status_code == 200, r.text
-    assert r.json()["raw_key"].startswith("clawdi_")
+    assert r.json()["raw_key"].startswith("iforge_")
 
     # User row was created with the right clerk_id, no email/name
     # (admin endpoint doesn't have those — JWT path will fill on
@@ -1252,7 +1252,7 @@ async def test_admin_fixed_managed_provider_invalidates_bound_runtime_on_manifes
             deployment_id="fixed-managed-provider-event",
             instance_id=f"instance-{uuid.uuid4().hex}",
             generation=1,
-            cli_package_spec="clawdi@1.2.3-test",
+            cli_package_spec="@iforge/cli@1.2.3-test",
             locale={"language": "en", "timezone": "UTC"},
             system={},
             live_sync={"enabled": False, "agents": []},
@@ -2075,7 +2075,7 @@ async def test_admin_deployment_provider_invalidates_only_bound_runtime_on_manif
                 deployment_id=state_deployment_id,
                 instance_id=f"instance-{uuid.uuid4().hex}",
                 generation=1,
-                cli_package_spec="clawdi@1.2.3-test",
+                cli_package_spec="@iforge/cli@1.2.3-test",
                 locale={"language": "en", "timezone": "UTC"},
                 system={},
                 live_sync={"enabled": False, "agents": []},
@@ -3356,7 +3356,7 @@ async def test_admin_agents_alias_registers_with_agent_id_and_runtime_state(
         "deployment_id": "dep-admin-agent-alias",
         "instance_id": "iid-admin-agent-alias",
         "generation": 7,
-        "cli_package_spec": "clawdi@1.2.3-test",
+        "cli_package_spec": "@iforge/cli@1.2.3-test",
         "locale": {"language": "en", "timezone": "America/Los_Angeles"},
         "system": {},
         "live_sync": {"enabled": False, "agents": []},
@@ -3542,7 +3542,7 @@ async def test_admin_runtime_secret_validation_redacts_plaintext(
             "deployment_id": "invalid-secret",
             "instance_id": "invalid-secret",
             "generation": 1,
-            "cli_package_spec": "clawdi@1.2.3-test",
+            "cli_package_spec": "@iforge/cli@1.2.3-test",
             "locale": {"language": "en", "timezone": "UTC"},
             "system": {},
             "runtimes": {
@@ -4350,6 +4350,28 @@ async def test_admin_key_survives_cors_preflight(admin_client):
         for value in preflight.headers.get("access-control-allow-headers", "").split(",")
     }
     assert "x-admin-key" in allowed
+
+
+@pytest.mark.asyncio
+async def test_cors_allows_the_iforge_headers_and_not_the_retired_ones(admin_client):
+    """D-16: the browser-facing allow-list names the renamed environment and token headers and no
+    retired `X-Clawdi-*` entry (no alias, so the preflight must refuse the retired names)."""
+    origin = settings.cors_origins[0]
+    preflight = await admin_client.options(
+        "/v1/admin/users",
+        headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": "x-iforge-environment-id,x-iforge-token",
+        },
+    )
+    assert preflight.status_code == 200, preflight.text
+    allowed = {
+        value.strip().lower()
+        for value in preflight.headers.get("access-control-allow-headers", "").split(",")
+    }
+    assert {"x-iforge-environment-id", "x-iforge-token"} <= allowed
+    assert not [name for name in allowed if name.startswith("x-clawdi-")]
 
 
 @pytest.mark.parametrize("days", [1, 30, 365])

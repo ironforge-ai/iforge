@@ -43,7 +43,7 @@ describe("wallet status command", () => {
 
 		expect(calls.sort()).toEqual(["binding", "wallet"]);
 		expect(JSON.parse(output[0] ?? "")).toMatchObject({
-			schemaVersion: "clawdi.walletStatus.v2",
+			schemaVersion: "iforge.walletStatus.v2",
 			balanceUsd: "12.50",
 			x402PaymentStatus: "idle",
 			x402PaymentAttempt: null,

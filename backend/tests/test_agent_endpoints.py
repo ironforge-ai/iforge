@@ -21,7 +21,7 @@ from tests.conftest import create_env_with_project
 
 _DEPRECATED_HOSTED_FIELDS = {"hosted_managed", "hosted_deployment_id"}
 _TEST_LOCALE = {"language": "en", "timezone": "UTC"}
-_TEST_CLI_PACKAGE_SPEC = "clawdi@1.2.3-test"
+_TEST_CLI_PACKAGE_SPEC = "@iforge/cli@1.2.3-test"
 _TEST_SYSTEM = {}
 
 
@@ -291,7 +291,7 @@ async def test_connected_agent_machine_fence_activates_and_rotates_on_rebind(
         ).status_code == 204
         legacy_wrong = await client.post(
             f"/v1/agents/{legacy_id}/sync-heartbeat",
-            headers={"X-Clawdi-Machine-Id": "wrong-machine"},
+            headers={"X-Iforge-Machine-Id": "wrong-machine"},
             json={"queue_depth": 0},
         )
         assert legacy_wrong.status_code == 403
@@ -299,7 +299,7 @@ async def test_connected_agent_machine_fence_activates_and_rotates_on_rebind(
 
         current = await client.post(
             "/v1/agents",
-            headers={"X-Clawdi-Machine-Id": "current-machine"},
+            headers={"X-Iforge-Machine-Id": "current-machine"},
             json=_agent_body("current-machine"),
         )
         assert current.status_code == 200, current.text
@@ -308,7 +308,7 @@ async def test_connected_agent_machine_fence_activates_and_rotates_on_rebind(
         assert env is not None
         assert env.machine_fence_required is True
 
-        for headers in ({}, {"X-Clawdi-Machine-Id": "stale-machine"}):
+        for headers in ({}, {"X-Iforge-Machine-Id": "stale-machine"}):
             rejected = await client.post(
                 f"/v1/agents/{current_id}/sync-heartbeat",
                 headers=headers,
@@ -319,7 +319,7 @@ async def test_connected_agent_machine_fence_activates_and_rotates_on_rebind(
         assert (
             await client.post(
                 f"/v1/agents/{current_id}/sync-heartbeat",
-                headers={"X-Clawdi-Machine-Id": "current-machine"},
+                headers={"X-Iforge-Machine-Id": "current-machine"},
                 json={"queue_depth": 0},
             )
         ).status_code == 204
@@ -328,13 +328,13 @@ async def test_connected_agent_machine_fence_activates_and_rotates_on_rebind(
         second_body["agent_type"] = "claude_code"
         second = await client.post(
             "/v1/agents",
-            headers={"X-Clawdi-Machine-Id": "current-machine"},
+            headers={"X-Iforge-Machine-Id": "current-machine"},
             json=second_body,
         )
         assert second.status_code == 200, second.text
         batch = await client.post(
             "/v1/sessions/batch",
-            headers={"X-Clawdi-Machine-Id": "current-machine"},
+            headers={"X-Iforge-Machine-Id": "current-machine"},
             json={
                 "sessions": [
                     {
@@ -363,13 +363,13 @@ async def test_connected_agent_machine_fence_activates_and_rotates_on_rebind(
 
         rebound = await client.post(
             f"/v1/agents/{current_id}/rebind",
-            headers={"X-Clawdi-Machine-Id": "replacement-machine"},
+            headers={"X-Iforge-Machine-Id": "replacement-machine"},
             json=_agent_body("replacement-machine"),
         )
         assert rebound.status_code == 200, rebound.text
         old_machine = await client.post(
             f"/v1/agents/{current_id}/sync-heartbeat",
-            headers={"X-Clawdi-Machine-Id": "current-machine"},
+            headers={"X-Iforge-Machine-Id": "current-machine"},
             json={"queue_depth": 0},
         )
         assert old_machine.status_code == 403
@@ -377,7 +377,7 @@ async def test_connected_agent_machine_fence_activates_and_rotates_on_rebind(
         assert (
             await client.post(
                 f"/v1/agents/{current_id}/sync-heartbeat",
-                headers={"X-Clawdi-Machine-Id": "replacement-machine"},
+                headers={"X-Iforge-Machine-Id": "replacement-machine"},
                 json={"queue_depth": 0},
             )
         ).status_code == 204
@@ -410,9 +410,9 @@ async def test_connected_agent_machine_fence_covers_session_write_routes(
     monkeypatch.setattr(settings, "llm_api_key", "test-key")
     restore_auth = _set_oauth_cli_auth(seed_user)
     registration_machine_id = "current-machine" if fenced else "legacy-machine"
-    registration_headers = {"X-Clawdi-Machine-Id": registration_machine_id} if fenced else {}
+    registration_headers = {"X-Iforge-Machine-Id": registration_machine_id} if fenced else {}
     request_headers = (
-        {"X-Clawdi-Machine-Id": request_machine_id} if request_machine_id is not None else {}
+        {"X-Iforge-Machine-Id": request_machine_id} if request_machine_id is not None else {}
     )
     suffix = uuid.uuid4().hex
     snapshot_id = f"fence-snapshot-{suffix}"
@@ -590,7 +590,7 @@ async def test_agent_and_environment_routes_share_non_deprecated_payloads(
     await db_session.commit()
     source_revision = "a" * 64
     observed = {
-        "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+        "schemaVersion": "iforge.hostedRuntimeObserved.v2",
         "reportedAt": datetime.now(UTC).isoformat(),
         "runtimeMode": "hosted",
         "status": "ok",

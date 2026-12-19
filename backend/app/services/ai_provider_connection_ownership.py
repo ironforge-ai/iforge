@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.ai_provider import AiProvider
 from app.models.hosted_runtime import HostedRuntimeState
 from app.models.session import AgentEnvironment
-from app.schemas.runtime import validate_hosted_runtime_desired_state
+from app.schemas.runtime import CLI_PACKAGE_SPEC_PREFIX, validate_hosted_runtime_desired_state
 from app.schemas.runtime_observation import (
     RuntimeDriftBindingRequest,
     RuntimeDriftObservationHead,
@@ -27,6 +27,10 @@ from app.services.app_setting_registry import (
 from app.services.app_settings import AppSettingUnavailable, resolve_app_setting
 from app.services.runtime_drift_summary import read_runtime_drift_summaries
 from app.services.runtime_source import expected_runtime_bundle_v2_etag
+
+
+def _cli_package_spec(version: str) -> str:
+    return f"{CLI_PACKAGE_SPEC_PREFIX}{version}"
 
 
 async def require_connection_ownership_migration(
@@ -123,7 +127,7 @@ async def require_connection_ownership_migration(
                 or head.freshness_deadline <= summaries.observed_at
                 or head.health != "ok"
                 or head.diagnostics.active_cli_version not in versions
-                or state.cli_package_spec != f"clawdi@{head.diagnostics.active_cli_version}"
+                or state.cli_package_spec != _cli_package_spec(head.diagnostics.active_cli_version)
                 or authority.instance_id != state.instance_id
                 or applied.instance_id != authority.instance_id
                 or applied.source_revision != authority.source_revision
@@ -175,7 +179,7 @@ async def require_custom_provider_cli(
         versions = await resolve_app_setting(db, SUPPORTED_CUSTOM_PROVIDER_CLI_VERSIONS_SPEC)
     except AppSettingUnavailable as exc:
         raise HTTPException(409, "Custom provider initialization is not enabled") from exc
-    if cli_package_spec not in {f"clawdi@{version}" for version in versions}:
+    if cli_package_spec not in {_cli_package_spec(version) for version in versions}:
         raise HTTPException(409, "Custom providers require a qualified CLI release")
 
 
@@ -197,7 +201,7 @@ def qualified_applied_runtime_evidence(
         or applied is None
         or head.captured_at > observed_at
         or head.diagnostics.active_cli_version not in versions
-        or state.cli_package_spec != f"clawdi@{head.diagnostics.active_cli_version}"
+        or state.cli_package_spec != _cli_package_spec(head.diagnostics.active_cli_version)
         or applied.instance_id != state.instance_id
         or applied.generation != generation
         or head.runtime_identity.generation != generation

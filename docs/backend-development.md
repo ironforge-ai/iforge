@@ -618,14 +618,14 @@ volume was likely stamped by another branch; reset it with
 For the default dev database:
 
 ```bash
-psql postgresql://clawdi:clawdi_dev@localhost:5433/clawdi
+psql postgresql://iforge:iforge_dev@localhost:5433/iforge
 ```
 
 That command requires the `psql` client on your host. If it is not installed,
 use the repo's compose service instead:
 
 ```bash
-docker compose exec postgres psql -U clawdi -d iforge
+docker compose exec postgres psql -U iforge -d iforge
 ```
 
 For a custom async SQLAlchemy URL, strip the `+asyncpg` driver when invoking
@@ -807,6 +807,11 @@ another scope still granted to the client. Issue tokens with the remaining scope
 for subsequent calls. Additive grants preserve existing tokens whose scopes
 remain authorized. This behavior comes from the per-request grant check in
 [`platform_workload_auth.py`](../backend/app/services/platform_workload_auth.py).
+
+Workload access tokens carry the issuer `PLATFORM_WORKLOAD_ISSUER` (default
+`iforge-cloud-platform`) and the audience `iforge-cloud-platform-admin`. A token
+minted for any other audience, including the retired pre-rename audience, is
+rejected; no alias is accepted.
 
 With the Docker test runner available, verify these contracts:
 

@@ -176,7 +176,7 @@ export async function doctor(opts: { json?: boolean } = {}) {
 
 	if (wantsJson(opts)) {
 		emit({
-			schemaVersion: "clawdi.doctor.v2",
+			schemaVersion: "iforge.doctor.v2",
 			status: failed === 0 ? "ok" : "error",
 			checks,
 			failed,

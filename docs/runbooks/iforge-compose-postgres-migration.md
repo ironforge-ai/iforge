@@ -13,6 +13,26 @@ start doing so. Both live in this document, as prose, for an operator who has
 decided to run them — because putting a destructive statement about somebody
 else's production data behind a `git pull` is not a migration strategy.
 
+## The development compose file
+
+The repository's own development stack (`docker-compose.yml` at the repo root)
+is the one place this runbook does not apply. Its defaults are now the project
+`iforge-dev`, the database and role `iforge` and the password `iforge_dev`, and
+`backend/.env.example`'s `DATABASE_URL` names the same identity. Development
+data is disposable, so there is nothing to move: a stack started before this
+change keeps its old role and volume, and the way to join the new identity is
+to recreate it.
+
+```bash
+docker compose down -v
+docker compose up -d postgres
+pdm migrate
+```
+
+`down -v` deletes the data volume. That is the intended outcome for a
+development database; if you want the old contents, dump them first. Use the
+procedure below only for a stack whose data you must keep.
+
 ## What the repository change did — and did not do
 
 | Kind of site | What moved | What it does to a running stack |

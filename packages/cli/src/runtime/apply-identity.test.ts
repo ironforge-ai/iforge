@@ -115,11 +115,15 @@ describe("runtime apply identity", () => {
 		const path = contextFile(root);
 		const parsed: Record<string, unknown> = JSON.parse(readFileSync(path, "utf-8"));
 		parsed.schemaVersion = "clawdi.runtimeContext.v2";
-		parsed.cliPackageSpec = "clawdi@1.2.3-test";
+		parsed.cliPackageSpec = "@iforge/cli@1.2.3-test";
 		writeFileSync(path, JSON.stringify(parsed));
 		expect(readRuntimeApplyContext(path).identity.generation).toBe(8);
 
-		parsed.cliPackageSpec = "/usr/local/share/clawdi/bootstrap/clawdi-local.tgz";
+		parsed.cliPackageSpec = "/usr/local/share/iforge/bootstrap/iforge-local.tgz";
+		writeFileSync(path, JSON.stringify(parsed));
+		expect(() => readRuntimeApplyContext(path)).toThrow(/invalid runtime context file/);
+
+		parsed.cliPackageSpec = "clawdi@1.2.3-test";
 		writeFileSync(path, JSON.stringify(parsed));
 		expect(() => readRuntimeApplyContext(path)).toThrow(/invalid runtime context file/);
 	});

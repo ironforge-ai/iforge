@@ -74,6 +74,7 @@ run_on_host() {
 	python3 "$repo_root/scripts/check_rebrand_carveouts.py"
 	python3 "$repo_root/scripts/check_rebrand_coexistence.py"
 	python3 "$repo_root/scripts/check_rebrand_residual.py"
+	python3 "$repo_root/scripts/check_rebrand_inventory.py"
 	# P33-23 wired this guard in beside its four siblings. It was an orphan: it passed when
 	# run and nothing ran it. apps/web/src/routes/__root.icons.test.ts asserts a strict
 	# superset of its properties, so the case for keeping it is not property coverage -- it

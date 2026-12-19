@@ -56,7 +56,7 @@ export async function agentPluginsList(
 		if (result.plugins.some((plugin) => plugin.convergence === "failed")) process.exitCode = 1;
 		if (opts.json) {
 			emit({
-				schemaVersion: "clawdi.agentPluginsList.v1",
+				schemaVersion: "iforge.agentPluginsList.v1",
 				agent_id: agentId,
 				...result,
 			});
@@ -137,7 +137,7 @@ export async function agentPluginsInstall(
 		);
 		if (opts.json) {
 			emit({
-				schemaVersion: "clawdi.agentPluginsInstall.v1",
+				schemaVersion: "iforge.agentPluginsInstall.v1",
 				status: "accepted",
 				...result,
 			});
@@ -174,7 +174,7 @@ export async function agentPluginsRemove(
 		);
 		if (opts.json) {
 			emit({
-				schemaVersion: "clawdi.agentPluginsRm.v1",
+				schemaVersion: "iforge.agentPluginsRm.v1",
 				status: "accepted",
 				...result,
 			});

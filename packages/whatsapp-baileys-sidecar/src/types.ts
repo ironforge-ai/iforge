@@ -40,13 +40,13 @@ export type PairingStatus = {
 };
 
 export type SidecarCapabilities = {
-	schemaVersion: "clawdi.whatsapp.sidecar-capabilities.v1";
+	schemaVersion: "iforge.whatsapp.sidecar-capabilities.v1";
 	pairing: readonly ["qr", "code", "cancel", "logout", "retry", "recover"];
 	rawProviderAccess: false;
 };
 
 export const SIDECAR_CAPABILITIES: SidecarCapabilities = {
-	schemaVersion: "clawdi.whatsapp.sidecar-capabilities.v1",
+	schemaVersion: "iforge.whatsapp.sidecar-capabilities.v1",
 	pairing: ["qr", "code", "cancel", "logout", "retry", "recover"],
 	rawProviderAccess: false,
 };

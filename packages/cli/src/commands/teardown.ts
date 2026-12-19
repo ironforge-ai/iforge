@@ -51,7 +51,7 @@ async function teardownTargets(opts: TeardownOptions, localTargets?: AgentType[]
 	}
 	if (targets.length === 0) {
 		p.outro(chalk.gray("Nothing to tear down."));
-		commandResult(opts.json && !opts.silentResult, "clawdi.teardown.v1", {
+		commandResult(opts.json && !opts.silentResult, "iforge.teardown.v1", {
 			status: "nothing_to_teardown",
 			agents: [],
 		});
@@ -67,7 +67,7 @@ async function teardownTargets(opts: TeardownOptions, localTargets?: AgentType[]
 		});
 		if (!ok) {
 			p.outro(chalk.gray("Cancelled."));
-			commandResult(opts.json && !opts.silentResult, "clawdi.teardown.v1", {
+			commandResult(opts.json && !opts.silentResult, "iforge.teardown.v1", {
 				status: "cancelled",
 				agents: [],
 			});
@@ -88,7 +88,7 @@ async function teardownTargets(opts: TeardownOptions, localTargets?: AgentType[]
 	}
 
 	p.outro(chalk.green("✓ Teardown complete"));
-	commandResult(opts.json && !opts.silentResult, "clawdi.teardown.v1", {
+	commandResult(opts.json && !opts.silentResult, "iforge.teardown.v1", {
 		status: "completed",
 		agents,
 	});

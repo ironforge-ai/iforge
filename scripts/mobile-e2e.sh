@@ -20,7 +20,7 @@ USAGE
 fail() { echo "mobile-e2e: $*" >&2; exit 1; }
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 apk=
-avd=clawdi-preview
+avd=iforge-preview
 output=
 maestro_archive=
 while (( $# )); do

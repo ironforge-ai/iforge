@@ -34,7 +34,7 @@ Examples:
   $ iforge pull                          Mirror sessions for the registered agent(s)
   $ iforge pull --modules sessions
   $ iforge pull --agent claude_code --dry-run
-  $ iforge pull --all --json              Output clawdi.pull.v1 with per-agent counts, totals, and errors
+  $ iforge pull --all --json              Output iforge.pull.v1 with per-agent counts, totals, and errors
   $ iforge pull --modules skills --project @alice/engineering --agent codex`,
 		)
 		.action(async (opts) => {

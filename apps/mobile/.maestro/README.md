@@ -12,7 +12,7 @@ JAVA_HOME=/path/to/jdk scripts/mobile-e2e.sh --apk /path/to/development.apk
 
 Java 17+, KVM access, an Android SDK with emulator/platform-tools/build-tools, and an
 existing AVD are required. Set `ANDROID_SDK_ROOT` and `ANDROID_AVD_HOME` for
-other locations; `--avd` defaults to `clawdi-preview`. No SDK/AVD is created,
+other locations; `--avd` defaults to `iforge-preview`. No SDK/AVD is created,
 and no native build is run by the script. An EAS `preview`/`production` binary
 cannot use fixture authentication; an APK without `expo-dev-client` is also rejected before starting processes.
 

@@ -271,7 +271,7 @@ async def test_real_http_runtime_watch(db_session, seed_user, monkeypatch, conne
     if connected:
         agent.connected_agent_registered_at = datetime.now(UTC)
         agent.machine_fence_required = True
-    runtime_token, owner_token = ["clawdi_" + secrets.token_hex(24) for _ in range(2)]
+    runtime_token, owner_token = ["iforge_" + secrets.token_hex(24) for _ in range(2)]
     for token, bound, scopes in [
         (
             runtime_token,
@@ -513,10 +513,10 @@ async def test_connected_snapshot_requires_owned_registered_machine_identity(db_
         assert (await client.get("/v1/runtime/vaults", params=params)).status_code == 403
         assert (
             await client.get(
-                "/v1/runtime/vaults", params=params, headers={"X-Clawdi-Machine-Id": "wrong"}
+                "/v1/runtime/vaults", params=params, headers={"X-Iforge-Machine-Id": "wrong"}
             )
         ).status_code == 403
-        headers = {"X-Clawdi-Machine-Id": agent.machine_id}
+        headers = {"X-Iforge-Machine-Id": agent.machine_id}
         metadata = await client.get("/v1/runtime/vaults", params=params, headers=headers)
         assert metadata.status_code == 200, metadata.text
         material = await client.post(

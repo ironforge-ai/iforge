@@ -53,7 +53,7 @@ const goldenPath = resolve(
 	"../../../../test-fixtures/runtime-bundle-v2.golden.json",
 );
 const EXPECTED_GOLDEN_SOURCE_REVISION =
-	"a477a6cf87a5632571f9127123288031e366c291fb7b87df29732544e5a885d1";
+	"dadff4f7999d32338e3e307005a7c9c3af567fb614729d0b66624c2627b222d4";
 const originalEnv = { ...process.env };
 const originalFetch = globalThis.fetch;
 const roots: string[] = [];
@@ -255,6 +255,31 @@ describe("hosted runtime bundle v2", () => {
 		expect(resolveRuntimeApplyGeneration(load.manifest)).toBe(2);
 	});
 
+	test("refuses a bundle or manifest that still carries the retired schema ids (D-19 (b), no alias)", () => {
+		const golden = readFileSync(goldenPath, "utf-8");
+		expect(() => parseHostedBundle(JSON.parse(golden))).not.toThrow();
+
+		const retiredBundle = golden.replace(
+			"iforge.hosted-runtime.bundle.v2",
+			"clawdi.hosted-runtime.bundle.v2",
+		);
+		expect(retiredBundle).not.toBe(golden);
+		expect(() => parseHostedBundle(JSON.parse(retiredBundle))).toThrow();
+
+		const retiredManifest = golden.replace(
+			"iforge.hosted-runtime.manifest.v1",
+			"clawdi.hosted-runtime.manifest.v1",
+		);
+		expect(retiredManifest).not.toBe(golden);
+		expect(() => parseHostedBundle(JSON.parse(retiredManifest))).toThrow();
+	});
+
+	test("the bundle media type is the iforge vendor type", () => {
+		expect(HOSTED_RUNTIME_BUNDLE_V2_MEDIA_TYPE).toBe(
+			"application/vnd.iforge.runtime-bundle.v2+json",
+		);
+	});
+
 	test("accepts the hosted-emitted gateway secret contract before projecting channels", () => {
 		const raw = JSON.parse(readFileSync(goldenPath, "utf-8")) as unknown;
 		const load = parseHostedBundle(raw);
@@ -371,8 +396,8 @@ describe("hosted runtime bundle v2", () => {
 			.parse(JSON.parse(projected.secretValues?.[credentialRef] ?? "null"));
 		expect(projectedCreds).toMatchObject({
 			additionalData: {
-				"clawdi.managedWhatsAppSocket": {
-					schemaVersion: "clawdi.managedWhatsAppSocket.v1",
+				"iforge.managedWhatsAppSocket": {
+					schemaVersion: "iforge.managedWhatsAppSocket.v1",
 				},
 			},
 		});
@@ -460,9 +485,9 @@ describe("hosted runtime bundle v2", () => {
 			...raw,
 			manifest: {
 				...manifest,
-				clawdiCli: {
-					source: "npm:clawdi",
-					packageSpec: "clawdi@1.2.5-test",
+				iforgeCli: {
+					source: "npm:@iforge/cli",
+					packageSpec: "@iforge/cli@1.2.5-test",
 					registry: "https://registry.npmjs.org",
 				},
 				mcp: {
@@ -810,7 +835,7 @@ describe("hosted runtime bundle v2", () => {
 		if (!load.sourceRevision) throw new Error("expected runtime source revision");
 		writeRuntimeAppliedState(
 			{
-				schemaVersion: "clawdi.runtimeAppliedState.v2",
+				schemaVersion: "iforge.runtimeAppliedState.v2",
 				appliedAt: new Date().toISOString(),
 				instanceId: load.manifest.instanceId,
 				etag: load.etag ?? `"sha256:${load.sourceRevision}"`,
@@ -1217,7 +1242,7 @@ describe("hosted runtime bundle v2", () => {
 				...raw,
 				manifest: {
 					...manifest,
-					schemaVersion: "clawdi.hosted-runtime.manifest.v2",
+					schemaVersion: "iforge.hosted-runtime.manifest.v2",
 					manifestETag: '"manifest-7"',
 					applyReceiptId: "apply-receipt-0007",
 					bootNonce: "boot-nonce-000007",
@@ -1254,14 +1279,14 @@ describe("hosted runtime bundle v2", () => {
 				const headers = new Headers(init?.headers);
 				expect(headers.get("accept")).toBe(HOSTED_RUNTIME_BUNDLE_V2_MEDIA_TYPE);
 				expect(headers.get("if-none-match")).toBe('"bundle-1"');
-				expect(headers.get("x-clawdi-runtime-capabilities")).toBe(
+				expect(headers.get("x-iforge-runtime-capabilities")).toBe(
 					"agent-plugins-manifest-v1, provider-identity-v1, agent-plugin-github-release-source-v1",
 				);
-				expect(headers.get("x-clawdi-agent-plugin-proof")).toBeNull();
-				expect(headers.get("x-clawdi-runtime-generation")).toBeNull();
-				expect(headers.get("x-clawdi-runtime-manifest-etag")).toBeNull();
-				expect(headers.get("x-clawdi-runtime-apply-receipt-id")).toBeNull();
-				expect(headers.get("x-clawdi-runtime-boot-nonce")).toBeNull();
+				expect(headers.get("x-iforge-agent-plugin-proof")).toBeNull();
+				expect(headers.get("x-iforge-runtime-generation")).toBeNull();
+				expect(headers.get("x-iforge-runtime-manifest-etag")).toBeNull();
+				expect(headers.get("x-iforge-runtime-apply-receipt-id")).toBeNull();
+				expect(headers.get("x-iforge-runtime-boot-nonce")).toBeNull();
 				return new Response(null, { status: 304, headers: { etag: '"bundle-1"' } });
 			},
 			{ preconnect: () => undefined },
@@ -1428,7 +1453,7 @@ describe("hosted runtime bundle v2", () => {
 		});
 
 		if (!("manifest" in loaded)) throw new Error(JSON.stringify(loaded));
-		expect(loaded.manifest.clawdiCli?.packageSpec).toBe("clawdi@1.2.3-test");
+		expect(loaded.manifest.iforgeCli?.packageSpec).toBe("@iforge/cli@1.2.3-test");
 	});
 
 	test("rejects a bundle whose HTTP validator does not name its source revision", async () => {

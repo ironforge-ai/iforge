@@ -790,7 +790,7 @@ describe("runtime manifest datasource", () => {
 					: {},
 			);
 			expect(JSON.stringify(runConfig)).not.toContain("OPENAI_API_KEY");
-			expect(JSON.stringify(runConfig)).not.toContain("clawdi-egress-placeholder");
+			expect(JSON.stringify(runConfig)).not.toContain("iforge-egress-placeholder");
 			expect(runConfig.secretFilePath).toBeNull();
 			const runtimeUnit = runtimeName === "openclaw" ? "openclaw-gateway" : "hermes-gateway";
 			const runtimeUnitEnv = readSystemdEnvFile(paths, runtimeUnit);

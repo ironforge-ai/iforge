@@ -82,7 +82,7 @@ async def runtime(db_session, seed_user):
                 generation=1,
                 source_revision=REVISION,
                 source_revision_contract=runtime_source_contract_revision(),
-                cli_package_spec="clawdi@1.2.3",
+                cli_package_spec="@iforge/cli@1.2.3",
                 locale={},
                 system={},
                 runtimes={},
@@ -117,7 +117,7 @@ async def observe(
 ):
     payload = RuntimeObservationEventV2.model_validate(
         {
-            "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+            "schemaVersion": "iforge.hostedRuntimeObserved.v2",
             "reportedAt": captured_at,
             "capturedAt": captured_at,
             "runtimeMode": "hosted",

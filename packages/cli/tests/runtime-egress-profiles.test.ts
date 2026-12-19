@@ -1,11 +1,31 @@
 import { describe, expect, it } from "bun:test";
-import { egressProfileSchema, secretRefSchema } from "../src/runtime/egress-profiles";
+import {
+	buildEgressProfileBundle,
+	egressProfileBundleSchema,
+	egressProfileSchema,
+	secretRefSchema,
+} from "../src/runtime/egress-profiles";
 import { hostedManifestEgressProfiles } from "../src/runtime/hosted-egress-profiles";
 
 const providerProfiles = (profiles: ReturnType<typeof hostedManifestEgressProfiles>["profiles"]) =>
 	profiles.filter((profile) => profile.owner === "provider-projection");
 
 describe("runtime egress profile schema", () => {
+	it("writes the profiles bundle under the iforge schema id and refuses the retired one", () => {
+		const bundle = buildEgressProfileBundle({
+			generatedAt: "2026-12-18T00:00:00Z",
+			generation: 1,
+			instanceId: "iid_test",
+		});
+		expect(bundle.schemaVersion).toBe("iforge.egressProfiles.v1");
+		expect(egressProfileBundleSchema.safeParse(bundle).success).toBe(true);
+		// No alias: the retired id is not accepted by the reader.
+		expect(
+			egressProfileBundleSchema.safeParse({ ...bundle, schemaVersion: "clawdi.egressProfiles.v1" })
+				.success,
+		).toBe(false);
+	});
+
 	it("shares canonical secretRef semantics with hosted MCP resources", () => {
 		for (const value of ["secret://provider.default.apiKey", "secret://runtime/auth-token"]) {
 			expect(secretRefSchema.safeParse(value).success).toBe(true);
@@ -108,12 +128,12 @@ describe("runtime egress profile schema", () => {
 					scheme: "wss",
 					host: "web.whatsapp.com",
 					path: { type: "equals", value: "/ws/chat" },
-					headers: { "x-clawdi-whatsapp-link-capability": { type: "exists" } },
+					headers: { "x-iforge-whatsapp-link-capability": { type: "exists" } },
 				},
 				rewrite: {
 					upstreamBaseUrl: "wss://cloud-api.test/v1/channels/whatsapp/baileys",
 					preservePath: false,
-					removeHeaders: ["x-clawdi-whatsapp-link-capability"],
+					removeHeaders: ["x-iforge-whatsapp-link-capability"],
 				},
 			}).success,
 		).toBe(true);
@@ -216,7 +236,7 @@ describe("runtime egress profile schema", () => {
 					headers: {
 						authorization: {
 							type: "equals",
-							value: "clawdi-egress-placeholder",
+							value: "iforge-egress-placeholder",
 							prefix: "Bearer ",
 						},
 					},
@@ -322,7 +342,7 @@ describe("runtime egress profile schema", () => {
 				headers: {
 					authorization: {
 						type: "equals",
-						value: "clawdi-egress-placeholder",
+						value: "iforge-egress-placeholder",
 						prefix: "Bearer ",
 					},
 				},

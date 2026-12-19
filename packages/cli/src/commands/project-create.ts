@@ -29,7 +29,7 @@ export async function projectCreateCommand(
 		}),
 	);
 	if (opts.json) {
-		emit({ schemaVersion: "clawdi.projectCreate.v1", status: "created", project });
+		emit({ schemaVersion: "iforge.projectCreate.v1", status: "created", project });
 		return;
 	}
 

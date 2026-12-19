@@ -52,20 +52,20 @@ function serviceFixture(
 	const calls: string[] = [];
 	const invocations: Array<{ path: string; args: readonly string[]; env?: NodeJS.ProcessEnv }> = [];
 	const state = {
-		detectionSchema: "clawdi.agentDetection.v1" as string | undefined,
+		detectionSchema: "iforge.agentDetection.v1" as string | undefined,
 		authStatusSchema: "iforge.authStatus.v1" as string | undefined,
 		cliVersion: "1.2.0",
 		nativeVersion: null as string | null,
 		bootstrapStatus: "failed",
 		nativeUpdateMode: "local-self-update",
 		nativeCommands: ["uninstall"],
-		capabilitiesSchema: "clawdi.capabilities.v1",
+		capabilitiesSchema: "iforge.capabilities.v1",
 		changeVersionDuringDoctor: false,
 		daemonVersion: "1.2.0",
 		live: false,
 		executable: join(resourcesPath, "native", cliName),
 		excludedProjects: [] as string[],
-		ticketSchema: "clawdi.desktopSession.v1",
+		ticketSchema: "iforge.desktopSession.v1",
 		revokeFailed: false,
 		ticketTtl: 60,
 		failUninstall: false,
@@ -104,7 +104,7 @@ function serviceFixture(
 				if (["installed", "upgraded", "already-current"].includes(state.bootstrapStatus))
 					seedNative("0.16.8");
 				result = {
-					schemaVersion: "clawdi.nativeBootstrap.v1",
+					schemaVersion: "iforge.nativeBootstrap.v1",
 					status: state.bootstrapStatus,
 					launcher,
 				};
@@ -121,7 +121,7 @@ function serviceFixture(
 						for (const line of output.split("\n")) options?.onStderrLine?.(line);
 					});
 				result = {
-					schemaVersion: "clawdi.desktopLogin.v1",
+					schemaVersion: "iforge.desktopLogin.v1",
 					status: loginProgress ? "authenticated" : "cancelled",
 					user: { id: "fixture" },
 				};
@@ -143,7 +143,7 @@ function serviceFixture(
 				break;
 			case "agent reconnect --json":
 				result = {
-					schemaVersion: "clawdi.agentReconnectCandidates.v1",
+					schemaVersion: "iforge.agentReconnectCandidates.v1",
 					agents: [
 						{
 							id: "dsh-agent",
@@ -178,7 +178,7 @@ function serviceFixture(
 				break;
 			case "auth desktop-sign-out --session-id sess_fixture --json":
 				if (state.revokeFailed) throw new Error("private fixture error");
-				result = { schemaVersion: "clawdi.desktopSignOut.v1", status: "revoked" };
+				result = { schemaVersion: "iforge.desktopSignOut.v1", status: "revoked" };
 				break;
 			case "auth status --json":
 				result = {
@@ -195,7 +195,7 @@ function serviceFixture(
 				}
 				// A stopped installed unit has no live health to identify its old path.
 				result = {
-					schemaVersion: "clawdi.daemonDoctor.v2",
+					schemaVersion: "iforge.daemonDoctor.v2",
 					cli_version: _command === launcher ? state.nativeVersion : state.cliVersion,
 					singleton_unit_installed: true,
 					singleton_unit_running: state.live,
@@ -221,7 +221,7 @@ function serviceFixture(
 			case "uninstall --yes --remove-cli --json":
 			case "uninstall --yes --json":
 				if (state.failUninstall) throw new Error("fixture private cleanup error");
-				result = { schemaVersion: "clawdi.uninstall.v1", status: "completed", steps: [] };
+				result = { schemaVersion: "iforge.uninstall.v1", status: "completed", steps: [] };
 				break;
 			case "daemon uninstall":
 				if (state.failUninstall) throw new Error("fixture service failure");
@@ -327,7 +327,13 @@ test("accepts dsh detection and reconnect candidates from the CLI", async () => 
 	]);
 });
 
-test.each([undefined, "clawdi.agentDetection.v2"])(
+test("rejects agent detection that carries the retired schema id", async () => {
+	const { service, state } = serviceFixture();
+	state.detectionSchema = "clawdi.agentDetection.v1";
+	await expect(service.detectAgents()).rejects.toThrow("invalid agent detection data");
+});
+
+test.each([undefined, "iforge.agentDetection.v2"])(
 	"rejects agent detection with unsupported schema %s",
 	async (schemaVersion) => {
 		const { service, state } = serviceFixture();
@@ -420,7 +426,7 @@ test("Desktop treats OAuth access denial as cancellation", async () => {
 });
 
 const deviceProgress = {
-	schemaVersion: "clawdi.desktopLogin.progress.v1",
+	schemaVersion: "iforge.desktopLogin.progress.v1",
 	verificationUri: "https://accounts.example.test/device?user_code=ABCD-EFGH",
 	userCode: "ABCD-EFGH",
 	expiresAt: "2026-10-07T22:00:00.000Z",
@@ -496,7 +502,7 @@ test("Desktop rejects unsupported ticket contracts and TTLs", async () => {
 	await expect(service.createDashboardSession()).rejects.toThrow(
 		"Couldn't create a Desktop session",
 	);
-	state.ticketSchema = "clawdi.desktopSession.v1";
+	state.ticketSchema = "iforge.desktopSession.v1";
 	for (const ttl of [0, -1, 61, Number.NaN]) {
 		state.ticketTtl = ttl;
 		await expect(service.createDashboardSession()).rejects.toThrow(
@@ -587,6 +593,19 @@ test("does not adopt a CLI whose capabilities report another update owner", asyn
 	expect(await service.usesNativeCli()).toBe(false);
 });
 
+test("adopts a native CLI whose capabilities carry the iforge schema id", async () => {
+	const { service, seedNative } = serviceFixture();
+	seedNative("1.0.0");
+	expect(await service.usesNativeCli()).toBe(true);
+});
+
+test("does not adopt a native CLI whose capabilities carry the retired schema id", async () => {
+	const { service, state, seedNative } = serviceFixture();
+	seedNative("1.0.0");
+	state.capabilitiesSchema = "clawdi.capabilities.v1";
+	expect(await service.usesNativeCli()).toBe(false);
+});
+
 test("native daemon reconciliation follows current after a CLI self-update", async () => {
 	const { service, state, seedNative, launcher, calls } = serviceFixture();
 	seedNative("0.16.8");
@@ -624,7 +643,7 @@ test("retries identity and doctor once when the native launcher advances", async
 test("unknown native contract majors keep the Update Desktop error through sanitization", async () => {
 	const { service, state, seedNative } = serviceFixture();
 	seedNative("0.16.9");
-	state.ticketSchema = "clawdi.desktopSession.v2";
+	state.ticketSchema = "iforge.desktopSession.v2";
 	await expect(service.createDashboardSession()).rejects.toThrow("Update iforge Desktop");
 	state.authStatusSchema = "iforge.authStatus.v2";
 	await expect(service.bootstrapState()).rejects.toThrow("Update iforge Desktop");
@@ -633,7 +652,7 @@ test("unknown native contract majors keep the Update Desktop error through sanit
 test("unknown capability major asks for Desktop update without attempting bootstrap", async () => {
 	const { service, state, seedNative, calls } = serviceFixture();
 	seedNative("0.16.9");
-	state.capabilitiesSchema = "clawdi.capabilities.v2";
+	state.capabilitiesSchema = "iforge.capabilities.v2";
 	await expect(service.bootstrapState()).rejects.toThrow("Update iforge Desktop");
 	expect(calls.some((command) => command.includes("--native-bootstrap"))).toBe(false);
 });

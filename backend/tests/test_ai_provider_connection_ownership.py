@@ -77,7 +77,7 @@ async def consumer(
         apply_generation=generation,
         source_revision=REVISION,
         source_revision_contract=runtime_source_contract_revision(),
-        cli_package_spec=f"clawdi@{VERSION}",
+        cli_package_spec=f"@iforge/cli@{VERSION}",
         locale={"language": "en", "timezone": "UTC"},
         system={},
         live_sync={},
@@ -99,7 +99,7 @@ async def consumer(
     now = captured_at or datetime.now(UTC)
     observation = RuntimeObservationEventV2.model_validate(
         {
-            "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+            "schemaVersion": "iforge.hostedRuntimeObserved.v2",
             "reportedAt": now,
             "capturedAt": now,
             "runtimeMode": "hosted",
@@ -153,7 +153,7 @@ async def test_handoff_uses_one_fresh_current_generation_without_weakening_legac
     db_session.add(AppSetting(key="supported_connection_cli_versions", value_json=[VERSION]))
     observation = RuntimeObservationEventV2.model_validate(
         {
-            "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+            "schemaVersion": "iforge.hostedRuntimeObserved.v2",
             "reportedAt": now,
             "capturedAt": now,
             "runtimeMode": "hosted",
@@ -308,6 +308,7 @@ async def test_mode_only_handoff_and_atomic_key_edit_preserve_identity_metadata_
         "fresh-agent",
         "old-cli",
         "pending-cli",
+        "retired-spec",
         "stale",
         "future",
         "wrong-source",
@@ -341,7 +342,11 @@ async def test_handoff_requires_all_existing_consumers_to_have_qualified_current
             source_revision="b" * 64 if case == "wrong-source" else REVISION,
         )
         if case == "pending-cli":
-            state.cli_package_spec = "clawdi@0.14.56"
+            state.cli_package_spec = "@iforge/cli@0.14.56"
+            await db_session.commit()
+        if case == "retired-spec":
+            # The retired unscoped spelling of the active version is not that version's spec.
+            state.cli_package_spec = f"clawdi@{VERSION}"
             await db_session.commit()
         if case == "other-consumer":
             await consumer(db_session, seed_user.id, version="0.14.56")
@@ -474,13 +479,13 @@ async def test_custom_handoff_and_binding_require_exact_qualified_cli(
                 db_session,
                 owner_user_id=seed_user.id,
                 provider_ids=[PROVIDER],
-                cli_package_spec=f"clawdi@{version}",
+                cli_package_spec=f"@iforge/cli@{version}",
             )
     await require_custom_provider_cli(
         db_session,
         owner_user_id=seed_user.id,
         provider_ids=[PROVIDER],
-        cli_package_spec=f"clawdi@{VERSION}",
+        cli_package_spec=f"@iforge/cli@{VERSION}",
     )
 
 
@@ -548,7 +553,7 @@ async def test_custom_binding_lifecycle_does_not_require_previous_readiness(
         "instance_id": instance_id,
         "generation": 2,
         "apply_generation": 1,
-        "cli_package_spec": f"clawdi@{VERSION}",
+        "cli_package_spec": f"@iforge/cli@{VERSION}",
         "locale": {"language": "en", "timezone": "UTC"},
         "system": {},
         "live_sync": {"enabled": False, "agents": []},
@@ -600,8 +605,9 @@ async def test_custom_binding_lifecycle_does_not_require_previous_readiness(
 
     # The same authenticated route still rejects invalid authority and readers.
     for changes, expected in [
-        ({"cli_package_spec": "clawdi@0.14.59"}, 409),
-        ({"cli_package_spec": f"clawdi@{VERSION}-beta.1"}, 409),
+        ({"cli_package_spec": f"clawdi@{VERSION}"}, 422),
+        ({"cli_package_spec": "@iforge/cli@0.14.59"}, 409),
+        ({"cli_package_spec": f"@iforge/cli@{VERSION}-beta.1"}, 409),
         ({"deployment_id": "another-deployment"}, 409),
         ({"target_clerk_id": "another-owner"}, 403),
         (

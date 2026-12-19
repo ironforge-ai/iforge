@@ -338,6 +338,39 @@ async def test_generic_agent_project_upload_and_delete_support_mixed_cli_version
 
 
 @pytest.mark.asyncio
+async def test_skill_sync_protocol_header_is_the_iforge_name_with_no_alias(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    seed_user: User,
+    environment_project,
+):
+    """D-06 / D-16: the wire header is ``X-Iforge-Skill-Sync-Protocol`` and the retired name is
+    treated as no protocol header at all. An unsupported value is the probe: it is rejected under
+    the current name and invisible under the retired one."""
+    assert SKILL_SYNC_PROTOCOL_HEADER == "X-Iforge-Skill-Sync-Protocol"
+    _set_auth(_api_key_auth(seed_user))
+
+    data, files = _skill_upload("header-current")
+    current = await client.post(
+        f"/v1/projects/{environment_project.id}/skills/upload",
+        data=data,
+        files=files,
+        headers={"X-Iforge-Skill-Sync-Protocol": "agent-authoritative-v2"},
+    )
+    assert current.status_code == 400, current.text
+    assert current.json()["detail"]["code"] == "unsupported_skill_sync_protocol"
+
+    data, files = _skill_upload("header-retired")
+    retired = await client.post(
+        f"/v1/projects/{environment_project.id}/skills/upload",
+        data=data,
+        files=files,
+        headers={"X-Clawdi-Skill-Sync-Protocol": "agent-authoritative-v2"},
+    )
+    assert retired.status_code == 200, retired.text
+
+
+@pytest.mark.asyncio
 async def test_legacy_hidden_project_upload_requires_authentication(
     anon_client: httpx.AsyncClient,
     environment_project,
@@ -740,7 +773,7 @@ async def test_agent_absence_can_remove_legacy_projection_while_manifest_reserve
         deployment_id="dep-reserved-handoff",
         instance_id="iid-reserved-handoff",
         generation=1,
-        cli_package_spec="clawdi@1.2.5-test",
+        cli_package_spec="@iforge/cli@1.2.5-test",
         locale={"language": "en", "timezone": "UTC"},
         system={},
         runtimes={},

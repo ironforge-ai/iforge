@@ -144,7 +144,7 @@ import { applySystemdRuntimeUpdate, readSystemdUnitSnapshot } from "./systemd-tr
 // deliberate and each is one of three things: a FOREIGN decoy another product installed
 // (`clawdi-foreign.*`), a legacy-named unit an already-installed host still carries
 // (`clawdi-existing.service`, and the legacy half of the dual-read snapshot allowlist), or a
-// P33-21 carve-out that did not move (the `clawdi-files:` token audience, which is a wire
+// P33-21 carve-out that did not move (the `iforge-files:` token audience, which is a wire
 // contract). The Files state and runtime directory names DID move -- they now derive from
 // `SYSTEMD_FILE_BROWSER_STATE_DIRECTORY`.
 import {
@@ -647,7 +647,7 @@ function commitTestRuntimeAuthority(
 
 function hostedManifestFixture(overrides: Record<string, unknown> = {}): Record<string, unknown> {
 	return {
-		schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+		schemaVersion: "iforge.hosted-runtime.manifest.v1",
 		runtime: "openclaw",
 		deploymentId: "hdep_locale",
 		environmentId: "env_locale",
@@ -657,9 +657,9 @@ function hostedManifestFixture(overrides: Record<string, unknown> = {}): Record<
 		locale: TEST_HOSTED_LOCALE,
 		system: hostedSystemFixture(),
 		controlPlane: { cloudApiUrl: "https://cloud-api.example.test" },
-		clawdiCli: {
-			source: "npm:clawdi",
-			packageSpec: "clawdi@1.2.3-test",
+		iforgeCli: {
+			source: "npm:@iforge/cli",
+			packageSpec: "@iforge/cli@1.2.3-test",
 			registry: "https://registry.npmjs.org",
 		},
 		providers: {
@@ -746,7 +746,7 @@ function hostedOpenClawV2ManifestFixture(
 ): Record<string, unknown> {
 	const publicUrl = "https://agent.example.test/control";
 	return hostedManifestFixture({
-		schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+		schemaVersion: "iforge.hosted-runtime.manifest.v1",
 		system: hostedSystemFixture({
 			openclawControlUiAllowedOrigins: ["https://agent.example.test"],
 			openclawControlUiBasePath: "/control",
@@ -783,7 +783,7 @@ function normalizeHostedBundleFixture(
 ): RuntimeManifestLoad {
 	return parseHostedRuntimeBundleV2(
 		{
-			schemaVersion: "clawdi.hosted-runtime.bundle.v2",
+			schemaVersion: "iforge.hosted-runtime.bundle.v2",
 			sourceRevision: "a".repeat(64),
 			manifest,
 			channelBindings: [],
@@ -867,7 +867,7 @@ esac
 type FileBrowserCompanion = NonNullable<NonNullable<RuntimeManifest["companions"]>["filebrowser"]>;
 
 function fileBrowserCompanion(accessRevision = "a".repeat(64)): FileBrowserCompanion {
-	const audience = "clawdi-files:hdep_files_reconcile";
+	const audience = "iforge-files:hdep_files_reconcile";
 	return {
 		version: FILE_BROWSER_VERSION,
 		commit: FILE_BROWSER_COMMIT,
@@ -2134,7 +2134,7 @@ describe("runtime manifest reconciliation invariants", () => {
 	test("rejects hosted manifests without an explicit CLI package policy", () => {
 		expect(() =>
 			hostedRuntimeBundleV2ManifestSchema.parse({
-				schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+				schemaVersion: "iforge.hosted-runtime.manifest.v1",
 				runtime: "openclaw",
 				deploymentId: "hdep_missing_cli_policy",
 				environmentId: "env_missing_cli_policy",
@@ -2145,7 +2145,7 @@ describe("runtime manifest reconciliation invariants", () => {
 				controlPlane: { cloudApiUrl: "https://cloud-api.example.test" },
 				runtimes: { openclaw: { enabled: true } },
 			}),
-		).toThrow(/clawdiCli/);
+		).toThrow(/iforgeCli/);
 	});
 
 	test.each([
@@ -2195,69 +2195,93 @@ describe("runtime manifest reconciliation invariants", () => {
 	test.each([
 		{
 			name: "wrong source",
-			clawdiCli: {
+			iforgeCli: {
 				source: "npm:other",
-				packageSpec: "clawdi@1.2.3-test",
+				packageSpec: "@iforge/cli@1.2.3-test",
 				registry: "https://registry.npmjs.org",
 			},
 		},
 		{
 			name: "missing registry",
-			clawdiCli: { source: "npm:clawdi", packageSpec: "clawdi@1.2.3-test" },
+			iforgeCli: { source: "npm:@iforge/cli", packageSpec: "@iforge/cli@1.2.3-test" },
 		},
 		{
 			name: "non-official registry",
-			clawdiCli: {
-				source: "npm:clawdi",
-				packageSpec: "clawdi@1.2.3-test",
+			iforgeCli: {
+				source: "npm:@iforge/cli",
+				packageSpec: "@iforge/cli@1.2.3-test",
 				registry: "https://registry.example.test",
 			},
 		},
 		{
 			name: "dead managed flags",
-			clawdiCli: {
-				source: "npm:clawdi",
-				packageSpec: "clawdi@1.2.3-test",
+			iforgeCli: {
+				source: "npm:@iforge/cli",
+				packageSpec: "@iforge/cli@1.2.3-test",
 				registry: "https://registry.npmjs.org",
 				managedConfig: true,
 				userEditableConfig: false,
 			},
 		},
-	])("rejects hosted CLI policy with $name", ({ clawdiCli }) => {
+	])("rejects hosted CLI policy with $name", ({ iforgeCli }) => {
 		const valid = hostedManifestFixture();
 		expect(hostedRuntimeBundleV2ManifestSchema.safeParse(valid).success).toBe(true);
-		expect(hostedRuntimeBundleV2ManifestSchema.safeParse({ ...valid, clawdiCli }).success).toBe(
+		expect(hostedRuntimeBundleV2ManifestSchema.safeParse({ ...valid, iforgeCli }).success).toBe(
 			false,
 		);
 	});
 
-	test.each(["clawdi@1.2.3-test", "clawdi@1.2.3-rc-1.2", "clawdi@1.2.3"])(
-		"accepts exact hosted CLI package spec %s",
-		(packageSpec) => {
-			expect(
-				hostedRuntimeBundleV2ManifestSchema.safeParse(
-					hostedManifestFixture({
-						clawdiCli: {
-							source: "npm:clawdi",
-							packageSpec,
-							registry: "https://registry.npmjs.org",
-						},
-					}),
-				).success,
-			).toBe(true);
-		},
-	);
+	test.each([
+		"@iforge/cli@1.2.3-test",
+		"@iforge/cli@1.2.3-rc-1.2",
+		"@iforge/cli@1.2.3-rc.1",
+		"@iforge/cli@1.2.3",
+	])("accepts exact hosted CLI package spec %s", (packageSpec) => {
+		expect(
+			hostedRuntimeBundleV2ManifestSchema.safeParse(
+				hostedManifestFixture({
+					iforgeCli: {
+						source: "npm:@iforge/cli",
+						packageSpec,
+						registry: "https://registry.npmjs.org",
+					},
+				}),
+			).success,
+		).toBe(true);
+	});
+
+	test("rejects a manifest that carries the retired CLI key or source", () => {
+		const retiredKey = ["clawdi", "Cli"].join("");
+		const retiredSource = ["npm", "clawdi"].join(":");
+		const valid = hostedManifestFixture();
+		const { iforgeCli, ...withoutCli } = valid as Record<string, unknown>;
+		expect(iforgeCli).toBeDefined();
+		expect(
+			hostedRuntimeBundleV2ManifestSchema.safeParse({ ...withoutCli, [retiredKey]: iforgeCli })
+				.success,
+		).toBe(false);
+		expect(
+			hostedRuntimeBundleV2ManifestSchema.safeParse({
+				...valid,
+				iforgeCli: {
+					source: retiredSource,
+					packageSpec: "@iforge/cli@1.2.3-test",
+					registry: "https://registry.npmjs.org",
+				},
+			}).success,
+		).toBe(false);
+	});
 
 	test("enforces the Cloud package spec length limit", () => {
-		const atLimit = `clawdi@1.2.3-${"a".repeat(187)}`;
-		const overLimit = `clawdi@1.2.3-${"a".repeat(188)}`;
+		const atLimit = `@iforge/cli@1.2.3-${"a".repeat(182)}`;
+		const overLimit = `@iforge/cli@1.2.3-${"a".repeat(183)}`;
 		expect(atLimit).toHaveLength(200);
 		expect(overLimit).toHaveLength(201);
 
 		for (const packageSpec of [atLimit, overLimit]) {
 			const manifest = hostedManifestFixture({
-				clawdiCli: {
-					source: "npm:clawdi",
+				iforgeCli: {
+					source: "npm:@iforge/cli",
 					packageSpec,
 					registry: "https://registry.npmjs.org",
 				},
@@ -2276,29 +2300,48 @@ describe("runtime manifest reconciliation invariants", () => {
 	});
 
 	test.each([
-		"clawdi@agent-v2",
+		"@iforge/cli@agent-v2",
+		"@iforge/cli@latest",
+		"@iforge/cli@beta",
+		"@iforge/cli",
+		"@iforge/cli@",
+		"@iforge/cli@candidate",
+		"@iforge/cli@1.2.3+b",
+		"@iforge/cli@1.2.3+build.1",
+		"@iforge/cli@1.2.3-beta..1",
+		"@iforge/cli@1.2.3-beta.",
+		"@iforge/cli@1.2.3-.beta",
+		"@iforge/cli@1.2.3-01",
+		"@iforge/cli@01.2.3",
+		"@iforge/cli@^1.2.3",
+		"@iforge/cli@>=1.2.3",
+		"@iforge/cli-evil@1.2.3",
+		"@iforge/clix@1.2.3",
+		"@iforge/CLI@1.2.3",
+		"@other/cli@1.2.3",
+		"iforge-cli@1.2.3",
+		"iforge@1.2.3",
+		" @iforge/cli@1.2.3",
+		"@iforge/cli@1.2.3 ",
+		"clawdi@1.2.3",
+		"clawdi@1.2.3-test",
 		"clawdi@latest",
-		"clawdi@beta",
 		"clawdi",
-		"clawdi@candidate",
-		"clawdi@1.2.3+build.1",
-		"clawdi@1.2.3-beta..1",
-		"clawdi@1.2.3-beta.",
-		"clawdi@1.2.3-.beta",
-		"clawdi@1.2.3-01",
-		"clawdi@01.2.3",
-		"./clawdi.tgz",
-		"/tmp/clawdi.tgz",
-		"/usr/local/share/clawdi/bootstrap/clawdi-1.2.3-test.tgz",
-		"/usr/local/share/clawdi/bootstrap/../clawdi.tgz",
-		"/usr/local/share/clawdi/bootstrap/nested/clawdi.tgz",
-		"/usr/local/share/clawdi/bootstrap/clawdi..tgz",
+		"./iforge.tgz",
+		"/tmp/iforge.tgz",
+		"/usr/local/share/iforge/bootstrap/iforge-1.2.3-test.tgz",
+		"/usr/local/share/iforge/bootstrap/../iforge.tgz",
+		"/usr/local/share/iforge/bootstrap/nested/iforge.tgz",
+		"/usr/local/share/iforge/bootstrap/iforge..tgz",
+		"git+https://example.test/iforge/cli.git",
+		"https://example.test/iforge-cli-1.2.3.tgz",
+		`@iforge/cli@1.2.3-${"a".repeat(183)}`,
 	])("rejects hosted CLI package spec %s", (packageSpec) => {
 		expect(
 			hostedRuntimeBundleV2ManifestSchema.safeParse(
 				hostedManifestFixture({
-					clawdiCli: {
-						source: "npm:clawdi",
+					iforgeCli: {
+						source: "npm:@iforge/cli",
 						packageSpec,
 						registry: "https://registry.npmjs.org",
 					},
@@ -2310,7 +2353,7 @@ describe("runtime manifest reconciliation invariants", () => {
 	test("normalizes hosted manifest responses into runtime desired state without embedding secrets", () => {
 		const hostedResponse = {
 			manifest: {
-				schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+				schemaVersion: "iforge.hosted-runtime.manifest.v1",
 				runtime: "openclaw",
 				deploymentId: "hdep_normalize",
 				environmentId: "env_normalize",
@@ -2322,9 +2365,9 @@ describe("runtime manifest reconciliation invariants", () => {
 				controlPlane: {
 					cloudApiUrl: "https://cloud-api.example.test",
 				},
-				clawdiCli: {
-					source: "npm:clawdi",
-					packageSpec: "clawdi@1.2.3-test",
+				iforgeCli: {
+					source: "npm:@iforge/cli",
+					packageSpec: "@iforge/cli@1.2.3-test",
 					registry: "https://registry.npmjs.org",
 				},
 				runtimes: {
@@ -2425,7 +2468,7 @@ describe("runtime manifest reconciliation invariants", () => {
 	test("rejects a missing explicit runtime even with one runtime entry", () => {
 		expect(
 			hostedRuntimeBundleV2ManifestSchema.safeParse({
-				schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+				schemaVersion: "iforge.hosted-runtime.manifest.v1",
 				deploymentId: "hdep_infer_runtime",
 				environmentId: "env_infer_runtime",
 				instanceId: "hri_infer_runtime",
@@ -2436,9 +2479,9 @@ describe("runtime manifest reconciliation invariants", () => {
 				controlPlane: {
 					cloudApiUrl: "https://cloud-api.example.test",
 				},
-				clawdiCli: {
-					source: "npm:clawdi",
-					packageSpec: "clawdi@1.2.3-test",
+				iforgeCli: {
+					source: "npm:@iforge/cli",
+					packageSpec: "@iforge/cli@1.2.3-test",
 					registry: "https://registry.npmjs.org",
 				},
 				providers: {
@@ -2516,7 +2559,7 @@ describe("runtime manifest reconciliation invariants", () => {
 	test("rejects hosted manifests that still declare multiple execution runtimes", () => {
 		expect(() =>
 			hostedRuntimeBundleV2ManifestSchema.parse({
-				schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+				schemaVersion: "iforge.hosted-runtime.manifest.v1",
 				runtime: "openclaw",
 				deploymentId: "hdep_multi",
 				environmentId: "env_multi",
@@ -2528,9 +2571,9 @@ describe("runtime manifest reconciliation invariants", () => {
 				controlPlane: {
 					cloudApiUrl: "https://cloud-api.example.test",
 				},
-				clawdiCli: {
-					source: "npm:clawdi",
-					packageSpec: "clawdi@1.2.3-test",
+				iforgeCli: {
+					source: "npm:@iforge/cli",
+					packageSpec: "@iforge/cli@1.2.3-test",
 					registry: "https://registry.npmjs.org",
 				},
 				providers: {
@@ -3023,13 +3066,13 @@ fi
 			) as {
 				env?: Record<string, string>;
 			};
-			expect(runConfig.env?.CLAWDI_AI_API_KEY).toBe("clawdi-egress-placeholder");
+			expect(runConfig.env?.CLAWDI_AI_API_KEY).toBe("iforge-egress-placeholder");
 			expect(runConfig.env?.OPENAI_API_KEY).toBeUndefined();
 			const envFile = readFileSync(
 				join(paths.systemdEnvRoot, "openclaw-gateway.service.env"),
 				"utf8",
 			);
-			expect(envFile).toContain('CLAWDI_AI_API_KEY="clawdi-egress-placeholder"');
+			expect(envFile).toContain('CLAWDI_AI_API_KEY="iforge-egress-placeholder"');
 			expect(envFile).not.toMatch(/^OPENAI_API_KEY=/m);
 			expect(envFile).not.toContain("sk-managed");
 		},
@@ -3097,13 +3140,13 @@ fi
 			envPath,
 			readFileSync(envPath, "utf8").replace(
 				/^CLAWDI_AI_API_KEY=.*\n/m,
-				'FOREIGN_CLAWDI_AI_API_KEY="clawdi-egress-placeholder"\n',
+				'FOREIGN_CLAWDI_AI_API_KEY="iforge-egress-placeholder"\n',
 			),
 		);
 		const second = converge(manifestFor("https://provider-two.example.test/v1", 2));
 		expect(second.installErrors).toEqual([]);
 		expect(readFileSync(probeLog, "utf8")).toContain(
-			'CLAWDI_AI_API_KEY="clawdi-egress-placeholder"',
+			'CLAWDI_AI_API_KEY="iforge-egress-placeholder"',
 		);
 	});
 
@@ -3701,7 +3744,7 @@ writeFileSync(${JSON.stringify(configPath)}, JSON.stringify({auth:{concurrent:"n
 			const loadFor = (active: boolean, rotated = false) => {
 				const parsed = parseHostedRuntimeBundleV2(
 					{
-						schemaVersion: "clawdi.hosted-runtime.bundle.v2",
+						schemaVersion: "iforge.hosted-runtime.bundle.v2",
 						sourceRevision: (active ? (rotated ? "c" : "a") : "b").repeat(64),
 						manifest: hostedHermesManifestFixture({
 							providers: {},
@@ -3973,7 +4016,7 @@ writeFileSync(${JSON.stringify(configPath)}, JSON.stringify({auth:{concurrent:"n
 		const writeAppliedProviders = (generation: number, providerIds: string[]) => {
 			writeRuntimeAppliedState(
 				{
-					schemaVersion: "clawdi.runtimeAppliedState.v2",
+					schemaVersion: "iforge.runtimeAppliedState.v2",
 					appliedAt: `2026-07-01T00:1${generation}:00.000Z`,
 					instanceId: "hri_reconcile",
 					etag: `"generation-${generation}"`,
@@ -4456,7 +4499,7 @@ writeFileSync(${JSON.stringify(configPath)}, JSON.stringify({auth:{concurrent:"n
 					commitAuthority: (_convergence, authority) => {
 						writeRuntimeAppliedState(
 							{
-								schemaVersion: "clawdi.runtimeAppliedState.v2",
+								schemaVersion: "iforge.runtimeAppliedState.v2",
 								appliedAt: "2026-07-28T00:00:00.000Z",
 								instanceId: manifest.instanceId,
 								etag: '"egress-lifecycle"',
@@ -7373,9 +7416,9 @@ done
 		expect(fileBrowserCompanionSchema.safeParse(pinned).success).toBe(true);
 		expect(manifest.deploymentId).not.toBe("hdep_files_reconcile");
 		for (const [field, value] of [
-			["audience", "clawdi-files:hdep_other"],
+			["audience", "iforge-files:hdep_other"],
 			["subject", "deployment:hdep_other:owner"],
-			["requiredGroup", `clawdi-files:hdep_files_reconcile:${"b".repeat(64)}`],
+			["requiredGroup", `iforge-files:hdep_files_reconcile:${"b".repeat(64)}`],
 		] as const) {
 			expect(
 				fileBrowserCompanionSchema.safeParse({
@@ -8419,7 +8462,7 @@ test("component proof requires committed configuration and a stable live invocat
 	);
 	expect(componentActivations).toHaveLength(1);
 	const applied = {
-		schemaVersion: "clawdi.runtimeAppliedState.v2" as const,
+		schemaVersion: "iforge.runtimeAppliedState.v2" as const,
 		appliedAt: new Date().toISOString(),
 		instanceId: manifest.instanceId,
 		sourceRevision: "b".repeat(64),

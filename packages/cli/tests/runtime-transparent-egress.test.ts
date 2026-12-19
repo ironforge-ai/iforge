@@ -17,18 +17,20 @@ describe("runtime transparent egress nftables", () => {
 			replaceExistingTable: true,
 		});
 
-		expect(rules).toContain("# clawdi-transparent-egress-v1");
+		expect(rules).toContain("# iforge-transparent-egress-v1");
 		expect(rules).not.toContain("flush ruleset");
-		expect(rules).toContain("delete table inet clawdi_transparent_egress");
-		expect(rules).toContain("add table inet clawdi_transparent_egress");
+		// The generated ruleset names the iforge table only; the retired table is not an alias.
+		expect(rules).not.toMatch(/clawdi/i);
+		expect(rules).toContain("delete table inet iforge_transparent_egress");
+		expect(rules).toContain("add table inet iforge_transparent_egress");
 		expect(rules).toContain(
-			"add chain inet clawdi_transparent_egress output_nat { type nat hook output priority -100; policy accept; }",
+			"add chain inet iforge_transparent_egress output_nat { type nat hook output priority -100; policy accept; }",
 		);
 		expect(rules).toContain(
-			"add rule inet clawdi_transparent_egress output_nat meta skuid 10002 accept",
+			"add rule inet iforge_transparent_egress output_nat meta skuid 10002 accept",
 		);
 		expect(rules).toContain(
-			"add rule inet clawdi_transparent_egress output_nat meta skuid 10001 tcp dport { 80, 443 } redirect to :25080",
+			"add rule inet iforge_transparent_egress output_nat meta skuid 10001 tcp dport { 80, 443 } redirect to :25080",
 		);
 		expect(rules).not.toContain("type filter hook output");
 		expect(rules).not.toContain("counter drop");
@@ -38,7 +40,7 @@ describe("runtime transparent egress nftables", () => {
 
 	it("builds lifecycle cleanup rules for the managed table only", () => {
 		expect(buildTransparentEgressNftCleanupRules("clawdi_test_egress")).toBe(
-			"# clawdi-transparent-egress-v1\ndelete table inet clawdi_test_egress\n",
+			"# iforge-transparent-egress-v1\ndelete table inet clawdi_test_egress\n",
 		);
 	});
 
@@ -55,7 +57,7 @@ describe("runtime transparent egress nftables", () => {
 					'CLAWDI_EGRESS_UID="10002"',
 					'CLAWDI_EGRESS_GID="10003"',
 					'CLAWDI_EGRESS_TRANSPARENT_PORT="25080"',
-					'CLAWDI_EGRESS_NFT_TABLE="clawdi_transparent_egress"',
+					'CLAWDI_EGRESS_NFT_TABLE="iforge_transparent_egress"',
 					`CLAWDI_EGRESS_PROFILE_BUNDLE="${join(root, "profiles.json")}"`,
 					`CLAWDI_EGRESS_SECRET_FILE="${join(root, "secrets.json")}"`,
 					`CLAWDI_EGRESS_CA_DIR="${join(root, "ca")}"`,
@@ -82,7 +84,7 @@ describe("runtime transparent egress nftables", () => {
 			expect(config.egressUid).toBe(10002);
 			expect(config.egressGid).toBe(10003);
 			expect(config.transparentPort).toBe(26080);
-			expect(config.nftTable).toBe("clawdi_transparent_egress");
+			expect(config.nftTable).toBe("iforge_transparent_egress");
 			expect(config.engineSha256).toBe("b".repeat(64));
 			expect(config.addonSha256).toBe("a".repeat(64));
 		} finally {
@@ -98,7 +100,7 @@ describe("runtime transparent egress nftables", () => {
 			CLAWDI_EGRESS_UID: "10002",
 			CLAWDI_EGRESS_GID: "10002",
 			CLAWDI_EGRESS_TRANSPARENT_PORT: "25080",
-			CLAWDI_EGRESS_NFT_TABLE: "clawdi_transparent_egress",
+			CLAWDI_EGRESS_NFT_TABLE: "iforge_transparent_egress",
 			CLAWDI_EGRESS_PROFILE_BUNDLE: "/tmp/profiles.json",
 			CLAWDI_EGRESS_CA_DIR: "/tmp/ca",
 			CLAWDI_EGRESS_CA_CERT: "/tmp/ca/mitmproxy-ca-cert.pem",

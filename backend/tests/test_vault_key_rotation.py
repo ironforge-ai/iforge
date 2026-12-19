@@ -125,7 +125,7 @@ def _runtime_payload(agent_id: UUID) -> dict[str, object]:
         "deployment_id": f"dep-{agent_id.hex[:12]}",
         "instance_id": f"iid-{agent_id.hex[:12]}",
         "generation": 1,
-        "cli_package_spec": "clawdi@1.2.3-test",
+        "cli_package_spec": "@iforge/cli@1.2.3-test",
         "locale": {"language": "en", "timezone": "UTC"},
         "system": {},
         "runtimes": {

@@ -67,7 +67,7 @@ function observe(req) {
 	if (
 		req.headers.cookie?.includes("__Secure-clawdi_openclaw_owner=") ||
 		req.headers.authorization === "Bearer dev-bypass" ||
-		req.headers["x-clawdi-openclaw-route-proof"]
+		req.headers["x-iforge-openclaw-route-proof"]
 	)
 		observations.privateHeaders += 1;
 	if (req.headers.cookie?.includes("native-probe=preserved")) observations.nativeCookie += 1;

@@ -360,7 +360,7 @@ async def create_test_hosted_runtime_state(db_session, env, *, runtime_name: str
         deployment_id=deployment_id,
         instance_id=f"instance-{uuid.uuid4().hex}",
         generation=1,
-        cli_package_spec="clawdi@1.2.3-test",
+        cli_package_spec="@iforge/cli@1.2.3-test",
         locale={"language": "en", "timezone": "UTC"},
         system={},
         runtimes={
@@ -397,11 +397,11 @@ async def create_test_hosted_runtime_state(db_session, env, *, runtime_name: str
             observed_manifest_etag=etag,
             observed_source_revision=source_revision,
             diagnostics={
-                "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+                "schemaVersion": "iforge.hostedRuntimeObserved.v2",
                 "reportedAt": now.isoformat(),
                 "runtimeMode": "hosted",
                 "status": "ok",
-                "activeCliVersion": state.cli_package_spec.removeprefix("clawdi@"),
+                "activeCliVersion": state.cli_package_spec.removeprefix("@iforge/cli@"),
                 "applied": {
                     "etag": etag,
                     "sourceRevision": source_revision,

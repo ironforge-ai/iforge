@@ -172,9 +172,9 @@ test.skipIf(process.env.IFORGE_TEST_SYSTEMD_COMMAND !== "1")(
 			writeFileSync(
 				snapshot,
 				JSON.stringify({
-					schemaVersion: "clawdi.egressSnapshot.v1",
+					schemaVersion: "iforge.egressSnapshot.v1",
 					claimed: false,
-					profiles: { schemaVersion: "clawdi.egressProfiles.v1", profiles: [] },
+					profiles: { schemaVersion: "iforge.egressProfiles.v1", profiles: [] },
 					secrets: {},
 				}),
 				{ mode: 0o640 },

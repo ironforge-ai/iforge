@@ -87,7 +87,7 @@ _FORBIDDEN_TOOL_SECRET_KEYS = {
     "token",
 }
 _UNMANAGED_PROVIDER_ENV_NAMES = {"CLAWDI_AI_API_KEY", "OPENAI_API_KEY"}
-_MANAGED_EGRESS_PLACEHOLDER_VALUE = "clawdi-egress-placeholder"
+_MANAGED_EGRESS_PLACEHOLDER_VALUE = "iforge-egress-placeholder"
 
 HostedRuntimeSecretValues = dict[str, SecretStr]
 _HOSTED_RUNTIME_SECRET_VALUE_LIMIT = 128
@@ -124,7 +124,7 @@ class HostedFileBrowserAuth(BaseModel):
 
     @model_validator(mode="after")
     def validate_deployment_binding(self) -> "HostedFileBrowserAuth":
-        audience_prefix = "clawdi-files:"
+        audience_prefix = "iforge-files:"
         deployment_id = self.audience.removeprefix(audience_prefix)
         if (
             not deployment_id
@@ -572,12 +572,24 @@ def parse_exact_semver(value: str) -> tuple[int, int, int, tuple[str, ...]] | No
     )
 
 
+# D-16 exception: the hosted CLI is the scoped npm package `@iforge/cli`, not the mechanical
+# `iforge@`, which would name an unrelated unscoped package. Every consumer builds or strips a
+# spec through this one constant and none splits on `@`.
+CLI_PACKAGE_SPEC_PREFIX = "@iforge/cli@"
+
+
 def validate_clawdi_cli_package_spec(value: object) -> str:
-    if not isinstance(value, str) or not value.startswith("clawdi@"):
-        raise ValueError("cli_package_spec must be clawdi@<exact-semver> without build metadata")
-    version = value.removeprefix("clawdi@")
+    if not isinstance(value, str) or not value.startswith(CLI_PACKAGE_SPEC_PREFIX):
+        raise ValueError(
+            f"cli_package_spec must be {CLI_PACKAGE_SPEC_PREFIX}<exact-semver> "
+            "without build metadata"
+        )
+    version = value.removeprefix(CLI_PACKAGE_SPEC_PREFIX)
     if parse_exact_semver(version) is None:
-        raise ValueError("cli_package_spec must be clawdi@<exact-semver> without build metadata")
+        raise ValueError(
+            f"cli_package_spec must be {CLI_PACKAGE_SPEC_PREFIX}<exact-semver> "
+            "without build metadata"
+        )
     return value
 
 

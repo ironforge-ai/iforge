@@ -405,7 +405,7 @@ test("retired credentials and late mutation suspension cannot affect the next ac
 			status: 401,
 			contentType: "application/problem+json",
 			body: JSON.stringify({
-				type: "urn:clawdi:problem:account-suspended",
+				type: "urn:iforge:problem:account-suspended",
 				status: 401,
 				code: "account_suspended",
 				detail: "Suspended",

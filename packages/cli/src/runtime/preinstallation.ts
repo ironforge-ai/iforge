@@ -22,7 +22,11 @@ import { prefetchFileBrowserAsset } from "./file-browser-companion";
 import { resolveHostedOpenClawWorkspace } from "./hosted-openclaw-context";
 import { HOSTED_RUNTIME_HOME, HOSTED_RUNTIME_USER } from "./hosted-runtime-contract";
 import { ensureHostedCodexCli } from "./managed-codex-provider";
-import { OFFICIAL_INSTALL_URLS, officialInstallArgs } from "./manifest-contract";
+import {
+	HOSTED_CLI_PACKAGE_SPEC_PREFIX,
+	OFFICIAL_INSTALL_URLS,
+	officialInstallArgs,
+} from "./manifest-contract";
 import { observeRuntimeInstall, runtimeFileCurrentRevision } from "./manifest-install";
 import { ensureRuntimeMitmproxy } from "./mitmproxy-fetch";
 import {
@@ -44,7 +48,16 @@ export const preinstallationSpecSchema = z
 		schemaVersion: z.literal("clawdi.runtime-preinstallation.v1"),
 		imageFingerprint: sha256,
 		architecture: z.enum(["x64", "arm64"]),
-		cliPackageSpec: z.string().regex(/^clawdi@\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/),
+		cliPackageSpec: z
+			.string()
+			.refine(
+				(spec) =>
+					spec.startsWith(HOSTED_CLI_PACKAGE_SPEC_PREFIX) &&
+					/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(
+						spec.slice(HOSTED_CLI_PACKAGE_SPEC_PREFIX.length),
+					),
+				"must be @iforge/cli@<exact-semver>",
+			),
 		egressEngine: egressEngineSchema.strict().optional(),
 		fileBrowserAsset: z
 			.object({
@@ -212,7 +225,7 @@ export function prepareRuntimePreinstallation(
 		prepareOpenClawProbeResults(paths, command);
 	}
 	const cli = applyRuntimeCliDesiredState(
-		{ clawdiCli: { packageSpec: spec.cliPackageSpec, registry: "https://registry.npmjs.org" } },
+		{ iforgeCli: { packageSpec: spec.cliPackageSpec, registry: "https://registry.npmjs.org" } },
 		paths,
 	);
 	if (cli.status === "error" || cli.status === "deferred" || cli.status === "not_requested")

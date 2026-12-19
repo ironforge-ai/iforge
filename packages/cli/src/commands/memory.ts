@@ -51,7 +51,7 @@ export async function memoryList(opts: ListOpts = {}) {
 	}
 
 	if (wantsJson(opts)) {
-		emit({ schemaVersion: "clawdi.memoryList.v2", memories, total: page.total });
+		emit({ schemaVersion: "iforge.memoryList.v2", memories, total: page.total });
 		return;
 	}
 
@@ -78,7 +78,7 @@ export async function memorySearch(query: string, opts: ListOpts = {}) {
 
 	if (wantsJson(opts)) {
 		emit({
-			schemaVersion: "clawdi.memorySearch.v2",
+			schemaVersion: "iforge.memorySearch.v2",
 			memories,
 			total: page.total,
 			query: searchQuery,
@@ -127,7 +127,7 @@ export async function memoryAdd(content: string, opts: { category?: string; json
 		}),
 	);
 	message(opts.json, chalk.green(`✓ Added memory ${result.id} (${category})`));
-	commandResult(opts.json, "clawdi.memoryAdd.v1", { id: result.id, category, status: "added" });
+	commandResult(opts.json, "iforge.memoryAdd.v1", { id: result.id, category, status: "added" });
 }
 
 export async function memoryRm(id: string, opts: { yes?: boolean; json?: boolean } = {}) {
@@ -139,13 +139,13 @@ export async function memoryRm(id: string, opts: { yes?: boolean; json?: boolean
 			action: "delete this memory",
 		}))
 	) {
-		commandResult(opts.json, "clawdi.memoryRm.v1", { id, status: "cancelled" });
+		commandResult(opts.json, "iforge.memoryRm.v1", { id, status: "cancelled" });
 		return;
 	}
 	const api = new ApiClient();
 	unwrap(await api.DELETE("/v1/memories/{memory_id}", { params: { path: { memory_id: id } } }));
 	message(opts.json, chalk.green("✓ Deleted memory"));
-	commandResult(opts.json, "clawdi.memoryRm.v1", { id, status: "deleted" });
+	commandResult(opts.json, "iforge.memoryRm.v1", { id, status: "deleted" });
 }
 
 export async function memoryUpdate(id: string, content: string, opts: { json?: boolean } = {}) {
@@ -164,7 +164,7 @@ export async function memoryUpdate(id: string, content: string, opts: { json?: b
 	);
 	if (wantsJson(opts)) {
 		emit({
-			schemaVersion: "clawdi.memoryUpdate.v2",
+			schemaVersion: "iforge.memoryUpdate.v2",
 			id: result.memory_id ?? id,
 			status: "updated",
 			memory: result,

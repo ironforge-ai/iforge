@@ -108,7 +108,7 @@ describe("project member lifecycle commands", () => {
 		]);
 		expect(JSON.parse(out)).toEqual({
 			project_id: "project-owned",
-			schemaVersion: "clawdi.projectMembers.v1",
+			schemaVersion: "iforge.projectMembers.v1",
 			removed_user_id: "00000000-0000-4000-8000-0000000000b0",
 			status: "removed",
 		});
@@ -136,7 +136,7 @@ describe("project member lifecycle commands", () => {
 		}
 
 		expect(JSON.parse(out)).toEqual({
-			schemaVersion: "clawdi.projectLeave.v1",
+			schemaVersion: "iforge.projectLeave.v1",
 			project_id: "project-shared",
 			status: "left",
 		});
@@ -169,7 +169,7 @@ describe("project member lifecycle commands", () => {
 		}
 
 		expect(JSON.parse(out)).toEqual({
-			schemaVersion: "clawdi.projectUnshare.v1",
+			schemaVersion: "iforge.projectUnshare.v1",
 			project_id: "project-owned",
 			links_revoked: 1,
 			members_removed: 2,

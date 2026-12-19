@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import {
 	calculateClawdiImageRevisionsFromSnapshot,
 	classifyClawdiImageRelease,
@@ -11,6 +12,8 @@ import type { RevisionSnapshot } from "./whatsapp-sidecar-deployment-revision";
 const FULL_SHA = /^[0-9a-f]{40}$/;
 const MAX_AGE_SECONDS = 3600;
 type Github = (path: string) => Promise<unknown>;
+/** Reads `npm view @iforge/cli <args>`; throws an error with `code: "E404"` when the package is absent. */
+export type NpmView = (args: string[]) => unknown;
 type Revisions = typeof calculateClawdiImageRevisionsFromSnapshot;
 
 interface DeploymentLag {
@@ -188,9 +191,61 @@ async function github(path: string): Promise<unknown> {
 	}
 }
 
-export async function main(
-	options: { github?: Github; lag?: typeof deploymentLag; now?: number } = {},
-): Promise<number> {
+const NPM_PACKAGE = "@iforge/cli";
+
+export function readCliVersion(): string {
+	const manifest = JSON.parse(
+		readFileSync(new URL("../packages/cli/package.json", import.meta.url), "utf8"),
+	) as { version?: unknown };
+	if (typeof manifest.version !== "string" || manifest.version === "") {
+		throw new CheckError("packages/cli/package.json has no version");
+	}
+	return manifest.version;
+}
+
+function npmView(args: string[]): unknown {
+	const result = spawnSync("npm", ["view", NPM_PACKAGE, ...args], { encoding: "utf8" });
+	if (result.error) throw new CheckError("npm could not be run");
+	if (result.status !== 0) {
+		if (/\bE404\b/.test(result.stderr)) {
+			throw Object.assign(new Error("npm reported E404"), { code: "E404" });
+		}
+		throw new CheckError("npm view failed");
+	}
+	try {
+		return JSON.parse(result.stdout);
+	} catch {
+		throw new CheckError("npm returned invalid JSON");
+	}
+}
+
+/** Compares the npm channel tag for this package version with the checked-out version (D-21). */
+export function npmPackageLag(read: NpmView, version: string): { tag: string; published: string } {
+	const tag = version.includes("-") ? "beta" : "latest";
+	let tags: unknown;
+	try {
+		tags = read(["dist-tags", "--json"]);
+	} catch (error) {
+		if ((error as { code?: unknown } | null)?.code === "E404") {
+			throw new CheckError(`${NPM_PACKAGE} is not on npm`);
+		}
+		if (error instanceof CheckError) throw error;
+		throw new CheckError(`${NPM_PACKAGE} dist-tags could not be read`);
+	}
+	const published = record(tags)[tag];
+	if (published !== version) {
+		throw new CheckError(
+			`${NPM_PACKAGE} ${tag} is ${typeof published === "string" ? published : "missing"}, packages/cli/package.json is ${version}`,
+		);
+	}
+	return { tag, published };
+}
+
+async function checkBackendLag(options: {
+	github?: Github;
+	lag?: typeof deploymentLag;
+	now?: number;
+}): Promise<number> {
 	try {
 		const deployedSha = await deployedRevision(options.github ?? github);
 		const { commit, ageSeconds } = (options.lag ?? deploymentLag)(deployedSha, {
@@ -212,6 +267,36 @@ export async function main(
 		console.error(`::error::Cloud deployment lag check failed: ${detail}`);
 		return 1;
 	}
+}
+
+function checkNpmLag(options: { npmView?: NpmView; cliVersion?: string }): number {
+	try {
+		const { tag, published } = npmPackageLag(
+			options.npmView ?? npmView,
+			options.cliVersion ?? readCliVersion(),
+		);
+		console.log(`${NPM_PACKAGE} ${tag} is ${published}`);
+		return 0;
+	} catch (error) {
+		const detail = error instanceof CheckError ? error.message : "npm evidence could not be read";
+		console.log(`::error::${detail}`);
+		return 1;
+	}
+}
+
+// The two checks are independent: a failure in one never hides the other.
+export async function main(
+	options: {
+		github?: Github;
+		lag?: typeof deploymentLag;
+		now?: number;
+		npmView?: NpmView;
+		cliVersion?: string;
+	} = {},
+): Promise<number> {
+	const backend = await checkBackendLag(options);
+	const npm = checkNpmLag(options);
+	return backend === 0 && npm === 0 ? 0 : 1;
 }
 
 if (import.meta.main) process.exitCode = await main();

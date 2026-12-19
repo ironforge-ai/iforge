@@ -13,7 +13,7 @@ export const accountSuspendedCopy = {
 
 export const ACCOUNT_SUSPENDED_CODE: AccountSuspendedProblem["code"] = "account_suspended";
 const ACCOUNT_SUSPENDED_TYPE: AccountSuspendedProblem["type"] =
-	"urn:clawdi:problem:account-suspended";
+	"urn:iforge:problem:account-suspended";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;

@@ -494,7 +494,7 @@ receive the usual recovery start.
 Official base-unit refreshes follow the same ownership boundary: the native
 installer owns those bytes, so a refresh gets at most `daemon-reload`. Changes
 to a iforge drop-in or environment file still activate the official service;
-changes to a `clawdi-*` base unit retain normal activation rules.
+changes to an `iforge-*` base unit retain normal activation rules.
 
 Repairing a iforge drop-in or environment file to its committed activation
 fingerprint only reloads the user manager. Filesystem drift or an interrupted
@@ -1268,15 +1268,15 @@ auth when exposing the official OpenClaw port directly.
 ## Manifest Shape
 
 The control plane accepts only exact
-`Accept: application/vnd.clawdi.runtime-bundle.v2+json` and returns strict
-`clawdi.hosted-runtime.bundle.v2`. The response contains the hosted manifest,
+`Accept: application/vnd.iforge.runtime-bundle.v2+json` and returns strict
+`iforge.hosted-runtime.bundle.v2`. The response contains the hosted manifest,
 sanitized Telegram, Discord, and WhatsApp `channelBindings`, one merged
 `secretValues` map, and deterministic `sourceRevision`. Missing or unsupported
 media types return `406`; the CLI does not fall back to another representation
 or a second `/v1/channels` request.
 
 Bundle responses identify the vendor media type and vary on `Accept` and
-`X-Clawdi-Runtime-Capabilities`.
+`x-iforge-runtime-capabilities`.
 Negotiation `406` responses also return `Vary: Accept` and
 `Cache-Control: no-store`, so errors are not reused across media types.
 The v2 strong ETag is `"sha256:<sourceRevision>"`; the immutable renderer and
@@ -1364,16 +1364,16 @@ values.
 
 The CLI normalizes these wire contracts into the desired-state shape:
 
-- `clawdi.hosted-runtime.manifest.v1` is the hosted control-plane response
+- `iforge.hosted-runtime.manifest.v1` is the hosted control-plane response
   shape served only from `/v1/runtime/manifest`. It requires explicit `runtime`
   and `environmentId` fields and rejects unknown fields instead of accepting
-  compatibility payloads. `system`, `controlPlane`, `clawdiCli`, `runtimes`,
+  compatibility payloads. `system`, `controlPlane`, `iforgeCli`, `runtimes`,
   `providers`, `liveSync`, and `recovery` are required. `egressProfiles`, `mcp`,
   `skills`, and `tools` remain explicit optional projections.
 - `clawdi.runtimeDesiredState.v1` is the normalized internal convergence shape
   consumed by `runtime init`.
-- `clawdi.hosted-runtime.bundle.v2` wraps an inner
-  `clawdi.hosted-runtime.manifest.v1` and is marked locally after validation.
+- `iforge.hosted-runtime.bundle.v2` wraps an inner
+  `iforge.hosted-runtime.manifest.v1` and is marked locally after validation.
   Its inner manifest additionally accepts the optional `agentPlugins`
   projection. OpenClaw requires typed native auth, the exact gateway command,
   and an environment secret reference for the gateway token.
@@ -1390,9 +1390,9 @@ Normalization maps hosted fields into the internal shape:
 | `system.openclawGatewayAuth` | Strict-v2 OpenClaw token and required native shared-token capability; the token itself is an environment secret reference |
 | `system.hermesDashboardAuth` | Strict-v2 Hermes Clerk OIDC provider settings, deployment binding, public URL, issuer, and trusted proxy contract; no password or dashboard secret is part of the manifest |
 | `controlPlane.cloudApiUrl` | Required and only control-plane field; `appId`, `apiUrl`, and `manifestUrl` are not public manifest fields |
-| `clawdiCli.source` | Required literal `npm:clawdi` for Hosted managed CLI updates |
-| `clawdiCli.packageSpec` | Required exact `clawdi@<semver>` without build metadata, at most 200 characters; remote Hosted manifests never select an npm dist-tag or local path |
-| `clawdiCli.registry` | Required literal `https://registry.npmjs.org`; Hosted does not use npm registry defaults or overrides |
+| `iforgeCli.source` | Required literal `npm:@iforge/cli` for Hosted managed CLI updates |
+| `iforgeCli.packageSpec` | Required exact `@iforge/cli@<semver>` without build metadata, at most 200 characters; remote Hosted manifests never select an npm dist-tag or local path |
+| `iforgeCli.registry` | Required literal `https://registry.npmjs.org`; Hosted does not use npm registry defaults or overrides |
 | `runtimes.<name>.enabled` | Run config and systemd unit state |
 | `runtimes.<name>.install` | Required strict `{source: "official"}` selector; Hosted cannot select a version, channel, commit, digest, or custom installer. Both supported runtimes use the official installer's default latest release. |
 | `runtimes.<name>.run` | Exact official gateway argv; only OpenClaw may carry its single gateway-token secret reference. Hosted rejects custom commands, cwd, env, and PATH projection. |
@@ -1532,17 +1532,17 @@ Codex selects its own default from its installed bundled catalog. A manually wri
 file can satisfy Codex's upstream refresh gate. Codex has no native discovery-off
 setting analogous to OpenClaw or Hermes, and iforge does not invent one or
 encode a model choice. Manifest v1 `primary_model` remains required only
-because strict parsing precedes a `clawdiCli.packageSpec` self-upgrade; the new
+because strict parsing precedes an `iforgeCli.packageSpec` self-upgrade; the new
 CLI validates and ignores it.
 Legacy terminal-Codex `OPENAI_API_KEY` and provider `models` are also read-only
 v1 compatibility inputs; local output always uses `CLAWDI_AI_API_KEY` and
 remains catalog-free. Removing those wire fields needs a new schema after older
 CLIs can reach this compatibility release.
 
-This change is Phase A: publish `clawdi@0.13.69`, which reads both legacy and
+This change is Phase A: publish CLI `0.13.69`, which reads both legacy and
 canonical terminal-Codex env names while writing only the canonical local env.
 Phase B keeps backend emission deployment-scoped: terminal Codex receives
-`CLAWDI_AI_API_KEY` only when the desired CLI is `clawdi@0.13.69` or later and
+`CLAWDI_AI_API_KEY` only when the desired CLI is `0.13.69` or later and
 strict v2 `activeCliVersion` proves the current running CLI is the exact desired
 version, along with the current apply generation and instance. Installed CLI
 diagnostics do not satisfy this gate. Observation generation, ETag, and source
@@ -1572,16 +1572,16 @@ infrastructure; it is not a runtime Vault contract and this release does not
 change its ciphertext format or key.
 
 Remote Hosted CLI policy is exact-version only. Values such as npm dist-tags,
-bare package names, build-metadata versions such as `clawdi@1.2.3+build.1`, and
+bare package names, build-metadata versions such as `@iforge/cli@1.2.3+build.1`, and
 malformed SemVer prereleases are rejected before normalization. Valid
 prereleases follow SemVer identifier rules, including forms such as `beta.51`
 and `rc-1.2`; empty identifiers and numeric identifiers with leading zeroes are
 invalid. Prerelease CLI publication uses the standard npm `beta` dist-tag, but
 that tag is non-authoritative publication metadata. Cloud and Hosted production
-never resolve or persist it: rollout state contains an exact `clawdi@<semver>`
-package spec, and `clawdi@beta` is rejected at both write and manifest-read
+never resolve or persist it: rollout state contains an exact `@iforge/cli@<semver>`
+package spec, and `@iforge/cli@beta` is rejected at both write and manifest-read
 boundaries. A managed bootstrap tgz under
-`/usr/local/share/clawdi/bootstrap/` is accepted only by the explicit
+`/usr/local/share/iforge/bootstrap/` is accepted only by the explicit
 in-process manifest fixture seam used by paired-image tests. Hosted init/watch
 always fetch from the typed runtime-context `manifestSource`; remote fetches
 cannot use the fixture schema. Generic
@@ -1750,7 +1750,7 @@ validates the Agent Plugins 1.0.0 schema/name/version identity, and verifies the
 canonical `sha256-tree-v1` regular-file tree digest. Symlinks, non-regular
 entries, unsafe or colliding paths, and bounded-size violations fail closed.
 
-`X-Clawdi-Runtime-Capabilities: agent-plugins-manifest-v1` negotiates only the
+`x-iforge-runtime-capabilities: agent-plugins-manifest-v1` negotiates only the
 generic third-party desired-state projection. Clients without it receive no
 `agentPlugins` field. `agent-plugin-github-release-source-v1` independently
 proves parsing and download support for the Release source variant; without it,
@@ -1878,7 +1878,7 @@ no generic Project mutation is attempted. Dashboard writes and orphan projects
 also fail closed. Compatibility writes still prove CLI Agent and Agent Project
 identity; slug-only delete additionally requires an environment-bound API key.
 
-The CLI declares `X-Clawdi-Skill-Sync-Protocol: agent-authoritative-v1` on
+The CLI declares `x-iforge-skill-sync-protocol: agent-authoritative-v1` on
 Agent-Project listing, SSE, and writes. A missing header or explicit
 `agent-authoritative-v0` selects the supported legacy behavior, including
 Agent Project downloads; malformed and unknown values return 400. Explicit v1
@@ -2004,7 +2004,7 @@ exposing the real provider credential; the shared npm prefix remains outside
 iforge snapshot, ownership, and rollback targets.
 
 The hosted image's bootstrap package may expose
-`/usr/local/bin/clawdi -> ../lib/node_modules/clawdi/bin/clawdi.mjs` while root
+`/usr/local/bin/clawdi -> ../lib/node_modules/@iforge/cli/bin/iforge.mjs` while root
 convergence starts. Reconciliation removes only that exact system-npm symlink
 and rejects any unexpected entry or target at the same path. All continuing
 platform invocations use `/var/lib/iforge/maintained/clawdi/bin/clawdi`
@@ -2025,7 +2025,7 @@ path is unchanged. A pending systemd Job or uncertain command outcome remains
 deferred and never authorizes CLI rollback; manifest fetch/auth failures retain
 their existing loader recovery policy.
 
-The `clawdi.cliNpmBootstrapStatus.v1` reader supports the exact initial
+The `iforge.cliNpmBootstrapStatus.v1` reader supports the exact initial
 bootstrap field set written by released images (without `verification`,
 `previous`, or `bad`) as well as the complete CLI-authored receipt. It never
 fills in a partial verification record. Adoption validates receipt/path
@@ -2440,7 +2440,7 @@ context
 fails closed, and no field falls back to ambient process environment. The
 applied generation must match the fetched manifest before CLI installation,
 systemd mutation, or applied-authority commit can occur. The CLI package is
-selected only by manifest `clawdiCli.packageSpec`. RuntimeContext v2 remains a
+selected only by manifest `iforgeCli.packageSpec`. RuntimeContext v2 remains a
 read-only compatibility input; its legacy `cliPackageSpec` is ignored and new
 contexts never write it. The paired-image local tarball exception exists only
 in manifest fixtures when the explicit test-installer gate is enabled.
@@ -2805,10 +2805,12 @@ The browser Terminal contract is:
 5. The terminal uses xterm, auto-fits to the panel, focuses on pointer down, and
    switches theme when the dashboard switches light/dark mode.
 
-The service-side implementation is outside this repository. It must
-authenticate the user, require the deployment to be running, bind the terminal
-token to the deployment, and bridge the WebSocket to a shell as the default
-runtime user. Query-param token transport is kept only as a compatibility
+The service-side implementation is outside this repository, and so is its parser of the
+`clawdi-terminal.` subprotocol prefix: the upstream-built terminal service accepts that
+spelling, so the dashboard keeps offering it until that service renames it (06.5.10-16, D-08).
+The service must authenticate the user, require the deployment to be running,
+bind the terminal token to the deployment, and bridge the WebSocket to a shell
+as the default runtime user. Query-param token transport is kept only as a compatibility
 fallback for environments that reject custom WebSocket subprotocols.
 
 ## Security Rules
@@ -2864,7 +2866,7 @@ provider/install fields, and preserved generic desired-state behavior described
 above are the CLI boundary. Hosted selects `cli_package_spec` from its
 database-backed setting and persists it with the deployment; Cloud validates,
 persists, and projects that exact value into the public manifest. Cloud fixes
-`clawdiCli.source` to `npm:clawdi` and `clawdiCli.registry` to
+`iforgeCli.source` to `npm:@iforge/cli` and `iforgeCli.registry` to
 `https://registry.npmjs.org`. Stored package state is revalidated on every read
 and fails closed with `409` when invalid. There is no independent version floor,
 default, nullable fallback, floating tag, local path, or forward compatibility
@@ -3056,7 +3058,7 @@ change restarts an existing sync daemon after normal setup installation; `--no-d
 requires the operator to restart it later. Native Agent services are unaffected.
 
 The snapshot API requires an explicit owned, registered non-Hosted `agent_id` and matching
-`X-Clawdi-Machine-Id` for unbound CLI/OAuth credentials; missing/stale identity is rejected on
+`x-iforge-machine-id` for unbound CLI/OAuth credentials; missing/stale identity is rejected on
 both metadata and material reads. No target only disables Vault delivery with setup guidance;
 ordinary session/skill synchronization continues.
 

@@ -46,7 +46,7 @@ function tempRuntimePaths(): RuntimePaths {
 function legacyAppliedState(generation: number): RuntimeAppliedStateV2 {
 	const sourceRevision = (generation === 8 ? "d" : "c").repeat(64);
 	return {
-		schemaVersion: "clawdi.runtimeAppliedState.v2",
+		schemaVersion: "iforge.runtimeAppliedState.v2",
 		appliedAt: `2026-07-16T00:00:0${generation}.000Z`,
 		instanceId: "hri_heartbeat",
 		etag: `"sha256:${sourceRevision}"`,

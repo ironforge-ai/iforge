@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import AuthContext, is_connected_agent_principal
 from app.models.session import AgentEnvironment
 
-MACHINE_ID_HEADER = "X-Clawdi-Machine-Id"
+MACHINE_ID_HEADER = "X-Iforge-Machine-Id"
 MACHINE_ID_MAX_LENGTH = 200
 
 

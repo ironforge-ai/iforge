@@ -60,7 +60,7 @@ export async function projectShareLinksCommand(
 				action: "revoke this project share link",
 			}))
 		) {
-			commandResult(opts.json, "clawdi.projectShareLinks.v1", {
+			commandResult(opts.json, "iforge.projectShareLinks.v1", {
 				project_id: projectId,
 				id: linkId,
 				status: "cancelled",
@@ -81,7 +81,7 @@ export async function projectShareLinksCommand(
 		unwrap(result);
 		message(opts.json, `${chalk.green("✓")} Share link revoked.`);
 		message(opts.json, chalk.gray("  Existing members keep access until you remove them."));
-		commandResult(opts.json, "clawdi.projectShareLinks.v1", {
+		commandResult(opts.json, "iforge.projectShareLinks.v1", {
 			project_id: projectId,
 			id: linkId,
 			status: "revoked",
@@ -91,7 +91,7 @@ export async function projectShareLinksCommand(
 
 	const links = await fetchLinks(apiUrl, apiKey, projectId);
 	if (opts.json) {
-		commandResult(true, "clawdi.projectShareLinks.v1", { project_id: projectId, links });
+		commandResult(true, "iforge.projectShareLinks.v1", { project_id: projectId, links });
 		return;
 	}
 	if (links.length === 0) {

@@ -27,7 +27,7 @@ const spec = {
 	schemaVersion: "clawdi.runtime-preinstallation.v1" as const,
 	imageFingerprint: "a".repeat(64),
 	architecture: process.arch === "arm64" ? ("arm64" as const) : ("x64" as const),
-	cliPackageSpec: "clawdi@1.2.3",
+	cliPackageSpec: "@iforge/cli@1.2.3",
 	runtime: "openclaw" as const,
 };
 const fileBrowserAsset = {
@@ -119,11 +119,32 @@ describe("anonymous runtime preinstallation", () => {
 			false,
 		);
 		expect(
-			preinstallationSpecSchema.safeParse({ ...spec, cliPackageSpec: "clawdi@latest" }).success,
+			preinstallationSpecSchema.safeParse({ ...spec, cliPackageSpec: "@iforge/cli@latest" })
+				.success,
 		).toBe(false);
 		expect(preinstallationSpecSchema.safeParse({ ...spec, runtimeVersion: "latest" }).success).toBe(
 			false,
 		);
+	});
+
+	test.each(["@iforge/cli@1.2.3", "@iforge/cli@1.2.3-rc.1"])(
+		"accepts the scoped exact CLI package spec %s",
+		(cliPackageSpec) => {
+			expect(preinstallationSpecSchema.safeParse({ ...spec, cliPackageSpec }).success).toBe(true);
+		},
+	);
+
+	test.each([
+		"clawdi@1.2.3",
+		"@iforge/cli@latest",
+		"@iforge/cli@1.2.3+b",
+		"@iforge/cli-evil@1.2.3",
+		"@iforge/clix@1.2.3",
+		"iforge-cli@1.2.3",
+		"@iforge/cli@^1.2.3",
+		"@iforge/cli",
+	])("rejects the CLI package spec %s", (cliPackageSpec) => {
+		expect(preinstallationSpecSchema.safeParse({ ...spec, cliPackageSpec }).success).toBe(false);
 	});
 
 	test("accepts tenant-independent pins and rejects unknown nested fields and bad hashes", () => {

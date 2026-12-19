@@ -15,6 +15,23 @@ database migration, CI, and implementation details.
 - CLI/npm releases use `iforge-cli-vX.Y.Z`. Older releases published under the
   previous name use `clawdi-cli-vX.Y.Z`.
 
+## iforge CLI v0.14.0
+
+Package: `@iforge/cli@0.14.0`
+
+The first release published to npm as `@iforge/cli`. Install it with
+`npm install -g @iforge/cli` or `bun add -g @iforge/cli`.
+
+### Changed
+
+- Every `--json` result now identifies itself as `iforge.<command>.vN`, with
+  the product's new name where the old one used to be. Scripts that match on a
+  result's schema id need the new name.
+- Request headers sent by the CLI and the runtime use the `x-iforge-` prefix.
+- API keys now start with `iforge_`. Keys issued with the old prefix were
+  revoked, so run `iforge auth login` again to get a new one.
+- Chat pairing commands are `/iforge_pair`.
+
 ## iforge CLI v0.13.43
 
 Package: `clawdi@0.13.43`

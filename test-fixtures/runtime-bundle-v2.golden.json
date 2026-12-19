@@ -9,10 +9,10 @@
 	],
 	"applyGeneration": 1,
 	"manifest": {
-		"clawdiCli": {
-			"packageSpec": "clawdi@1.2.3-test",
+		"iforgeCli": {
+			"packageSpec": "@iforge/cli@1.2.3-test",
 			"registry": "https://registry.npmjs.org",
-			"source": "npm:clawdi"
+			"source": "npm:@iforge/cli"
 		},
 		"controlPlane": {
 			"cloudApiUrl": "https://cloud.test"
@@ -83,7 +83,7 @@
 				"services": {}
 			}
 		},
-		"schemaVersion": "clawdi.hosted-runtime.manifest.v1",
+		"schemaVersion": "iforge.hosted-runtime.manifest.v1",
 		"skills": {
 			"entries": {
 				"clawdi": {
@@ -125,7 +125,7 @@
 			}
 		}
 	},
-	"schemaVersion": "clawdi.hosted-runtime.bundle.v2",
+	"schemaVersion": "iforge.hosted-runtime.bundle.v2",
 	"secretValues": {
 		"secret://clawdi/auth-token": "runtime-auth-token-golden",
 		"secret://runtime/openclaw/gateway-token": "openclaw-gateway-token-golden",
@@ -133,5 +133,5 @@
 		"secret://channels/telegram/clawdi_50000000000000000000000000000005/agent-token": "123456789:telegram-agent-golden",
 		"secret://channels/telegram/clawdi_50000000000000000000000000000005/placeholder-token": "999999999:9ded1453047ec0a48ec3b735075f7448"
 	},
-	"sourceRevision": "a477a6cf87a5632571f9127123288031e366c291fb7b87df29732544e5a885d1"
+	"sourceRevision": "dadff4f7999d32338e3e307005a7c9c3af567fb614729d0b66624c2627b222d4"
 }

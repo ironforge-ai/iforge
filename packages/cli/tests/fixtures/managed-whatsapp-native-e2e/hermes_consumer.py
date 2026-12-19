@@ -283,7 +283,7 @@ async def assert_common_boundary(projection: dict[str, Any]) -> None:
     assert len(status["outboundMessages"]) >= 4
     assert all(message["messageProtoBase64"] for message in status["outboundMessages"])
     creds = (Path(projection["authDir"]) / "creds.json").read_text(encoding="utf-8")
-    assert "clawdi.managedWhatsAppSocket" in creds
+    assert "iforge.managedWhatsAppSocket" in creds
     assert "wa-native-e2e-link-bearer" not in creds
     assert "must-not-project.invalid" not in creds
 

@@ -31,7 +31,7 @@ export async function checkSidecarHealth(
 	const service = await requestHealth(endpoint, token, "/v1/health");
 	if (
 		!isRecord(service) ||
-		service.schemaVersion !== "clawdi.whatsapp.sidecar-health.v1" ||
+		service.schemaVersion !== "iforge.whatsapp.sidecar-health.v1" ||
 		service.ready !== true
 	) {
 		throw new Error("sidecar health identity mismatch");

@@ -207,7 +207,7 @@ describe("CLI smoke — src entry", () => {
 			const { stdout, code } = await runCli(["capabilities", "--json"], { HOME: fakeHome });
 			expect(code).toBe(0);
 			const parsed = JSON.parse(stdout);
-			expect(parsed.schemaVersion).toBe("clawdi.capabilities.v1");
+			expect(parsed.schemaVersion).toBe("iforge.capabilities.v1");
 			expect(parsed.capabilities.commands).toContain("runtime");
 			expect(parsed.capabilities.commands).toContain("deploy");
 			expect(parsed.capabilities.commands).toContain("channel");
@@ -314,7 +314,7 @@ describe("CLI smoke — src entry", () => {
 			});
 			expect(code).toBe(0);
 			const parsed = JSON.parse(stdout);
-			expect(parsed.schemaVersion).toBe("clawdi.runtimeStatus.v1");
+			expect(parsed.schemaVersion).toBe("iforge.runtimeStatus.v1");
 			expect(parsed.exists).toBe(false);
 		} finally {
 			rmSync(fakeHome, { recursive: true, force: true });

@@ -1101,10 +1101,10 @@ exit 64
 				response: () =>
 					new Response(
 						JSON.stringify({
-							schemaVersion: "clawdi.hosted-runtime.bundle.v2",
+							schemaVersion: "iforge.hosted-runtime.bundle.v2",
 							sourceRevision: "a".repeat(64),
 							manifest: {
-								schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+								schemaVersion: "iforge.hosted-runtime.manifest.v1",
 								runtime: "openclaw",
 								deploymentId: "dep_watch",
 								environmentId: "env_watch",
@@ -1115,8 +1115,8 @@ exit 64
 								locale: TEST_HOSTED_LOCALE,
 								system: hostedSystemFixture(home),
 								controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-								clawdiCli: {
-									source: "npm:clawdi",
+								iforgeCli: {
+									source: "npm:@iforge/cli",
 									packageSpec: TEST_RUNNING_CLI_SPEC,
 									registry: "https://registry.npmjs.org",
 								},
@@ -1191,7 +1191,7 @@ exit 64
 			expect(existsSync(join(state, "cache", "manifest.etag"))).toBe(false);
 			const appliedState = readRuntimeAppliedState(getRuntimePaths());
 			expect(appliedState).toMatchObject({
-				schemaVersion: "clawdi.runtimeAppliedState.v2",
+				schemaVersion: "iforge.runtimeAppliedState.v2",
 				instanceId: "iid_watch",
 				etag: `"sha256:${"a".repeat(64)}"`,
 				sourceRevision: "a".repeat(64),
@@ -1729,10 +1729,10 @@ exit 64
 			const channelPlaceholderSecretRef =
 				"secret://channels/telegram/clawdi_accttelegram/placeholder-token";
 			const hostedPayload = {
-				schemaVersion: "clawdi.hosted-runtime.bundle.v2",
+				schemaVersion: "iforge.hosted-runtime.bundle.v2",
 				sourceRevision: "d".repeat(64),
 				manifest: {
-					schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+					schemaVersion: "iforge.hosted-runtime.manifest.v1",
 					runtime: "openclaw",
 					deploymentId: "dep_watch_secret",
 					environmentId: "env_watch_secret",
@@ -1743,8 +1743,8 @@ exit 64
 					locale: TEST_HOSTED_LOCALE,
 					system: hostedSystemFixture(home),
 					controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-					clawdiCli: {
-						source: "npm:clawdi",
+					iforgeCli: {
+						source: "npm:@iforge/cli",
 						packageSpec: TEST_RUNNING_CLI_SPEC,
 						registry: "https://registry.npmjs.org",
 					},
@@ -1876,7 +1876,7 @@ exit 64
 				writeFileSync(
 					paths.appliedState,
 					JSON.stringify({
-						schemaVersion: "clawdi.runtimeAppliedState.v2",
+						schemaVersion: "iforge.runtimeAppliedState.v2",
 						appliedAt: "2026-07-13T00:00:00.000Z",
 						instanceId: "iid_watch_secret",
 						etag: stableBundleEtag,
@@ -1961,7 +1961,7 @@ exit 64
 				expect(event.generation).toBe(22);
 				expect(event.etag).toBe(stableBundleEtag);
 				expect(readRuntimeAppliedState(paths)).toMatchObject({
-					schemaVersion: "clawdi.runtimeAppliedState.v2",
+					schemaVersion: "iforge.runtimeAppliedState.v2",
 					etag: stableBundleEtag,
 					sourceRevision: "d".repeat(64),
 					generation: 22,
@@ -2074,7 +2074,7 @@ exit 64
 					hostedRuntimeBundleResponse(
 						{
 							manifest: {
-								schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+								schemaVersion: "iforge.hosted-runtime.manifest.v1",
 								runtime: "openclaw",
 								deploymentId: "dep_watch_recovery",
 								environmentId: "env_watch_recovery",
@@ -2085,8 +2085,8 @@ exit 64
 								locale: TEST_HOSTED_LOCALE,
 								system: hostedSystemFixture(home),
 								controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-								clawdiCli: {
-									source: "npm:clawdi",
+								iforgeCli: {
+									source: "npm:@iforge/cli",
 									packageSpec: TEST_RUNNING_CLI_SPEC,
 									registry: "https://registry.npmjs.org",
 								},

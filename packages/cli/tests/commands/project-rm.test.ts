@@ -57,7 +57,7 @@ describe("projectRmCommand", () => {
 		expect(captured).toHaveLength(1);
 		expect(captured[0]).toMatchObject({ method: "DELETE", path: `/v1/projects/${projectId}` });
 		expect(JSON.parse(output[0] ?? "{}")).toEqual({
-			schemaVersion: "clawdi.projectRm.v1",
+			schemaVersion: "iforge.projectRm.v1",
 			id: projectId,
 			status: "archived",
 		});

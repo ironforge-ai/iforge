@@ -33,7 +33,7 @@ describe("native WhatsApp egress contract", () => {
 			"Curve.verify(WA_CERT_DETAILS.PUBLIC_KEY, certIntermediate.details",
 		);
 		expect(noiseHandler).toContain("issuerSerial !== WA_CERT_DETAILS.SERIAL");
-		expect(socket).not.toContain("clawdi.managedWhatsAppSocket");
+		expect(socket).not.toContain("iforge.managedWhatsAppSocket");
 		expect(noiseTypes).not.toMatch(/\bauthCert\s*[?:]/);
 		expect(sidecarRuntime).not.toContain("authCert");
 		expect(sidecarRuntime).not.toContain("waWebSocketUrl");

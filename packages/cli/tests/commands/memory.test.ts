@@ -108,6 +108,29 @@ it("prints the complete memory UUID in human output", async () => {
 	expect(output.join("\n")).toContain(id);
 });
 
+it("prints the iforge schema id for memory list --json", async () => {
+	const { restore } = mockFetch([
+		{
+			method: "GET",
+			path: "/v1/memories",
+			response: () => jsonResponse({ items: [], total: 0 }),
+		},
+	]);
+	const output: string[] = [];
+	const originalLog = console.log;
+	console.log = (value?: unknown) => output.push(String(value));
+	try {
+		await memoryList({ json: true });
+	} finally {
+		console.log = originalLog;
+		restore();
+	}
+
+	const parsed = JSON.parse(output.join("\n"));
+	expect(parsed.schemaVersion).toBe("iforge.memoryList.v2");
+	expect(parsed.total).toBe(0);
+});
+
 it("updates exact content only and rejects secrets before the request", async () => {
 	const id = "00000000-0000-0000-0000-000000000abc";
 	const { captured, restore } = mockFetch([

@@ -216,7 +216,7 @@ describe("ApiClient machine fence", () => {
 
 		expect(captured).toHaveLength(6);
 		expect(
-			captured.every((request) => request.headers.get("X-Clawdi-Machine-Id") === "machine-1"),
+			captured.every((request) => request.headers.get("X-Iforge-Machine-Id") === "machine-1"),
 		).toBe(true);
 	});
 });

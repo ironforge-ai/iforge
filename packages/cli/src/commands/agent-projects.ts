@@ -35,7 +35,7 @@ export async function agentProjectsListCommand(
 	}
 	if (opts.json) {
 		emit({
-			schemaVersion: "clawdi.agentProjectsList.v1",
+			schemaVersion: "iforge.agentProjectsList.v1",
 			agent_id: agentId,
 			bindings: rows.map((row) => ({
 				...row,
@@ -100,7 +100,7 @@ export async function agentProjectsAddContextCommand(
 	);
 	message(opts.json, `${chalk.green("✓")} Linked to ${agentId}.`);
 	message(opts.json, chalk.gray("  Vaults resolve after the workspace."));
-	commandResult(opts.json, "clawdi.agentProjectsLink.v1", { ...binding });
+	commandResult(opts.json, "iforge.agentProjectsLink.v1", { ...binding });
 }
 
 export async function agentProjectsRemoveContextCommand(
@@ -135,7 +135,7 @@ export async function agentProjectsRemoveContextCommand(
 			action: "unlink this project",
 		}))
 	) {
-		commandResult(opts.json, "clawdi.agentProjectsUnlink.v1", {
+		commandResult(opts.json, "iforge.agentProjectsUnlink.v1", {
 			agent_id: agentId,
 			project_id: projectId,
 			status: "cancelled",
@@ -152,7 +152,7 @@ export async function agentProjectsRemoveContextCommand(
 	);
 	message(opts.json, `${chalk.green("✓")} Unlinked from ${agentId}.`);
 	message(opts.json, chalk.gray("  Project membership unchanged."));
-	commandResult(opts.json, "clawdi.agentProjectsUnlink.v1", {
+	commandResult(opts.json, "iforge.agentProjectsUnlink.v1", {
 		agent_id: agentId,
 		project_id: projectId,
 		id: matches[0].id,
@@ -189,7 +189,7 @@ export async function agentProjectsReorderCommand(
 		),
 	);
 	message(opts.json, `${chalk.green("✓")} Updated vault resolution priority for ${agentId}.`);
-	commandResult(opts.json, "clawdi.agentProjectsMove.v1", {
+	commandResult(opts.json, "iforge.agentProjectsMove.v1", {
 		agent_id: agentId,
 		items,
 		status: "updated",

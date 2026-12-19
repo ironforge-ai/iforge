@@ -46,7 +46,7 @@ export async function agentList(opts: { json?: boolean } = {}): Promise<void> {
 	});
 	if (opts.json) {
 		emit({
-			schemaVersion: "clawdi.agentList.v1",
+			schemaVersion: "iforge.agentList.v1",
 			agents: inventory,
 		});
 		return;
@@ -117,7 +117,7 @@ export async function agentRm(agentId: string, opts: AgentRemoveOptions = {}): P
 	}
 	if (opts.json) {
 		emit({
-			schemaVersion: "clawdi.agentRm.v1",
+			schemaVersion: "iforge.agentRm.v1",
 			id: agentId,
 			status: "disconnected",
 		});

@@ -39,7 +39,7 @@ class FakeRuntime implements BaileysRuntime {
 
 	capabilities() {
 		return {
-			schemaVersion: "clawdi.whatsapp.sidecar-capabilities.v1",
+			schemaVersion: "iforge.whatsapp.sidecar-capabilities.v1",
 			pairing: ["qr", "code", "cancel", "logout", "retry", "recover"],
 			rawProviderAccess: false,
 		} as const;
@@ -141,7 +141,7 @@ describe("sidecar HTTP contract", () => {
 		let sessionStarts = 0;
 		const supervisor: SidecarSessionService = {
 			health: () => ({
-				schemaVersion: "clawdi.whatsapp.sidecar-health.v1",
+				schemaVersion: "iforge.whatsapp.sidecar-health.v1",
 				ready: true,
 				activeSessions: 0,
 				advertisedRelease: AUDITED_PROVIDER_RELEASE,
@@ -421,7 +421,7 @@ describe("sidecar HTTP contract", () => {
 async function startTestServer(runtime: BaileysRuntime): Promise<{ url: string }> {
 	const supervisor: SidecarSessionService = {
 		health: () => ({
-			schemaVersion: "clawdi.whatsapp.sidecar-health.v1",
+			schemaVersion: "iforge.whatsapp.sidecar-health.v1",
 			ready: true,
 			activeSessions: 1,
 			advertisedRelease: AUDITED_PROVIDER_RELEASE,

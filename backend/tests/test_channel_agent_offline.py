@@ -256,7 +256,7 @@ async def test_whatsapp_pair_help_and_unpair_work_while_offline(
     register_whatsapp_provider_transport(account.id, transport)
     try:
         for sequence, text in enumerate(
-            [f"/clawdi_pair {pair_response.json()['code']}", "/clawdi_help", "/clawdi_unpair"],
+            [f"/iforge_pair {pair_response.json()['code']}", "/iforge_help", "/iforge_unpair"],
             start=1,
         ):
             await persist_whatsapp_provider_event(
@@ -512,7 +512,7 @@ async def test_discord_offline_interactions_reply_ephemerally_without_dedup(
 
     autocomplete = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 4,
             "id": "offline-autocomplete",

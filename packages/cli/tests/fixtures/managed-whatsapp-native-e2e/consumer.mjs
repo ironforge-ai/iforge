@@ -208,7 +208,7 @@ async function assertCommonBoundary() {
 		assert.ok(message.messageProtoBase64.length > 0, "OpenClaw exact proto pass-through");
 	}
 	const creds = readFileSync(join(projection.authDir, "creds.json"), "utf8");
-	assert.ok(creds.includes("clawdi.managedWhatsAppSocket"), "managed metadata persisted");
+	assert.ok(creds.includes("iforge.managedWhatsAppSocket"), "managed metadata persisted");
 	assert.ok(!creds.includes("wa-native-e2e-link-bearer"), "bearer not persisted");
 	assert.ok(!creds.includes("must-not-project.invalid"), "backend URL not persisted");
 }

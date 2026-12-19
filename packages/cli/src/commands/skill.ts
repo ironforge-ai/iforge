@@ -186,7 +186,7 @@ export async function skillShow(
 		}),
 	);
 	if (opts.json) {
-		emit({ schemaVersion: "clawdi.skillShow.v1", project_id: projectId, skill });
+		emit({ schemaVersion: "iforge.skillShow.v1", project_id: projectId, skill });
 	} else {
 		console.log(
 			`${skill.name} (${skill.skill_key}, v${skill.version})\n${skill.content ?? "No skill content available."}`,
@@ -264,7 +264,7 @@ export async function skillList(opts: { json?: boolean; project?: string } = {})
 	const skills = await fetchAllSkills(api, projectId);
 
 	if (wantsJson(opts)) {
-		emit({ schemaVersion: "clawdi.skillList.v2", skills });
+		emit({ schemaVersion: "iforge.skillList.v2", skills });
 		return;
 	}
 
@@ -398,7 +398,7 @@ export async function skillAdd(
 		});
 		if (p.isCancel(ok) || !ok) {
 			p.cancel("Cancelled.", { output: process.stderr });
-			commandResult(opts.json, "clawdi.skillAdd.v1", { skill_key: skillKey, status: "cancelled" });
+			commandResult(opts.json, "iforge.skillAdd.v1", { skill_key: skillKey, status: "cancelled" });
 			return;
 		}
 	}
@@ -456,7 +456,7 @@ export async function skillAdd(
 			`✓ Uploaded ${sanitizeMetadata(result.skill_key)} (v${result.version}, ${result.file_count} files)`,
 		),
 	);
-	commandResult(opts.json, "clawdi.skillAdd.v1", { project_id: target.projectId, ...result });
+	commandResult(opts.json, "iforge.skillAdd.v1", { project_id: target.projectId, ...result });
 }
 
 export async function skillInstall(
@@ -503,7 +503,7 @@ export async function skillInstall(
 			},
 			opts.json,
 		);
-		commandResult(opts.json, "clawdi.skillInstall.v1", { project_id: target.projectId, ...result });
+		commandResult(opts.json, "iforge.skillInstall.v1", { project_id: target.projectId, ...result });
 		return;
 	}
 
@@ -525,7 +525,7 @@ export async function skillInstall(
 			`\n✓ Installed ${sanitizeMetadata(installResult.name)} in cloud (v${installResult.version}, ${installResult.file_count} files)`,
 		),
 	);
-	commandResult(opts.json, "clawdi.skillInstall.v1", {
+	commandResult(opts.json, "iforge.skillInstall.v1", {
 		project_id: target.projectId,
 		...installResult,
 	});
@@ -544,7 +544,7 @@ export async function skillRm(
 			action: "remove this skill",
 		}))
 	) {
-		commandResult(opts.json, "clawdi.skillRm.v1", {
+		commandResult(opts.json, "iforge.skillRm.v1", {
 			project_id: target.projectId,
 			skill_key: key,
 			status: "cancelled",
@@ -573,7 +573,7 @@ export async function skillRm(
 		}
 		if (materialization && !hasAgentProjection) {
 			message(opts.json, chalk.green(`✓ Removed ${sanitizeMetadata(key)} from agent`));
-			commandResult(opts.json, "clawdi.skillRm.v1", {
+			commandResult(opts.json, "iforge.skillRm.v1", {
 				project_id: target.projectId,
 				skill_key: key,
 				status: "removed",
@@ -604,7 +604,7 @@ export async function skillRm(
 		);
 	}
 	message(opts.json, chalk.green(`✓ Removed ${sanitizeMetadata(key)}`));
-	commandResult(opts.json, "clawdi.skillRm.v1", {
+	commandResult(opts.json, "iforge.skillRm.v1", {
 		project_id: target.projectId,
 		skill_key: key,
 		status: "removed",

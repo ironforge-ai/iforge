@@ -211,7 +211,7 @@ describe("iforge names only: no Clawdi-name alias remains (user directive 2026-0
 			// The backend mints the Files JWT with this audience prefix
 			// (`backend/app/schemas/runtime.py` `audience_prefix`), and this schema validates it.
 			file: join(runtimeSrc, "manifest-contract.ts"),
-			fragment: 'const FILE_BROWSER_AUDIENCE_PREFIX = "clawdi-files:";',
+			fragment: 'const FILE_BROWSER_AUDIENCE_PREFIX = "iforge-files:";',
 		},
 	];
 

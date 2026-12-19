@@ -160,7 +160,7 @@ One approval signs in CLI and Desktop. Dashboard's `persist:iforge-dashboard`
 partition survives restarts. On `/desktop-auth`, the hidden
 `iforge auth desktop-session --json` command compares the current Clerk account
 and verifies its session through Clerk's Backend API before minting anything.
-Its `clawdi.desktopSession.v1` result has `status`, `expiresIn`, `accountId`,
+Its `iforge.desktopSession.v1` result has `status`, `expiresIn`, `accountId`,
 and a `ticket` only when a new session is needed. Valid same-account sessions
 reuse their cookies without another ticket. Account mismatch or an inactive
 session triggers Clerk sign-out before a fresh ticket is requested.

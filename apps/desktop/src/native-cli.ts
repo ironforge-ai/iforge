@@ -192,7 +192,7 @@ export class DesktopCliService {
 				...(session ? ["--session-user", session.userId, "--session-id", session.sessionId] : []),
 			]);
 			if (
-				result.schemaVersion !== "clawdi.desktopSession.v1" ||
+				result.schemaVersion !== "iforge.desktopSession.v1" ||
 				typeof result.accountId !== "string" ||
 				!result.accountId ||
 				result.accountId.length > 256
@@ -231,7 +231,7 @@ export class DesktopCliService {
 				sessionId,
 				"--json",
 			]);
-			if (result.schemaVersion !== "clawdi.desktopSignOut.v1" || result.status !== "revoked")
+			if (result.schemaVersion !== "iforge.desktopSignOut.v1" || result.status !== "revoked")
 				throw new Error("Invalid Desktop sign-out response.");
 		} catch (error) {
 			if (error instanceof DesktopCliCompatibilityError) throw error;
@@ -283,7 +283,7 @@ export class DesktopCliService {
 				},
 			);
 			if (
-				result.schemaVersion !== "clawdi.uninstall.v1" ||
+				result.schemaVersion !== "iforge.uninstall.v1" ||
 				result.status !== "completed" ||
 				!Array.isArray(result.steps)
 			) {
@@ -297,7 +297,7 @@ export class DesktopCliService {
 	async detectAgents(): Promise<DesktopDetectedAgent[]> {
 		const cli = await this.resolveCli();
 		const result = await this.runJson(cli, ["agent", "detect", "--json"]);
-		if (result.schemaVersion !== "clawdi.agentDetection.v1" || !Array.isArray(result.agents))
+		if (result.schemaVersion !== "iforge.agentDetection.v1" || !Array.isArray(result.agents))
 			throw new Error("iforge returned invalid agent detection data.");
 		return result.agents.map(parseDetectedAgent);
 	}
@@ -305,7 +305,7 @@ export class DesktopCliService {
 	async listReconnectableAgents(): Promise<DesktopReconnectCandidate[]> {
 		const result = await this.runJson(await this.resolveCli(), ["agent", "reconnect", "--json"]);
 		if (
-			result.schemaVersion !== "clawdi.agentReconnectCandidates.v1" ||
+			result.schemaVersion !== "iforge.agentReconnectCandidates.v1" ||
 			!Array.isArray(result.agents)
 		) {
 			throw new Error("iforge returned invalid reconnect data.");
@@ -500,8 +500,8 @@ export class DesktopCliService {
 						return;
 					}
 					if (!isRecord(value)) return;
-					assertCompatibleCliSchema(value.schemaVersion, "clawdi.desktopLogin.progress.v1");
-					if (value.schemaVersion !== "clawdi.desktopLogin.progress.v1") return;
+					assertCompatibleCliSchema(value.schemaVersion, "iforge.desktopLogin.progress.v1");
+					if (value.schemaVersion !== "iforge.desktopLogin.progress.v1") return;
 					const verificationUri = readString(value.verificationUri);
 					const userCode = readString(value.userCode);
 					const expiresAt = readString(value.expiresAt);
@@ -520,14 +520,14 @@ export class DesktopCliService {
 					onProgress?.({ verificationUri, userCode, expiresAt });
 				},
 			});
-			if (result.schemaVersion === "clawdi.desktopLogin.v1" && result.status === "cancelled") {
+			if (result.schemaVersion === "iforge.desktopLogin.v1" && result.status === "cancelled") {
 				return { status: "cancelled" };
 			}
 			const user = isRecord(result.user) ? result.user : null;
 			const id = user ? readString(user.id) : null;
 			const email = user ? readString(user.email) : null;
 			if (
-				result.schemaVersion !== "clawdi.desktopLogin.v1" ||
+				result.schemaVersion !== "iforge.desktopLogin.v1" ||
 				readString(result.status) !== "authenticated" ||
 				!id
 			) {
@@ -569,7 +569,7 @@ export class DesktopCliService {
 				{ timeoutMs: 3 * 60_000 },
 			);
 			if (
-				result.schemaVersion === "clawdi.nativeBootstrap.v1" &&
+				result.schemaVersion === "iforge.nativeBootstrap.v1" &&
 				(result.status === "installed" ||
 					result.status === "already-current" ||
 					result.status === "upgraded") &&
@@ -596,7 +596,7 @@ export class DesktopCliService {
 			if (!detectNativeInstall(launcher, identity)) return false;
 			const result = await this.runJson(launcher, ["capabilities", "--json"]);
 			return (
-				result.schemaVersion === "clawdi.capabilities.v1" &&
+				result.schemaVersion === "iforge.capabilities.v1" &&
 				isRecord(result.capabilities) &&
 				result.capabilities.updateMode === "local-self-update"
 			);
@@ -730,7 +730,7 @@ export class DesktopCliService {
 		DesktopBootstrapState["daemon"] & { needsRuntimeRefresh: boolean; supervisorRunning: boolean }
 	> {
 		const result = await this.runJson(cli, ["daemon", "doctor", "--json"]);
-		if (result.schemaVersion !== "clawdi.daemonDoctor.v2")
+		if (result.schemaVersion !== "iforge.daemonDoctor.v2")
 			throw new Error("iforge returned invalid daemon data.");
 		if (result.cli_version !== version)
 			throw new CliVersionChangedError("iforge doctor returned an unexpected CLI version.");
@@ -828,16 +828,16 @@ export class DesktopCliService {
 class CliVersionChangedError extends DesktopCliError {}
 
 const CLI_SCHEMAS: Record<string, string> = {
-	"capabilities --json": "clawdi.capabilities.v1",
-	"update --native-bootstrap": "clawdi.nativeBootstrap.v1",
+	"capabilities --json": "iforge.capabilities.v1",
+	"update --native-bootstrap": "iforge.nativeBootstrap.v1",
 	"auth status": "iforge.authStatus.v1",
-	"auth desktop-session": "clawdi.desktopSession.v1",
-	"auth desktop-sign-out": "clawdi.desktopSignOut.v1",
-	"auth login": "clawdi.desktopLogin.v1",
-	"agent detect": "clawdi.agentDetection.v1",
-	"agent reconnect": "clawdi.agentReconnectCandidates.v1",
+	"auth desktop-session": "iforge.desktopSession.v1",
+	"auth desktop-sign-out": "iforge.desktopSignOut.v1",
+	"auth login": "iforge.desktopLogin.v1",
+	"agent detect": "iforge.agentDetection.v1",
+	"agent reconnect": "iforge.agentReconnectCandidates.v1",
 	"config list": "iforge.config.v1",
-	"daemon doctor": "clawdi.daemonDoctor.v2",
+	"daemon doctor": "iforge.daemonDoctor.v2",
 };
 
 export function cliEnvironment(

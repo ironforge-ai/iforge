@@ -13,7 +13,7 @@ function apiKey(id: string, overrides: Partial<ApiKey> = {}): ApiKey {
 	return {
 		id,
 		label: `Key ${id}`,
-		key_prefix: `clawdi_${id}`,
+		key_prefix: `iforge_${id}`,
 		created_at: "2026-07-28T12:00:00.000Z",
 		last_used_at: null,
 		expires_at: null,

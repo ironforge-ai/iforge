@@ -225,6 +225,49 @@ def test_discord_gateway_capability_accepts_runtime_placeholder(monkeypatch):
     assert resume_url.path.rpartition("/")[2]
 
 
+def test_discord_gateway_capability_claims_are_the_iforge_spelling(monkeypatch):
+    import jwt
+
+    monkeypatch.setattr(settings, "encryption_key", "gateway-claims-test-key-0123456789abcdef")
+    agent = _discord_gateway_protocol_agent()
+
+    token = discord_router._discord_gateway_capability(agent)
+    claims = jwt.decode(
+        token,
+        settings.encryption_key,
+        algorithms=["HS256"],
+        audience="iforge_discord_gateway",
+    )
+
+    assert claims["sub"] == "iforge_discord_gateway"
+    assert claims["aud"] == "iforge_discord_gateway"
+    assert discord_router._decode_discord_gateway_capability(token).account_id == agent.account.id
+
+
+def test_discord_gateway_capability_with_the_retired_claims_is_rejected(monkeypatch):
+    import jwt
+
+    monkeypatch.setattr(settings, "encryption_key", "gateway-claims-test-key-0123456789abcdef")
+    agent = _discord_gateway_protocol_agent()
+    retired = "_".join(("clawdi", "discord", "gateway"))
+    token = jwt.encode(
+        {
+            "sub": retired,
+            "aud": retired,
+            "account_id": str(agent.account.id),
+            "link_id": str(agent.link.id),
+            "agent_token_hash": "unused",
+        },
+        settings.encryption_key,
+        algorithm="HS256",
+    )
+
+    with pytest.raises(HTTPException) as raised:
+        discord_router._decode_discord_gateway_capability(token)
+
+    assert raised.value.status_code == 401
+
+
 def test_discord_gateway_link_authorization_accepts_runtime_placeholder(monkeypatch):
     _install_discord_gateway_protocol_fakes(monkeypatch)
     agent = _discord_gateway_protocol_agent()
@@ -1879,7 +1922,7 @@ async def test_discord_gateway_interaction_cannot_pair_or_create_side_effects(
                     "user": {"id": "discord-gateway-pair-user"},
                 },
                 "data": {
-                    "name": "clawdi_pair",
+                    "name": "iforge_pair",
                     "options": [{"name": "code", "value": pair["code"]}],
                 },
             },
@@ -1940,7 +1983,7 @@ async def test_discord_gateway_interaction_cannot_unpair_or_create_side_effects(
                 "permissions": "32",
                 "user": {"id": actor_id},
             },
-            "data": {"name": "clawdi_unpair"},
+            "data": {"name": "iforge_unpair"},
         },
     }
     assert not await record_discord_gateway_dispatch(
@@ -2204,7 +2247,7 @@ async def test_discord_gateway_guild_delete_archives_cleans_and_is_replay_safe(
     ).json()
     repaired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "departed-guild-repair",
@@ -2216,7 +2259,7 @@ async def test_discord_gateway_guild_delete_archives_cleans_and_is_replay_safe(
             "authorizing_integration_owners": {"0": guild_id},
             "member": {"permissions": "32", "user": {"id": "discord-pair-user"}},
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },

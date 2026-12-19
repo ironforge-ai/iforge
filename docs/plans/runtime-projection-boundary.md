@@ -149,7 +149,7 @@ Hosted runtime processes map to official runtime commands. If an official
 runtime exposes multiple long-running commands, such as Hermes dashboard and
 Hermes gateway, each runtime-owned unit must come from an official service
 installer. iforge must not add a shell wrapper to multiplex the commands.
-iforge-owned support and compatibility units keep `clawdi-*` names;
+iforge-owned support and compatibility units use `iforge-*` names;
 OpenClaw/Hermes still own their official installer, config, and update
 behavior.
 

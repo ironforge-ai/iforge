@@ -783,7 +783,7 @@ describe("update install", () => {
 				},
 			);
 			expect(result).toMatchObject({
-				schemaVersion: "clawdi.nativeBootstrap.v1",
+				schemaVersion: "iforge.nativeBootstrap.v1",
 				status: "installed",
 				version: "1.2.4",
 				launcher: join(prefix, "bin", "iforge"),

@@ -70,7 +70,7 @@ async def deploy_companion_state(
 
 
 def filebrowser_companion(deployment_id: str, access_revision: str = "a" * 64) -> dict[str, Any]:
-    audience = f"clawdi-files:{deployment_id}"
+    audience = f"iforge-files:{deployment_id}"
     release = "https://github.com/gtsteffaniak/filebrowser/releases/download/v1.5.0-stable"
     return {
         "filebrowser": {

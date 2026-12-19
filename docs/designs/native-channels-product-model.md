@@ -194,7 +194,7 @@ Pair flow:
 
 1. A user chooses an accessible channel account and one of their agents.
 2. iforge creates or reuses a `channel_bot_agent_links` row.
-3. iforge returns the one-time `/clawdi_pair <code>` command. Telegram,
+3. iforge returns the one-time `/iforge_pair <code>` command. Telegram,
    Discord, and WhatsApp all use this canonical spelling.
 4. The user sends the code into the external chat.
 5. Provider ingress extracts:
@@ -357,7 +357,7 @@ adapter exposes that tool.
 
 Unpair flow:
 
-1. The external actor sends `/clawdi_unpair`. Telegram, Discord, and WhatsApp
+1. The external actor sends `/iforge_unpair`. Telegram, Discord, and WhatsApp
    all use this canonical spelling.
 2. Provider ingress resolves the active binding for the chat.
 3. The backend verifies the command actor matches
@@ -375,8 +375,8 @@ The backend must prevent this attack. For example, on Telegram:
 
 1. Alice pairs a public bot in a group chat to Alice's agent.
 2. Bob is another group participant.
-3. Bob sends `/clawdi_unpair`.
-4. Bob sends `/clawdi_pair <bob-code>`.
+3. Bob sends `/iforge_unpair`.
+4. Bob sends `/iforge_pair <bob-code>`.
 
 Bob must not be able to unpair Alice's route or replace it with Bob's agent.
 

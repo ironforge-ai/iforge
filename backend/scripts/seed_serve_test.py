@@ -4,8 +4,8 @@ the daemon e2e test.
 Companion to `scripts/serve-e2e.sh` at the repo root. Creates one
 test user, one agent_environment row, AND one api_key bound to
 that env plus a user-level CLI key, then prints `USER_ID=<uuid>`,
-`ENV_ID=<uuid>`, `RAW_KEY=clawdi_<token>`, and
-`USER_RAW_KEY=clawdi_<token>` to stdout. The shell script parses
+`ENV_ID=<uuid>`, `RAW_KEY=iforge_<token>`, and
+`USER_RAW_KEY=iforge_<token>` to stdout. The shell script parses
 those out and feeds the raw keys directly to CLI commands —
 bypasses any HTTP minting endpoint, so the e2e doesn't need a
 shared internal secret to operate.

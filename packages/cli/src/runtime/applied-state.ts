@@ -126,7 +126,7 @@ export function runtimeServiceWithdrawals(
 
 export const runtimeAppliedStateSchema = z
 	.object({
-		schemaVersion: z.literal("clawdi.runtimeAppliedState.v2"),
+		schemaVersion: z.literal("iforge.runtimeAppliedState.v2"),
 		appliedAt: z.string().datetime({ offset: true }),
 		instanceId: z.string().min(1),
 		etag: z.string().min(1),

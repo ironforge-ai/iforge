@@ -51,8 +51,8 @@ export const HERMES_AGENT_PLUGIN_REMOTE_UNSUPPORTED_ERROR =
 export const HERMES_AGENT_PLUGIN_GIT_TRANSPORT_UNSUPPORTED_ERROR =
 	"Hermes Agent Plugin package cannot preserve its verified bytes through local Git transport";
 
-const CACHE_SCHEMA = "clawdi.hostedAgentPluginArchive.v1";
-const RECEIPT_SCHEMA = "clawdi.hostedAgentPluginReceipts.v2";
+const CACHE_SCHEMA = "iforge.hostedAgentPluginArchive.v1";
+const RECEIPT_SCHEMA = "iforge.hostedAgentPluginReceipts.v2";
 const AGENT_PLUGINS_MCP_SCHEMA_1_0_0 = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json";
 const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
 const MAX_EXPANDED_ARCHIVE_BYTES = 256 * 1024 * 1024;

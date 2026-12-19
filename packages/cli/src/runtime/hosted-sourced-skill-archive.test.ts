@@ -5,6 +5,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readdirSync,
+	readFileSync,
 	rmSync,
 	utimesSync,
 	writeFileSync,
@@ -169,6 +170,26 @@ describe("hosted sourced Skill archives", () => {
 			},
 		});
 		expect(cached.get("review-pr")?.identity.digest).toBe(first.get("review-pr")?.identity.digest);
+
+		// The cache receipt carries the iforge schema id. A receipt under the retired id is no
+		// alias: the entry is not served and the archive is fetched again.
+		const [cacheKey] = readdirSync(paths.hostedSkillArchiveRoot);
+		const receiptPath = join(paths.hostedSkillArchiveRoot, cacheKey ?? "", "receipt.json");
+		const receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+		expect(receipt.schemaVersion).toBe("iforge.hostedCatalogSkillArchive.v1");
+		writeFileSync(
+			receiptPath,
+			`${JSON.stringify({ ...receipt, schemaVersion: "clawdi.hostedCatalogSkillArchive.v1" })}\n`,
+			{ mode: 0o600 },
+		);
+		const refetched = await prepareHostedSkillArchives(desired, paths, {
+			authToken: "runtime-token",
+			fetcher,
+		});
+		expect(requests).toHaveLength(2);
+		expect(refetched.get("review-pr")?.identity.digest).toBe(
+			first.get("review-pr")?.identity.digest,
+		);
 
 		const wrongOrigin = projectManifest(canonical.hash, "https://other.example.test");
 		wrongOrigin.controlPlane.apiUrl = "https://cloud-api.example.test";

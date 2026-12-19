@@ -50,8 +50,8 @@ from tests.hosted_runtime_fixtures import (
 pytestmark = pytest.mark.committed_db
 
 _TEST_LOCALE = {"language": "en", "timezone": "UTC"}
-_TEST_CLI_PACKAGE_SPEC = "clawdi@1.2.3-test"
-_TEST_HOSTED_INTEGRATIONS_CLI_PACKAGE_SPEC = "clawdi@1.2.5-test"
+_TEST_CLI_PACKAGE_SPEC = "@iforge/cli@1.2.3-test"
+_TEST_HOSTED_INTEGRATIONS_CLI_PACKAGE_SPEC = "@iforge/cli@1.2.5-test"
 _TEST_SYSTEM = {}
 
 
@@ -90,7 +90,7 @@ def _runtime_observed(
     supervisor: dict | None = None,
 ) -> dict:
     payload = {
-        "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+        "schemaVersion": "iforge.hostedRuntimeObserved.v2",
         "reportedAt": reported_at or datetime.now(UTC).isoformat(),
         "runtimeMode": "hosted",
         "status": status,
@@ -544,6 +544,20 @@ async def test_bound_key_heartbeat_updates_hosted_runtime_config_observation(
 
 
 @pytest.mark.asyncio
+async def test_heartbeat_rejects_a_runtime_observation_under_the_retired_schema_id(
+    env_bound_cli_client,
+):
+    client, bound_id, _other_id = env_bound_cli_client
+    observed = _runtime_observed()
+    observed["schemaVersion"] = "clawdi.hostedRuntimeObserved.v2"
+    r = await client.post(
+        f"/v1/agents/{bound_id}/sync-heartbeat",
+        json={"queue_depth": 1, "runtime_observed": observed},
+    )
+    assert r.status_code == 422, r.text
+
+
+@pytest.mark.asyncio
 async def test_runtime_observed_endpoint_returns_desired_observed_health(
     client: httpx.AsyncClient,
     db_session: AsyncSession,
@@ -637,7 +651,7 @@ async def test_runtime_observed_endpoint_returns_desired_observed_health(
     )
     assert payload["observed"]["observed_source_revision"] == desired_source_revision
     assert payload["observed"]["diagnostics"]["schemaVersion"] == (
-        "clawdi.hostedRuntimeObserved.v2"
+        "iforge.hostedRuntimeObserved.v2"
     )
     assert payload["observed"]["diagnostics"]["applied"]["generation"] == 4
     assert payload["health"]["status"] == "ok"
@@ -1060,7 +1074,7 @@ async def test_v2_applied_authority_persists_and_drives_health(
             deployment_id="dep-observed-v2",
             instance_id="iid-observed-v2",
             generation=4,
-            cli_package_spec="clawdi@0.13.68",
+            cli_package_spec="@iforge/cli@0.13.68",
             locale=_TEST_LOCALE,
             system=_TEST_SYSTEM,
             live_sync={"enabled": False, "agents": []},
@@ -1337,7 +1351,7 @@ async def test_sync_heartbeat_repairs_non_object_diagnostics(
     assert observation.observed_manifest_etag == expected_runtime_bundle_v2_etag("a" * 64)
     assert observation.observed_source_revision == "a" * 64
     assert isinstance(observation.diagnostics, dict)
-    assert observation.diagnostics["schemaVersion"] == "clawdi.hostedRuntimeObserved.v2"
+    assert observation.diagnostics["schemaVersion"] == "iforge.hostedRuntimeObserved.v2"
 
 
 @pytest.mark.asyncio

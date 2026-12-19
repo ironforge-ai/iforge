@@ -135,7 +135,7 @@ if (process.platform !== "win32") {
 				expect(defaultPing.code).toBe(0);
 				expect(defaultPing.stderr).toBe("");
 				const defaultResult = JSON.parse(defaultPing.stdout);
-				expect(defaultResult.schemaVersion).toBe("clawdi.daemonRpc.v1");
+				expect(defaultResult.schemaVersion).toBe("iforge.daemonRpc.v1");
 				expect(defaultResult.method).toBe("ping");
 				expect(defaultResult.result.pid).toBe(daemon.pid);
 				expect(defaultResult.result.version).toBeString();
@@ -148,7 +148,7 @@ if (process.platform !== "win32") {
 				expect(httpPing.code).toBe(0);
 				expect(httpPing.stderr).toBe("");
 				const httpResult = JSON.parse(httpPing.stdout);
-				expect(httpResult.schemaVersion).toBe("clawdi.daemonRpc.v1");
+				expect(httpResult.schemaVersion).toBe("iforge.daemonRpc.v1");
 				expect(httpResult.method).toBe("ping");
 				expect(httpResult.result.pid).toBe(daemon.pid);
 				expect(httpResult.result.version).toBe(defaultResult.result.version);
@@ -163,7 +163,7 @@ if (process.platform !== "win32") {
 				expect(rotate.code).toBe(0);
 				expect(rotate.stderr).toBe("");
 				const rotateResult = JSON.parse(rotate.stdout);
-				expect(rotateResult.schemaVersion).toBe("clawdi.daemonRpc.v1");
+				expect(rotateResult.schemaVersion).toBe("iforge.daemonRpc.v1");
 				expect(rotateResult.method).toBe("rotate_token");
 				expect(rotateResult.result.rotated).toBe(true);
 				expect(rotateResult.result.token).toBeString();
@@ -286,7 +286,7 @@ function createFixture(): Fixture {
 	writeFileSync(
 		join(serviceStateDir, "status", "runtime-applied.json"),
 		`${JSON.stringify({
-			schemaVersion: "clawdi.runtimeAppliedState.v2",
+			schemaVersion: "iforge.runtimeAppliedState.v2",
 			appliedAt: "2026-07-20T00:00:00.000Z",
 			instanceId: "daemon-rpc-runtime",
 			etag: '"transport-manifest"',

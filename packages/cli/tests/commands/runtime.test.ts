@@ -80,7 +80,7 @@ describe("runtime sidecar egress CA projection", () => {
 			egressUid: 10_002,
 			egressGid: 10_002,
 			transparentPort: 25_080,
-			nftTable: "clawdi_transparent_egress",
+			nftTable: "iforge_transparent_egress",
 			profileBundlePath: join(root, "profiles.json"),
 			secretFilePath: join(root, "secrets.json"),
 			caDir: join(root, "private"),

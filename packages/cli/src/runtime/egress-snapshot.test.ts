@@ -30,7 +30,7 @@ test("warm egress rejects claimed data and requires the exact private live ackno
 	const files = egressSnapshotPaths(paths);
 	mkdirSync(dirname(files.ack), { recursive: true });
 	mkdirSync(paths.statusRoot, { recursive: true });
-	const profiles = { schemaVersion: "clawdi.egressProfiles.v1", profiles: [] } as const;
+	const profiles = { schemaVersion: "iforge.egressProfiles.v1", profiles: [] } as const;
 	publishEgressSnapshot(paths, { ...profiles, profiles: [] }, {}, false);
 	const ack = () => `${createHash("sha256").update(readFileSync(files.input)).digest("hex")}\n`;
 	writeFileSync(files.ack, ack(), { mode: 0o600 });

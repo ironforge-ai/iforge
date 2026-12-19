@@ -66,7 +66,7 @@ test("native profile credentials survive reloads and multiplex without reaching 
 	const f = fixture();
 	const desired = {
 		DISCORD_BOT_TOKEN: "egress-channel-one",
-		CLAWDI_AI_API_KEY: "clawdi-egress-placeholder",
+		CLAWDI_AI_API_KEY: "iforge-egress-placeholder",
 		DISCORD_ALLOW_ALL_USERS: "true",
 	};
 	expect(
@@ -90,7 +90,7 @@ for _ in range(2):
 set_multiplex_active(True)
 set_secret_scope(build_profile_secret_scope(home))
 assert get_secret("DISCORD_BOT_TOKEN") == "egress-channel-one"
-assert get_secret("CLAWDI_AI_API_KEY") == "clawdi-egress-placeholder"
+assert get_secret("CLAWDI_AI_API_KEY") == "iforge-egress-placeholder"
 set_secret_scope(build_profile_secret_scope(home / "profiles" / "support"))
 assert get_secret("DISCORD_BOT_TOKEN") is None
 assert get_secret("CLAWDI_AI_API_KEY") == "secondary-private"

@@ -21,7 +21,7 @@ from sqlalchemy.pool import QueuePool
 
 from app.core import database
 from app.core.auth import AuthContext, get_auth_short_session
-from app.core.config import settings
+from app.core.config import Settings, settings
 from app.core.database import get_control_session, get_runtime_observation_session, get_session
 from app.main import app
 from app.models.ai_provider import AiProviderAuthPayload
@@ -67,7 +67,7 @@ from tests.hosted_runtime_fixtures import (
 
 _ADMIN_KEY = "test-platform-admin-secret"
 _CLERK_ISSUER = "https://platform-workload.clerk.example.test"
-_TEST_CLI_PACKAGE_SPEC = "clawdi@1.2.3-test"
+_TEST_CLI_PACKAGE_SPEC = "@iforge/cli@1.2.3-test"
 _TEST_TOOLS = {
     "codex": {
         "enabled": True,
@@ -162,7 +162,7 @@ async def workload_harness(db_session, seed_user) -> AsyncIterator[WorkloadHarne
     settings.platform_legacy_admin_auth_enabled = True
     settings.public_api_url = "http://test"
     settings.platform_workload_token_endpoint = ""
-    settings.platform_workload_issuer = "clawdi-cloud-platform-test"
+    settings.platform_workload_issuer = "iforge-cloud-platform-test"
     app.dependency_overrides[get_control_session] = _override_get_control_session
     app.dependency_overrides[get_session] = _override_get_session
     app.dependency_overrides[get_runtime_observation_session] = _override_get_observation_session
@@ -2100,7 +2100,7 @@ async def test_retired_runtime_state_cleanup_works_for_archived_agent(
 
     assert response.status_code == 200, response.text
     assert response.json() == {
-        "schemaVersion": "clawdi.runtimeStateCleanupReceipt.v1",
+        "schemaVersion": "iforge.runtimeStateCleanupReceipt.v1",
         "environmentReference": str(environment.id),
         "expectedDeploymentBinding": state.deployment_id,
         "retirementId": retirement_id,
@@ -2276,6 +2276,51 @@ async def test_workload_resource_auth_enforces_scope_status_version_and_revocati
         json=_agent_body(owner, uuid.uuid4()),
     )
     assert revoked_signing_key.status_code == 401, revoked_signing_key.text
+
+
+def test_workload_issuer_default_is_the_deployed_iforge_value() -> None:
+    """D-16: the code default is the value config/deploy.yml already deploys."""
+    assert Settings.model_fields["platform_workload_issuer"].default == "iforge-cloud-platform"
+
+
+@pytest.mark.asyncio
+async def test_workload_access_token_carries_the_iforge_audience_and_the_configured_issuer(
+    workload_harness,
+):
+    token = await _access_token(workload_harness, "platform:agents:create")
+    claims = jwt.decode(token, options={"verify_signature": False, "verify_aud": False})
+
+    assert PLATFORM_WORKLOAD_ACCESS_TOKEN_AUDIENCE == "iforge-cloud-platform-admin"
+    assert claims["aud"] == "iforge-cloud-platform-admin"
+    assert claims["iss"] == settings.platform_workload_issuer
+
+
+@pytest.mark.asyncio
+async def test_workload_access_token_with_the_retired_audience_is_rejected(
+    workload_harness,
+    db_session,
+):
+    """D-06 / D-16, no alias: a token signed by the real signing key but minted for the retired
+    audience answers 401, so only the audience comparison can refuse it."""
+    token = await _access_token(workload_harness, "platform:agents:create")
+    claims = jwt.decode(token, options={"verify_signature": False, "verify_aud": False})
+    claims["aud"] = "clawdi-cloud-platform-admin"
+    forged = jwt.encode(
+        claims,
+        workload_harness.signing_private_key,
+        algorithm="RS256",
+        headers={"kid": workload_harness.signing_key.kid, "typ": "at+jwt"},
+    )
+
+    with pytest.raises(PlatformWorkloadAccessError) as exc_info:
+        await authenticate_platform_workload_access_token(
+            db_session,
+            workload_harness.resolver,
+            forged,
+            required_scope="platform:agents:create",
+        )
+
+    assert exc_info.value.status_code == 401
 
 
 @pytest.mark.asyncio

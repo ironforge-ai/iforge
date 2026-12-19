@@ -25,6 +25,7 @@ Red and green behaviour is proven by ``backend/tests/test_rebrand_guards.py``.
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,19 +60,10 @@ CARVE_OUTS: tuple[tuple[str, str], ...] = (
     (".github/workflows/backend-ci.yml", f"image: {_PIN_DIGEST}"),
     # C-2 -- the regex that enforces C-1. Renaming it *with* the pins keeps parity green.
     ("scripts/check_postgres_image_parity.py", _PIN_PATTERN_LINE),
-    # C-6 -- the API key prefix: minted with it, and validated against it on every request.
-    ("backend/app/core/auth.py", 'API_KEY_PREFIX = "clawdi_"'),
-    ("backend/app/services/api_key.py", 'raw = "clawdi_" + secrets.token_urlsafe(32)'),
-    # C-5 -- the X-Clawdi-* wire headers, and the Sentry scrub entry that must move with them.
-    (
-        "backend/app/core/skill_sync_protocol.py",
-        'SKILL_SYNC_PROTOCOL_HEADER = "X-Clawdi-Skill-Sync-Protocol"',
-    ),
-    (
-        "packages/cli/src/lib/skill-sync-protocol.ts",
-        'export const SKILL_SYNC_PROTOCOL_HEADER = "X-Clawdi-Skill-Sync-Protocol";',
-    ),
-    ("backend/app/core/sentry.py", '"x_clawdi_token",'),
+    # C-6 -- the API key prefix moved in 06.5.10-17 and is pinned in the opposite direction by
+    # RENAMED_LITERALS below.
+    # C-5 -- the X-Clawdi-* wire headers and the Sentry scrub entry that moved with them all
+    # moved in 06.5.10-08 and are pinned in the opposite direction by RENAMED_LITERALS below.
     # C-7 -- the persisted managed-provider id, present in ai_provider rows.
     ("backend/app/services/managed_ai_provider.py", 'CLAWDI_MANAGED_PROVIDER_ID = "clawdi"'),
     # C-7 -- upstream #973's reserved placeholder env NAME for a managed AI provider, emitted by the
@@ -86,39 +78,15 @@ CARVE_OUTS: tuple[tuple[str, str], ...] = (
         "packages/shared/src/ai-provider.ts",
         'export const MANAGED_AI_PROVIDER_RUNTIME_ENV = "CLAWDI_AI_API_KEY";',
     ),
-    # C-8 -- the JSONB payload marker that drives channel-message dedup against data at rest.
-    (
-        "backend/app/routes/channel_routers/telegram.py",
-        'ChannelMessage.payload.contains({"clawdi_system": marker})',
-    ),
-    (
-        "backend/app/routes/channel_routers/telegram.py",
-        'tutorial_payload["clawdi_system"] = marker',
-    ),
-    # C-9 -- the sub/aud pair carried by gateway tokens that have already been issued.
-    (
-        "backend/app/routes/channel_routers/discord.py",
-        '_DISCORD_GATEWAY_CAPABILITY_SUBJECT = "clawdi_discord_gateway"',
-    ),
-    (
-        "backend/app/routes/channel_routers/discord.py",
-        '_DISCORD_GATEWAY_CAPABILITY_AUDIENCE = "clawdi_discord_gateway"',
-    ),
-    # C-4 -- one representative Literal[...] discriminator. The full 55 are checked separately
-    # by validate_schema_identifiers; this entry pins the shape at a named path as well.
-    ("backend/app/schemas/runtime_observation.py", 'Literal["clawdi.hostedRuntimeObserved.v2"]'),
-    # Upstream sync step 3 (06.1-08): two wire literals that arrived with ffffaa02 (#1334). The
-    # hosted Baileys credential metadata key is read back from `creds.additionalData` (sibling of
-    # the socket key above), and the account-suspended problem type is the `type` the backend
-    # emits and the dashboard matches byte for byte (apps/web/src/lib/account-suspension.ts).
-    (
-        "packages/cli/src/runtime/whatsapp-upstream-contract.ts",
-        'CLAWDI_MANAGED_WHATSAPP_CREDENTIAL_METADATA_KEY = "clawdi.managedWhatsAppCredential"',
-    ),
-    (
-        "backend/app/schemas/problem.py",
-        'ACCOUNT_SUSPENDED_PROBLEM_TYPE = "urn:clawdi:problem:account-suspended"',
-    ),
+    # C-8 and C-9 -- the channel-message payload marker and the Discord gateway sub/aud pair moved in
+    # 06.5.10-18 and are pinned in the opposite direction by RENAMED_LITERALS below.
+    # C-4 -- the representative Literal[...] discriminator (hostedRuntimeObserved.v2) moved in
+    # 06.5.10-15 and is pinned in the opposite direction by RENAMED_LITERALS below. The full 55
+    # are checked separately by validate_schema_identifiers.
+    # Upstream sync step 3 (06.1-08): a wire literal that arrived with ffffaa02 (#1334). The
+    # hosted Baileys credential metadata key (read back from `creds.additionalData`) moved in
+    # 06.5.10-16 with the socket key and is pinned in the opposite direction by RENAMED_LITERALS
+    # below, as is the account-suspended problem type that arrived beside it (06.5.10-05).
     # The hosted bundled-skill marker pins (`HOSTED_BUNDLED_SKILL_MARKER_SCHEMA` in
     # packages/cli/src/runtime/hosted-bundled-skill.ts) were retired at upstream sync step 3
     # (06.1-08): upstream's #1117 follow-ups deleted the marker writer and its one-time adoption,
@@ -156,6 +124,121 @@ CARVE_OUTS: tuple[tuple[str, str], ...] = (
     # entries pinned were removed. Their absence is asserted, in the opposite direction, by
     # `packages/cli/tests/hosted-identity-move.test.ts` (no `LEGACY_*` export, no retired spelling
     # in non-test CLI source).
+)
+
+# D-18 -- the no-alias record. A wire literal that phase 06.5.10 renames leaves CARVE_OUTS (which
+# demands the OLD spelling be present) and arrives here, which demands the NEW spelling be present
+# at the owning path and the OLD one absent from it. Without this, retiring a carve-out would leave
+# nothing in CI stopping the retired literal from coming back. Each entry is
+# (path, retired literal, current literal, owning plan); both literals are quoted verbatim from the
+# source line, as CARVE_OUTS' are. They live in this script rather than in the coexistence guard
+# because backend/tests/test_rebrand_coexistence.py forbids wire literals in its own ledger.
+RENAMED_LITERALS: tuple[tuple[str, str, str, str], ...] = (
+    # 06.5.10-05 (D-06 re-judged: rename; D-16: mechanical) -- the RFC 9457 `type` the backend
+    # emits for a suspended account and the dashboard matches byte for byte. Computed per response,
+    # never persisted, so the cutover is code only and backend and web ship in one release.
+    (
+        "backend/app/schemas/problem.py",
+        'ACCOUNT_SUSPENDED_PROBLEM_TYPE = "urn:clawdi:problem:account-suspended"',
+        'ACCOUNT_SUSPENDED_PROBLEM_TYPE = "urn:iforge:problem:account-suspended"',
+        "06.5.10-05",
+    ),
+    # 06.5.10-08 (D-06 re-judged: rename; D-16: mechanical) -- the skill-sync protocol header,
+    # sent by every CLI and runtime and read by the backend. Headers are not persisted, so the
+    # cutover is code plus re-delivery: backend, runtime image and tenants move in one window.
+    (
+        "backend/app/core/skill_sync_protocol.py",
+        'SKILL_SYNC_PROTOCOL_HEADER = "X-Clawdi-Skill-Sync-Protocol"',
+        'SKILL_SYNC_PROTOCOL_HEADER = "X-Iforge-Skill-Sync-Protocol"',
+        "06.5.10-08",
+    ),
+    (
+        "packages/cli/src/lib/skill-sync-protocol.ts",
+        'export const SKILL_SYNC_PROTOCOL_HEADER = "X-Clawdi-Skill-Sync-Protocol";',
+        'export const SKILL_SYNC_PROTOCOL_HEADER = "X-Iforge-Skill-Sync-Protocol";',
+        "06.5.10-08",
+    ),
+    # T-03.1-02 -- the scrubber moves with the token header, so the renamed header never reaches
+    # Sentry. A scrubber that fell back to the retired spelling would stop covering it.
+    ("backend/app/core/sentry.py", '"x_clawdi_token",', '"x_iforge_token",', "06.5.10-08"),
+    # 06.5.10-15 (D-06 re-judged: rename; D-16: mechanical; D-19 (b)) -- the observation
+    # discriminator the runtime posts and the backend validates by Literal. Persisted in JSONB,
+    # so the rows move by migration d4f1b8a2c6e3 and the Literal keeps no alias.
+    (
+        "backend/app/schemas/runtime_observation.py",
+        'Literal["clawdi.hostedRuntimeObserved.v2"]',
+        'Literal["iforge.hostedRuntimeObserved.v2"]',
+        "06.5.10-15",
+    ),
+    # 06.5.10-16 (D-06 re-judged: rename; D-16: mechanical; D-19 (b)) -- the runtime-local wire
+    # names. Both ends of each run on the same tenant and move by re-delivery (D-07): the managed
+    # WhatsApp credential and socket metadata keys (read from and written to `creds.additionalData`
+    # inside the tenant's own Baileys auth state) and the transport version string the CLI and the
+    # egress sidecar compare. The nftables table is not pinned here: the plan's acceptance
+    # criterion requires its retired name to appear nowhere under scripts, so INV-012's done-row
+    # absence check and the ruleset test guard it instead.
+    (
+        "packages/cli/src/runtime/whatsapp-upstream-contract.ts",
+        'CLAWDI_MANAGED_WHATSAPP_CREDENTIAL_METADATA_KEY = "clawdi.managedWhatsAppCredential"',
+        'CLAWDI_MANAGED_WHATSAPP_CREDENTIAL_METADATA_KEY = "iforge.managedWhatsAppCredential"',
+        "06.5.10-16",
+    ),
+    (
+        "packages/cli/src/runtime/whatsapp-upstream-contract.ts",
+        'CLAWDI_MANAGED_WHATSAPP_SOCKET_METADATA_KEY = "clawdi.managedWhatsAppSocket"',
+        'CLAWDI_MANAGED_WHATSAPP_SOCKET_METADATA_KEY = "iforge.managedWhatsAppSocket"',
+        "06.5.10-16",
+    ),
+    (
+        "packages/cli/src/runtime/transparent-egress.ts",
+        'TRANSPARENT_EGRESS_TRANSPORT_VERSION = "clawdi-transparent-egress-v1"',
+        'TRANSPARENT_EGRESS_TRANSPORT_VERSION = "iforge-transparent-egress-v1"',
+        "06.5.10-16",
+    ),
+    # 06.5.10-17 (D-23, settled by the user: one cutover, revoke and reissue, no dual prefix) --
+    # the API key prefix, minted with and validated against on every request. Every key already
+    # in `api_keys` is revoked by migration e5a2c9d3f7b1, so a retired-prefix key is refused by
+    # the prefix check and by `revoked_at`.
+    (
+        "backend/app/core/auth.py",
+        'API_KEY_PREFIX = "clawdi_"',
+        'API_KEY_PREFIX = "iforge_"',
+        "06.5.10-17",
+    ),
+    (
+        "backend/app/services/api_key.py",
+        'raw = "clawdi_" + secrets.token_urlsafe(32)',
+        "raw = API_KEY_PREFIX + secrets.token_urlsafe(32)",
+        "06.5.10-17",
+    ),
+    # 06.5.10-18 (D-07, settled: one-way) -- the JSONB payload marker that drives channel-message
+    # dedup. Rows at rest move with Alembic revision f6b3d1e8a4c2.
+    (
+        "backend/app/routes/channel_routers/telegram.py",
+        'ChannelMessage.payload.contains({"clawdi_system": marker})',
+        'ChannelMessage.payload.contains({"iforge_system": marker})',
+        "06.5.10-18",
+    ),
+    (
+        "backend/app/routes/channel_routers/telegram.py",
+        'tutorial_payload["clawdi_system"] = marker',
+        'tutorial_payload["iforge_system"] = marker',
+        "06.5.10-18",
+    ),
+    # 06.5.10-18 (D-16) -- the sub/aud pair gateway tokens carry. Tokens are short-lived, so one
+    # issued before the window expires within its TTL; no alias accepts the retired value.
+    (
+        "backend/app/routes/channel_routers/discord.py",
+        '_DISCORD_GATEWAY_CAPABILITY_SUBJECT = "clawdi_discord_gateway"',
+        '_DISCORD_GATEWAY_CAPABILITY_SUBJECT = "iforge_discord_gateway"',
+        "06.5.10-18",
+    ),
+    (
+        "backend/app/routes/channel_routers/discord.py",
+        '_DISCORD_GATEWAY_CAPABILITY_AUDIENCE = "clawdi_discord_gateway"',
+        '_DISCORD_GATEWAY_CAPABILITY_AUDIENCE = "iforge_discord_gateway"',
+        "06.5.10-18",
+    ),
 )
 
 # C-10 -- Alembic resolves migrations by revision id, never by filename, so renaming these buys
@@ -265,6 +348,158 @@ RETIRED_UPSTREAM_SCHEMA_IDENTIFIERS = frozenset(
     }
 )
 
+# D-18 -- the schema-identifier half of the no-alias record. A ``clawdi.<name>.vN`` id that phase
+# 06.5.10 renames leaves the must-resolve set above and is listed here instead: its current id
+# must resolve somewhere in the tree and its retired id must resolve nowhere outside the entry's
+# allowed paths (a migration that has to read the old spelling out of rows already written, say).
+# Each entry is (retired id, current id, owning plan, allowed paths); the schema-id
+# rename plans (09-12, 15, 16) each add their ids in the commit that renames them.
+# The one place a retired runtime wire id is still written: the data migration that reads it out
+# of rows already stored (06.5.10-15). Its mapping is the only record of the retired spellings.
+_WIRE_ID_MIGRATION = "backend/alembic/versions/d4f1b8a2c6e3_iforge_runtime_wire_ids.py"
+
+RENAMED_SCHEMA_IDENTIFIERS: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("clawdi.deploy.v1", "iforge.deploy.v1", "06.5.10-10", ()),
+    (
+        "clawdi.capabilities.v1",
+        "iforge.capabilities.v1",
+        "06.5.10-11",
+        ("apps/desktop/src/native-cli.test.ts",),
+    ),
+    ("clawdi.runtimeStatus.v1", "iforge.runtimeStatus.v1", "06.5.10-12", ()),
+    (
+        "clawdi.runtimeAppliedState.v2",
+        "iforge.runtimeAppliedState.v2",
+        "06.5.10-12",
+        ("packages/cli/src/runtime/applied-state.test.ts",),
+    ),
+    ("clawdi.cliNpmBootstrapStatus.v1", "iforge.cliNpmBootstrapStatus.v1", "06.5.10-12", ()),
+    ("clawdi.runtimeVerify.v1", "iforge.runtimeVerify.v1", "06.5.10-12", ()),
+    ("clawdi.runtimeWatchEvent.v1", "iforge.runtimeWatchEvent.v1", "06.5.10-12", ()),
+    (
+        "clawdi.hostedRuntimeObserved.v2",
+        "iforge.hostedRuntimeObserved.v2",
+        "06.5.10-15",
+        (
+            _WIRE_ID_MIGRATION,
+            "backend/tests/test_runtime_observed_v2_schema.py",
+            "backend/tests/test_sync_heartbeat.py",
+        ),
+    ),
+    (
+        "clawdi.hosted-runtime.manifest.v1",
+        "iforge.hosted-runtime.manifest.v1",
+        "06.5.10-15",
+        (
+            _WIRE_ID_MIGRATION,
+            "backend/tests/test_rebrand_inventory.py",
+            "packages/cli/src/runtime/runtime-bundle-v2.test.ts",
+        ),
+    ),
+    (
+        "clawdi.hosted-runtime.manifest.v2",
+        "iforge.hosted-runtime.manifest.v2",
+        "06.5.10-15",
+        (_WIRE_ID_MIGRATION, "backend/tests/test_rebrand_inventory.py"),
+    ),
+    (
+        "clawdi.hosted-runtime.bundle.v2",
+        "iforge.hosted-runtime.bundle.v2",
+        "06.5.10-15",
+        (
+            _WIRE_ID_MIGRATION,
+            "packages/cli/src/runtime/runtime-bundle-v2.test.ts",
+            "scripts/rewrite_brand_strings.py",
+        ),
+    ),
+    (
+        "clawdi.runtimeStateCleanupReceipt.v1",
+        "iforge.runtimeStateCleanupReceipt.v1",
+        "06.5.10-15",
+        (_WIRE_ID_MIGRATION, "backend/tests/test_runtime_state_cleanup.py"),
+    ),
+    (
+        "clawdi.whatsappBaileysProviderEvent.v1",
+        "iforge.whatsappBaileysProviderEvent.v1",
+        "06.5.10-15",
+        (_WIRE_ID_MIGRATION, "backend/tests/test_whatsapp_baileys.py"),
+    ),
+    (
+        "clawdi.whatsappBaileysProviderMessage.v1",
+        "iforge.whatsappBaileysProviderMessage.v1",
+        "06.5.10-15",
+        (_WIRE_ID_MIGRATION,),
+    ),
+    (
+        "clawdi.whatsapp.sidecar-health.v1",
+        "iforge.whatsapp.sidecar-health.v1",
+        "06.5.10-15",
+        (
+            "backend/tests/test_rebrand_inventory.py",
+            "packages/whatsapp-baileys-sidecar/src/healthcheck.test.ts",
+        ),
+    ),
+    (
+        "clawdi.whatsapp.sidecar-capabilities.v1",
+        "iforge.whatsapp.sidecar-capabilities.v1",
+        "06.5.10-15",
+        (),
+    ),
+    # 06.5.10-16 (D-19 (b)) -- the runtime-local wire ids: both ends run on the same tenant and
+    # move together by re-delivery (D-07). The two tests below spell the retired profiles id to
+    # prove it is refused.
+    (
+        "clawdi.egressProfiles.v1",
+        "iforge.egressProfiles.v1",
+        "06.5.10-16",
+        (
+            "packages/cli/tests/egress_addon/iforge_egress_addon_test.py",
+            "packages/cli/tests/runtime-egress-profiles.test.ts",
+        ),
+    ),
+    (
+        "clawdi.egressSnapshot.v1",
+        "iforge.egressSnapshot.v1",
+        "06.5.10-16",
+        (
+            "packages/cli/tests/egress_addon/iforge_egress_addon_test.py",
+            "packages/cli/tests/runtime-warm-egress.test.ts",
+        ),
+    ),
+    (
+        "clawdi.egressWarm.v1",
+        "iforge.egressWarm.v1",
+        "06.5.10-16",
+        ("packages/cli/tests/runtime-warm-egress.test.ts",),
+    ),
+    ("clawdi.hostedAgentPluginArchive.v1", "iforge.hostedAgentPluginArchive.v1", "06.5.10-16", ()),
+    (
+        "clawdi.hostedAgentPluginReceipts.v2",
+        "iforge.hostedAgentPluginReceipts.v2",
+        "06.5.10-16",
+        ("packages/cli/src/runtime/hosted-agent-plugin-package.test.ts",),
+    ),
+    (
+        "clawdi.hostedCatalogSkillArchive.v1",
+        "iforge.hostedCatalogSkillArchive.v1",
+        "06.5.10-16",
+        ("packages/cli/src/runtime/hosted-sourced-skill-archive.test.ts",),
+    ),
+    (
+        "clawdi.managedWhatsAppCredential.v1",
+        "iforge.managedWhatsAppCredential.v1",
+        "06.5.10-16",
+        ("packages/cli/src/runtime/whatsapp-upstream-contract.test.ts",),
+    ),
+    (
+        "clawdi.managedWhatsAppSocket.v1",
+        "iforge.managedWhatsAppSocket.v1",
+        "06.5.10-16",
+        ("packages/cli/src/runtime/whatsapp-upstream-contract.test.ts",),
+    ),
+    ("clawdi.whatsappBaileysAuthState.v1", "iforge.whatsappBaileysAuthState.v1", "06.5.10-16", ()),
+)
+
 _SCHEMA_IDENTIFIER_SHAPE = r"clawdi\.[A-Za-z][A-Za-z0-9]*\.v[0-9]+"
 
 # Files that enumerate the identifiers rather than using them. Scanning them would make the
@@ -300,6 +535,40 @@ def validate_carve_outs(contents: dict[str, str] | None = None) -> int:
     return len(CARVE_OUTS)
 
 
+def validate_renamed_literals(contents: dict[str, str] | None = None) -> int:
+    """Assert every ``RENAMED_LITERALS`` entry holds its new literal and no longer its old one.
+
+    ``contents`` maps repository-relative paths to file text, injected by tests exactly as
+    ``validate_carve_outs`` takes it. When it is ``None`` the mapping is read from ``ROOT``.
+
+    Returns the number of renames proven. Raises ``CarveOutError`` on the first failure, naming
+    the path, the literal and the plan that owns the rename.
+    """
+    if contents is None:
+        contents = {
+            path: (ROOT / path).read_text(encoding="utf-8")
+            for path, _retired, _current, _plan in RENAMED_LITERALS
+        }
+
+    for path, retired, current, plan in RENAMED_LITERALS:
+        text = contents.get(path)
+        if text is None:
+            raise CarveOutError(
+                f"{path} is absent from the contents given to the renamed-literal guard ({plan})"
+            )
+        if retired in text:
+            raise CarveOutError(
+                f"{path} carries the retired literal {retired!r}; plan {plan} renamed it and "
+                "keeps no alias"
+            )
+        if current not in text:
+            raise CarveOutError(
+                f"{path} does not carry the renamed literal {current!r} (plan {plan})"
+            )
+
+    return len(RENAMED_LITERALS)
+
+
 def validate_alembic_revisions() -> int:
     """Assert both C-10 migration files are still at their original paths."""
     for path in ALEMBIC_REVISION_FILES:
@@ -331,15 +600,17 @@ def _scan_schema_identifiers() -> set[str]:
 
 
 def validate_schema_identifiers() -> int:
-    """Assert all 55 C-4 identifiers still resolve, except the one R-4 allows to move and the
-    ones upstream retired."""
+    """Assert all 55 C-4 identifiers still resolve, except the ones R-4 allows to move, the ones
+    upstream retired and the ones this fork has renamed (``RENAMED_SCHEMA_IDENTIFIERS``)."""
     found = _scan_schema_identifiers()
+    renamed = {retired for retired, _current, _plan, _allowed in RENAMED_SCHEMA_IDENTIFIERS}
     missing = sorted(
         identifier
         for identifier in SCHEMA_IDENTIFIERS
         if identifier not in found
         and identifier not in MOVABLE_SCHEMA_IDENTIFIERS
         and identifier not in RETIRED_UPSTREAM_SCHEMA_IDENTIFIERS
+        and identifier not in renamed
     )
     if missing:
         raise CarveOutError(
@@ -350,14 +621,74 @@ def validate_schema_identifiers() -> int:
     return len(SCHEMA_IDENTIFIERS)
 
 
+def _grep_schema_identifier(identifier: str, allowed: tuple[str, ...]) -> list[str]:
+    """Files carrying ``identifier`` outside the guards and outside ``allowed`` (``git grep``)."""
+    completed = subprocess.run(
+        [
+            "git",
+            "grep",
+            "-Il",
+            "-F",
+            "-e",
+            identifier,
+            "--",
+            *_SCHEMA_SCAN_EXCLUDES,
+            *(f":(exclude){path}" for path in allowed),
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if completed.returncode == 1:
+        # git grep exits 1 when nothing matched: the state a retired id is driving towards.
+        return []
+    if completed.returncode != 0:
+        raise CarveOutError(
+            f"git grep failed while scanning for {identifier!r}: {completed.stderr.strip()}"
+        )
+
+    return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
+
+
+def validate_renamed_schema_identifiers(
+    scan: Callable[[str, tuple[str, ...]], list[str]] | None = None,
+) -> int:
+    """Assert every renamed schema id resolves under its current name and not its retired one.
+
+    ``scan(identifier, allowed_paths)`` returns the files carrying the identifier outside the
+    guard files and ``allowed_paths``; tests inject it, as ``validate_carve_outs`` takes contents.
+
+    Returns the number of renames proven. Raises ``CarveOutError`` on the first failure, naming
+    the identifier, the first offending path where there is one, and the owning plan.
+    """
+    scan = scan or _grep_schema_identifier
+
+    for retired, current, plan, allowed in RENAMED_SCHEMA_IDENTIFIERS:
+        if not scan(current, ()):
+            raise CarveOutError(
+                f"renamed schema identifier {current!r} resolves nowhere in the tree (plan {plan})"
+            )
+        leftovers = scan(retired, allowed)
+        if leftovers:
+            raise CarveOutError(
+                f"retired schema identifier {retired!r} still resolves at {leftovers[0]} "
+                f"(plan {plan} renamed it to {current!r} and keeps no alias)"
+            )
+
+    return len(RENAMED_SCHEMA_IDENTIFIERS)
+
+
 def main() -> None:
     try:
         count = validate_carve_outs()
         count += validate_alembic_revisions()
         count += validate_schema_identifiers()
+        renames = validate_renamed_literals()
+        renames += validate_renamed_schema_identifiers()
     except CarveOutError as error:
         raise SystemExit(f"rebrand carve-outs failed: {error}") from error
-    print(f"rebrand carve-outs passed: {count} literals verified")
+    print(f"rebrand carve-outs passed: {count} literals verified, {renames} renames proven")
 
 
 if __name__ == "__main__":

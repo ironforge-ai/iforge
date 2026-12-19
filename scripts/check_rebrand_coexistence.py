@@ -312,63 +312,40 @@ COEXISTENCE_IDS: tuple[tuple[str, str, str, str], ...] = (
         MOVED,
         "03.3-08",
     ),
-)
-
-_PERSISTED_RECEIPT_REASON = (
-    "An ownership receipt written into a third-party agent's tree on a user's machine and READ "
-    "BACK to decide what this product owns. `rewrite_brand_strings.py --classify` labels every "
-    "one of these `KEEP:persisted-marker`, whose recorded rule is that it 'moves only behind a "
-    "legacy-accepting reader'. No such reader exists in this tree: plan 03.3-04 builds the "
-    "dual-read pattern for the systemd header and the reservation PREFIX test, and declares "
-    "neither of these files. Moving a writer ahead of its reader orphans every receipt on every "
-    "installed copy, and for `.clawdi-managed*` it is worse than orphaning -- that prefix is also "
-    "the token two archive validators REJECT to stop an uploaded skill forging an ownership "
-    "marker (`isReservedSkillArchivePath` in lib/tar.ts since upstream #1174, and the member "
-    "check in backend/app/services/tar_utils.py), and a writer that moved first would emit a name "
-    "neither validator refuses. 03.3-10 held them rather than move them blind; a future plan may "
-    "move them once BOTH validators and the receipt reader accept the new spelling as well as "
-    "the old, and it must declare all of those files. "
-    "MEASURED AGAIN, 03.3-04: half of that condition is now met and half is not, so the entry "
-    "stays. `isReservedSkillArchivePath` accepts both prefixes as of 03.3-04 -- it is the "
-    "legacy-accepting reader the rule asks for, and it is simultaneously the CLI-side archive "
-    "validator, so it now refuses strictly more than before. What remains unmet is the rest: "
-    "`backend/app/services/tar_utils.py` still refuses only the legacy token, and the receipt "
-    "WRITERS (`packages/cli/src/runtime/hosted-hermes-skill.ts` and "
-    "`packages/cli/src/runtime/hosted-openclaw-skill.ts`, which spell `.clawdi-manifest-receipts`) "
-    "appear in no plan's `files_modified` anywhere in this phase. Until those move together, every "
-    "receipt on every installed copy is still spelled the legacy way."
+    # ---- the development compose file -- MOVED by 06.5.10-19 (D-16) -----------------------------
+    # The repository's own dev stack. Dev data is disposable (no production deployment, every
+    # database is a test account), so this move is a default flip with a one-line volume recreate
+    # in `docs/runbooks/iforge-compose-postgres-migration.md`, not a data migration.
+    ("docker-compose.yml", "name: ${COMPOSE_PROJECT_NAME:-clawdi-dev}", MOVED, "06.5.10-19"),
+    ("docker-compose.yml", "POSTGRES_DB: ${INFRA_POSTGRES_DB:-clawdi}", MOVED, "06.5.10-19"),
+    ("docker-compose.yml", "POSTGRES_USER: ${INFRA_POSTGRES_USER:-clawdi}", MOVED, "06.5.10-19"),
+    (
+        "docker-compose.yml",
+        "POSTGRES_PASSWORD: ${INFRA_POSTGRES_PASSWORD:-clawdi_dev}",
+        MOVED,
+        "06.5.10-19",
+    ),
 )
 
 _RESERVATION_PREFIX_READER_REASON = (
-    "The legacy half of a dual-read ownership-receipt reader, retained on purpose. 03.3-04 widened "
-    "`isReservedSkillArchivePath` to accept both marker prefixes; the legacy one cannot leave this "
-    "file while any installed copy still carries receipts spelled that way, because dropping it "
-    "would both orphan those reservations and narrow an archive validator that exists to stop an "
-    "uploaded Skill forging an ownership marker. It is a reader-only literal: nothing in this tree "
-    "WRITES it, and the four sibling entries under `_PERSISTED_RECEIPT_REASON` record the writers "
-    "that still spell the legacy name and the plan-ownership gap that keeps them there. Recorded "
-    "here rather than left PENDING because no plan in this phase can move it, and a PENDING row "
-    "promising a move nobody owns is the defect this record exists to prevent."
-)
-
-_LEGACY_ADOPTION_REASON = (
-    "The PRE-RENAME bundled-skill directory, named so this product can recognise and retire the "
-    "directory its own earlier releases wrote. `migrateLegacyLocalSetupSkill` refuses any id but "
-    "`clawdi` and additionally requires `basename(targetDir) == id`, so moving either half of "
-    "this pair makes the call throw rather than adopt -- and an unadopted directory is left "
-    "behind forever and uploaded as if it were the user's own content. Adoption is also what "
-    "keeps upstream's directory safe: it succeeds only on bytes a published release of this "
-    "lineage actually shipped, so an upstream `clawdi` tree is never claimed (P33-07)."
+    "The legacy half of a dual-read ownership-marker reader, retained on purpose. "
+    "`isReservedSkillArchivePath` refuses both marker prefixes, and the legacy one cannot leave "
+    "this file while any installed copy still carries receipts spelled that way, because "
+    "dropping it would narrow an archive validator that exists to stop an uploaded Skill forging "
+    "an ownership marker. It is a reader-only literal: nothing in this tree WRITES it. Recorded "
+    "here rather than left PENDING because no move is owed, and a PENDING row promising a move "
+    "nobody owns is the defect this record exists to prevent."
 )
 
 _HOSTED_ROOT_REASON = (
     "A hosted platform root that exists only on a provisioned server, never on an end user's "
-    "machine, so no upstream clawdi install is ever present beside it to collide with (P33-21)."
+    "machine, so no upstream clawdi install is ever present beside it to collide with (P33-21). "
+    "It now spells the iforge name (06.5.10), and the record quotes the value the tree holds."
 )
 _HOSTED_USER_REASON = (
     "An OS account and home fixed by the provisioned runtime image rather than by this "
-    "repository; moving it is an image and provisioning change, and it lives on a server where "
-    "no upstream clawdi install exists to collide with (P33-21)."
+    "repository, on a server where no upstream clawdi install exists to collide with (P33-21). "
+    "It now spells the iforge name (06.5.10), and the record quotes the value the tree holds."
 )
 
 # Machine-local-looking ids that deliberately do NOT move, each with the reason that puts it
@@ -378,36 +355,14 @@ _HOSTED_USER_REASON = (
 # oversight and "fixing" it -- MIGR-02's own requirement text permits a carve-out that carries its
 # reason, and P33-21 applies the same discipline to these.
 COEXISTENCE_CARVE_OUTS: tuple[tuple[str, str, str], ...] = (
-    # P33-07 -- the on-disk ownership receipts. Reclassified out of COEXISTENCE_IDS by 03.3-10,
-    # which owned all four. The last two were the MEASURED GAP 03.3-01 recorded: they appear in no
-    # plan's `files_modified` anywhere in this phase, 03.3-10 was named owner only because it held
-    # the rest of the family, and it does not declare them either. That is now a decision with a
-    # reason attached rather than a PENDING entry promising a move nobody owns.
-    (
-        "packages/cli/src/runtime/hosted-bundled-skill.ts",
-        'const HOSTED_BUNDLED_SKILL_MARKER = ".clawdi-managed.json";',
-        _PERSISTED_RECEIPT_REASON,
-    ),
-    (
-        "packages/cli/src/runtime/manifest.ts",
-        'const MANAGED_WHATSAPP_AUTH_MARKER = ".clawdi-managed-whatsapp-auth.json";',
-        _PERSISTED_RECEIPT_REASON,
-    ),
-    (
-        "packages/cli/src/runtime/hosted-hermes-skill.ts",
-        '".clawdi-manifest-receipts"',
-        _PERSISTED_RECEIPT_REASON,
-    ),
-    (
-        "packages/cli/src/runtime/hosted-openclaw-skill.ts",
-        '".clawdi-manifest-receipts"',
-        _PERSISTED_RECEIPT_REASON,
-    ),
+    # RETIRED 06.5.10-19: the four on-disk ownership-receipt writers (the bundled-skill marker, the
+    # WhatsApp auth marker and the two `.clawdi-manifest-receipts` directories) no longer exist in
+    # the tree, so their records quoted values nothing holds. A carve-out is a statement about
+    # the tree and `validate_carve_out_presence` now refuses one that stops being true.
     # P33-07 -- the reader half of the same receipt family. Reclassified out of COEXISTENCE_IDS by
     # 03.3-04, which owned it: the plan widened this reader to accept both prefixes, which is
     # progress the ledger has no direction to express. MOVED would assert the receipt names left
-    # the shared namespace, and they have not; PENDING would promise a move 03.3-04 could not make
-    # and no later plan in this phase owns.
+    # the shared namespace; PENDING would promise a move nobody owns.
     (
         "packages/cli/src/lib/tar.ts",
         'LEGACY_RESERVED_SKILL_ARCHIVE_MARKER_PREFIX = ".clawdi-managed";',
@@ -419,51 +374,39 @@ COEXISTENCE_CARVE_OUTS: tuple[tuple[str, str, str], ...] = (
     # is no production deployment of iforge, so no pre-rename host to recognise. Their absence is
     # asserted by `packages/cli/tests/hosted-identity-move.test.ts`.
     #
-    # P33-07 -- upstream's legacy local-setup-skill adoption sites in the adapters (the registry
-    # helper that also named the pre-rename directory was retired 2026-09-30). Reclassified out
-    # of COEXISTENCE_IDS by 03.3-10, which owned all six entries and measured that the code
-    # forbids the move they promised: every one of these is a `migrateLegacyLocalSetupSkill`
-    # argument, not a write path. The WRITE path was a single site, `builtinSkillTargetDir`, and
-    # it moved.
-    ("packages/cli/src/adapters/claude-code.ts", 'id: "clawdi",', _LEGACY_ADOPTION_REASON),
-    ("packages/cli/src/adapters/codex.ts", 'id: "clawdi",', _LEGACY_ADOPTION_REASON),
-    ("packages/cli/src/adapters/hermes.ts", 'id: "clawdi",', _LEGACY_ADOPTION_REASON),
-    ("packages/cli/src/adapters/ironhermes.ts", 'id: "clawdi",', _LEGACY_ADOPTION_REASON),
-    ("packages/cli/src/adapters/openclaw.ts", 'id: "clawdi",', _LEGACY_ADOPTION_REASON),
-    # P33-21 -- the hosted USER-STATE tree. Reclassified out of COEXISTENCE_IDS by 03.3-02, which
-    # owned the entry and measured that it could not keep the promise the entry made. The local
-    # resolvers it was grouped with collapsed onto `lib/state-root.ts`; this one is the hosted
-    # branch of `defaultClawdiHome`, and its home resolves to `HOSTED_RUNTIME_HOME` -- a carve-out
-    # three entries below. Moving the suffix under an already-carved-out parent buys no
-    # coexistence (there is no upstream clawdi on that server) and costs a state relocation on
-    # every provisioned image. `runtime/paths.test.ts` asserts the branch resolves independently
-    # of the authority, so the separation is checked rather than merely written down.
+    # RETIRED 06.5.10-19: upstream's legacy local-setup-skill adoption sites (`id: "clawdi",` in the
+    # five adapters) were deleted with the dual-read adopters on 2026-09-30, so their records
+    # quoted values nothing holds.
+    #
+    # P33-21 -- the hosted USER-STATE tree. Its home resolves to `HOSTED_RUNTIME_HOME`, and the
+    # root below is the tenant-owned CLI state directory. A hosted-only path: there is no
+    # upstream clawdi on that server, so it claims nothing in a shared namespace.
     (
         "packages/cli/src/runtime/paths.ts",
-        'process.env.CLAWDI_HOME || join(userHome, ".clawdi")',
+        'DEFAULT_RUNTIME_USER_CLI_STATE_ROOT = "/var/lib/iforge-user"',
         _HOSTED_USER_REASON,
     ),
     # P33-21 -- hosted platform roots. They exist on a provisioned server, never on an end user's
     # laptop, so no upstream `clawdi` install is ever present to collide with them.
     (
         "packages/cli/src/runtime/paths.ts",
-        'DEFAULT_CONFIGURATION_ROOT = "/etc/clawdi"',
+        'DEFAULT_CONFIGURATION_ROOT = "/etc/iforge"',
         _HOSTED_ROOT_REASON,
     ),
     (
         "packages/cli/src/runtime/paths.ts",
-        'DEFAULT_SERVICE_STATE_ROOT = "/var/lib/clawdi"',
+        'DEFAULT_SERVICE_STATE_ROOT = "/var/lib/iforge"',
         _HOSTED_ROOT_REASON,
     ),
     (
         "packages/cli/src/runtime/paths.ts",
-        'DEFAULT_CACHE_ROOT = "/var/cache/clawdi"',
+        'DEFAULT_CACHE_ROOT = "/var/cache/iforge"',
         _HOSTED_ROOT_REASON,
     ),
-    ("packages/cli/src/runtime/paths.ts", 'DEFAULT_RUN_ROOT = "/run/clawdi"', _HOSTED_ROOT_REASON),
+    ("packages/cli/src/runtime/paths.ts", 'DEFAULT_RUN_ROOT = "/run/iforge"', _HOSTED_ROOT_REASON),
     (
         "packages/cli/src/runtime/paths.ts",
-        'SYSTEMD_PLATFORM_DIRECTORY = "clawdi"',
+        'SYSTEMD_PLATFORM_DIRECTORY = "iforge"',
         _HOSTED_ROOT_REASON,
     ),
     # P33-21 -- the file-browser HOSTED paths and state directory. Same reason; note that the
@@ -471,17 +414,17 @@ COEXISTENCE_CARVE_OUTS: tuple[tuple[str, str, str], ...] = (
     # is written into the shared systemd namespace while these paths are not.
     (
         "packages/cli/src/runtime/paths.ts",
-        'DEFAULT_FILE_BROWSER_STATE_ROOT = "/var/lib/clawdi-files"',
+        'DEFAULT_FILE_BROWSER_STATE_ROOT = "/var/lib/iforge-files"',
         _HOSTED_ROOT_REASON,
     ),
     (
         "packages/cli/src/runtime/paths.ts",
-        'DEFAULT_FILE_BROWSER_RUNTIME_ROOT = "/run/clawdi-files"',
+        'DEFAULT_FILE_BROWSER_RUNTIME_ROOT = "/run/iforge-files"',
         _HOSTED_ROOT_REASON,
     ),
     (
         "packages/cli/src/runtime/paths.ts",
-        'SYSTEMD_FILE_BROWSER_STATE_DIRECTORY = "clawdi-files"',
+        'SYSTEMD_FILE_BROWSER_STATE_DIRECTORY = "iforge-files"',
         _HOSTED_ROOT_REASON,
     ),
     # P33-21 -- the hosted runtime home and OS user, with the uid and gid the image fixes them to.
@@ -489,12 +432,12 @@ COEXISTENCE_CARVE_OUTS: tuple[tuple[str, str, str], ...] = (
     # confirm the image is built from this repo. Moving them is an image and provisioning change.
     (
         "packages/cli/src/runtime/hosted-runtime-contract.ts",
-        'HOSTED_RUNTIME_HOME = "/home/clawdi"',
+        'HOSTED_RUNTIME_HOME = "/home/iforge"',
         _HOSTED_USER_REASON,
     ),
     (
         "packages/cli/src/runtime/hosted-runtime-contract.ts",
-        'HOSTED_RUNTIME_USER = "clawdi"',
+        'HOSTED_RUNTIME_USER = "iforge"',
         _HOSTED_USER_REASON,
     ),
     (
@@ -529,12 +472,12 @@ COEXISTENCE_CARVE_OUTS: tuple[tuple[str, str, str], ...] = (
     # Port 18789 -- CONTEXT's P33-01 table lists it as a collision. That framing does not survive
     # measurement, and the measurement is recorded here rather than the assumption.
     (
-        "packages/cli/src/runtime/manifest-contract.ts",
-        "OpenClaw v2 gateway must bind directly to the pod network on port 18789",
-        "OpenClaw's OWN native gateway port, asserted as a contract here and written into "
-        "OpenClaw's config by this CLI -- it is not an iforge identity this fork can give a new "
-        "default to. It also binds on the hosted pod network rather than on an end-user laptop. "
-        "Two managed OpenClaw gateways on one host is an OpenClaw problem.",
+        "packages/cli/src/runtime/runtime-warm.ts",
+        "http://127.0.0.1:18789/healthz",
+        "OpenClaw's OWN native gateway port, probed here and written into OpenClaw's config by "
+        "this CLI -- it is not an iforge identity this fork can give a new default to. It also "
+        "binds on the hosted pod network rather than on an end-user laptop. Two managed OpenClaw "
+        "gateways on one host is an OpenClaw problem.",
     ),
 )
 
@@ -635,6 +578,43 @@ def validate_coexistence(contents: dict[str, str] | None = None) -> int:
     return len(COEXISTENCE_IDS)
 
 
+def validate_carve_out_presence(contents: dict[str, str] | None = None) -> int:
+    """Assert every carve-out record quotes a literal the tree holds today (WINDOWS #86).
+
+    The carve-outs are records, not ledger entries, so ``validate_coexistence`` never reads them.
+    That left each one free to go stale silently: after the hosted roots, the runtime account and
+    the receipt writers were renamed, nineteen of twenty-six records still quoted retired
+    spellings and every guard stayed green. A record that quotes a value the tree no longer holds
+    is a false statement about the tree, so it fails here and the editor either updates the quote
+    or deletes the record in the change that moved the value.
+
+    ``contents`` is injected by tests, as in ``validate_coexistence``. Returns the number of
+    records checked.
+    """
+    if contents is None:
+        contents = {
+            path: (ROOT / path).read_text(encoding="utf-8") for path, _, _ in COEXISTENCE_CARVE_OUTS
+        }
+
+    failures: list[tuple[str, str, str]] = []
+    for path, literal, _reason in COEXISTENCE_CARVE_OUTS:
+        text = contents.get(path)
+        if text is None:
+            failures.append((path, literal, f"{path} is absent from the contents given to the guard"))
+        elif literal not in text:
+            failures.append(
+                (
+                    path,
+                    literal,
+                    f"{path} no longer spells the carve-out record {literal!r}; update the quote "
+                    "to the value the tree holds, or delete the record if the thing is gone",
+                )
+            )
+    if failures:
+        raise CoexistenceError("; ".join(message for _, _, message in sorted(failures)))
+    return len(COEXISTENCE_CARVE_OUTS)
+
+
 def assert_no_pending_entries() -> int:
     """Refuse a ledger that still promises a move. Returns the pending count, always ``0``.
 
@@ -687,6 +667,7 @@ def assert_no_pending_entries() -> int:
 def main() -> None:
     try:
         checked = validate_coexistence()
+        validate_carve_out_presence()
         pending = assert_no_pending_entries()
     except CoexistenceError as error:
         raise SystemExit(f"rebrand coexistence failed: {error}") from error

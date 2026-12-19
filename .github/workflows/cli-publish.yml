@@ -65,10 +65,22 @@ jobs:
           fi
           # Read the existing package's full version list so registry errors fail
           # explicitly instead of being mistaken for an unpublished version.
-          versions_json=$(npm view "$package_name" versions --json)
+          # A package that is not on npm yet is a bootstrap, never an implicit first publish.
+          npm_stderr=$(mktemp)
+          if ! versions_json=$(npm view "$package_name" versions --json 2>"$npm_stderr"); then
+            if grep -q 'E404' "$npm_stderr"; then
+              echo "::error::$package_name is not on npm yet. Run the one-time Bootstrap section of docs/cli-development.md (placeholder publish, then trusted publisher), then re-run this workflow." >&2
+            else
+              cat "$npm_stderr" >&2
+              echo "::error::npm registry lookup for $package_name failed; refusing to guess whether this version is published." >&2
+            fi
+            exit 1
+          fi
+          # npm prints a JSON array for several versions and a bare JSON string for exactly one.
           VERSIONS_JSON="$versions_json" VERSION="$version" node - <<'NODE'
           const fs = require("node:fs");
-          const versions = JSON.parse(process.env.VERSIONS_JSON);
+          let versions = JSON.parse(process.env.VERSIONS_JSON);
+          if (typeof versions === "string") versions = [versions];
           if (!Array.isArray(versions) || !versions.every((version) => typeof version === "string")) {
             throw new Error("npm returned an invalid package version list");
           }

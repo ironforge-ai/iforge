@@ -212,7 +212,7 @@ class LocalServiceEmbedder:
 
             if (
                 response.status_code == 503
-                and response.headers.get("X-Clawdi-Embedding-Rejection") == "capacity"
+                and response.headers.get("X-Iforge-Embedding-Rejection") == "capacity"
             ):
                 outcome = "rejected"
                 embedding_rejections.labels(backend=backend, reason="capacity").inc()

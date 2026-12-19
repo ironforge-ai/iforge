@@ -104,10 +104,10 @@ export function runtimeServiceProgramRevision(program: RuntimeServiceProgramImpa
 }
 
 export function daemonProgramRevision(
-	manifest: Pick<RuntimeManifest, "clawdiCli" | "controlPlane" | "liveSync">,
+	manifest: Pick<RuntimeManifest, "iforgeCli" | "controlPlane" | "liveSync">,
 ): string {
 	return runtimeImpactRevision({
-		cliPackageSpec: manifest.clawdiCli?.packageSpec ?? null,
+		cliPackageSpec: manifest.iforgeCli?.packageSpec ?? null,
 		controlPlane: manifest.controlPlane,
 		liveSync: manifest.liveSync ?? null,
 	});

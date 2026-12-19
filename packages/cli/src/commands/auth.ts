@@ -348,7 +348,7 @@ export async function authLoginDesktop(opts: { force?: boolean } = {}): Promise<
 				progress: (pending) =>
 					emit(
 						{
-							schemaVersion: "clawdi.desktopLogin.progress.v1",
+							schemaVersion: "iforge.desktopLogin.progress.v1",
 							verificationUri: pending.verificationUriComplete ?? pending.verificationUri,
 							userCode: pending.userCode,
 							expiresAt: pending.expiresAt,
@@ -362,7 +362,7 @@ export async function authLoginDesktop(opts: { force?: boolean } = {}): Promise<
 				(error instanceof ClerkOAuthError &&
 					["oauth_denied", "oauth_cancelled"].includes(error.code))
 			) {
-				emit({ schemaVersion: "clawdi.desktopLogin.v1", status: "cancelled" });
+				emit({ schemaVersion: "iforge.desktopLogin.v1", status: "cancelled" });
 				return;
 			}
 			throw error;
@@ -374,7 +374,7 @@ export async function authLoginDesktop(opts: { force?: boolean } = {}): Promise<
 	const auth = getAuth();
 	if (!isClerkOAuthAuth(auth)) throw new Error("Desktop sign-in did not save an OAuth session.");
 	emit({
-		schemaVersion: "clawdi.desktopLogin.v1",
+		schemaVersion: "iforge.desktopLogin.v1",
 		status: "authenticated",
 		user: { id: auth.userId, ...(auth.email ? { email: auth.email } : {}) },
 	});
@@ -416,7 +416,7 @@ export async function authDesktopSessionMachine(
 			throw new Error("Invalid Desktop session.");
 		}
 		emit({
-			schemaVersion: "clawdi.desktopSession.v1",
+			schemaVersion: "iforge.desktopSession.v1",
 			status: payload.status,
 			...(payload.status === "ticket" ? { ticket: payload.ticket } : {}),
 			expiresIn: payload.expires_in,
@@ -438,7 +438,7 @@ export async function authDesktopSignOutMachine(sessionId: string): Promise<void
 			}),
 		);
 		if (result.status !== "revoked") throw new Error("Invalid Desktop sign-out response.");
-		emit({ schemaVersion: "clawdi.desktopSignOut.v1", status: "revoked" });
+		emit({ schemaVersion: "iforge.desktopSignOut.v1", status: "revoked" });
 	} catch {
 		throw new Error("Couldn't revoke the Desktop session. Try signing out again.");
 	}

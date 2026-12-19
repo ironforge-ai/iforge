@@ -207,7 +207,7 @@ async def test_local_service_embedding_validates_the_internal_protocol() -> None
     [
         httpx.Response(
             503,
-            headers={"X-Clawdi-Embedding-Rejection": "capacity"},
+            headers={"X-Iforge-Embedding-Rejection": "capacity"},
             json={"detail": "busy"},
         ),
         httpx.Response(200, json={"embedding": [0.25] * (EMBEDDING_DIM - 1)}),

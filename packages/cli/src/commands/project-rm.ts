@@ -40,7 +40,7 @@ export async function projectRmCommand(
 	}
 
 	if (opts.json) {
-		emit({ schemaVersion: "clawdi.projectRm.v1", id: projectId, status: "archived" });
+		emit({ schemaVersion: "iforge.projectRm.v1", id: projectId, status: "archived" });
 		return;
 	}
 	console.log(`${chalk.green("✓")} Archived project ${projectArg}.`);

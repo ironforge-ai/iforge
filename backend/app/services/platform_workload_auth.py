@@ -32,7 +32,7 @@ from app.models.platform_workload_auth import (
 )
 from app.services.metrics import record_authenticated_request
 
-PLATFORM_WORKLOAD_ACCESS_TOKEN_AUDIENCE = "clawdi-cloud-platform-admin"
+PLATFORM_WORKLOAD_ACCESS_TOKEN_AUDIENCE = "iforge-cloud-platform-admin"
 PLATFORM_WORKLOAD_ACCESS_TOKEN_TTL_SECONDS = 300
 PLATFORM_WORKLOAD_ASSERTION_MAX_TTL_SECONDS = 300
 PLATFORM_WORKLOAD_CLOCK_SKEW_SECONDS = 60

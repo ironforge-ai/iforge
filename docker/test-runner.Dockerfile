@@ -26,7 +26,7 @@ RUN apt-get update \
 
 RUN groupadd --gid 1000 iforge-test \
 	&& useradd --uid 1000 --gid 1000 --home-dir /tmp/iforge-home --no-create-home iforge-test \
-	&& install -d -m 0755 -o iforge-test -g iforge-test /etc/clawdi /var/cache/bun
+	&& install -d -m 0755 -o iforge-test -g iforge-test /etc/iforge /var/cache/bun
 
 # The update suppression is set under BOTH spellings on purpose (WR-03).
 #

@@ -8,6 +8,7 @@ from sentry_sdk.types import Event, Hint, SpanJSON
 from starlette.exceptions import HTTPException
 
 from app.core.sentry import (
+    _SENSITIVE_KEYS,
     _before_breadcrumb,
     _before_send,
     _before_send_span,
@@ -49,6 +50,28 @@ def test_scrub_event_redacts_nested_credentials_without_changing_shape() -> None
             {7: {"access_token": "[redacted]", "display_name": "visible"}},
         ],
         "public_key_id": "visible",
+    }
+
+
+def test_scrub_list_names_the_renamed_token_header_and_not_the_retired_one() -> None:
+    """T-03.1-02 / D-16: the scrubber moves with the wire header. The list names the renamed token
+    header, no entry still carries the retired prefix, and an event bearing the renamed header
+    (in either spelling a header dict may use) is scrubbed."""
+    assert "x_iforge_token" in _SENSITIVE_KEYS
+    assert not [key for key in _SENSITIVE_KEYS if key.startswith("x_clawdi_")]
+
+    headers: dict[object, object] = {
+        "X-Iforge-Token": "renamed-secret",
+        "x_iforge_token": "renamed-secret",
+        "X-Iforge-Environment-Id": "visible",
+    }
+    event: Event = {"request": {"headers": headers}}
+
+    assert _before_send(event, {}) is event
+    assert headers == {
+        "X-Iforge-Token": "[redacted]",
+        "x_iforge_token": "[redacted]",
+        "X-Iforge-Environment-Id": "visible",
     }
 
 

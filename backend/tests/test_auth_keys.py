@@ -105,7 +105,7 @@ async def test_internal_key_listing_exposes_scopes_and_expiry_but_never_secrets(
         expires_at=expiry,
     )
     raw = minted.raw_key
-    assert raw.startswith("clawdi_")
+    assert raw.startswith("iforge_")
     assert minted.api_key.key_prefix == raw[:16]
     listing = await client.get(f"{prefix}/auth/keys")
     assert listing.status_code == 200, listing.text
@@ -131,7 +131,7 @@ async def test_revoked_api_key_is_rejected(db_session, seed_user):
     from app.core.database import get_session
     from app.models.api_key import ApiKey
 
-    raw = "clawdi_" + _secrets.token_urlsafe(24)
+    raw = "iforge_" + _secrets.token_urlsafe(24)
     api_key = ApiKey(
         user_id=seed_user.id,
         key_hash=hashlib.sha256(raw.encode()).hexdigest(),
@@ -154,6 +154,47 @@ async def test_revoked_api_key_is_rejected(db_session, seed_user):
         app.dependency_overrides.clear()
     assert r.status_code == 401, r.text
     assert "revoked" in r.text.lower()
+
+
+@pytest.mark.asyncio
+async def test_retired_prefix_key_is_rejected_even_when_its_hash_matches_an_active_row(
+    db_session, seed_user, monkeypatch
+):
+    """D-23, no dual-prefix acceptance: a key under the retired prefix answers 401.
+
+    The row is active and its hash matches, so only the prefix check can refuse it. A signing
+    key is configured so the token falls through to the Clerk path and fails as a malformed JWT,
+    rather than answering 503 for an unconfigured verifier.
+    """
+    import secrets as _secrets
+
+    from app.core.config import settings
+    from app.core.database import get_session
+
+    monkeypatch.setattr(settings, "clerk_pem_public_key", "unused-signing-key")
+
+    raw = "clawdi_" + _secrets.token_urlsafe(24)
+    db_session.add(
+        ApiKey(
+            user_id=seed_user.id,
+            key_hash=hashlib.sha256(raw.encode()).hexdigest(),
+            key_prefix=raw[:16],
+            label="retired-prefix",
+        )
+    )
+    await db_session.commit()
+
+    async def _override_get_session():
+        yield db_session
+
+    app.dependency_overrides[get_session] = _override_get_session
+    try:
+        transport = ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+            r = await ac.get("/v1/memories", headers={"Authorization": f"Bearer {raw}"})
+    finally:
+        app.dependency_overrides.clear()
+    assert r.status_code == 401, r.text
 
 
 @pytest.mark.asyncio
@@ -376,7 +417,7 @@ async def test_managed_api_key_is_hidden_from_user_list(
     from app.models.api_key import ApiKey
 
     visible = await mint_api_key(db_session, user_id=seed_user.id, label="visible")
-    raw = "clawdi_managed_hidden"
+    raw = "iforge_managed_hidden"
     hidden = ApiKey(
         user_id=seed_user.id,
         key_hash=hashlib.sha256(raw.encode()).hexdigest(),
@@ -406,7 +447,7 @@ async def test_user_revoke_rejects_managed_api_key(
 
     from app.models.api_key import ApiKey
 
-    raw = "clawdi_managed_revoke"
+    raw = "iforge_managed_revoke"
     key = ApiKey(
         user_id=seed_user.id,
         key_hash=hashlib.sha256(raw.encode()).hexdigest(),
@@ -439,7 +480,7 @@ async def test_revoke_other_users_key_is_404(client: httpx.AsyncClient, db_sessi
     await db_session.commit()
     await db_session.refresh(victim)
 
-    raw = "clawdi_" + _secrets.token_urlsafe(24)
+    raw = "iforge_" + _secrets.token_urlsafe(24)
     key = ApiKey(
         user_id=victim.id,
         key_hash=hashlib.sha256(raw.encode()).hexdigest(),

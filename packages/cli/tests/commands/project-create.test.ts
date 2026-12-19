@@ -73,7 +73,7 @@ describe("projectCreateCommand", () => {
 			body: { name: "Client Alpha", slug: "client-alpha" },
 		});
 		expect(JSON.parse(out)).toMatchObject({
-			schemaVersion: "clawdi.projectCreate.v1",
+			schemaVersion: "iforge.projectCreate.v1",
 			status: "created",
 			project: { id: "project-workspace", slug: "client-alpha", kind: "workspace" },
 		});

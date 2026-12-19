@@ -182,6 +182,20 @@ describe("sidecar healthcheck", () => {
 			}),
 		).rejects.toThrow("identity mismatch");
 	});
+
+	it("refuses a service that still answers under the retired schema id", async () => {
+		const retiredPort = await startTcpHealthServer(
+			true,
+			undefined,
+			"clawdi.whatsapp.sidecar-health.v1",
+		);
+		await expect(
+			checkSidecarHealth({
+				CLAWDI_WA_SIDECAR_PORT: String(retiredPort),
+				CHANNEL_WHATSAPP_BAILEYS_SIDECAR_TOKEN: TOKEN,
+			}),
+		).rejects.toThrow("identity mismatch");
+	});
 });
 
 async function startUnixHealthServer(): Promise<string> {
@@ -201,8 +215,9 @@ async function startUnixHealthServer(): Promise<string> {
 async function startTcpHealthServer(
 	validIdentity = true,
 	sessionConnected?: boolean,
+	schemaVersion = "iforge.whatsapp.sidecar-health.v1",
 ): Promise<number> {
-	const server = createHealthServer(validIdentity, sessionConnected);
+	const server = createHealthServer(validIdentity, sessionConnected, schemaVersion);
 	await new Promise<void>((resolve, reject) => {
 		server.once("error", reject);
 		server.listen(0, "127.0.0.1", resolve);
@@ -210,7 +225,11 @@ async function startTcpHealthServer(
 	return (server.address() as AddressInfo).port;
 }
 
-function createHealthServer(validIdentity = true, sessionConnected?: boolean): Server {
+function createHealthServer(
+	validIdentity = true,
+	sessionConnected?: boolean,
+	schemaVersion = "iforge.whatsapp.sidecar-health.v1",
+): Server {
 	const server = createServer((request, response) => {
 		response.setHeader("content-type", "application/json");
 		if (request.headers.authorization !== `Bearer ${TOKEN}`) {
@@ -237,7 +256,7 @@ function createHealthServer(validIdentity = true, sessionConnected?: boolean): S
 		response.end(
 			JSON.stringify(
 				validIdentity
-					? { schemaVersion: "clawdi.whatsapp.sidecar-health.v1", ready: true }
+					? { schemaVersion, ready: true }
 					: { schemaVersion: "unexpected", ready: true },
 			),
 		);

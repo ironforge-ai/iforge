@@ -85,7 +85,7 @@ export const TEST_PROCESS_GID = process.getgid?.() ?? 1_000;
 
 export const TEST_RUNNING_CLI_VERSION = getCliVersion();
 
-export const TEST_RUNNING_CLI_SPEC = `clawdi@${TEST_RUNNING_CLI_VERSION}`;
+export const TEST_RUNNING_CLI_SPEC = `@iforge/cli@${TEST_RUNNING_CLI_VERSION}`;
 
 function testHostedRuntimeContract(paths: RuntimePaths) {
 	if (!process.env.CLAWDI_RUNTIME_USER) process.env.CLAWDI_RUNTIME_USER = TEST_PROCESS_USER;
@@ -605,7 +605,7 @@ exit 64
 	);
 	chmodSync(activeTarget, 0o700);
 	return {
-		packageSpec: `clawdi@${version}`,
+		packageSpec: `@iforge/cli@${version}`,
 		registry: "https://registry.npmjs.org",
 		npmPrefix,
 		activeTarget,
@@ -628,7 +628,7 @@ export function cliManifest(version: string) {
 		generation: 1,
 		issuedAt: "2026-07-29T00:00:00Z",
 		controlPlane: { apiUrl: "https://cloud-api.test" },
-		clawdiCli: { source: "npm:clawdi", packageSpec: `clawdi@${version}` },
+		iforgeCli: { source: "npm:@iforge/cli", packageSpec: `@iforge/cli@${version}` },
 		runtimes: { openclaw: { enabled: false }, hermes: { enabled: false } },
 		recovery: {},
 	};
@@ -801,7 +801,7 @@ export function hostedRuntimeBundleResponse(
 	}
 	return new Response(
 		JSON.stringify({
-			schemaVersion: "clawdi.hosted-runtime.bundle.v2",
+			schemaVersion: "iforge.hosted-runtime.bundle.v2",
 			sourceRevision,
 			manifest: payload.manifest,
 			...(options.applyGeneration === undefined
@@ -871,7 +871,7 @@ export function hostedRuntimeWatchLocalePayload(
 ): HostedRuntimeResponseFixture {
 	return {
 		manifest: {
-			schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+			schemaVersion: "iforge.hosted-runtime.manifest.v1",
 			runtime: "openclaw",
 			deploymentId: "dep_watch_locale",
 			environmentId: "env_watch_locale",
@@ -882,8 +882,8 @@ export function hostedRuntimeWatchLocalePayload(
 			locale: { language, timezone },
 			system: hostedSystemFixture(home),
 			controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-			clawdiCli: {
-				source: "npm:clawdi",
+			iforgeCli: {
+				source: "npm:@iforge/cli",
 				packageSpec: TEST_RUNNING_CLI_SPEC,
 				registry: "https://registry.npmjs.org",
 			},
@@ -937,7 +937,7 @@ export function hostedEgressSecretRotationPayload(
 ): HostedRuntimeResponseFixture {
 	return {
 		manifest: {
-			schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+			schemaVersion: "iforge.hosted-runtime.manifest.v1",
 			runtime,
 			deploymentId: "dep_watch_egress_secret_rotation",
 			environmentId: "env_watch_egress_secret_rotation",
@@ -949,8 +949,8 @@ export function hostedEgressSecretRotationPayload(
 			system: runtime === "openclaw" ? hostedSystemFixture(home) : hostedHermesSystemFixture(home),
 			controlPlane: { cloudApiUrl: "https://cloud-api.test" },
 			egressEngine,
-			clawdiCli: {
-				source: "npm:clawdi",
+			iforgeCli: {
+				source: "npm:@iforge/cli",
 				packageSpec: TEST_RUNNING_CLI_SPEC,
 				registry: "https://registry.npmjs.org",
 			},
@@ -994,7 +994,7 @@ export function hostedCliManifestResponse(
 		: hostedRequiredState().providers.default;
 	return {
 		manifest: {
-			schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+			schemaVersion: "iforge.hosted-runtime.manifest.v1",
 			runtime: "openclaw",
 			deploymentId: "dep_cli_package_spec",
 			environmentId: "env_cli_package_spec",
@@ -1006,8 +1006,8 @@ export function hostedCliManifestResponse(
 			locale: TEST_HOSTED_LOCALE,
 			system: hostedSystemFixture(home),
 			controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-			clawdiCli: {
-				source: "npm:clawdi",
+			iforgeCli: {
+				source: "npm:@iforge/cli",
 				packageSpec,
 				registry: "https://registry.npmjs.org",
 			},
@@ -1360,7 +1360,7 @@ export function seedRuntimeWatchLocaleBaseline(
 			secretValues: { ...TEST_HOSTED_CODEX_SECRET_VALUES, ...TEST_RUNTIME_SERVICE_SECRET_VALUES },
 		}).manifest,
 		sourceBundle: {
-			schemaVersion: "clawdi.hosted-runtime.bundle.v2",
+			schemaVersion: "iforge.hosted-runtime.bundle.v2",
 			sourceRevision,
 			manifest: payload.manifest,
 			channelBindings: [],
@@ -1547,7 +1547,7 @@ export function hostedOAuthRuntimeLoad(input: {
 				});
 	const normalized = normalizeHostedManifestFixture({
 		manifest: {
-			schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+			schemaVersion: "iforge.hosted-runtime.manifest.v1",
 			runtime: input.runtime,
 			deploymentId: "dep_hosted_oauth",
 			environmentId: "env_hosted_oauth",
@@ -1578,8 +1578,8 @@ export function hostedOAuthRuntimeLoad(input: {
 					? hostedHermesSystemFixture(input.home)
 					: hostedSystemFixture(input.home),
 			controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-			clawdiCli: {
-				source: "npm:clawdi",
+			iforgeCli: {
+				source: "npm:@iforge/cli",
 				packageSpec: TEST_RUNNING_CLI_SPEC,
 				registry: "https://registry.npmjs.org",
 			},
@@ -1974,7 +1974,7 @@ export function hostedHermesProviderLoad(home: string): RuntimeManifestLoad {
 	seedMitmproxyCache();
 	const normalized = normalizeHostedManifestFixture({
 		manifest: {
-			schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+			schemaVersion: "iforge.hosted-runtime.manifest.v1",
 			runtime: "hermes",
 			deploymentId: "dep_hermes_provider",
 			environmentId: "env_hermes_provider",
@@ -2007,8 +2007,8 @@ export function hostedHermesProviderLoad(home: string): RuntimeManifestLoad {
 			locale: TEST_HOSTED_LOCALE,
 			system: hostedHermesSystemFixture(home),
 			controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-			clawdiCli: {
-				source: "npm:clawdi",
+			iforgeCli: {
+				source: "npm:@iforge/cli",
 				packageSpec: TEST_RUNNING_CLI_SPEC,
 				registry: "https://registry.npmjs.org",
 			},
@@ -2122,7 +2122,7 @@ export function hostedSingleProviderModeLoad(
 	seedMitmproxyCache();
 	const normalized = normalizeHostedManifestFixture({
 		manifest: {
-			schemaVersion: "clawdi.hosted-runtime.manifest.v1",
+			schemaVersion: "iforge.hosted-runtime.manifest.v1",
 			runtime: runtimeName,
 			deploymentId: "dep_provider_mode",
 			environmentId: "env_provider_mode",
@@ -2136,8 +2136,8 @@ export function hostedSingleProviderModeLoad(
 			system:
 				runtimeName === "openclaw" ? hostedSystemFixture(home) : hostedHermesSystemFixture(home),
 			controlPlane: { cloudApiUrl: "https://cloud-api.test" },
-			clawdiCli: {
-				source: "npm:clawdi",
+			iforgeCli: {
+				source: "npm:@iforge/cli",
 				packageSpec: TEST_RUNNING_CLI_SPEC,
 				registry: "https://registry.npmjs.org",
 			},
@@ -2236,7 +2236,7 @@ export function writeTestRuntimeAppliedState(
 	}
 	writeRuntimeAppliedState(
 		{
-			schemaVersion: "clawdi.runtimeAppliedState.v2",
+			schemaVersion: "iforge.runtimeAppliedState.v2",
 			appliedAt: new Date().toISOString(),
 			instanceId: load.manifest.instanceId,
 			etag: input.etag ?? load.etag ?? `"sha256:${sourceRevision}"`,

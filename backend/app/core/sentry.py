@@ -29,7 +29,7 @@ _SENSITIVE_KEYS = {
     "cookie",
     "set_cookie",
     "x_api_key",
-    "x_clawdi_token",
+    "x_iforge_token",
     "token",
     "access_token",
     "refresh_token",

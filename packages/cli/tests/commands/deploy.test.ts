@@ -384,7 +384,7 @@ describe("deploy orchestration", () => {
 			expect(stderr).toHaveLength(testCase.status === "succeeded" ? 0 : 1);
 			const result: unknown = JSON.parse(output[0] ?? "");
 			expect(result).toMatchObject({
-				schemaVersion: "clawdi.deploy.v2",
+				schemaVersion: "iforge.deploy.v2",
 				status: testCase.status,
 				...(testCase.code ? { error: { code: testCase.code } } : {}),
 			});

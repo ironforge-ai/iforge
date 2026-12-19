@@ -96,11 +96,11 @@ export function autoLinkAgentIdForNewCustomBot(
 }
 
 export function pairingCommand(code: string): string {
-	return `/clawdi_pair ${code}`;
+	return `/iforge_pair ${code}`;
 }
 
 export function verifiedDiscordPairingCommand(pairingCommand: string, code: string): string | null {
-	const expected = `/clawdi_pair ${code}`;
+	const expected = `/iforge_pair ${code}`;
 	return pairingCommand === expected ? pairingCommand : null;
 }
 

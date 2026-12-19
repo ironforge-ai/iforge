@@ -35,7 +35,7 @@ Examples:
   $ iforge push                            Push cwd project for the registered agent (or all of them if multiple)
   $ iforge push --modules skills           Push only skills (cwd project, registered agent(s))
   $ iforge push --agent claude_code --dry-run
-  $ iforge push --all --json              Output clawdi.push.v1 with per-agent counts, totals, and errors
+  $ iforge push --all --json              Output iforge.push.v1 with per-agent counts, totals, and errors
   $ iforge push --all --project ~/foo      Push every module / every agent for one specific project
   $ iforge push --all --exclude-project ~/scratch`,
 		)

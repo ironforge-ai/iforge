@@ -79,7 +79,7 @@ function fixture(scenario = "success") {
 		for (const line of output.stderr.split("\n")) {
 			if (!line.startsWith("{")) continue;
 			const value = record(JSON.parse(line));
-			if (value.schemaVersion !== "clawdi.desktopLogin.progress.v1") continue;
+			if (value.schemaVersion !== "iforge.desktopLogin.progress.v1") continue;
 			for (const mutate of progressMutations) mutate(value);
 			options?.onStderrLine?.(JSON.stringify(value));
 		}

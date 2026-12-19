@@ -70,7 +70,7 @@ def write_json(root: Path, name: str, value: object) -> Path:
 
 def bundle(profiles):
     return {
-        "schemaVersion": "clawdi.egressProfiles.v1",
+        "schemaVersion": "iforge.egressProfiles.v1",
         "generatedAt": "2026-07-08T00:00:00Z",
         "generation": 1,
         "instanceId": "iid_test",
@@ -129,7 +129,7 @@ class AddonProfileInterpreterTest(unittest.TestCase):
                 return SimpleNamespace(st_mode=node.st_mode, st_size=node.st_size, st_uid=0)
             def publish(claimed, profiles, secrets):
                 pending = root / "pending"
-                pending.write_text(json.dumps({"schemaVersion": "clawdi.egressSnapshot.v1",
+                pending.write_text(json.dumps({"schemaVersion": "iforge.egressSnapshot.v1",
                     "claimed": claimed, "profiles": {"schemaVersion": addon.SCHEMA_VERSION,
                     "profiles": profiles}, "secrets": secrets}))
                 pending.chmod(0o640)
@@ -196,12 +196,12 @@ class AddonProfileInterpreterTest(unittest.TestCase):
             "api.telegram.org",
             "discord.com",
             "web.whatsapp.com",
-            "x-clawdi-whatsapp",
+            "x-iforge-whatsapp",
         ):
             self.assertNotIn(product_constant, source)
 
     def test_channel_placeholder_profiles_share_the_generic_matcher_and_rewriter(self):
-        marker_header = "x-clawdi-whatsapp-link-capability"
+        marker_header = "x-iforge-whatsapp-link-capability"
         profiles = [
             {
                 "id": "managed-telegram-path-placeholder",
@@ -565,6 +565,29 @@ class AddonProfileInterpreterTest(unittest.TestCase):
         if hasattr(self, "tmp"):
             self.tmp.cleanup()
 
+    def test_profiles_bundle_schema_id_is_the_iforge_id(self):
+        self.assertEqual(addon.SCHEMA_VERSION, "iforge.egressProfiles.v1")
+        self.assertEqual(self.load([]).profiles, [])
+
+    def test_profiles_bundle_with_the_retired_schema_id_is_refused(self):
+        # No alias: a bundle written under the retired id must fail closed, not widen egress.
+        retired = bundle([])
+        retired["schemaVersion"] = "clawdi.egressProfiles.v1"
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            bundle_path = write_json(root, "profiles.json", retired)
+            secret_path = write_json(root, "secrets.json", {})
+            egress = addon.ClawdiEgressAddon()
+            with self.assertRaisesRegex(
+                addon.ConfigError, "egress profile bundle must use iforge.egressProfiles.v1"
+            ):
+                egress.reload_from_environment(
+                    {
+                        "CLAWDI_EGRESS_PROFILE_BUNDLE": str(bundle_path),
+                        "CLAWDI_EGRESS_SECRET_FILE": str(secret_path),
+                    }
+                )
+
     def test_unprofiled_sni_and_request_default_allow(self):
         egress = self.load(
             [
@@ -676,7 +699,7 @@ class AddonProfileInterpreterTest(unittest.TestCase):
                 "headers": {
                     "authorization": {
                         "type": "equals",
-                        "value": "clawdi-egress-placeholder",
+                        "value": "iforge-egress-placeholder",
                         "prefix": "Bearer ",
                     }
                 },
@@ -703,7 +726,7 @@ class AddonProfileInterpreterTest(unittest.TestCase):
         flow = Flow(
             host="gateway.test",
             path="/v1/responses",
-            headers={"Authorization": "Bearer clawdi-egress-placeholder"},
+            headers={"Authorization": "Bearer iforge-egress-placeholder"},
         )
         decision = egress.apply_to_flow(flow)
 
@@ -755,7 +778,7 @@ class AddonProfileInterpreterTest(unittest.TestCase):
                         "headers": {
                             "authorization": {
                                 "type": "equals",
-                                "value": "clawdi-egress-placeholder",
+                                "value": "iforge-egress-placeholder",
                                 "prefix": "Bearer ",
                             }
                         },
@@ -782,7 +805,7 @@ class AddonProfileInterpreterTest(unittest.TestCase):
             path="/v1/chat/completions",
             headers={
                 "Host": "203.0.113.10",
-                "Authorization": "Bearer clawdi-egress-placeholder",
+                "Authorization": "Bearer iforge-egress-placeholder",
             },
         )
         decision = egress.apply_to_flow(flow)
@@ -805,7 +828,7 @@ class AddonProfileInterpreterTest(unittest.TestCase):
                         "headers": {
                             "authorization": {
                                 "type": "equals",
-                                "value": "clawdi-egress-placeholder",
+                                "value": "iforge-egress-placeholder",
                                 "prefix": "Bearer ",
                             }
                         },
@@ -831,7 +854,7 @@ class AddonProfileInterpreterTest(unittest.TestCase):
             path="/v1/chat/completions",
             headers={
                 "Host": "203.0.113.10",
-                "Authorization": "Bearer clawdi-egress-placeholder",
+                "Authorization": "Bearer iforge-egress-placeholder",
             },
         )
 
@@ -926,7 +949,7 @@ class AddonProfileInterpreterTest(unittest.TestCase):
                         "headers": {
                             "authorization": {
                                 "type": "equals",
-                                "value": "clawdi-egress-placeholder",
+                                "value": "iforge-egress-placeholder",
                                 "prefix": "Bearer ",
                             }
                         },
@@ -949,20 +972,20 @@ class AddonProfileInterpreterTest(unittest.TestCase):
             scheme="http",
             host="cloud.test",
             path="/v1/mcp/clawdi",
-            headers={"authorization": "Bearer clawdi-egress-placeholder"},
+            headers={"authorization": "Bearer iforge-egress-placeholder"},
         )
         wrong_port.request.port = 18081
         self.assertIsNone(egress.apply_to_flow(wrong_port).profile)
         self.assertEqual(
             wrong_port.request.headers["authorization"],
-            "Bearer clawdi-egress-placeholder",
+            "Bearer iforge-egress-placeholder",
         )
 
         exact_origin = Flow(
             scheme="http",
             host="cloud.test",
             path="/v1/mcp/clawdi",
-            headers={"authorization": "Bearer clawdi-egress-placeholder"},
+            headers={"authorization": "Bearer iforge-egress-placeholder"},
         )
         exact_origin.request.port = 18080
         self.assertEqual(egress.apply_to_flow(exact_origin).profile_id, "managed-mcp")
@@ -1101,7 +1124,7 @@ class AddonProfileInterpreterTest(unittest.TestCase):
         self.assertNotIn("link-secret", "\n".join(messages))
 
     def test_whatsapp_upgrade_routes_only_managed_capability_and_preserves_ws_shape(self):
-        capability_header = "x-clawdi-whatsapp-link-capability"
+        capability_header = "x-iforge-whatsapp-link-capability"
         valid_profile = {
             "id": "native-whatsapp-baileys-link-a",
             "enabled": True,
@@ -1311,13 +1334,66 @@ class AddonProfileInterpreterTest(unittest.TestCase):
         )
 
 
+class AddonSnapshotSchemaIdTest(unittest.TestCase):
+    def snapshot_engine(self, schema_version, ack_name="ack"):
+        root = Path(self.directory.name)
+        source, ack = root / "snapshot.json", root / ack_name
+        source.write_text(json.dumps({
+            "schemaVersion": schema_version, "claimed": False,
+            "profiles": {"schemaVersion": addon.SCHEMA_VERSION, "profiles": []},
+            "secrets": {},
+        }))
+        source.chmod(0o640)
+        engine = addon.ClawdiEgressAddon()
+        native_fstat = os.fstat
+
+        def root_owned(fd):
+            node = native_fstat(fd)
+            return SimpleNamespace(st_mode=node.st_mode, st_size=node.st_size, st_uid=0)
+
+        with patch.object(addon.os, "fstat", side_effect=root_owned), patch.object(
+            addon.ctx, "master", SimpleNamespace(shutdown=Mock()), create=True
+        ):
+            engine.reload_from_environment({
+                "CLAWDI_EGRESS_SNAPSHOT_FILE": str(source),
+                "CLAWDI_EGRESS_SNAPSHOT_ACK": str(ack),
+            })
+        return engine, ack
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def test_snapshot_under_the_iforge_id_is_adopted_and_acknowledged(self):
+        engine, ack = self.snapshot_engine("iforge.egressSnapshot.v1")
+        self.assertTrue(ack.exists())
+        self.assertFalse(engine.snapshot_claimed)
+
+    def test_snapshot_under_the_retired_id_is_refused_and_logged(self):
+        with patch.object(addon.ctx, "log", Mock(), create=True) as log:
+            engine, ack = self.snapshot_engine("clawdi.egressSnapshot.v1")
+        self.assertFalse(ack.exists())
+        self.assertEqual(engine.profiles, [])
+        log.error.assert_called_once_with("iforge egress snapshot unhealthy: invalid replacement")
+
+    def test_decision_log_lines_name_iforge(self):
+        engine = addon.ClawdiEgressAddon()
+        decision = addon.ProfileDecision("http", "profile-1", {})
+        flow = Flow(host="service.test")
+        with patch.object(addon.ctx, "log", Mock(), create=True) as log:
+            engine.log_decision(flow, decision)
+        self.assertTrue(log.info.call_args.args[0].startswith("iforge egress action=http"))
+
+
 class AddonSnapshotWatchTest(unittest.IsolatedAsyncioTestCase):
     async def test_background_watch_acknowledges_claim_without_traffic_and_stops(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source, ack = root / "snapshot.json", root / "ack"
             source.write_text(json.dumps({
-                "schemaVersion": "clawdi.egressSnapshot.v1", "claimed": False,
+                "schemaVersion": "iforge.egressSnapshot.v1", "claimed": False,
                 "profiles": {"schemaVersion": addon.SCHEMA_VERSION, "profiles": []},
                 "secrets": {},
             }))
@@ -1341,7 +1417,7 @@ class AddonSnapshotWatchTest(unittest.IsolatedAsyncioTestCase):
                 try:
                     candidate = root / "pending"
                     candidate.write_text(json.dumps({
-                        "schemaVersion": "clawdi.egressSnapshot.v1", "claimed": True,
+                        "schemaVersion": "iforge.egressSnapshot.v1", "claimed": True,
                         "profiles": {"schemaVersion": addon.SCHEMA_VERSION, "profiles": []},
                         "secrets": {"secret://rotation": "tenant-key"},
                     }))

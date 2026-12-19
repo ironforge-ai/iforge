@@ -33,14 +33,14 @@ with socket.socket() as s:
     print(s.getsockname()[1])
 PY
 )}"
-COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-clawdi-vault-e2e-$PG_PORT}"
+COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-iforge-vault-e2e-$PG_PORT}"
 SCRATCH="$(mktemp -d -t clawdi-vault-e2e.XXXXXX)"
 LOG_DIR="/tmp/clawdi-vault-e2e-last"
 BACKEND_PID=""
 FAILED=0
 
 API_URL="http://127.0.0.1:$TEST_PORT"
-DATABASE_URL="postgresql+asyncpg://clawdi:clawdi_dev@127.0.0.1:$PG_PORT/clawdi"
+DATABASE_URL="postgresql+asyncpg://iforge:iforge_dev@127.0.0.1:$PG_PORT/iforge"
 VAULT_E2E_KEY="000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
 JWT_E2E_KEY="1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100"
 
@@ -68,9 +68,9 @@ cleanup() {
   COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" \
     INFRA_POSTGRES_HOST=127.0.0.1 \
     INFRA_POSTGRES_PORT="$PG_PORT" \
-    INFRA_POSTGRES_DB=clawdi \
-    INFRA_POSTGRES_USER=clawdi \
-    INFRA_POSTGRES_PASSWORD=clawdi_dev \
+    INFRA_POSTGRES_DB=iforge \
+    INFRA_POSTGRES_USER=iforge \
+    INFRA_POSTGRES_PASSWORD=iforge_dev \
     docker compose -f "$REPO_ROOT/docker-compose.yml" down -v --remove-orphans >/dev/null 2>&1
   rm -rf "$SCRATCH"
 }
@@ -154,9 +154,9 @@ bold "1) starting disposable Postgres on :$PG_PORT"
 COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" \
   INFRA_POSTGRES_HOST=127.0.0.1 \
   INFRA_POSTGRES_PORT="$PG_PORT" \
-  INFRA_POSTGRES_DB=clawdi \
-  INFRA_POSTGRES_USER=clawdi \
-  INFRA_POSTGRES_PASSWORD=clawdi_dev \
+  INFRA_POSTGRES_DB=iforge \
+  INFRA_POSTGRES_USER=iforge \
+  INFRA_POSTGRES_PASSWORD=iforge_dev \
   docker compose -f "$REPO_ROOT/docker-compose.yml" up -d --wait postgres \
   >"$LOG_DIR/docker.log" 2>&1 || fail "postgres did not start; see $LOG_DIR/docker.log"
 ok "postgres healthy"

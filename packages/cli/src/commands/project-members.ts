@@ -61,7 +61,7 @@ export async function projectMembersCommand(
 		);
 		if (opts.json) {
 			emit({
-				schemaVersion: "clawdi.projectMembers.v1",
+				schemaVersion: "iforge.projectMembers.v1",
 				project_id: projectId,
 				removed_user_id: memberUserId,
 				...removed,
@@ -75,7 +75,7 @@ export async function projectMembersCommand(
 
 	const members = await fetchMembers(ctx.apiUrl, ctx.apiKey, projectId);
 	if (opts.json) {
-		emit({ schemaVersion: "clawdi.projectMembers.v1", project_id: projectId, members });
+		emit({ schemaVersion: "iforge.projectMembers.v1", project_id: projectId, members });
 		return;
 	}
 	if (members.length === 0) {
@@ -126,7 +126,7 @@ export async function projectLeaveCommand(
 		),
 	);
 	if (opts.json) {
-		emit({ schemaVersion: "clawdi.projectLeave.v1", project_id: projectId, ...result });
+		emit({ schemaVersion: "iforge.projectLeave.v1", project_id: projectId, ...result });
 		return;
 	}
 	console.log(`${chalk.green("✓")} Left ${projectArg}.`);
@@ -158,7 +158,7 @@ export async function projectUnshareCommand(
 		),
 	);
 	if (opts.json) {
-		emit({ schemaVersion: "clawdi.projectUnshare.v1", project_id: projectId, ...result });
+		emit({ schemaVersion: "iforge.projectUnshare.v1", project_id: projectId, ...result });
 		return;
 	}
 	console.log(`${chalk.green("✓")} Stopped project sharing for ${projectArg}.`);

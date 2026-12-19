@@ -56,7 +56,7 @@ export async function runtimeVerify(opts: RuntimeVerifyOptions = {}) {
 	if (runtimeSnapshotExists(paths) && "errors" in committed) errors.push(...committed.errors);
 
 	const result = {
-		schemaVersion: "clawdi.runtimeVerify.v1",
+		schemaVersion: "iforge.runtimeVerify.v1",
 		status: errors.length === 0 ? "ok" : "error",
 		cliVersion: ACTIVE_CLI_VERSION,
 		manifestCache: {
@@ -90,7 +90,7 @@ export async function runtimeStatus(opts: { json?: boolean } = {}) {
 		if (!(error instanceof Error && "code" in error && error.code === "EACCES")) throw error;
 	}
 	const payload = {
-		schemaVersion: "clawdi.runtimeStatus.v1",
+		schemaVersion: "iforge.runtimeStatus.v1",
 		runtimeMode: paths.mode,
 		paths: {
 			bootStatus: paths.bootStatus,
@@ -221,7 +221,7 @@ export async function runtimeDoctor(opts: { json?: boolean } = {}) {
 
 	if (wantsJson(opts)) {
 		emit({
-			schemaVersion: "clawdi.runtimeDoctor.v2",
+			schemaVersion: "iforge.runtimeDoctor.v2",
 			status: failed === 0 ? "ok" : "error",
 			checks,
 			failed,

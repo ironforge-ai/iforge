@@ -125,8 +125,8 @@ _DISCORD_GATEWAY_MAX_CHANNELS = 256
 _DISCORD_GATEWAY_STARTUP_TIMEOUT_SECONDS = 30.0
 _DISCORD_GATEWAY_MAX_SESSIONS = 256
 _DISCORD_GATEWAY_SESSION_TTL_SECONDS = 5 * 60.0
-_DISCORD_GATEWAY_CAPABILITY_SUBJECT = "clawdi_discord_gateway"
-_DISCORD_GATEWAY_CAPABILITY_AUDIENCE = "clawdi_discord_gateway"
+_DISCORD_GATEWAY_CAPABILITY_SUBJECT = "iforge_discord_gateway"
+_DISCORD_GATEWAY_CAPABILITY_AUDIENCE = "iforge_discord_gateway"
 type JsonObject = dict[str, JsonValue]
 _JSON_VALUE_ADAPTER: TypeAdapter[JsonValue] = TypeAdapter(JsonValue)
 _JSON_OBJECT_ADAPTER: TypeAdapter[JsonObject] = TypeAdapter(dict[str, JsonValue])
@@ -1561,7 +1561,7 @@ async def discord_webhook(
     account_id: UUID,
     request: Request,
     background_tasks: BackgroundTasks,
-    x_clawdi_channel_secret: str | None = Header(default=None),
+    x_iforge_channel_secret: str | None = Header(default=None),
     x_signature_ed25519: str | None = Header(default=None),
     x_signature_timestamp: str | None = Header(default=None),
     db: AsyncSession = Depends(get_session),
@@ -1577,7 +1577,7 @@ async def discord_webhook(
         timestamp=x_signature_timestamp,
     )
     if not (
-        verify_webhook_secret(x_clawdi_channel_secret, account.webhook_secret_hash)
+        verify_webhook_secret(x_iforge_channel_secret, account.webhook_secret_hash)
         or signature_verified
     ):
         raise HTTPException(

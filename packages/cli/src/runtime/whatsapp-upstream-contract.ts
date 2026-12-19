@@ -1,9 +1,9 @@
 import { hasExactKeys, recordValue } from "./manifest-shared";
 
-export const CLAWDI_MANAGED_WHATSAPP_SOCKET_METADATA_KEY = "clawdi.managedWhatsAppSocket";
-export const CLAWDI_MANAGED_WHATSAPP_SOCKET_SCHEMA = "clawdi.managedWhatsAppSocket.v1";
-export const CLAWDI_MANAGED_WHATSAPP_CREDENTIAL_METADATA_KEY = "clawdi.managedWhatsAppCredential";
-export const CLAWDI_MANAGED_WHATSAPP_CREDENTIAL_SCHEMA = "clawdi.managedWhatsAppCredential.v1";
+export const CLAWDI_MANAGED_WHATSAPP_SOCKET_METADATA_KEY = "iforge.managedWhatsAppSocket";
+export const CLAWDI_MANAGED_WHATSAPP_SOCKET_SCHEMA = "iforge.managedWhatsAppSocket.v1";
+export const CLAWDI_MANAGED_WHATSAPP_CREDENTIAL_METADATA_KEY = "iforge.managedWhatsAppCredential";
+export const CLAWDI_MANAGED_WHATSAPP_CREDENTIAL_SCHEMA = "iforge.managedWhatsAppCredential.v1";
 
 export interface ManagedWhatsAppSocketMetadataJson {
 	schemaVersion: typeof CLAWDI_MANAGED_WHATSAPP_SOCKET_SCHEMA;

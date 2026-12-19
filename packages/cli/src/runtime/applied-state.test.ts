@@ -4,6 +4,7 @@ import {
 	chownSync,
 	mkdirSync,
 	mkdtempSync,
+	readFileSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -24,7 +25,7 @@ const roots: string[] = [];
 
 function appliedStateFixture() {
 	return {
-		schemaVersion: "clawdi.runtimeAppliedState.v2" as const,
+		schemaVersion: "iforge.runtimeAppliedState.v2" as const,
 		appliedAt: "2026-07-13T06:00:00.000Z",
 		instanceId: "hri_applied_state",
 		etag: '"bundle-generation-7"',
@@ -187,6 +188,28 @@ describe("runtime applied state", () => {
 		writeFileSync(paths.appliedState, "not-json\n");
 		expect(readRuntimeAppliedState(paths)).toBeNull();
 		writeFileSync(paths.appliedState, `${JSON.stringify({ ...state, futureField: true })}\n`);
+		expect(readRuntimeAppliedState(paths)).toBeNull();
+	});
+
+	test("rejects state written under the retired schema id with no alias", () => {
+		const retired = { ...appliedStateFixture(), schemaVersion: "clawdi.runtimeAppliedState.v2" };
+		expect(runtimeAppliedStateSchema.safeParse(retired).success).toBe(false);
+
+		const root = mkdtempSync(join(tmpdir(), "clawdi-runtime-applied-state-"));
+		roots.push(root);
+		chmodSync(root, 0o755);
+		process.env.CLAWDI_SERVICE_STATE_DIR = join(root, "state");
+		process.env.CLAWDI_RUN_DIR = join(root, "run");
+		process.env.CLAWDI_RUNTIME_HOME = join(root, "home");
+		const paths = getRuntimePaths({ mode: "hosted" });
+		mkdirSync(paths.serviceStateRoot);
+		const state = appliedStateFixture();
+		writeRuntimeAppliedState(state, paths);
+		expect(readRuntimeAppliedState(paths)).toEqual(state);
+		expect(JSON.parse(readFileSync(paths.appliedState, "utf-8")).schemaVersion).toBe(
+			"iforge.runtimeAppliedState.v2",
+		);
+		writeFileSync(paths.appliedState, `${JSON.stringify(retired)}\n`);
 		expect(readRuntimeAppliedState(paths)).toBeNull();
 	});
 

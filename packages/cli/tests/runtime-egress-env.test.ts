@@ -1,5 +1,9 @@
 import { describe, expect, it } from "bun:test";
-import { applyEgressTransparentRuntimeEnv, buildEgressEngineEnv } from "../src/runtime/egress-env";
+import {
+	applyEgressTransparentRuntimeEnv,
+	buildEgressEngineEnv,
+	MANAGED_EGRESS_PLACEHOLDER_VALUE,
+} from "../src/runtime/egress-env";
 
 describe("runtime egress env projection", () => {
 	it("applies hosted transparent CA env without proxy variables", () => {
@@ -25,7 +29,17 @@ describe("runtime egress env projection", () => {
 		expect(env.SSL_CERT_FILE).toBe("/etc/ssl/certs/ca-certificates.crt");
 		expect(env.NODE_EXTRA_CA_CERTS).toBe("/etc/ssl/certs/ca-certificates.crt");
 		expect(env.REQUESTS_CA_BUNDLE).toBe("/etc/ssl/certs/ca-certificates.crt");
-		expect(env.CLAWDI_PROVIDER_PLACEHOLDER_TOKEN).toBe("clawdi-egress-placeholder");
+		expect(env.CLAWDI_PROVIDER_PLACEHOLDER_TOKEN).toBe("iforge-egress-placeholder");
+	});
+
+	it("recognises the iforge placeholder only (D-19 (b), no alias)", () => {
+		const env: NodeJS.ProcessEnv = {};
+
+		applyEgressTransparentRuntimeEnv(env);
+
+		expect(MANAGED_EGRESS_PLACEHOLDER_VALUE).toBe("iforge-egress-placeholder");
+		expect(env.CLAWDI_PROVIDER_PLACEHOLDER_TOKEN).toBe(MANAGED_EGRESS_PLACEHOLDER_VALUE);
+		expect(env.CLAWDI_PROVIDER_PLACEHOLDER_TOKEN).not.toContain("clawdi");
 	});
 
 	it("builds a minimal egress engine env", () => {

@@ -7,7 +7,7 @@ from enum import StrEnum
 
 from fastapi import HTTPException, status
 
-SKILL_SYNC_PROTOCOL_HEADER = "X-Clawdi-Skill-Sync-Protocol"
+SKILL_SYNC_PROTOCOL_HEADER = "X-Iforge-Skill-Sync-Protocol"
 SKILL_SYNC_PROTOCOL_AGENT_AUTHORITATIVE_V0 = "agent-authoritative-v0"
 SKILL_SYNC_PROTOCOL_AGENT_AUTHORITATIVE_V1 = "agent-authoritative-v1"
 _PROTOCOL_VALUE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")

@@ -134,9 +134,12 @@ describe.each(["openclaw", "hermes"] as const)("managed Baileys %s compatibility
 
 		expect(reconcile(fixture).status).toBe("applied");
 		assertTargetHunkState(fixture, "after");
-		expect(readFileSync(join(fixture.baileysRoot, "lib/Socket/socket.js"), "utf8")).not.toContain(
-			"x-clawdi-whatsapp-link-capability",
-		);
+		const migrated = readFileSync(join(fixture.baileysRoot, "lib/Socket/socket.js"), "utf8");
+		// The predecessor text is what the PREVIOUS release wrote onto live runtimes, so it keeps the
+		// retired header byte for byte to be recognized (06.5.10-08); the current patch emits neither
+		// spelling and sends no capability header at all.
+		expect(migrated).not.toContain("x-clawdi-whatsapp-link-capability");
+		expect(migrated).not.toContain("x-iforge-whatsapp-link-capability");
 
 		const partial = createArtifactFixture(runtime);
 		reconcile(partial);
@@ -501,7 +504,7 @@ it("executes patched socket routing without mutating consumer HTTP options", () 
 	const managedConfig = socketConfig({
 		waWebSocketUrl: "wss://consumer.example/must-not-use",
 		options: { headers: { "user-agent": "audited-client" } },
-		auth: { creds: { additionalData: { "clawdi.managedWhatsAppSocket": metadata } } },
+		auth: { creds: { additionalData: { "iforge.managedWhatsAppSocket": metadata } } },
 	});
 	const managedSocket = executePatchedSocketPrologue(socketPath, managedConfig);
 	expect(String(managedSocket.url)).toBe(qualifiedDefaultWebSocketUrl);
@@ -514,7 +517,7 @@ it("executes patched socket routing without mutating consumer HTTP options", () 
 			socketConfig({
 				auth: {
 					creds: {
-						additionalData: { "clawdi.managedWhatsAppSocket": { ...metadata, extra: true } },
+						additionalData: { "iforge.managedWhatsAppSocket": { ...metadata, extra: true } },
 					},
 				},
 			}),
@@ -560,7 +563,7 @@ describe.each(["openclaw", "hermes"] as const)("stock %s auth reconstruction", (
 		const authDir = join(fixture.root, `auth-${runtime}`);
 		const firstMetadata = managedMetadata(11);
 		await writeStockCreds(authDir, {
-			additionalData: { unrelated: "preserved", "clawdi.managedWhatsAppSocket": firstMetadata },
+			additionalData: { unrelated: "preserved", "iforge.managedWhatsAppSocket": firstMetadata },
 		});
 		const initialAuth = await loadStockAuth(authDir);
 		const initial = executePatchedSocketPrologue(
@@ -570,7 +573,7 @@ describe.each(["openclaw", "hermes"] as const)("stock %s auth reconstruction", (
 		expect(initial.noiseConfig.authCert?.PUBLIC_KEY).toEqual(Buffer.alloc(32, 11));
 
 		const secondMetadata = managedMetadata(22);
-		initialAuth.state.creds.additionalData["clawdi.managedWhatsAppSocket"] = secondMetadata;
+		initialAuth.state.creds.additionalData["iforge.managedWhatsAppSocket"] = secondMetadata;
 		initialAuth.state.creds.accountSyncCounter = 2;
 		if (runtime === "hermes") {
 			await initialAuth.saveCreds();
@@ -586,7 +589,7 @@ describe.each(["openclaw", "hermes"] as const)("stock %s auth reconstruction", (
 		expect(reconnect.noiseConfig.authCert?.PUBLIC_KEY).toEqual(Buffer.alloc(32, 22));
 		expect(reconnectAuth.state.creds.additionalData.unrelated).toBe("preserved");
 		const persistedMetadata =
-			reconnectAuth.state.creds.additionalData["clawdi.managedWhatsAppSocket"];
+			reconnectAuth.state.creds.additionalData["iforge.managedWhatsAppSocket"];
 		if (!persistedMetadata || typeof persistedMetadata !== "object") {
 			throw new Error("persisted managed metadata is missing");
 		}
@@ -817,7 +820,7 @@ function executePatchedSocketPrologue(
 
 function managedMetadata(keyByte: number) {
 	return {
-		schemaVersion: "clawdi.managedWhatsAppSocket.v1",
+		schemaVersion: "iforge.managedWhatsAppSocket.v1",
 		authCert: {
 			SERIAL: keyByte,
 			ISSUER: "ClawdiManagedLink",

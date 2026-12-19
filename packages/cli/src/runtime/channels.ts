@@ -45,7 +45,7 @@ interface ManagedChannelCredential {
 	id: string;
 	credsSecretRef: string;
 	material: {
-		schemaVersion: "clawdi.whatsappBaileysAuthState.v1";
+		schemaVersion: "iforge.whatsappBaileysAuthState.v1";
 		creds: Record<string, unknown>;
 		authCert: ManagedWhatsAppSocketMetadataJson["authCert"];
 	};
@@ -187,7 +187,7 @@ function runtimeBundleWhatsAppCredential(
 		id: binding.credential.id,
 		credsSecretRef: secretRef,
 		material: {
-			schemaVersion: "clawdi.whatsappBaileysAuthState.v1",
+			schemaVersion: "iforge.whatsappBaileysAuthState.v1",
 			creds: parsedCreds,
 			authCert: binding.credential.authCert,
 		},

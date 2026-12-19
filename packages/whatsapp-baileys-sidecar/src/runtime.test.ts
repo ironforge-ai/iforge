@@ -544,7 +544,7 @@ describe("physical Baileys runtime", () => {
 		const server = createSidecarServer(
 			{
 				health: () => ({
-					schemaVersion: "clawdi.whatsapp.sidecar-health.v1",
+					schemaVersion: "iforge.whatsapp.sidecar-health.v1",
 					ready: true,
 					activeSessions: 1,
 					advertisedRelease: AUDITED_PROVIDER_RELEASE,

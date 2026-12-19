@@ -442,7 +442,7 @@ class RuntimeObservationEventV2(RuntimeObservationRequestModel):
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True, strict=True)
 
-    schema_version: Literal["clawdi.hostedRuntimeObserved.v2"] = Field(alias="schemaVersion")
+    schema_version: Literal["iforge.hostedRuntimeObserved.v2"] = Field(alias="schemaVersion")
     reported_at: datetime = Field(alias="reportedAt")
     runtime_mode: Literal["hosted"] = Field(alias="runtimeMode")
     status: RuntimeObservedStatus
@@ -811,7 +811,7 @@ class RuntimeEnvironmentRetirementReceipt(RuntimeObservationResponseModel):
 
 
 class RuntimeStateCleanupReceipt(RuntimeObservationResponseModel):
-    schema_version: Literal["clawdi.runtimeStateCleanupReceipt.v1"] = Field(alias="schemaVersion")
+    schema_version: Literal["iforge.runtimeStateCleanupReceipt.v1"] = Field(alias="schemaVersion")
     environment_reference: UUID = Field(alias="environmentReference")
     expected_deployment_binding: str = Field(alias="expectedDeploymentBinding")
     retirement_id: str = Field(alias="retirementId")

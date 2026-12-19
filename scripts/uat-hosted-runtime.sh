@@ -11,13 +11,13 @@
 #
 # It also solves the half that has no tooling in this repository: the hosted CLI
 # bootstrap. `runtime watch` installs its own CLI before converging, and the
-# seeded `cli_package_spec` (clawdi@1.2.3-test) is unpublished. Pointing it at
-# the PUBLISHED `clawdi` package would install — and then self-reexec into a
+# seeded `cli_package_spec` (@iforge/cli@1.2.3-test) is unpublished. Pointing it at
+# the PUBLISHED `@iforge/cli` package would install — and then self-reexec into a
 # binary containing neither the companion-executor wiring (#40) nor the `source`
 # fix (#42), i.e. a green run whose executor lacks the code under test. So this
-# packs THIS checkout and stages it at the paired-fixture path, which is a fixed
-# literal in manifest-contract.ts and the supported way to run a locally built
-# CLI in hosted mode.
+# packs THIS checkout and stages it at a fixed path in the image
+# (/usr/local/share/iforge/bootstrap/iforge-local.tgz), the supported way to run
+# a locally built CLI in hosted mode.
 #
 # NETWORKING
 #
@@ -46,7 +46,7 @@
 # WHY `bootstrap` RATHER THAN LETTING THE WATCH INSTALL
 #
 # `applyRuntimeCliDesiredState` takes its package spec from the MANIFEST, and
-# the backend's validator admits only `clawdi@<exact-semver>` — it cannot emit
+# the backend's validator admits only `@iforge/cli@<exact-semver>` — it cannot emit
 # the bootstrap tarball path at all. The fixture is not wired in by naming it
 # in the manifest; it is wired in by the CLI being ALREADY INSTALLED. The
 # `pairedFixtureMatches` branch of `isCurrentCliInstall` reports "current", and
@@ -59,7 +59,7 @@
 #
 # So `bootstrap` installs this checkout's tarball into the version-specific
 # prefix, points cliManagedBin at it, and writes that status. The manifest then
-# keeps an ordinary `clawdi@<semver>` spec and the binary that runs is the one
+# keeps an ordinary `@iforge/cli@<semver>` spec and the binary that runs is the one
 # built from this tree — which is the whole point, since the published package
 # carries neither the companion-executor wiring nor the `source` fix.
 set -euo pipefail
@@ -87,9 +87,9 @@ build)
 	trap 'rm -rf "$BUILD_DIR"' EXIT
 	echo "==> building the CLI"
 	(cd "$REPO_ROOT/packages/cli" && bun run build >/dev/null)
-	echo "==> packing it to clawdi-local.tgz"
+	echo "==> packing it to iforge-local.tgz"
 	TARBALL="$(cd "$REPO_ROOT/packages/cli" && npm pack --pack-destination "$BUILD_DIR" --silent | tail -1)"
-	mv "$BUILD_DIR/$TARBALL" "$BUILD_DIR/clawdi-local.tgz"
+	mv "$BUILD_DIR/$TARBALL" "$BUILD_DIR/iforge-local.tgz"
 	# The bin name is load-bearing: the installer resolves bin/iforge only. A
 	# tarball without it installs and is then rejected by the installer's own check.
 	cp "$DOCKERFILE" "$BUILD_DIR/Dockerfile"
@@ -149,7 +149,7 @@ bootstrap)
 		STATE=/srv/iforge/state/maintained/clawdi
 		PREFIX="$STATE/npm/packages/$CLI_VERSION"
 		MANAGED_BIN="$STATE/bin/clawdi"
-		TARBALL=/usr/local/share/clawdi/bootstrap/clawdi-local.tgz
+		TARBALL=/usr/local/share/iforge/bootstrap/iforge-local.tgz
 
 		mkdir -p "$PREFIX" "$STATE/bin" "$STATE/status" /srv/iforge/cache/npm
 		npm install -g --prefix "$PREFIX" "$TARBALL" 			--cache /srv/iforge/cache/npm --ignore-scripts --no-audit --no-fund >/dev/null
@@ -172,11 +172,11 @@ bootstrap)
 		umask 077
 		cat > "$STATE/status/cli-bootstrap.json" <<JSON
 {
-  "schemaVersion": "clawdi.cliNpmBootstrapStatus.v1",
+  "schemaVersion": "iforge.cliNpmBootstrapStatus.v1",
   "generatedAt": "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)",
   "status": "installed",
   "source": "npm",
-  "packageSpec": "/usr/local/share/clawdi/bootstrap/clawdi-local.tgz",
+  "packageSpec": "/usr/local/share/iforge/bootstrap/iforge-local.tgz",
   "registry": "$CLI_REGISTRY",
   "npmPrefix": "$PREFIX",
   "npmCache": "/srv/iforge/cache/npm",
@@ -189,8 +189,8 @@ JSON
 		echo "installed $ACTIVE -> $MANAGED_BIN (version $REPORTED)"
 	'
 	echo
-	echo "Set the runtime state cli_package_spec to iforge://$VERSION-shaped spec:"
-	echo "  clawdi@$VERSION"
+	echo "Set the runtime state cli_package_spec to:"
+	echo "  @iforge/cli@$VERSION"
 	;;
 watch)
 	need_container
@@ -210,7 +210,7 @@ shell)
 	;;
 down)
 	# The egress sidecar applies its nft rules with --network host, so the
-	# `inet clawdi_transparent_egress` table lives in the HOST's netfilter and outlives the
+	# `inet iforge_transparent_egress` table lives in the HOST's netfilter and outlives the
 	# container. Left behind with no sidecar listening, its redirect blackholes
 	# uid 10001's tcp/80,443. Remove it here, before the container goes, and
 	# tolerate every way it can be already-absent.
@@ -220,8 +220,9 @@ down)
 	# live redirect blackholing the tenant uid's HTTP/HTTPS. Verify with
 	# `nft list tables | grep clawdi`, never by probing one guessed name.
 	if docker inspect "$CONTAINER" >/dev/null 2>&1; then
-		docker exec "$CONTAINER" nft delete table inet clawdi_transparent_egress >/dev/null 2>&1 \
-			&& echo "removed host nft table inet clawdi_transparent_egress" || true
+		if docker exec "$CONTAINER" nft delete table inet iforge_transparent_egress >/dev/null 2>&1; then
+			echo "removed host nft table inet iforge_transparent_egress"
+		fi
 	fi
 	docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 	echo "removed $CONTAINER"

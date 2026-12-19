@@ -163,7 +163,7 @@ def _batch(
         instance_id="hri_test",
         generation=generation,
         apply_generation=apply_generation,
-        cli_package_spec="clawdi@1.2.3-test",
+        cli_package_spec="@iforge/cli@1.2.3-test",
         locale={"language": "en", "timezone": "UTC"},
         system={
             "openclawControlUiAllowedOrigins": ["https://agent.example.test"],
@@ -1022,7 +1022,7 @@ def test_codex_tool_env_is_canonical_during_cli_upgrade_handoff() -> None:
     batch = _batch()
     row = batch.rows[ENV_ID]
     assert row.state is not None
-    row.state.cli_package_spec = "clawdi@0.14.11"
+    row.state.cli_package_spec = "@iforge/cli@0.14.11"
     source_revision = "a" * 64
     etag = expected_runtime_bundle_v2_etag(source_revision)
     observation = HostedRuntimeConfigObservation(
@@ -1031,7 +1031,7 @@ def test_codex_tool_env_is_canonical_during_cli_upgrade_handoff() -> None:
         observed_manifest_etag=etag,
         observed_source_revision=source_revision,
         diagnostics={
-            "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+            "schemaVersion": "iforge.hostedRuntimeObserved.v2",
             "reportedAt": "2026-07-13T00:00:00Z",
             "runtimeMode": "hosted",
             "status": "ok",
@@ -1406,13 +1406,13 @@ def test_runtime_bundle_matches_shared_golden(monkeypatch) -> None:
     )
     fixture_path = Path(__file__).parents[2] / "test-fixtures/runtime-bundle-v2.golden.json"
     golden = json.loads(fixture_path.read_text())
-    expected_revision = "a477a6cf87a5632571f9127123288031e366c291fb7b87df29732544e5a885d1"
+    expected_revision = "dadff4f7999d32338e3e307005a7c9c3af567fb614729d0b66624c2627b222d4"
     assert (
         RUNTIME_SOURCE_RENDERER_REVISION,
         source.source_revision,
         golden["sourceRevision"],
     ) == (
-        "runtime-source.v5",
+        "runtime-source.v7",
         expected_revision,
         expected_revision,
     ), (
@@ -1536,7 +1536,7 @@ def _observation(diagnostics: object) -> HostedRuntimeConfigObservation:
 
 def _observed_diagnostics(active_cli_version: str | None) -> dict[str, object]:
     return {
-        "schemaVersion": "clawdi.hostedRuntimeObserved.v2",
+        "schemaVersion": "iforge.hostedRuntimeObserved.v2",
         "reportedAt": "2026-07-13T00:00:00+00:00",
         "runtimeMode": "hosted",
         "status": "ok",
@@ -1716,12 +1716,12 @@ def test_gate_omits_a_prerelease_of_the_minimum(monkeypatch: pytest.MonkeyPatch)
 def test_gate_strips_the_package_spec_prefix_from_the_reported_version(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Mirrors `project_runtime_skills.py`'s `removeprefix("clawdi@")`: some reporters send the
+    # Mirrors `project_runtime_skills.py`'s `removeprefix("@iforge/cli@")`: some reporters send the
     # package spec rather than the bare version, and an unstripped spec is unparseable -- which
     # would fail a runtime closed for a version that is in fact current.
     _with_gated_kind(monkeypatch)
 
-    decision = _gate_companion_kinds([GATED_KIND], _reported("clawdi@2.0.0"))
+    decision = _gate_companion_kinds([GATED_KIND], _reported("@iforge/cli@2.0.0"))
 
     assert decision.admitted == (GATED_KIND,)
     assert decision.omissions == ()

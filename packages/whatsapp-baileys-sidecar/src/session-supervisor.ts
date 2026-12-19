@@ -31,7 +31,7 @@ export class BaileysSessionSupervisor {
 
 	health() {
 		return {
-			schemaVersion: "clawdi.whatsapp.sidecar-health.v1",
+			schemaVersion: "iforge.whatsapp.sidecar-health.v1",
 			ready: true,
 			activeSessions: this.sessions.size,
 			advertisedRelease: AUDITED_PROVIDER_RELEASE,

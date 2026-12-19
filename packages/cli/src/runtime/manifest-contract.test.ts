@@ -83,7 +83,7 @@ function rejectionIssueCodesAt(payload: unknown, path: string): string[] {
 // accepts, so this is the exact payload a provisioning image emits -- which is what makes
 // the wire-parity assertion below meaningful rather than a round-trip of a synthetic shape.
 function fileBrowserWireEntry(accessRevision = "a".repeat(64)) {
-	const audience = "clawdi-files:hdep_files_envelope";
+	const audience = "iforge-files:hdep_files_envelope";
 	const release = `https://github.com/gtsteffaniak/filebrowser/releases/download/${FILE_BROWSER_VERSION}`;
 	return {
 		version: FILE_BROWSER_VERSION,
@@ -175,6 +175,19 @@ describe("companions envelope", () => {
 		expect(
 			rejectionIssuePaths({ "../etc": { kind: "../etc", artifact: { sha256: SHA256_HEX } } }),
 		).toContain("../etc");
+	});
+
+	test("refuses a Files token audience under the retired prefix (D-19 (b), no alias)", () => {
+		const wire = fileBrowserWireEntry();
+		expect(fileBrowserCompanionSchema.safeParse(wire).success).toBe(true);
+
+		// Built from parts so the retired prefix is not a literal in the CLI sources.
+		const retired = ["clawdi", "files:hdep_files_envelope"].join("-");
+		const result = fileBrowserCompanionSchema.safeParse({
+			...wire,
+			auth: { ...wire.auth, audience: retired, requiredGroup: `${retired}:${"a".repeat(64)}` },
+		});
+		expect(result.success).toBe(false);
 	});
 
 	test("leaves the serialized filebrowser entry byte-identical across the envelope change", () => {

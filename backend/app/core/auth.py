@@ -71,7 +71,7 @@ bearer_scheme = HTTPBearer()
 optional_bearer_scheme = HTTPBearer(auto_error=False)
 logger = logging.getLogger(__name__)
 
-API_KEY_PREFIX = "clawdi_"
+API_KEY_PREFIX = "iforge_"
 _OAUTH_ACCESS_JWT_TYPES = frozenset({"at+jwt", "application/at+jwt"})
 _CLERK_JWKS_LIFESPAN_SECONDS = 300
 _CLERK_JWKS_TIMEOUT_SECONDS = 5

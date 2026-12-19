@@ -19,6 +19,7 @@ import {
 	hostedAgentPluginOwnershipIdentity,
 	hostedAgentPluginReceiptsPath,
 	prepareHostedAgentPluginPackages,
+	readHostedAgentPluginReceipt,
 } from "./hosted-agent-plugin-package";
 import {
 	type HostedAgentPluginCommandRunner,
@@ -35,15 +36,15 @@ let root = "";
 
 const releasedAgentPluginReceiptWriters = [
 	{
-		writerVersion: "0.13.92",
+		writerVersion: "0.14.0",
 		fileName: "runtime-agent-plugin-receipts.json",
-		schemaVersion: "clawdi.hostedAgentPluginReceipts.v2",
+		schemaVersion: "iforge.hostedAgentPluginReceipts.v2",
 		mode: 0o600,
 	},
 ] satisfies Array<{
-	writerVersion: "0.13.92";
+	writerVersion: "0.14.0";
 	fileName: "runtime-agent-plugin-receipts.json";
-	schemaVersion: "clawdi.hostedAgentPluginReceipts.v2";
+	schemaVersion: "iforge.hostedAgentPluginReceipts.v2";
 	mode: 0o600;
 }>;
 const releasedAgentPluginReceiptFixtures = releasedAgentPluginReceiptWriters.flatMap((writer) => [
@@ -671,7 +672,7 @@ describe("Hosted Agent Plugin package preparation", () => {
 
 		gcHostedAgentPluginArchives(
 			{
-				schemaVersion: "clawdi.hostedAgentPluginReceipts.v2",
+				schemaVersion: "iforge.hostedAgentPluginReceipts.v2",
 				runtime: "openclaw",
 				installations: {
 					"acme.tools": {
@@ -690,6 +691,36 @@ describe("Hosted Agent Plugin package preparation", () => {
 		expect(readFileSync(join(unknown, "data"), "utf8")).toBe("unknown");
 		expect(lstatSync(symlink).isSymbolicLink()).toBe(true);
 		expect(existsSync(symlinkTarget)).toBe(true);
+	});
+
+	test("refuses a receipt written under the retired schema id and keeps no alias", () => {
+		const runtimePaths = paths();
+		const receiptPath = hostedAgentPluginReceiptsPath(runtimePaths);
+		mkdirSync(dirname(receiptPath), { recursive: true });
+		writeFileSync(
+			receiptPath,
+			`${JSON.stringify({
+				schemaVersion: "clawdi.hostedAgentPluginReceipts.v2",
+				runtime: "openclaw",
+				installations: {},
+			})}\n`,
+			{ mode: 0o600 },
+		);
+		expect(() => readHostedAgentPluginReceipt(runtimePaths)).toThrow(
+			"Agent Plugin receipts do not match the expected schema",
+		);
+		writeFileSync(
+			receiptPath,
+			`${JSON.stringify({
+				schemaVersion: "iforge.hostedAgentPluginReceipts.v2",
+				runtime: "openclaw",
+				installations: {},
+			})}\n`,
+			{ mode: 0o600 },
+		);
+		expect(readHostedAgentPluginReceipt(runtimePaths)).toMatchObject({
+			schemaVersion: "iforge.hostedAgentPluginReceipts.v2",
+		});
 	});
 
 	test.each(releasedAgentPluginReceiptFixtures)(

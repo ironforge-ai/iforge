@@ -10,7 +10,7 @@ local API key minting, health checks, and cleanup.
 
 ## Prerequisites
 
-- Postgres running on `localhost:5433` with the `clawdi` DB
+- Postgres running on `localhost:5433` with the `iforge` DB
   (this is the dev default; see
   [`AGENTS.md`](../AGENTS.md#local-end-to-end) for setup)
 - Migrations at head: `cd backend && pdm migrate`
@@ -42,7 +42,7 @@ What it checks:
 Pass = `all checks passed` at the end.
 
 Fail = the failing step's error line + tail of daemon log on
-stderr. Logs persist at `/tmp/clawdi-serve-e2e-last/` for
+stderr. Logs persist at `/tmp/iforge-serve-e2e-last/` for
 post-mortem (overwritten on next run).
 
 The script is hermetic: re-runnable, no leftover state. The
@@ -171,7 +171,7 @@ printf '%s\n' '# compatibility bytes that must not land locally' \
 TAR=$(mktemp); ( cd /tmp/cloud-hint && tar czf "$TAR" test-skill )
 curl -X POST "http://localhost:8000/v1/projects/$PROJECT_ID/skills/upload" \
   -H "Authorization: Bearer $RAW_KEY" \
-  -H "X-Clawdi-Skill-Sync-Protocol: agent-authoritative-v1" \
+  -H "x-iforge-skill-sync-protocol: agent-authoritative-v1" \
   -F "skill_key=test-skill" -F "file=@$TAR"
 cmp /tmp/test-skill.before /tmp/manual-claude/skills/test-skill/SKILL.md
 ```

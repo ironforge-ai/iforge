@@ -117,7 +117,7 @@ async def test_embedding_worker_rejects_excess_inference_without_queueing() -> N
 
     assert rejected.status_code == 503
     assert rejected.headers["retry-after"] == "1"
-    assert rejected.headers["x-clawdi-embedding-rejection"] == "capacity"
+    assert rejected.headers["x-iforge-embedding-rejection"] == "capacity"
     assert completed.status_code == 200
     assert completed.json() == {"embedding": [0.25] * EMBEDDING_DIM}
 

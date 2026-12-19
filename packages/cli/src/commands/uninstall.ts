@@ -37,7 +37,7 @@ export async function uninstall(
 ) {
 	const steps: UninstallStep[] = [];
 	const report = (status: "completed" | "failed" | "cancelled") => {
-		const result = { schemaVersion: "clawdi.uninstall.v1", status, steps };
+		const result = { schemaVersion: "iforge.uninstall.v1", status, steps };
 		if (opts.json) emit(result);
 		else {
 			for (const step of steps)

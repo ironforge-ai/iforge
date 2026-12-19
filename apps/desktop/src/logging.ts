@@ -22,7 +22,7 @@ export function redactDesktopLog(message: string): string {
 		.replace(/\b(Bearer|Basic)\s+[^\s,"';]+/gi, "$1 [redacted]")
 		.replace(SECRET_ASSIGNMENT, "$1[redacted]")
 		.replace(SECRET_ARGUMENT, "$1[redacted]")
-		.replace(/\bclawdi_[a-zA-Z0-9_-]+/g, "[redacted]")
+		.replace(/\biforge_[a-zA-Z0-9_-]+/g, "[redacted]")
 		.replace(/\beyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\b/g, "[redacted]")
 		.replace(/\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/g, "[redacted]")
 		.replace(/(https?:\/\/)[^\s/@]+:[^\s/@]+@/gi, "$1[redacted]@")

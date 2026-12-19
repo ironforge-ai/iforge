@@ -16,6 +16,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.auth import API_KEY_PREFIX
 from app.models.api_key import ApiKey
 from app.models.runtime_observation import (
     RUNTIME_ENVIRONMENT_ACTIVE,
@@ -36,7 +37,7 @@ class MintedKey:
 
 def _generate() -> tuple[str, str, str]:
     """Returns (raw_key, key_hash, key_prefix)."""
-    raw = "clawdi_" + secrets.token_urlsafe(32)
+    raw = API_KEY_PREFIX + secrets.token_urlsafe(32)
     key_hash = hashlib.sha256(raw.encode()).hexdigest()
     key_prefix = raw[:16]
     return raw, key_hash, key_prefix

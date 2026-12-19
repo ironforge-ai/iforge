@@ -97,7 +97,7 @@ switch (args.slice(0, 2).join(" ")) {
 	case "capabilities --json":
 		console.log(
 			JSON.stringify({
-				schemaVersion: "clawdi.capabilities.v1",
+				schemaVersion: "iforge.capabilities.v1",
 				capabilities: {
 					updateMode: native ? "local-self-update" : "desktop-managed",
 					commands: ["uninstall"],
@@ -118,7 +118,7 @@ switch (args.slice(0, 2).join(" ")) {
 				: "installed";
 		if (status === "installed") activate(version);
 		console.log(
-			JSON.stringify({ schemaVersion: "clawdi.nativeBootstrap.v1", status, version, launcher }),
+			JSON.stringify({ schemaVersion: "iforge.nativeBootstrap.v1", status, version, launcher }),
 		);
 		if (status !== "installed") process.exitCode = 1;
 		break;
@@ -145,7 +145,7 @@ switch (args.slice(0, 2).join(" ")) {
 		writeFileSync(auth, "fixture");
 		console.log(
 			JSON.stringify({
-				schemaVersion: "clawdi.desktopLogin.v1",
+				schemaVersion: "iforge.desktopLogin.v1",
 				status: "authenticated",
 				user: { id: "native-e2e" },
 			}),
@@ -159,7 +159,7 @@ switch (args.slice(0, 2).join(" ")) {
 				: null;
 		console.log(
 			JSON.stringify({
-				schemaVersion: "clawdi.daemonDoctor.v2",
+				schemaVersion: "iforge.daemonDoctor.v2",
 				cli_version: version,
 				singleton_unit_installed: Boolean(daemon),
 				singleton_unit_running: Boolean(daemon),
@@ -180,8 +180,8 @@ switch (args.slice(0, 2).join(" ")) {
 		console.log(
 			JSON.stringify({
 				schemaVersion: existsSync(join(root, "future-schema"))
-					? "clawdi.agentDetection.v2"
-					: "clawdi.agentDetection.v1",
+					? "iforge.agentDetection.v2"
+					: "iforge.agentDetection.v1",
 				agents: [
 					{
 						type: "codex",
@@ -197,7 +197,7 @@ switch (args.slice(0, 2).join(" ")) {
 		break;
 	case "agent reconnect":
 		console.log(
-			JSON.stringify({ schemaVersion: "clawdi.agentReconnectCandidates.v1", agents: [] }),
+			JSON.stringify({ schemaVersion: "iforge.agentReconnectCandidates.v1", agents: [] }),
 		);
 		break;
 	case "daemon install":
@@ -207,7 +207,7 @@ switch (args.slice(0, 2).join(" ")) {
 	case "setup --agent":
 		break;
 	case "auth desktop-sign-out":
-		console.log(JSON.stringify({ schemaVersion: "clawdi.desktopSignOut.v1", status: "revoked" }));
+		console.log(JSON.stringify({ schemaVersion: "iforge.desktopSignOut.v1", status: "revoked" }));
 		break;
 	case "uninstall --yes":
 		rmSync(unit, { force: true });
@@ -215,7 +215,7 @@ switch (args.slice(0, 2).join(" ")) {
 		if (process.env.CLAWDI_UNINSTALL_KEEP_CLI !== "1")
 			rmSync(join(prefix, "share", "iforge"), { recursive: true, force: true });
 		console.log(
-			JSON.stringify({ schemaVersion: "clawdi.uninstall.v1", status: "completed", steps: [] }),
+			JSON.stringify({ schemaVersion: "iforge.uninstall.v1", status: "completed", steps: [] }),
 		);
 		break;
 	default:

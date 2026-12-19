@@ -81,7 +81,7 @@ test("projects and reconciles the real managed WhatsApp runtime", () => {
 	const credsText = readFileSync(credsPath, "utf8");
 	expect(credsText).not.toContain("wa-native-e2e-link-bearer");
 	expect(credsText).not.toContain("must-not-project.invalid");
-	expect(credsText).toContain("clawdi.managedWhatsAppSocket");
+	expect(credsText).toContain("iforge.managedWhatsAppSocket");
 
 	const appRoot =
 		runtime === "openclaw" ? join(home, ".openclaw") : join(home, ".hermes", "hermes-agent");

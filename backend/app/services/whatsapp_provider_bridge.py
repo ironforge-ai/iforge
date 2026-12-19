@@ -66,7 +66,7 @@ from app.services.whatsapp_native_transport import (
 )
 from app.services.whatsapp_runtime_types import WhatsAppOutboundMessage
 
-WHATSAPP_PROVIDER_PAYLOAD_SCHEMA = "clawdi.whatsappBaileysProviderMessage.v1"
+WHATSAPP_PROVIDER_PAYLOAD_SCHEMA = "iforge.whatsappBaileysProviderMessage.v1"
 _PROVIDER_PAYLOAD_ADAPTER: TypeAdapter[dict[str, JsonValue]] = TypeAdapter(dict[str, JsonValue])
 
 
@@ -958,7 +958,7 @@ def _provider_event_payload(event: WhatsAppProviderMessageEvent) -> dict[str, Js
     if event.participant_alt:
         key["participantAlt"] = event.participant_alt
     payload: dict[str, JsonValue] = {
-        "schemaVersion": "clawdi.whatsappBaileysProviderEvent.v1",
+        "schemaVersion": "iforge.whatsappBaileysProviderEvent.v1",
         "key": key,
         "messageProtoBase64": base64.b64encode(event.message_proto).decode("ascii"),
     }

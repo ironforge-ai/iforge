@@ -3,7 +3,7 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 export IFORGE_TEST_POSTGRES_CPUS=0.5 IFORGE_TEST_POSTGRES_MEMORY_LIMIT=512m
-project="clawdi-fanout-$$"
+project="iforge-fanout-$$"
 compose() { docker compose -p "$project" -f docker-compose.test.yml "$@"; }
 cleanup() {
 	docker rm -f "$project-runner" >/dev/null 2>&1 || true
@@ -19,7 +19,7 @@ fi
 timeout --signal=TERM --kill-after=15s 600s docker run --rm \
 	--name "$project-runner" --cpus 2 --memory 3g --memory-swap 3g --pids-limit 512 \
 	--network "${project}_default" --mount type=bind,src="$PWD",dst=/repo,readonly \
-	-e DATABASE_URL=postgresql+asyncpg://clawdi:clawdi_test@postgres:5432/clawdi_test \
+	-e DATABASE_URL=postgresql+asyncpg://iforge:iforge_test@postgres:5432/iforge_test \
 	-e UV_PROJECT_ENVIRONMENT=/work/venv -e UV_CACHE_DIR=/work/cache -e UV_PYTHON_DOWNLOADS=never \
 	-e PYTHONDONTWRITEBYTECODE=1 -e CLAWDI_FANOUT_LOAD=1 \
 	python:3.14.7-slim-bookworm bash -c '

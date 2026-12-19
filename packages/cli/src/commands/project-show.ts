@@ -89,7 +89,7 @@ export async function projectShowCommand(
 	};
 
 	if (opts.json) {
-		emit({ schemaVersion: "clawdi.projectShow.v1", ...payload });
+		emit({ schemaVersion: "iforge.projectShow.v1", ...payload });
 		return;
 	}
 

@@ -1063,7 +1063,7 @@ async def _handle_clawdi_mcp_request(
                     "protocolVersion": MCP_PROTOCOL_VERSION,
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {
-                        "name": "clawdi",
+                        "name": "iforge",
                         "title": "iforge",
                         "version": "1.0.0",
                     },

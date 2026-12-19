@@ -79,16 +79,10 @@ const HELP_CARVE_OUTS: HelpCarveOut[] = [
 	// `DEFAULT_RUN_ROOT` -- now `/run/iforge` -- so the entry stopped covering anything. Removed in
 	// the same change that updated the expectations it fenced; the `A-P1`
 	// and `X-1` ids it cited stay in `config/rebrand-allowlist.txt` (the `.env.clawdi` precedent).
-	{
-		literal: "clawdi_pair",
-		carveOutId: "D-07 / X-5",
-		why: "An MCP command id written into third-party agent config files on user machines.",
-	},
-	{
-		literal: "clawdi_unpair",
-		carveOutId: "D-07 / X-5",
-		why: "An MCP command id written into third-party agent config files on user machines.",
-	},
+	// The retired pair and unpair chat commands stood here (D-07 / X-5), citing an MCP command id
+	// written into third-party agent config files on user machines. 06.5.10-18 renamed both to
+	// `iforge_pair` and `iforge_unpair`, so the help text names the new ones and the entries came
+	// down in the same change that made them dead.
 	// `clawdi skill` stood here until plan 03.3-21, citing the bundled skill id: "`install.sh`
 	// validates the exact skill member paths inside the release tarball, so the id is a published
 	// identity". That reason expired when 03.3-10 moved both skill directories AND both halves of
@@ -98,19 +92,7 @@ const HELP_CARVE_OUTS: HelpCarveOut[] = [
 	// help text, which named the moved skill by its old id and was wrong twice over. 03.3-21 swept
 	// that line, and the entry came down in the SAME change -- the `.env.clawdi` precedent above,
 	// and the only order that leaves this file green at every commit. The `D-07 / X-5` id it cited
-	// stays in `config/rebrand-allowlist.txt`, which `clawdi_pair` and `clawdi_unpair` still cite.
-	// Upstream sync step 2 (06.5-10): the `--json` examples of `push` and `pull` print the schema id
-	// of the object they emit. It is a versioned wire schema id (C-4), never a product name.
-	{
-		literal: "clawdi.push.v1",
-		carveOutId: "C-4",
-		why: "A versioned wire-protocol schema id printed in the `push --json` help example.",
-	},
-	{
-		literal: "clawdi.pull.v1",
-		carveOutId: "C-4",
-		why: "A versioned wire-protocol schema id printed in the `pull --json` help example.",
-	},
+	// stays in `config/rebrand-allowlist.txt` until 06.5.10-18 retires it with the commands it cited.
 	{
 		literal: "clawdi.ai",
 		carveOutId: "D-07 / X-6",

@@ -152,7 +152,7 @@ describe("push/pull output contracts", () => {
 			expect(result.exitCode).toBe(0);
 			const sessions = { new: 0, updated: 0, unchanged: 0, failed: 0 };
 			expect(JSON.parse(result.stdout)).toEqual({
-				schemaVersion: "clawdi.push.v1",
+				schemaVersion: "iforge.push.v1",
 				dryRun,
 				agents: [{ agent: "claude_code", sessions }],
 				totals: { sessions, skills: { uploaded: 0, unchanged: 0, failed: 0 } },
@@ -203,7 +203,7 @@ describe("push/pull output contracts", () => {
 			expect(result.exitCode).toBe(0);
 			const sessions = { new: 1, updated: 0, unchanged: 0, failed: 0 };
 			expect(JSON.parse(result.stdout)).toEqual({
-				schemaVersion: "clawdi.push.v1",
+				schemaVersion: "iforge.push.v1",
 				dryRun,
 				agents: [{ agent: "claude_code", sessions }],
 				totals: { sessions, skills: { uploaded: 0, unchanged: 0, failed: 0 } },
@@ -238,7 +238,7 @@ describe("push/pull output contracts", () => {
 		const sessions = { new: 1, updated: 0, unchanged: 0, failed: 0 };
 		const skills = { uploaded: 1, unchanged: 0, failed: 0 };
 		expect(JSON.parse(first.stdout)).toEqual({
-			schemaVersion: "clawdi.push.v1",
+			schemaVersion: "iforge.push.v1",
 			dryRun: false,
 			agents: [{ agent: "claude_code", sessions, skills }],
 			totals: { sessions, skills },
@@ -267,7 +267,7 @@ describe("push/pull output contracts", () => {
 		expect(result.exitCode).toBe(0);
 		const counts = { new: 1, updated: 0, unchanged: 0, failed: 0 };
 		expect(JSON.parse(result.stdout)).toEqual({
-			schemaVersion: "clawdi.push.v1",
+			schemaVersion: "iforge.push.v1",
 			dryRun: false,
 			agents: [
 				{ agent: "claude_code", sessions: counts },
@@ -285,7 +285,7 @@ describe("push/pull output contracts", () => {
 		const result = await runCli(["push", "--agent", "claude_code", "--all", "--dry-run", "--json"]);
 		expect(result.exitCode).toBe(0);
 		expect(JSON.parse(result.stdout)).toMatchObject({
-			schemaVersion: "clawdi.push.v1",
+			schemaVersion: "iforge.push.v1",
 			dryRun: true,
 			totals: {
 				sessions: { new: 1, updated: 0, unchanged: 0, failed: 0 },
@@ -374,7 +374,7 @@ describe("push/pull output contracts", () => {
 		]);
 		expect(result.exitCode).toBe(1);
 		expect(JSON.parse(result.stdout)).toMatchObject({
-			schemaVersion: "clawdi.push.v1",
+			schemaVersion: "iforge.push.v1",
 			totals: { sessions: { new: 0, updated: 0, unchanged: 0, failed: 1 } },
 			errors: [
 				{
@@ -472,7 +472,7 @@ describe("push/pull output contracts", () => {
 		expect(first.exitCode).toBe(0);
 		const sessions = { new: 1, updated: 1, unchanged: 1, failed: 0 };
 		expect(JSON.parse(first.stdout)).toEqual({
-			schemaVersion: "clawdi.pull.v1",
+			schemaVersion: "iforge.pull.v1",
 			dryRun: false,
 			agents: [{ agent: "claude_code", sessions }],
 			totals: { sessions, skills: { downloaded: 0, unchanged: 0, failed: 0 } },
@@ -536,7 +536,7 @@ describe("push/pull output contracts", () => {
 		expect(first.exitCode).toBe(0);
 		const skills = { downloaded: 1, unchanged: 0, failed: 0 };
 		expect(JSON.parse(first.stdout)).toEqual({
-			schemaVersion: "clawdi.pull.v1",
+			schemaVersion: "iforge.pull.v1",
 			dryRun: false,
 			agents: [{ agent: "claude_code", skills }],
 			totals: { sessions: { new: 0, updated: 0, unchanged: 0, failed: 0 }, skills },

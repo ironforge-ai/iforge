@@ -978,7 +978,7 @@ async def test_hosted_desired_state_ignores_runtime_evidence(
     else:
         state = await db_session.get(HostedRuntimeState, channel_agent.id)
         assert state is not None
-        state.cli_package_spec = "clawdi@1.2.2-test"
+        state.cli_package_spec = "@iforge/cli@1.2.2-test"
     await db_session.commit()
     uploaded = await _upload_project_skill(client, workspace_project.id, "needs-ready-agent")
     assert uploaded.status_code == 200, uploaded.text

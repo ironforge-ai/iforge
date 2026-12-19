@@ -148,7 +148,7 @@ function localIntegration(agent: "claude_code" | "codex", owned = true) {
 			).toEqual(["daemon", "integrations", "auth", "local-state"]);
 			expect(output).toHaveBeenCalledTimes(1);
 			expect(JSON.parse(String(output.mock.calls[0]?.[0])).schemaVersion).toBe(
-				"clawdi.uninstall.v1",
+				"iforge.uninstall.v1",
 			);
 			expect(existsSync(skill)).toBe(false);
 			expect(existsSync(service)).toBe(false);

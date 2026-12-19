@@ -93,7 +93,7 @@ const execFileAsync = promisify(execFile);
 const SYSTEMD_FAILURE_EVIDENCE_MAX_LENGTH = 500;
 const SYSTEMD_OBSERVED_UNIT_LIMIT = 30;
 const SENSITIVE_FAILURE_EVIDENCE =
-	/(?:^|[^a-z0-9])(?:api[_-]?key|key|token|secret|password|passwd|credential|authorization|bearer)(?:[^a-z0-9]|$)|(?:^|\s)[A-Z][A-Z0-9_]{1,}=|(?:^|[^a-z0-9])(?:sk-|gh[pousr]_|clawdi_)[a-z0-9_-]+/i;
+	/(?:^|[^a-z0-9])(?:api[_-]?key|key|token|secret|password|passwd|credential|authorization|bearer)(?:[^a-z0-9]|$)|(?:^|\s)[A-Z][A-Z0-9_]{1,}=|(?:^|[^a-z0-9])(?:sk-|gh[pousr]_|iforge_)[a-z0-9_-]+/i;
 
 /**
  * Build the observation's unsupported-companion records from the SKIPPED REGISTRY KEYS.
@@ -158,7 +158,7 @@ export async function readHostedRuntimeObserved(
 		: null;
 
 	const observed: HostedRuntimeObserved = {
-		schemaVersion: "clawdi.hostedRuntimeObserved.v2",
+		schemaVersion: "iforge.hostedRuntimeObserved.v2",
 		reportedAt: options.reportedAt ?? new Date().toISOString(),
 		runtimeMode: paths.mode,
 		status: observedStatus(boot.status, watchStatus, systemd, providers, appliedState),

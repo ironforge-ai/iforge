@@ -136,7 +136,7 @@ development. Their route entrypoints use Expo's documented `__DEV__` code remova
 around `require`, so production includes redirect stubs and excludes the gallery
 implementation modules. Verify both the exported sourcemap sources and bundle
 markers; see [production export checks](../../docs/mobile-development.md#development-galleries-and-production-exports).
-Local previews reuse the shared `clawdi-dev.apk` development client with JavaScript
+Local previews reuse the shared `iforge-dev.apk` development client with JavaScript
 from this worktree's Metro server; follow the APK directory's README and rebuild
 when native dependencies change.
 

@@ -76,8 +76,8 @@ _CAPABILITIES = ", ".join(
 )
 
 # The one value hosted would send as a wire constant. The backend stores it and the stock tenants
-# never run that CLI; only the shape matters (`clawdi@<exact-semver>`, no build metadata).
-S4_CLI_PACKAGE_SPEC = "clawdi@0.0.0"
+# never run that CLI; only the shape matters (`@iforge/cli@<exact-semver>`, no build metadata).
+S4_CLI_PACKAGE_SPEC = "@iforge/cli@0.0.0"
 
 # The codex tool is required by the schema even for an unmanaged runtime. The PUT accepts any
 # provider id, but the manifest renderer only accepts a deployment-scoped managed provider id
@@ -472,7 +472,7 @@ async def test_manifest_carries_the_telegram_binding(manifest_client, db_session
     etag = response.headers["etag"]
     assert etag.startswith('"') and not etag.startswith("W/")
     body = response.json()
-    assert body["schemaVersion"] == "clawdi.hosted-runtime.bundle.v2"
+    assert body["schemaVersion"] == "iforge.hosted-runtime.bundle.v2"
     assert len(body["channelBindings"]) == 1
     binding = body["channelBindings"][0]
     account_key = channel_runtime_account_key(account_id)

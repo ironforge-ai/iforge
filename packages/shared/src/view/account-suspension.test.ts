@@ -7,7 +7,7 @@ import {
 } from "./account-suspension";
 
 const problem = {
-	type: "urn:clawdi:problem:account-suspended",
+	type: "urn:iforge:problem:account-suspended",
 	title: "Account suspended",
 	status: 401,
 	detail: "Account is suspended",
@@ -22,6 +22,11 @@ describe("account suspension contract", () => {
 		// Hosted (compute) sends the same body as 403; other statuses are not the contract.
 		expect(isAccountSuspendedProblem({ ...problem, status: 403 })).toBe(true);
 		expect(isAccountSuspendedProblem({ ...problem, status: 400 })).toBe(false);
+	});
+
+	test("the retired problem type is rejected: no alias (D-06)", () => {
+		const retired = { ...problem, type: "urn:clawdi:problem:account-suspended" };
+		expect(isAccountSuspendedProblem(retired)).toBe(false);
 	});
 
 	test("the response status must match the problem body", async () => {

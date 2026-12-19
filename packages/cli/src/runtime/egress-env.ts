@@ -1,5 +1,5 @@
 export const MANAGED_EGRESS_PLACEHOLDER_ENV = "CLAWDI_PROVIDER_PLACEHOLDER_TOKEN";
-export const MANAGED_EGRESS_PLACEHOLDER_VALUE = "clawdi-egress-placeholder";
+export const MANAGED_EGRESS_PLACEHOLDER_VALUE = "iforge-egress-placeholder";
 export const SYSTEM_CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 
 export const egressSidecarEnvKeys = [

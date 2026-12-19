@@ -1393,7 +1393,7 @@ async def test_managed_whatsapp_websocket_revokes_before_delivery_after_link_arc
         provider_message_id="after-link-archive",
         text="must not reach the archived session",
         payload={
-            "schemaVersion": "clawdi.whatsappBaileysProviderEvent.v1",
+            "schemaVersion": "iforge.whatsappBaileysProviderEvent.v1",
             "key": {
                 "remoteJid": binding.external_chat_id,
                 "id": "after-link-archive",
@@ -1682,7 +1682,7 @@ async def test_whatsapp_baileys_websocket_records_noise_runtime_debug_events(
         provider_message_id="push-1",
         text="hello from provider",
         payload={
-            "schemaVersion": "clawdi.whatsappBaileysProviderEvent.v1",
+            "schemaVersion": "iforge.whatsappBaileysProviderEvent.v1",
             "key": {"remoteJid": binding.external_chat_id, "id": "push-1", "fromMe": False},
             "messageProtoBase64": base64.b64encode(
                 whatsapp_text_message_proto("hello from provider")

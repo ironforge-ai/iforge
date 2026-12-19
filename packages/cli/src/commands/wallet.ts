@@ -1,4 +1,5 @@
 import type { HostedDeployWallet, HostedWalletBinding } from "@iforge/shared/api";
+import { DESTINATIONS } from "@iforge/shared/destinations";
 import { parsePositiveInteger } from "../lib/cli-options";
 import { emit } from "../lib/command-output";
 import { isAuthorizationRequired, mapHttpError } from "../lib/errors";
@@ -16,7 +17,7 @@ export async function walletTransactionsCommand(
 	);
 	if (options.json) {
 		emit({
-			schemaVersion: "clawdi.walletTransactions.v2",
+			schemaVersion: "iforge.walletTransactions.v2",
 			transactions: result.items.map((item) => ({
 				id: item.id,
 				occurredAt: item.occurred_at,
@@ -47,7 +48,7 @@ export async function walletUsageCommand(
 	const result = await readWalletResult(() => new HostedDeployClient().getWalletUsage(days));
 	if (options.json) {
 		emit({
-			schemaVersion: "clawdi.walletUsage.v2",
+			schemaVersion: "iforge.walletUsage.v2",
 			periodStart: result.period_start,
 			periodEnd: result.period_end,
 			totalUsd: result.total_usd,
@@ -67,7 +68,7 @@ export async function walletUsageCommand(
 
 export async function walletPortalCommand(): Promise<void> {
 	requireAuth();
-	console.log("https://cloud.clawdi.ai/?settings=billing-wallet");
+	console.log(`${DESTINATIONS.dashboardOrigin}/?settings=billing-wallet`);
 }
 
 async function readWalletResult<T>(load: () => Promise<T>): Promise<T> {
@@ -137,7 +138,7 @@ export async function walletStatusCommand(
 			? wallet.x402_payment_status
 			: "unavailable");
 	const result = {
-		schemaVersion: "clawdi.walletStatus.v2",
+		schemaVersion: "iforge.walletStatus.v2",
 		balanceUsd: wallet.balance_usd,
 		x402Enabled: wallet.x402_enabled,
 		x402PaymentStatus: wallet.x402_payment_status,
@@ -201,7 +202,7 @@ export async function runWalletStatusCommand(
 		const authorizationRequired = isAuthorizationRequired(error);
 		if (options.json) {
 			emit(
-				{ schemaVersion: "clawdi.walletStatus.v2", status: "error", error: safe },
+				{ schemaVersion: "iforge.walletStatus.v2", status: "error", error: safe },
 				dependencies.writeStderr ?? console.error,
 			);
 			process.exitCode = authorizationRequired ? 4 : 1;

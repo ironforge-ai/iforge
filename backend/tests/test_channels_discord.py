@@ -591,7 +591,7 @@ async def test_discord_rest_application_commands_are_tenant_shadowed(
     reserved = await client.post(
         f"/v1/channels/discord/v10/applications/{DISCORD_TEST_APPLICATION_ID}/commands",
         headers=headers,
-        json={"name": "clawdi_pair", "description": "bad"},
+        json={"name": "iforge_pair", "description": "bad"},
     )
     invalid_object = await client.put(
         f"/v1/channels/discord/v10/applications/{DISCORD_TEST_APPLICATION_ID}/commands",
@@ -1158,6 +1158,43 @@ async def test_discord_stale_cleanup_does_not_erase_same_account_new_link_winner
 
 
 @pytest.mark.asyncio
+async def test_discord_webhook_secret_header_is_the_iforge_name_with_no_alias(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """T-06.5.10-18: a request authenticated with `x-iforge-channel-secret` succeeds; one that
+    carries only the retired `x-clawdi-channel-secret` name is rejected as unauthenticated."""
+    monkeypatch.setattr(discord_router, "verify_discord_signature", lambda **_kwargs: False)
+    created = (
+        await client.post(
+            "/v1/channels",
+            json={
+                "provider": "discord",
+                "name": "discord-secret-header-rename",
+                "provider_token": "discord-provider-token",
+                "config": _discord_ready_config(),
+            },
+        )
+    ).json()
+    webhook = f"/v1/channels/discord/{created['id']}/webhook"
+
+    current = await client.post(
+        webhook,
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
+        json={"type": 1},
+    )
+    assert current.status_code == 200, current.text
+    assert current.json() == {"type": 1}
+
+    retired = await client.post(
+        webhook,
+        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        json={"type": 1},
+    )
+    assert retired.status_code == 401, retired.text
+
+
+@pytest.mark.asyncio
 async def test_discord_pairing_replays_stored_global_commands_to_new_guild(
     client: httpx.AsyncClient,
     monkeypatch,
@@ -1196,7 +1233,7 @@ async def test_discord_pairing_replays_stored_global_commands_to_new_guild(
     ).json()
     paired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "interaction-pair-replay",
@@ -1211,7 +1248,7 @@ async def test_discord_pairing_replays_stored_global_commands_to_new_guild(
                 "user": {"id": "discord-replay-user"},
             },
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -1374,7 +1411,7 @@ async def test_discord_interaction_reference_requires_current_binding(
         assert pair.status_code == 201, pair.text
         repaired = await client.post(
             f"/v1/channels/discord/{created['id']}/webhook",
-            headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+            headers={"x-iforge-channel-secret": created["webhook_secret"]},
             json={
                 "type": 2,
                 "id": "repair-interaction",
@@ -1386,7 +1423,7 @@ async def test_discord_interaction_reference_requires_current_binding(
                 "authorizing_integration_owners": {"0": "discord-guild-1"},
                 "member": {"permissions": "32", "user": {"id": "discord-pair-user"}},
                 "data": {
-                    "name": "clawdi_pair",
+                    "name": "iforge_pair",
                     "options": [{"name": "code", "value": pair.json()["code"]}],
                 },
             },
@@ -2662,9 +2699,9 @@ async def test_create_discord_channel_returns_provider_webhook(client: httpx.Asy
 @pytest.mark.parametrize(
     ("name", "expected_kind"),
     [
-        ("clawdi_pair", "pair"),
-        ("clawdi_unpair", "unpair"),
-        ("clawdi_help", "help"),
+        ("iforge_pair", "pair"),
+        ("iforge_unpair", "unpair"),
+        ("iforge_help", "help"),
     ],
 )
 def test_discord_interaction_parser_accepts_current_reserved_commands(
@@ -2710,25 +2747,25 @@ def test_discord_message_parser_rejects_legacy_text_commands(content: str):
 
 
 def test_discord_message_parser_requires_slash_for_current_commands():
-    current = discord_control_command_from_payload({"d": {"content": "/clawdi_pair BCDFGHJKLM"}})
+    current = discord_control_command_from_payload({"d": {"content": "/iforge_pair BCDFGHJKLM"}})
 
     assert current is not None
     assert current.kind == "pair"
     assert current.code == "BCDFGHJKLM"
     assert (
-        discord_control_command_from_payload({"d": {"content": "clawdi_pair BCDFGHJKLM"}}) is None
+        discord_control_command_from_payload({"d": {"content": "iforge_pair BCDFGHJKLM"}}) is None
     )
-    assert discord_control_command_from_payload({"d": {"content": "clawdi_unpair"}}) is None
+    assert discord_control_command_from_payload({"d": {"content": "iforge_unpair"}}) is None
 
 
 def test_discord_unknown_command_reply_uses_only_current_reserved_commands():
     reply = discord_control_reply_for_command(
-        channel_service.ChannelControlCommand(kind="unknown", command="/clawdi_unpair"),
+        channel_service.ChannelControlCommand(kind="unknown", command="/iforge_unpair"),
         channel_service.InboundBindingResult(binding=None, command_handled=True),
         guild_id="guild-1",
     )
 
-    assert reply == "Unknown command: /clawdi_unpair. Use /clawdi_help for instructions."
+    assert reply == "Unknown command: /iforge_unpair. Use /iforge_help for instructions."
     assert "/bot_" not in reply
 
 
@@ -2757,7 +2794,7 @@ async def test_discord_webhook_does_not_claim_code_for_legacy_interaction(
 
     response = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "legacy-pair-interaction",
@@ -3076,14 +3113,14 @@ async def test_discord_message_pair_code_cannot_forge_interaction_authority(
 
     webhook = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "t": "MESSAGE_CREATE",
             "d": {
                 "id": "msg-1",
                 "channel_id": "chan-1",
                 "guild_id": "guild-1",
-                "content": f"/clawdi_pair {pair['code']}",
+                "content": f"/iforge_pair {pair['code']}",
                 "author": {"id": "discord-msg-pair-user"},
                 "member": {"permissions": "32"},
                 "type": 2,
@@ -3170,7 +3207,7 @@ async def test_discord_interaction_pair_replays_shadowed_commands_once_for_guild
 
     paired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "interaction-command-replay",
@@ -3185,7 +3222,7 @@ async def test_discord_interaction_pair_replays_shadowed_commands_once_for_guild
                 "user": {"id": "interaction-replay-admin"},
             },
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -3228,7 +3265,7 @@ async def test_discord_interaction_pair_replays_shadowed_commands_once_for_guild
     ).json()
     dm_paired = await client.post(
         f"/v1/channels/discord/{dm_created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": dm_created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": dm_created["webhook_secret"]},
         json={
             "type": 2,
             "id": "dm-no-command-fanout",
@@ -3239,7 +3276,7 @@ async def test_discord_interaction_pair_replays_shadowed_commands_once_for_guild
             "context": 1,
             "authorizing_integration_owners": {"1": "dm-pairing-user"},
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": dm_pair["code"]}],
             },
         },
@@ -3269,7 +3306,7 @@ async def test_discord_webhook_inactive_link_records_debug_health(
 
     inbound = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "t": "MESSAGE_CREATE",
             "d": {
@@ -3346,14 +3383,14 @@ async def test_discord_message_pair_code_sends_user_reply(
 
     webhook = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "t": "MESSAGE_CREATE",
             "d": {
                 "id": "msg-1",
                 "channel_id": "chan-1",
                 "guild_id": "guild-1",
-                "content": f"/clawdi_pair {pair['code']}",
+                "content": f"/iforge_pair {pair['code']}",
                 "author": {"id": "discord-msg-pair-user"},
                 "member": {"permissions": "32"},
                 "channel": {"id": "chan-1", "name": "ops"},
@@ -3403,7 +3440,7 @@ async def test_discord_guild_text_pair_without_computed_permissions_fails_closed
 
     denied = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "t": "MESSAGE_CREATE",
             "d": {
@@ -3411,7 +3448,7 @@ async def test_discord_guild_text_pair_without_computed_permissions_fails_closed
                 "channel_id": "guild-thread-invoking",
                 "guild_id": "guild-text-pair",
                 "channel_type": 11,
-                "content": f"/clawdi_pair {pair['code']}",
+                "content": f"/iforge_pair {pair['code']}",
                 "author": {"id": "guild-text-actor"},
             },
         },
@@ -3459,7 +3496,7 @@ async def test_discord_guild_interaction_pair_allows_manage_guild_or_administrat
 
     response = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": f"pair-authority-{permissions}",
@@ -3473,7 +3510,7 @@ async def test_discord_guild_interaction_pair_allows_manage_guild_or_administrat
                 "user": {"id": "authority-admin"},
             },
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -3513,7 +3550,7 @@ async def test_discord_guild_interaction_pair_denies_non_authoritative_permissio
 
     response = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": f"pair-denied-{uuid4().hex}",
@@ -3524,7 +3561,7 @@ async def test_discord_guild_interaction_pair_denies_non_authoritative_permissio
             "authorizing_integration_owners": {"0": "denied-guild"},
             "member": member,
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -3557,7 +3594,7 @@ async def test_discord_guild_unpair_requires_current_authority_and_pairing_actor
     async def unpair(*, actor: str, permissions: str, suffix: str) -> httpx.Response:
         return await client.post(
             f"/v1/channels/discord/{created['id']}/webhook",
-            headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+            headers={"x-iforge-channel-secret": created["webhook_secret"]},
             json={
                 "type": 2,
                 "id": f"unpair-authority-{suffix}",
@@ -3570,7 +3607,7 @@ async def test_discord_guild_unpair_requires_current_authority_and_pairing_actor
                     "permissions": permissions,
                     "user": {"id": actor},
                 },
-                "data": {"name": "clawdi_unpair"},
+                "data": {"name": "iforge_unpair"},
             },
         )
 
@@ -3632,7 +3669,7 @@ async def test_discord_guild_cannot_move_to_second_link_until_explicit_unpair_an
 
     conflict = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "link-b-conflicting-pair",
@@ -3646,7 +3683,7 @@ async def test_discord_guild_cannot_move_to_second_link_until_explicit_unpair_an
                 "user": {"id": "discord-pair-user"},
             },
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair_b_body["code"]}],
             },
         },
@@ -3673,7 +3710,7 @@ async def test_discord_guild_cannot_move_to_second_link_until_explicit_unpair_an
 
     unpaired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "link-a-explicit-unpair",
@@ -3685,14 +3722,14 @@ async def test_discord_guild_cannot_move_to_second_link_until_explicit_unpair_an
                 "permissions": "32",
                 "user": {"id": "discord-pair-user"},
             },
-            "data": {"name": "clawdi_unpair"},
+            "data": {"name": "iforge_unpair"},
         },
     )
     assert unpaired.json()["data"]["content"].startswith("Server unpaired.")
 
     repaired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "link-b-pair-after-unpair",
@@ -3706,7 +3743,7 @@ async def test_discord_guild_cannot_move_to_second_link_until_explicit_unpair_an
                 "user": {"id": "link-b-admin"},
             },
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair_b_body["code"]}],
             },
         },
@@ -3781,7 +3818,7 @@ async def test_discord_interaction_unpair_archives_binding_and_cleans_guild_comm
 
     await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "interaction-pair",
@@ -3796,7 +3833,7 @@ async def test_discord_interaction_unpair_archives_binding_and_cleans_guild_comm
                 "user": {"id": "discord-user-unpair"},
             },
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -3847,7 +3884,7 @@ async def test_discord_interaction_unpair_archives_binding_and_cleans_guild_comm
 
     unpaired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "interaction-unpair",
@@ -3861,7 +3898,7 @@ async def test_discord_interaction_unpair_archives_binding_and_cleans_guild_comm
                 "permissions": "32",
                 "user": {"id": "discord-user-unpair"},
             },
-            "data": {"name": "clawdi_unpair"},
+            "data": {"name": "iforge_unpair"},
         },
     )
 
@@ -3917,7 +3954,7 @@ async def test_discord_unpair_command_cleanup_failure_keeps_authority_revoked(
 
     unpaired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "cleanup-failure-unpair",
@@ -3930,7 +3967,7 @@ async def test_discord_unpair_command_cleanup_failure_keeps_authority_revoked(
                 "permissions": "32",
                 "user": {"id": "discord-pair-user"},
             },
-            "data": {"name": "clawdi_unpair"},
+            "data": {"name": "iforge_unpair"},
         },
     )
 
@@ -4023,7 +4060,7 @@ async def test_discord_dm_binding_delete_revokes_without_guild_cleanup(
     ).json()
     paired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "discord-control-plane-dm-pair",
@@ -4034,7 +4071,7 @@ async def test_discord_dm_binding_delete_revokes_without_guild_cleanup(
             "context": 1,
             "authorizing_integration_owners": {"1": "discord-control-plane-dm-user"},
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -4341,7 +4378,7 @@ async def test_discord_dm_round_trip_is_isolated_from_other_dms_and_guilds(
     ).json()
     paired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "dm-pair-interaction",
@@ -4352,7 +4389,7 @@ async def test_discord_dm_round_trip_is_isolated_from_other_dms_and_guilds(
             "context": 1,
             "authorizing_integration_owners": {"1": "discord-dm-actor"},
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -4471,7 +4508,7 @@ async def test_discord_dm_round_trip_is_isolated_from_other_dms_and_guilds(
     await channel_service.close_channel_provider_http_client()
     unpaired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "dm-unpair-interaction",
@@ -4481,7 +4518,7 @@ async def test_discord_dm_round_trip_is_isolated_from_other_dms_and_guilds(
             "user": {"id": "discord-dm-actor"},
             "context": 1,
             "authorizing_integration_owners": {"1": "discord-dm-actor"},
-            "data": {"name": "clawdi_unpair"},
+            "data": {"name": "iforge_unpair"},
         },
     )
     assert unpaired.status_code == 200
@@ -4513,7 +4550,7 @@ async def test_discord_dispatch_records_bound_message(
     ).json()
     await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "interaction-dispatch-pair",
@@ -4528,7 +4565,7 @@ async def test_discord_dispatch_records_bound_message(
                 "user": {"id": "discord-dispatch-pair-user"},
             },
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -4647,9 +4684,9 @@ async def test_discord_pair_preparation_configures_endpoint_then_global_commands
                 ],
                 200,
             ),
-            ({"id": "810000000000000004", "name": "clawdi_pair", "type": 1}, 200),
-            ({"id": "810000000000000005", "name": "clawdi_unpair", "type": 1}, 200),
-            ({"id": "810000000000000006", "name": "clawdi_help", "type": 1}, 200),
+            ({"id": "810000000000000004", "name": "iforge_pair", "type": 1}, 200),
+            ({"id": "810000000000000005", "name": "iforge_unpair", "type": 1}, 200),
+            ({"id": "810000000000000006", "name": "iforge_help", "type": 1}, 200),
             ({}, 204),
             ({}, 204),
         ]
@@ -4724,9 +4761,9 @@ async def test_discord_pair_preparation_configures_endpoint_then_global_commands
     assert all("810000000000000001" not in call["url"] for call in delete_calls)
     post_calls = [call for call in reconciliation_calls if call["method"] == "POST"]
     assert [call["json"]["name"] for call in post_calls] == [
-        "clawdi_pair",
-        "clawdi_unpair",
-        "clawdi_help",
+        "iforge_pair",
+        "iforge_unpair",
+        "iforge_help",
     ]
     pair_command, unpair_command, help_command = [call["json"] for call in post_calls]
     assert pair_command["default_member_permissions"] == "32"
@@ -4758,7 +4795,7 @@ async def test_discord_pair_preparation_configures_endpoint_then_global_commands
         "&integration_type=1"
         "&scope=applications.commands"
     )
-    assert pair.json()["pairing_command"] == f"/clawdi_pair {pair.json()['code']}"
+    assert pair.json()["pairing_command"] == f"/iforge_pair {pair.json()['code']}"
     account = await db_session.get(ChannelAccount, UUID(created["id"]))
     assert account is not None
     assert account.config["discord_interactions_configured"] is True
@@ -4863,7 +4900,7 @@ async def test_discord_existing_account_reconciles_reserved_commands_before_pair
     )
 
     assert first_pair.status_code == 201, first_pair.text
-    assert first_pair.json()["pairing_command"].startswith("/clawdi_pair ")
+    assert first_pair.json()["pairing_command"].startswith("/iforge_pair ")
     assert [call["method"] for call in _StatefulDiscordCommandClient.calls] == [
         "GET",
         "POST",
@@ -4893,17 +4930,17 @@ async def test_discord_existing_account_reconciles_reserved_commands_before_pair
         command["name"] for command in _StatefulDiscordCommandClient.commands_by_path[global_path]
     } == {
         "runtime_status",
-        "clawdi_pair",
-        "clawdi_unpair",
-        "clawdi_help",
+        "iforge_pair",
+        "iforge_unpair",
+        "iforge_help",
     }
     assert {
         command["name"] for command in _StatefulDiscordCommandClient.commands_by_path[guild_path]
     } == {
         "guild_runtime",
-        "clawdi_pair",
-        "clawdi_unpair",
-        "clawdi_help",
+        "iforge_pair",
+        "iforge_unpair",
+        "iforge_help",
     }
     account = await db_session.get(ChannelAccount, UUID(created["id"]))
     assert account is not None
@@ -4978,7 +5015,7 @@ async def test_discord_reserved_upsert_failure_performs_no_legacy_deletes(
                 ],
                 200,
             ),
-            ({"id": "860000000000000004", "name": "clawdi_pair", "type": 1}, 200),
+            ({"id": "860000000000000004", "name": "iforge_pair", "type": 1}, 200),
             ({"message": "upsert failed"}, 500),
         ]
     )
@@ -5079,9 +5116,9 @@ async def test_discord_reserved_delete_not_found_is_idempotent_success(
         command["name"] for command in _StatefulDiscordCommandClient.commands_by_path[global_path]
     } == {
         "runtime_status",
-        "clawdi_pair",
-        "clawdi_unpair",
-        "clawdi_help",
+        "iforge_pair",
+        "iforge_unpair",
+        "iforge_help",
     }
     account = await db_session.get(ChannelAccount, UUID(created["id"]))
     assert account is not None
@@ -5164,9 +5201,9 @@ async def test_discord_reserved_delete_failure_retries_to_convergence(
         "runtime_status",
         "bot_pair",
         "bot_unpair",
-        "clawdi_pair",
-        "clawdi_unpair",
-        "clawdi_help",
+        "iforge_pair",
+        "iforge_unpair",
+        "iforge_help",
     }
     account = await db_session.get(ChannelAccount, UUID(created["id"]))
     assert account is not None
@@ -5200,9 +5237,9 @@ async def test_discord_reserved_delete_failure_retries_to_convergence(
         command["name"] for command in _StatefulDiscordCommandClient.commands_by_path[global_path]
     } == {
         "runtime_status",
-        "clawdi_pair",
-        "clawdi_unpair",
-        "clawdi_help",
+        "iforge_pair",
+        "iforge_unpair",
+        "iforge_help",
     }
     await db_session.refresh(account)
     assert (
@@ -5231,9 +5268,9 @@ async def test_discord_reserved_command_version_waits_for_global_and_guild_succe
                 ],
                 200,
             ),
-            ({"id": "850000000000000003", "name": "clawdi_pair", "type": 1}, 200),
-            ({"id": "850000000000000004", "name": "clawdi_unpair", "type": 1}, 200),
-            ({"id": "850000000000000005", "name": "clawdi_help", "type": 1}, 200),
+            ({"id": "850000000000000003", "name": "iforge_pair", "type": 1}, 200),
+            ({"id": "850000000000000004", "name": "iforge_unpair", "type": 1}, 200),
+            ({"id": "850000000000000005", "name": "iforge_help", "type": 1}, 200),
             ({}, 204),
             ({}, 204),
             ({"message": "rate limited", "retry_after": 0}, 429),
@@ -5529,24 +5566,24 @@ async def test_discord_default_command_sync_reconciles_only_reserved_commands(
     post_calls = [call for call in _StatefulDiscordCommandClient.calls if call["method"] == "POST"]
     assert all(call["headers"]["Authorization"] == "Bot discord-token" for call in post_calls)
     pair_command, unpair_command, help_command = [call["json"] for call in post_calls]
-    assert pair_command["name"] == "clawdi_pair"
+    assert pair_command["name"] == "iforge_pair"
     assert pair_command["default_member_permissions"] == "32"
     assert pair_command["options"][0]["name"] == "code"
     assert "integration_types" not in pair_command
     assert "contexts" not in pair_command
-    assert unpair_command["name"] == "clawdi_unpair"
+    assert unpair_command["name"] == "iforge_unpair"
     assert unpair_command["default_member_permissions"] == "32"
     assert "integration_types" not in unpair_command
     assert "contexts" not in unpair_command
-    assert help_command["name"] == "clawdi_help"
+    assert help_command["name"] == "iforge_help"
     assert "default_member_permissions" not in help_command
     assert {
         command["name"] for command in _StatefulDiscordCommandClient.commands_by_path[guild_path]
     } == {
         "guild_runtime",
-        "clawdi_pair",
-        "clawdi_unpair",
-        "clawdi_help",
+        "iforge_pair",
+        "iforge_unpair",
+        "iforge_help",
     }
 
 
@@ -5584,9 +5621,9 @@ async def test_discord_default_command_sync_handles_network_failure(
         "bot_pair",
         "bot_unpair",
         "bot_status",
-        "clawdi_pair",
-        "clawdi_unpair",
-        "clawdi_help",
+        "iforge_pair",
+        "iforge_unpair",
+        "iforge_help",
     ],
 )
 async def test_discord_custom_command_sync_rejects_reserved_names(
@@ -5672,7 +5709,7 @@ async def test_discord_send_uses_provider_rest_api(
                 "type": 2,
                 "context": 0,
                 "authorizing_integration_owners": {"0": "guild-contract"},
-                "data": {"name": "clawdi_pair"},
+                "data": {"name": "iforge_pair"},
             },
             "guild-contract",
             "guild-actor",
@@ -5683,14 +5720,14 @@ async def test_discord_send_uses_provider_rest_api(
                 "type": 2,
                 "context": 1,
                 "authorizing_integration_owners": {"1": "dm-actor"},
-                "data": {"name": "clawdi_pair"},
+                "data": {"name": "iforge_pair"},
             },
             None,
             "dm-actor",
             None,
         ),
         (
-            {"type": 2, "context": 2, "data": {"name": "clawdi_pair"}},
+            {"type": 2, "context": 2, "data": {"name": "iforge_pair"}},
             "guild-contract",
             "guild-actor",
             channel_service.DISCORD_GUILD_INSTALL_REQUIRED,
@@ -5699,7 +5736,7 @@ async def test_discord_send_uses_provider_rest_api(
             {
                 "type": 2,
                 "authorizing_integration_owners": {"0": "guild-contract"},
-                "data": {"name": "clawdi_pair"},
+                "data": {"name": "iforge_pair"},
             },
             "guild-contract",
             "guild-actor",
@@ -5710,7 +5747,7 @@ async def test_discord_send_uses_provider_rest_api(
                 "type": 2,
                 "context": "0",
                 "authorizing_integration_owners": {"0": "guild-contract"},
-                "data": {"name": "clawdi_pair"},
+                "data": {"name": "iforge_pair"},
             },
             "guild-contract",
             "guild-actor",
@@ -5721,7 +5758,7 @@ async def test_discord_send_uses_provider_rest_api(
                 "type": 2,
                 "context": 0,
                 "authorizing_integration_owners": {"1": "guild-actor"},
-                "data": {"name": "clawdi_pair"},
+                "data": {"name": "iforge_pair"},
             },
             "guild-contract",
             "guild-actor",
@@ -5732,7 +5769,7 @@ async def test_discord_send_uses_provider_rest_api(
                 "type": 2,
                 "context": 0,
                 "authorizing_integration_owners": {"0": "other-guild"},
-                "data": {"name": "clawdi_pair"},
+                "data": {"name": "iforge_pair"},
             },
             "guild-contract",
             "guild-actor",
@@ -5743,7 +5780,7 @@ async def test_discord_send_uses_provider_rest_api(
                 "type": 2,
                 "context": 1,
                 "authorizing_integration_owners": {"0": "some-guild"},
-                "data": {"name": "clawdi_pair"},
+                "data": {"name": "iforge_pair"},
             },
             None,
             "dm-actor",
@@ -5754,7 +5791,7 @@ async def test_discord_send_uses_provider_rest_api(
                 "type": 2,
                 "context": 1,
                 "authorizing_integration_owners": {"1": "other-user"},
-                "data": {"name": "clawdi_pair"},
+                "data": {"name": "iforge_pair"},
             },
             None,
             "dm-actor",
@@ -5809,7 +5846,7 @@ async def test_public_discord_unbound_dm_controls_ack_without_tenant_messages(
     ) -> httpx.Response:
         return await client.post(
             f"/v1/channels/discord/{created['id']}/webhook",
-            headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+            headers={"x-iforge-channel-secret": created["webhook_secret"]},
             json={
                 "type": 2,
                 "id": interaction_id,
@@ -5829,27 +5866,27 @@ async def test_public_discord_unbound_dm_controls_ack_without_tenant_messages(
             },
         )
 
-    help_response = await invoke("public-unbound-help", "clawdi_help")
-    unpair_response = await invoke("public-unbound-unpair", "clawdi_unpair")
+    help_response = await invoke("public-unbound-help", "iforge_help")
+    unpair_response = await invoke("public-unbound-unpair", "iforge_unpair")
     missing_pair_response = await invoke(
         "public-unbound-missing-pair",
-        "clawdi_pair",
+        "iforge_pair",
         options=[],
     )
     invalid_pair_response = await invoke(
         "public-unbound-invalid-pair",
-        "clawdi_pair",
+        "iforge_pair",
         options=[{"name": "code", "value": "BCDFGHJKLM"}],
     )
     denied_pair_response = await invoke(
         "public-unbound-denied-pair",
-        "clawdi_pair",
+        "iforge_pair",
         options=[{"name": "code", "value": "BCDFGHJKLM"}],
         authorizing_user_id="different-user",
     )
     unroutable_component = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 3,
             "id": "public-unbound-component-without-channel",
@@ -5863,7 +5900,7 @@ async def test_public_discord_unbound_dm_controls_ack_without_tenant_messages(
     )
     unroutable_autocomplete = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 4,
             "id": "public-unbound-autocomplete-without-channel",
@@ -5887,7 +5924,7 @@ async def test_public_discord_unbound_dm_controls_ack_without_tenant_messages(
     assert unpair_response.status_code == 200
     assert unpair_response.json()["data"]["content"] == "This direct message is not paired."
     assert missing_pair_response.status_code == 200
-    assert missing_pair_response.json()["data"]["content"] == "Usage: /clawdi_pair <code>"
+    assert missing_pair_response.json()["data"]["content"] == "Usage: /iforge_pair <code>"
     assert invalid_pair_response.status_code == 200
     assert invalid_pair_response.json()["data"]["content"] == "Pairing failed: invalid."
     assert denied_pair_response.status_code == 200
@@ -5947,12 +5984,12 @@ async def test_public_discord_dm_pair_handoff_unpair_and_duplicate_are_recorded_
             "global_name": "Paired Public User",
         },
         "data": {
-            "name": "clawdi_pair",
+            "name": "iforge_pair",
             "options": [{"name": "code", "value": pair.json()["code"]}],
         },
     }
     webhook_url = f"/v1/channels/discord/{created['id']}/webhook"
-    headers = {"x-clawdi-channel-secret": created["webhook_secret"]}
+    headers = {"x-iforge-channel-secret": created["webhook_secret"]}
 
     paired = await client.post(webhook_url, headers=headers, json=interaction)
     duplicate = await client.post(webhook_url, headers=headers, json=interaction)
@@ -6017,7 +6054,7 @@ async def test_public_discord_dm_pair_handoff_unpair_and_duplicate_are_recorded_
                 "id": "public-pair-user",
                 "global_name": "Renamed Public User",
             },
-            "data": {"name": "clawdi_unpair"},
+            "data": {"name": "iforge_unpair"},
         },
     )
 
@@ -6190,7 +6227,7 @@ async def test_public_discord_unpaired_dm_tutorial_uses_platform_marker_without_
             "external_chat_id": "public-tutorial-dm",
             "text": (
                 "This Discord chat is not paired. Create a Discord pairing code in iforge, "
-                "then run /clawdi_pair <code>."
+                "then run /iforge_pair <code>."
             ),
         }
     ]
@@ -6231,7 +6268,7 @@ async def test_discord_secret_only_interaction_cannot_claim_pair_code(
 
     response = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "forged-secret-only-interaction",
@@ -6251,7 +6288,7 @@ async def test_discord_secret_only_interaction_cannot_claim_pair_code(
             },
             "channel": {"id": "forged-secret-only-channel", "name": "Forged channel"},
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -6309,7 +6346,7 @@ async def test_discord_signed_guild_pair_persists_provider_name_and_routes_by_id
 
     response = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "named-guild-interaction",
@@ -6324,7 +6361,7 @@ async def test_discord_signed_guild_pair_persists_provider_name_and_routes_by_id
                 "user": {"id": "named-guild-admin"},
             },
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -6390,7 +6427,7 @@ async def test_discord_signed_dm_pair_persists_invoking_user_name(
 
     response = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": f"named-dm-interaction-{expected_name}",
@@ -6401,7 +6438,7 @@ async def test_discord_signed_dm_pair_persists_invoking_user_name(
             "authorizing_integration_owners": {"1": "named-dm-user"},
             "user": user,
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -6441,7 +6478,7 @@ async def test_discord_trusted_gateway_dm_lazily_heals_existing_name_without_bad
     ).json()
     paired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "legacy-dm-pair",
@@ -6452,7 +6489,7 @@ async def test_discord_trusted_gateway_dm_lazily_heals_existing_name_without_bad
             "authorizing_integration_owners": {"1": actor_id},
             "user": {"id": actor_id},
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -6544,7 +6581,7 @@ async def test_discord_secret_only_dm_payload_cannot_replace_existing_display_na
     ).json()
     paired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "secret-only-existing-pair",
@@ -6555,7 +6592,7 @@ async def test_discord_secret_only_dm_payload_cannot_replace_existing_display_na
             "authorizing_integration_owners": {"1": actor_id},
             "user": {"id": actor_id, "global_name": "Trusted Existing"},
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -6571,7 +6608,7 @@ async def test_discord_secret_only_dm_payload_cannot_replace_existing_display_na
 
     forged = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "id": "secret-only-existing-forged-message",
             "channel_id": channel_id,
@@ -6636,7 +6673,7 @@ async def test_discord_guild_pair_membership_preflight_fails_closed_without_clai
         ).json()
         response = await client.post(
             f"/v1/channels/discord/{created['id']}/webhook",
-            headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+            headers={"x-iforge-channel-secret": created["webhook_secret"]},
             json={
                 "type": 2,
                 "id": f"membership-{suffix}-interaction",
@@ -6651,7 +6688,7 @@ async def test_discord_guild_pair_membership_preflight_fails_closed_without_clai
                     "user": {"id": "membership-admin"},
                 },
                 "data": {
-                    "name": "clawdi_pair",
+                    "name": "iforge_pair",
                     "options": [{"name": "code", "value": pair["code"]}],
                 },
             },
@@ -6857,13 +6894,13 @@ async def test_discord_owner_missing_unpair_cleanup_skips_manage_guild_and_membe
             "guild_id": "owner-missing-guild",
             "context": 0,
             "member": {"permissions": "0", "user": {"id": actor}},
-            "data": {"name": "clawdi_unpair"},
+            "data": {"name": "iforge_unpair"},
         }
         if owners is not None:
             payload["authorizing_integration_owners"] = owners
         return await client.post(
             f"/v1/channels/discord/{created['id']}/webhook",
-            headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+            headers={"x-iforge-channel-secret": created["webhook_secret"]},
             json=payload,
         )
 
@@ -6913,11 +6950,11 @@ async def test_discord_replayed_unpair_cannot_archive_a_replacement_binding(
             "permissions": "32",
             "user": {"id": actor_id},
         },
-        "data": {"name": "clawdi_unpair"},
+        "data": {"name": "iforge_unpair"},
     }
     first_unpair = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json=original_unpair,
     )
     assert first_unpair.json()["data"]["content"].startswith("Server unpaired.")
@@ -6930,7 +6967,7 @@ async def test_discord_replayed_unpair_cannot_archive_a_replacement_binding(
     ).json()
     replacement_pair = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "replacement-pair-interaction",
@@ -6945,7 +6982,7 @@ async def test_discord_replayed_unpair_cannot_archive_a_replacement_binding(
                 "user": {"id": actor_id},
             },
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -6954,7 +6991,7 @@ async def test_discord_replayed_unpair_cannot_archive_a_replacement_binding(
 
     replay = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json=original_unpair,
     )
 
@@ -6995,7 +7032,7 @@ async def test_discord_concurrent_replayed_unpair_waits_for_event_commit_and_rep
         "context": 0,
         "authorizing_integration_owners": {"0": guild_id},
         "member": {"permissions": "32", "user": {"id": actor_id}},
-        "data": {"name": "clawdi_unpair"},
+        "data": {"name": "iforge_unpair"},
     }
     replacement_pair = {
         "type": 2,
@@ -7008,7 +7045,7 @@ async def test_discord_concurrent_replayed_unpair_waits_for_event_commit_and_rep
         "authorizing_integration_owners": {"0": guild_id},
         "member": {"permissions": "32", "user": {"id": actor_id}},
         "data": {
-            "name": "clawdi_pair",
+            "name": "iforge_pair",
             "options": [{"name": "code", "value": pair["code"]}],
         },
     }
@@ -7049,7 +7086,7 @@ async def test_discord_concurrent_replayed_unpair_waits_for_event_commit_and_rep
     async def post_interaction(payload: dict[str, Any]) -> httpx.Response:
         return await client.post(
             f"/v1/channels/discord/{created['id']}/webhook",
-            headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+            headers={"x-iforge-channel-secret": created["webhook_secret"]},
             json=payload,
         )
 
@@ -7116,7 +7153,7 @@ async def test_discord_dm_owner_missing_unpair_cleanup_requires_original_actor(
     ).json()
     paired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "dm-owner-missing-pair",
@@ -7127,7 +7164,7 @@ async def test_discord_dm_owner_missing_unpair_cleanup_requires_original_actor(
             "authorizing_integration_owners": {"1": "dm-owner"},
             "user": {"id": "dm-owner"},
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -7143,13 +7180,13 @@ async def test_discord_dm_owner_missing_unpair_cleanup_requires_original_actor(
             "channel_id": "dm-owner-missing-channel",
             "context": 1,
             "user": {"id": actor},
-            "data": {"name": "clawdi_unpair"},
+            "data": {"name": "iforge_unpair"},
         }
         if owners is not None:
             payload["authorizing_integration_owners"] = owners
         return await client.post(
             f"/v1/channels/discord/{created['id']}/webhook",
-            headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+            headers={"x-iforge-channel-secret": created["webhook_secret"]},
             json=payload,
         )
 
@@ -7207,9 +7244,9 @@ async def test_discord_guild_only_install_capability_stays_guild_only(
                 200,
             ),
             ([], 200),
-            ({"id": "910000000000000001", "name": "clawdi_pair", "type": 1}, 200),
-            ({"id": "910000000000000002", "name": "clawdi_unpair", "type": 1}, 200),
-            ({"id": "910000000000000003", "name": "clawdi_help", "type": 1}, 200),
+            ({"id": "910000000000000001", "name": "iforge_pair", "type": 1}, 200),
+            ({"id": "910000000000000002", "name": "iforge_unpair", "type": 1}, 200),
+            ({"id": "910000000000000003", "name": "iforge_help", "type": 1}, 200),
         ]
     )
     monkeypatch.setattr(channel_service.httpx, "AsyncClient", _DiscordPreparationProviderClient)
@@ -7972,7 +8009,7 @@ async def test_discord_dm_only_command_mutations_leave_shadow_unchanged(
     ).json()
     paired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": f"dm-command-boundary-pair-{method}",
@@ -7983,7 +8020,7 @@ async def test_discord_dm_only_command_mutations_leave_shadow_unchanged(
             "authorizing_integration_owners": {"1": "dm-command-owner"},
             "user": {"id": "dm-command-owner"},
             "data": {
-                "name": "clawdi_pair",
+                "name": "iforge_pair",
                 "options": [{"name": "code", "value": pair["code"]}],
             },
         },
@@ -8286,7 +8323,7 @@ async def test_discord_archived_binding_cleanup_is_recovered_by_worker(
 
     unpaired = await client.post(
         f"/v1/channels/discord/{created['id']}/webhook",
-        headers={"x-clawdi-channel-secret": created["webhook_secret"]},
+        headers={"x-iforge-channel-secret": created["webhook_secret"]},
         json={
             "type": 2,
             "id": "archived-cleanup-unpair",
@@ -8300,7 +8337,7 @@ async def test_discord_archived_binding_cleanup_is_recovered_by_worker(
                 "permissions": "32",
                 "user": {"id": "discord-pair-user"},
             },
-            "data": {"name": "clawdi_unpair"},
+            "data": {"name": "iforge_unpair"},
         },
     )
 

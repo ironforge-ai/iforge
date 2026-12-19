@@ -1209,7 +1209,7 @@ async def test_sidecar_client_accepts_only_the_pinned_narrow_pairing_contract() 
             return httpx.Response(
                 200,
                 json={
-                    "schemaVersion": "clawdi.whatsapp.sidecar-health.v1",
+                    "schemaVersion": "iforge.whatsapp.sidecar-health.v1",
                     "ready": True,
                     "activeSessions": 1,
                     "advertisedRelease": {
@@ -1240,7 +1240,7 @@ async def test_sidecar_client_accepts_only_the_pinned_narrow_pairing_contract() 
             return httpx.Response(
                 200,
                 json={
-                    "schemaVersion": "clawdi.whatsapp.sidecar-capabilities.v1",
+                    "schemaVersion": "iforge.whatsapp.sidecar-capabilities.v1",
                     "pairing": ["qr", "code", "cancel", "logout", "retry", "recover"],
                     "rawProviderAccess": False,
                 },
@@ -1310,6 +1310,63 @@ async def test_readiness_probes_the_global_service_without_creating_a_session(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("brand", "accepted"),
+    [("iforge", True), ("clawdi", False)],
+)
+async def test_sidecar_client_accepts_only_the_renamed_service_schema_ids(
+    brand: str, accepted: bool
+) -> None:
+    """D-19 (b), no alias: the health and capabilities ids of the sidecar service moved with the
+    sidecar, so a sidecar still answering under the retired spelling is refused."""
+    release = {
+        "packageName": "@whiskeysockets/baileys",
+        "packageVersion": "7.0.0-rc14",
+        "sourceCommit": "7e7b0757e3f9f3c7789fb1cfd2f241d5002a199a",
+        "version": [2, 3000, 1043857760],
+    }
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/health":
+            return httpx.Response(
+                200,
+                json={
+                    "schemaVersion": f"{brand}.whatsapp.sidecar-health.v1",
+                    "ready": True,
+                    "activeSessions": 1,
+                    "advertisedRelease": release,
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "schemaVersion": f"{brand}.whatsapp.sidecar-capabilities.v1",
+                "pairing": ["qr", "code", "cancel", "logout", "retry", "recover"],
+                "rawProviderAccess": False,
+            },
+        )
+
+    config = WhatsAppBaileysSidecarConfig(
+        account_id=uuid4(),
+        base_url="http://127.0.0.1:43191",
+        api_token="test-internal-token",
+    )
+    async with httpx.AsyncClient(
+        base_url=config.base_url,
+        transport=httpx.MockTransport(handler),
+    ) as http_client:
+        sidecar = WhatsAppBaileysSidecarClient(config, http_client=http_client)
+        if accepted:
+            assert await sidecar.service_ready() is True
+            assert "code" in (await sidecar.capabilities()).pairing
+        else:
+            with pytest.raises(WhatsAppSidecarProtocolError):
+                await sidecar.service_ready()
+            with pytest.raises(WhatsAppSidecarProtocolError):
+                await sidecar.capabilities()
+
+
+@pytest.mark.asyncio
 async def test_sidecar_client_fails_closed_on_identity_and_capability_drift() -> None:
     account_id = uuid4()
     responses = [
@@ -1326,7 +1383,7 @@ async def test_sidecar_client_fails_closed_on_identity_and_capability_drift() ->
             },
         },
         {
-            "schemaVersion": "clawdi.whatsapp.sidecar-capabilities.v1",
+            "schemaVersion": "iforge.whatsapp.sidecar-capabilities.v1",
             "pairing": ["qr", "cancel", "logout"],
             "rawProviderAccess": True,
         },

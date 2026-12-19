@@ -31,7 +31,7 @@ from app.services.whatsapp_noise import (
 )
 from app.services.whatsapp_runtime_types import WhatsAppOutboundMessage
 
-CAPABILITY_HEADER = "x-clawdi-whatsapp-link-capability"
+CAPABILITY_HEADER = "x-iforge-whatsapp-link-capability"
 EXPECTED_BEARER = "wa-native-e2e-link-bearer"
 SYNTHETIC_JID = "16693773518:2@s.whatsapp.net"
 SYNTHETIC_LID = "900000000000001:7@lid"
@@ -345,7 +345,7 @@ def init_scenario(path: Path) -> None:
         "cert": _encode_cert(cert),
         "identityPublicBase64": base64.b64encode(minted.identity_pub_key).decode("ascii"),
         "channelMaterial": {
-            "schemaVersion": "clawdi.whatsappBaileysAuthState.v1",
+            "schemaVersion": "iforge.whatsappBaileysAuthState.v1",
             "creds": encode_buffer_json(minted.creds),
             "websocketUrl": "wss://must-not-project.invalid/ws",
             "authCert": {

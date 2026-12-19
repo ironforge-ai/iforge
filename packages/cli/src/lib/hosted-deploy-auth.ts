@@ -32,7 +32,7 @@ export function assertHostedDeployAccessToken(
 	now = Date.now(),
 ): string {
 	const token = credential.token.trim();
-	if (token.startsWith("clawdi_")) {
+	if (token.startsWith("iforge_")) {
 		throw new HostedDeployAuthorizationError(
 			"cloud_key_rejected",
 			"A legacy iforge API key can't deploy Cloud Agents. Run `iforge auth login` without --manual.",

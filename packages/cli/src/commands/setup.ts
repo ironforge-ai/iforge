@@ -71,7 +71,7 @@ export async function setup(opts: SetupOpts) {
 	let daemon: DaemonSetupResult = { installed: false };
 	let dashboardUrl: string | undefined;
 	const emitResult = (status = "completed") =>
-		commandResult(opts.json, "clawdi.setup.v1", {
+		commandResult(opts.json, "iforge.setup.v1", {
 			status,
 			agents,
 			daemon,

@@ -13,26 +13,28 @@ import {
 
 describe("hosted channel instructions and admission rules", () => {
 	test("renders the exact command accepted by the channel backend", () => {
-		expect(pairingCommand("BCDFGHJKLM")).toBe("/clawdi_pair BCDFGHJKLM");
+		expect(pairingCommand("BCDFGHJKLM")).toBe("/iforge_pair BCDFGHJKLM");
 	});
 
 	test("accepts only the current authoritative Discord pairing command", () => {
-		expect(verifiedDiscordPairingCommand("/clawdi_pair BCDFGHJKLM", "BCDFGHJKLM")).toBe(
-			"/clawdi_pair BCDFGHJKLM",
+		expect(verifiedDiscordPairingCommand("/iforge_pair BCDFGHJKLM", "BCDFGHJKLM")).toBe(
+			"/iforge_pair BCDFGHJKLM",
 		);
 		expect(verifiedDiscordPairingCommand("/bot_pair BCDFGHJKLM", "BCDFGHJKLM")).toBeNull();
-		expect(verifiedDiscordPairingCommand("/clawdi_pair OTHER", "BCDFGHJKLM")).toBeNull();
-		expect(verifiedDiscordPairingCommand(" /clawdi_pair BCDFGHJKLM", "BCDFGHJKLM")).toBeNull();
+		const retired = ["/clawdi", "pair BCDFGHJKLM"].join("_");
+		expect(verifiedDiscordPairingCommand(retired, "BCDFGHJKLM")).toBeNull();
+		expect(verifiedDiscordPairingCommand("/iforge_pair OTHER", "BCDFGHJKLM")).toBeNull();
+		expect(verifiedDiscordPairingCommand(" /iforge_pair BCDFGHJKLM", "BCDFGHJKLM")).toBeNull();
 	});
 
 	test("accepts only canonical WhatsApp click-to-chat pairing links", () => {
 		for (const phoneNumber of ["1234567", "15551234567", "123456789012345"]) {
-			const link = `https://wa.me/${phoneNumber}?text=%2Fclawdi_pair%20BCDFGHJKLM`;
+			const link = `https://wa.me/${phoneNumber}?text=%2Fiforge_pair%20BCDFGHJKLM`;
 			expect(
 				verifiedWhatsAppPairLink({
 					deepLink: link,
 					qrPayload: link,
-					pairingCommand: "/clawdi_pair BCDFGHJKLM",
+					pairingCommand: "/iforge_pair BCDFGHJKLM",
 					code: "BCDFGHJKLM",
 				}),
 			).toBe(link);
@@ -40,33 +42,33 @@ describe("hosted channel instructions and admission rules", () => {
 	});
 
 	test("rejects unsafe or ambiguous WhatsApp pairing links", () => {
-		const canonical = "https://wa.me/15551234567?text=%2Fclawdi_pair%20BCDFGHJKLM";
+		const canonical = "https://wa.me/15551234567?text=%2Fiforge_pair%20BCDFGHJKLM";
 		for (const deepLink of [
 			null,
 			undefined,
 			"not-a-url",
-			"http://wa.me/15551234567?text=%2Fclawdi_pair%20BCDFGHJKLM",
-			"https://wa.me.example.test/15551234567?text=%2Fclawdi_pair%20BCDFGHJKLM",
-			"https://wa.me@evil.example/15551234567?text=%2Fclawdi_pair%20BCDFGHJKLM",
-			"https://user:password@wa.me/15551234567?text=%2Fclawdi_pair%20BCDFGHJKLM",
-			"https://wa.me:443/15551234567?text=%2Fclawdi_pair%20BCDFGHJKLM",
-			"https://wa.me/15551234567?text=%2Fclawdi_pair%20BCDFGHJKLM#open",
-			"https://wa.me/+15551234567?text=%2Fclawdi_pair%20BCDFGHJKLM",
-			"https://wa.me/05551234567?text=%2Fclawdi_pair%20BCDFGHJKLM",
-			"https://wa.me/123456?text=%2Fclawdi_pair%20BCDFGHJKLM",
-			"https://wa.me/1234567890123456?text=%2Fclawdi_pair%20BCDFGHJKLM",
-			"https://wa.me/15551234567/?text=%2Fclawdi_pair%20BCDFGHJKLM",
-			"https://wa.me/15551234567?text=%2Fclawdi_pair%20OTHER",
-			"https://wa.me/15551234567?text=%2Fclawdi_pair%20BCDFGHJKLM&text=again",
-			"https://wa.me/15551234567?text=%2Fclawdi_pair%20BCDFGHJKLM&source=clawdi",
-			"https://wa.me/15551234567?text=%2Fclawdi_pair+BCDFGHJKLM",
-			"https://wa.me/15551234567?text=%2fclawdi_pair%20BCDFGHJKLM",
+			"http://wa.me/15551234567?text=%2Fiforge_pair%20BCDFGHJKLM",
+			"https://wa.me.example.test/15551234567?text=%2Fiforge_pair%20BCDFGHJKLM",
+			"https://wa.me@evil.example/15551234567?text=%2Fiforge_pair%20BCDFGHJKLM",
+			"https://user:password@wa.me/15551234567?text=%2Fiforge_pair%20BCDFGHJKLM",
+			"https://wa.me:443/15551234567?text=%2Fiforge_pair%20BCDFGHJKLM",
+			"https://wa.me/15551234567?text=%2Fiforge_pair%20BCDFGHJKLM#open",
+			"https://wa.me/+15551234567?text=%2Fiforge_pair%20BCDFGHJKLM",
+			"https://wa.me/05551234567?text=%2Fiforge_pair%20BCDFGHJKLM",
+			"https://wa.me/123456?text=%2Fiforge_pair%20BCDFGHJKLM",
+			"https://wa.me/1234567890123456?text=%2Fiforge_pair%20BCDFGHJKLM",
+			"https://wa.me/15551234567/?text=%2Fiforge_pair%20BCDFGHJKLM",
+			"https://wa.me/15551234567?text=%2Fiforge_pair%20OTHER",
+			"https://wa.me/15551234567?text=%2Fiforge_pair%20BCDFGHJKLM&text=again",
+			"https://wa.me/15551234567?text=%2Fiforge_pair%20BCDFGHJKLM&source=other",
+			"https://wa.me/15551234567?text=%2Fiforge_pair+BCDFGHJKLM",
+			"https://wa.me/15551234567?text=%2fiforge_pair%20BCDFGHJKLM",
 		]) {
 			expect(
 				verifiedWhatsAppPairLink({
 					deepLink,
 					qrPayload: deepLink,
-					pairingCommand: "/clawdi_pair BCDFGHJKLM",
+					pairingCommand: "/iforge_pair BCDFGHJKLM",
 					code: "BCDFGHJKLM",
 				}),
 			).toBeNull();
@@ -75,7 +77,7 @@ describe("hosted channel instructions and admission rules", () => {
 			verifiedWhatsAppPairLink({
 				deepLink: canonical,
 				qrPayload: `${canonical}#different`,
-				pairingCommand: "/clawdi_pair BCDFGHJKLM",
+				pairingCommand: "/iforge_pair BCDFGHJKLM",
 				code: "BCDFGHJKLM",
 			}),
 		).toBeNull();
@@ -83,7 +85,7 @@ describe("hosted channel instructions and admission rules", () => {
 			verifiedWhatsAppPairLink({
 				deepLink: canonical,
 				qrPayload: canonical,
-				pairingCommand: "/clawdi_pair OTHER",
+				pairingCommand: "/iforge_pair OTHER",
 				code: "BCDFGHJKLM",
 			}),
 		).toBeNull();

@@ -115,7 +115,7 @@ export async function agentDetectCommand(opts: { json?: boolean } = {}): Promise
 		inspectRegistration: jsonOutput ? inspectDesktopRegistration : undefined,
 	});
 	if (jsonOutput) {
-		emit({ schemaVersion: "clawdi.agentDetection.v1", agents });
+		emit({ schemaVersion: "iforge.agentDetection.v1", agents });
 		return;
 	}
 

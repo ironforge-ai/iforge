@@ -246,7 +246,7 @@ async def test_external_connector_wait_does_not_hold_auth_transaction(
     from app.core.config import settings
     from app.routes import connectors, mcp_bridge
 
-    raw_key = f"clawdi_{secrets.token_urlsafe(24)}"
+    raw_key = f"iforge_{secrets.token_urlsafe(24)}"
     db_session.add(
         ApiKey(
             user_id=seed_user.id,

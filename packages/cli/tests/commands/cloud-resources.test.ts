@@ -262,7 +262,7 @@ describe("agent list", () => {
 		expect(result.code).toBe(0);
 		expect(result.stderr).toBe("");
 		const payload = JSON.parse(result.stdout);
-		expect(payload.schemaVersion).toBe("clawdi.agentList.v1");
+		expect(payload.schemaVersion).toBe("iforge.agentList.v1");
 		expect(payload.agents).toEqual([
 			{
 				id: agentId,
@@ -321,7 +321,7 @@ describe("agent list", () => {
 		const json = await runCli(["agent", "list", "--json"]);
 		expect(json.code).toBe(0);
 		const payload = JSON.parse(json.stdout);
-		expect(payload.schemaVersion).toBe("clawdi.agentList.v1");
+		expect(payload.schemaVersion).toBe("iforge.agentList.v1");
 		expect(payload.agents).toEqual([]);
 		const text = await runCli(["agent", "list"]);
 		expect(text.code).toBe(0);
@@ -334,14 +334,14 @@ for (const command of [
 		name: "agent",
 		id: agentId,
 		path: `/v1/agents/${agentId}`,
-		schemaVersion: "clawdi.agentRm.v1",
+		schemaVersion: "iforge.agentRm.v1",
 		status: "disconnected",
 	},
 	{
 		name: "session",
 		id: sessionId,
 		path: `/v1/sessions/${sessionId}`,
-		schemaVersion: "clawdi.sessionRm.v1",
+		schemaVersion: "iforge.sessionRm.v1",
 		status: "deleted",
 	},
 ]) {
@@ -509,7 +509,7 @@ describe("Cloud Agent lifecycle", () => {
 			const result = await runCli(["agent", action, agentId, "--json"]);
 			expect(result.code).toBe(0);
 			expect(JSON.parse(result.stdout)).toEqual({
-				schemaVersion: `clawdi.agent${action[0]?.toUpperCase()}${action.slice(1)}.v1`,
+				schemaVersion: `iforge.agent${action[0]?.toUpperCase()}${action.slice(1)}.v1`,
 				id: agentId,
 				deployment_id: deploymentId,
 				operation_name: operationName,
@@ -670,7 +670,7 @@ describe("Cloud Agent removal", () => {
 				expect(result.code).toBe(allowed ? 0 : 1);
 				if (allowed) {
 					expect(JSON.parse(result.stdout)).toEqual({
-						schemaVersion: "clawdi.agentRm.v1",
+						schemaVersion: "iforge.agentRm.v1",
 						id: agentId,
 						status: "accepted",
 						deployment_id: deploymentId,
@@ -776,7 +776,7 @@ describe("agent plugins", () => {
 		const result = await runCli(["agent", "plugins", "list", agentId, "--json"]);
 		expect(result.code).toBe(0);
 		expect(JSON.parse(result.stdout)).toEqual({
-			schemaVersion: "clawdi.agentPluginsList.v1",
+			schemaVersion: "iforge.agentPluginsList.v1",
 			agent_id: agentId,
 			plugins: [plugin],
 		});
@@ -809,7 +809,7 @@ describe("agent plugins", () => {
 		]);
 		expect(result.code).toBe(0);
 		expect(JSON.parse(result.stdout)).toEqual({
-			schemaVersion: "clawdi.agentPluginsInstall.v1",
+			schemaVersion: "iforge.agentPluginsInstall.v1",
 			status: "accepted",
 			...plugin,
 		});
@@ -856,7 +856,7 @@ describe("agent plugins", () => {
 		const result = await runCli(["agent", "plugins", "rm", agentId, "review", "--yes", "--json"]);
 		expect(result.code).toBe(0);
 		expect(JSON.parse(result.stdout)).toEqual({
-			schemaVersion: "clawdi.agentPluginsRm.v1",
+			schemaVersion: "iforge.agentPluginsRm.v1",
 			status: "accepted",
 			agent_id: agentId,
 			plugin_name: "review",
