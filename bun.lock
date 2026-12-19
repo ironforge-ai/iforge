@@ -174,7 +174,7 @@
     },
     "packages/cli": {
       "name": "@iforge/cli",
-      "version": "0.13.47",
+      "version": "0.14.0",
       "bin": {
         "iforge": "bin/iforge.mjs",
       },
