@@ -51,14 +51,14 @@ export function readNativeIdentity(binary: string): { version: string; target: N
 	return { version, target: target as NativeTarget };
 }
 
-export function deriveNativeVersion(source: string, destination: string, version: string): void {
-	const current = readNativeIdentity(source);
-	if (version.length !== current.version.length) {
-		throw new Error("derived native fixture version must preserve the compiled string length");
-	}
-	const bytes = readFileSync(source);
-	const before = Buffer.from(current.version);
-	const after = Buffer.from(version);
+// Rewrites every occurrence of the compiled version string in place and returns the count.
+// The version constant is bundled three times; a source literal that happens to equal the
+// release version (for example a minimum-CLI-version) adds more. Requiring at least three keeps
+// the guard against a binary that no longer carries the version, and the --version and
+// --native-identity smoke checks in deriveNativeVersion prove the rewritten binary is coherent.
+export function replaceCompiledVersion(bytes: Buffer, current: string, next: string): number {
+	const before = Buffer.from(current);
+	const after = Buffer.from(next);
 	let offset = 0;
 	let replacements = 0;
 	while (true) {
@@ -68,9 +68,19 @@ export function deriveNativeVersion(source: string, destination: string, version
 		offset += before.length;
 		replacements += 1;
 	}
-	if (replacements !== 3) {
-		throw new Error(`expected three compiled version strings, found ${replacements}`);
+	if (replacements < 3) {
+		throw new Error(`expected at least three compiled version strings, found ${replacements}`);
 	}
+	return replacements;
+}
+
+export function deriveNativeVersion(source: string, destination: string, version: string): void {
+	const current = readNativeIdentity(source);
+	if (version.length !== current.version.length) {
+		throw new Error("derived native fixture version must preserve the compiled string length");
+	}
+	const bytes = readFileSync(source);
+	replaceCompiledVersion(bytes, current.version, version);
 	writeFileSync(destination, bytes, { mode: 0o755 });
 	const versionResult = spawnSync(destination, ["--version"], { encoding: "utf8" });
 	if (versionResult.status !== 0 || versionResult.stdout.trim() !== version) {
