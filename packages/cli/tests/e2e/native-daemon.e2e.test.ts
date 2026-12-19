@@ -162,7 +162,14 @@ nativeDescribe("native daemon invocation smoke", () => {
 			const signedOut = await runBinary(
 				stableLauncher,
 				["push", "--no-color"],
-				{ ...env, CLAWDI_AUTH_TOKEN: "", NO_COLOR: "", FORCE_COLOR: "1" },
+				{
+					...env,
+					// The public names win at the brand boundary, so signing out means blanking them.
+					IFORGE_AUTH_TOKEN: "",
+					IFORGE_AUTH_TOKEN_ORIGIN: "",
+					NO_COLOR: "",
+					FORCE_COLOR: "1",
+				},
 				root,
 			);
 			expect(signedOut.code).toBe(4);
