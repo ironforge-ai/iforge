@@ -290,7 +290,7 @@ class Settings(BaseSettings):
             self.cors_origins = [*self.cors_origins, LOCAL_DASHBOARD_ORIGIN]
         return self
 
-    app_name: str = "clawdi"
+    app_name: str = "iforge"
     environment: str = "development"  # development | staging | production
     debug: bool = False
     # Kill switch for recall counting (Memory.access_count++ on agent
@@ -405,7 +405,7 @@ class Settings(BaseSettings):
     user_prov_url: str = ""
     user_prov_api: str = ""
 
-    # /v2 deploy service (clawdi-hosted) server-to-server connection. Named
+    # /v2 deploy service (iforge-hosted) server-to-server connection. Named
     # generically — the billing gate (03-06) reads GET /v2/subscription and
     # 03-08's purge worker reuses the same pair for DELETE /v2/deployments/{id}
     # and POST /v2/subscription/cancel. Empty defaults keep every outbound

@@ -540,7 +540,7 @@ async def bump_skills_revision(
 # `AsyncSession` wraps it, but the hook fires on the inner sync
 # session. We attach via `info` dict so each session keeps its
 # own queue and tests don't cross-pollinate.
-_PENDING_KEY = "_clawdi_pending_sse_events"
+_PENDING_KEY = "_iforge_pending_sse_events"
 
 
 def _queue_for_commit(

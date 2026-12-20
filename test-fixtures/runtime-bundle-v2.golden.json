@@ -1,9 +1,9 @@
 {
 	"channelBindings": [
 		{
-			"accountKey": "clawdi_50000000000000000000000000000005",
-			"agentTokenSecretRef": "secret://channels/telegram/clawdi_50000000000000000000000000000005/agent-token",
-			"placeholderTokenSecretRef": "secret://channels/telegram/clawdi_50000000000000000000000000000005/placeholder-token",
+			"accountKey": "iforge_50000000000000000000000000000005",
+			"agentTokenSecretRef": "secret://channels/telegram/iforge_50000000000000000000000000000005/agent-token",
+			"placeholderTokenSecretRef": "secret://channels/telegram/iforge_50000000000000000000000000000005/placeholder-token",
 			"provider": "telegram"
 		}
 	],
@@ -127,11 +127,11 @@
 	},
 	"schemaVersion": "iforge.hosted-runtime.bundle.v2",
 	"secretValues": {
-		"secret://clawdi/auth-token": "runtime-auth-token-golden",
+		"secret://iforge/auth-token": "runtime-auth-token-golden",
 		"secret://runtime/openclaw/gateway-token": "openclaw-gateway-token-golden",
 		"secret://tool.codex.apiKey": "sk-provider-golden",
-		"secret://channels/telegram/clawdi_50000000000000000000000000000005/agent-token": "123456789:telegram-agent-golden",
-		"secret://channels/telegram/clawdi_50000000000000000000000000000005/placeholder-token": "999999999:9ded1453047ec0a48ec3b735075f7448"
+		"secret://channels/telegram/iforge_50000000000000000000000000000005/agent-token": "123456789:telegram-agent-golden",
+		"secret://channels/telegram/iforge_50000000000000000000000000000005/placeholder-token": "999999999:a6b06aa725b0c66e072feda85a245b74"
 	},
-	"sourceRevision": "dadff4f7999d32338e3e307005a7c9c3af567fb614729d0b66624c2627b222d4"
+	"sourceRevision": "707f4dcb255c2d05fefc8a90dbb700b9c664d7936efdd061710cc98a7cd5e2dd"
 }

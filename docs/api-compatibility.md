@@ -271,7 +271,7 @@ Use explicit `action: "list"` for reads and exact discovered account IDs for
 `rename` and `remove`. Empty-alias clearing is not established by the supplied
 multi-account MCP schema; the dashboard API still supports it.
 
-Hosted `clawdi` version `1` remains the existing compatibility label. Its packaged
+Hosted `iforge` version `1` remains the existing compatibility label. Its packaged
 Skill and catalog digest are updated together with the current generic Skill.
 Deploy the updated CLI/Skill instructions and refresh MCP tool lists when removing
 these backend tools; a backend-only update cannot refresh already-installed Skills.

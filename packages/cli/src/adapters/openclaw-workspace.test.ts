@@ -221,7 +221,7 @@ test.each(["moved", "unavailable", "unchanged"])(
 	async (condition) => {
 		const roster = installRosterCommand();
 		process.env.HOME = root;
-		process.env.CLAWDI_HOME = join(root, ".clawdi");
+		process.env.CLAWDI_HOME = join(root, ".iforge");
 		process.env.CLAWDI_STATE_DIR = join(root, "serve");
 		delete process.env.CLAWDI_RUNTIME_USER;
 		delete process.env.OPENCLAW_AGENT_ID;
@@ -316,7 +316,7 @@ test.each(["moved", "unavailable", "unchanged"])(
 test("a workspace move during Project download cannot fence a materialization receipt", async () => {
 	const roster = installRosterCommand();
 	process.env.HOME = root;
-	process.env.CLAWDI_HOME = join(root, ".clawdi");
+	process.env.CLAWDI_HOME = join(root, ".iforge");
 	delete process.env.CLAWDI_RUNTIME_USER;
 	delete process.env.OPENCLAW_AGENT_ID;
 	const workspace = join(root, "workspace");
@@ -381,7 +381,7 @@ test.each(["moved", "unavailable", "missing old target", "unchanged"])(
 	async (condition) => {
 		const roster = installRosterCommand();
 		process.env.HOME = root;
-		process.env.CLAWDI_HOME = join(root, ".clawdi");
+		process.env.CLAWDI_HOME = join(root, ".iforge");
 		delete process.env.CLAWDI_RUNTIME_USER;
 		delete process.env.OPENCLAW_AGENT_ID;
 		const workspace = join(root, "workspace");

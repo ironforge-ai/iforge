@@ -581,7 +581,7 @@ async def test_gate_disabled_is_a_no_op(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """billing_gate_enabled=false (default) → no /v2 call is ever made, so
-    the gate ships dark until clawdi-hosted implements the state read (A2)."""
+    the gate ships dark until iforge-hosted implements the state read (A2)."""
     billing_gate.reset_billing_gate_cache()
     stub = SubscriptionStub(_subscription_response("active"))
     _install_stub(monkeypatch, stub)

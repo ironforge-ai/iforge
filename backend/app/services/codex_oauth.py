@@ -53,8 +53,8 @@ def device_headers(content_type: str) -> dict[str, str]:
     return {
         "Accept": "application/json",
         "Content-Type": content_type,
-        "User-Agent": "clawdi",
-        "originator": "clawdi",
+        "User-Agent": "iforge",
+        "originator": "iforge",
     }
 
 

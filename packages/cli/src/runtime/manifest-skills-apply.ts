@@ -494,17 +494,6 @@ function applyHostedSkillProjection(input: {
 		openClawWorkspaceRoot,
 	});
 	rmSync(join(managedResourceRoot, "skill-receipts"), { recursive: true, force: true });
-	for (const [, driver] of drivers) {
-		const skillsRoot = driver.skillsRoot;
-		if (skillsRoot) {
-			withRuntimeUserSkillFiles(() =>
-				rmSync(join(skillsRoot, ".clawdi-manifest-receipts"), {
-					recursive: true,
-					force: true,
-				}),
-			);
-		}
-	}
 	runHostedSkillProjectionStep("runtime Skill projection planning failed", () => {
 		for (const [runtime, driver] of drivers) {
 			recoverPendingHostedSkillInstallations(runtime, driver, manifest, preparedSkills);

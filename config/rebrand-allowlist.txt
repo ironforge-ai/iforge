@@ -151,27 +151,43 @@ raw.githubusercontent.com/Clawdi-AI/store/
 # state. clawdi.nativeRelease.v1 is the single exception plan 04 moves, because nothing has
 # ever consumed it; this entry stays afterwards because plan 04 is not the last consumer of
 # the shape. scripts/check_rebrand_carveouts.py asserts the other 54 still resolve.
-# CLASS: PERMANENT
+# 06.5.10-27: every id the CLI --json, runtime wire and egress rows own moved to iforge; what is
+# left are internal-schema-id rows deferred to 06.6 (D-13/D-19), mapped through the umbrella rows
+# INV-003, INV-004 and INV-005, so 06.6 retires this fence with the last internal ids.
+# CLASS: DEFERRED -> 06.6
 re:clawdi\.[A-Za-z][A-Za-z0-9]*\.v[0-9]+
 
 # ---------------------------------------------------------------------------
 # C-6 / C-8 / C-9 -- data-at-rest markers sharing the `clawdi_<snake>` shape.
 # ---------------------------------------------------------------------------
-# clawdi_dev, clawdi_test and clawdi_cli, the Prometheus `clawdi_backend_*` metric names and
-# the `clawdi_cloud_environments` field. The API key prefix half of this entry was measured at
-# 06.5.10-17 (prefix renamed to `iforge_`) and the channel pair/unpair/help commands, the
-# `clawdi_system` payload marker and the `clawdi_discord_gateway` token claims at 06.5.10-18
-# (C-8 and C-9, now RENAMED_LITERALS). 06.5.10-18 measured the entry with itself removed: 19
-# hits across docs, the web hosted fixtures, mobile and docker-compose still fence only here, so
-# it stays. The bare `clawdi_` hits are also the channel runtime account key and placeholder
-# token shape (`clawdi_<hex>`, from backend/app/services/channels.py and the CLI runtime
-# fixtures that mirror it), and the retired prefix spelled by the tests that prove it is
-# refused. That shape is a runtime wire value (INV-367), not a chat identity, and stays fenced
-# until a rename plan owns it.
-# `*` not `+`: the channel runtime account key is the bare literal "clawdi_" followed by a hex
-# digest, so a one-or-more quantifier would not cover it.
+# clawdi_dev, clawdi_test and clawdi_cli and the remaining internal `clawdi_<snake>` names. The
+# Prometheus `clawdi_backend_*` families moved at 06.5.10-24 (no alias, INV-010 done). The API
+# key prefix half of this entry was measured at 06.5.10-17 (prefix renamed to `iforge_`) and the
+# channel pair/unpair/help commands, the `clawdi_system` payload marker and the
+# `clawdi_discord_gateway` token claims at 06.5.10-18 (C-8 and C-9, now RENAMED_LITERALS), and
+# the channel runtime account key and placeholder token (`clawdi_<hex>`, INV-367) at 06.5.10-23.
+# 06.5.10-24 measured the entry with itself removed: 6 hits still fence only here, all of them
+# internal names INV-015 (06.6) owns: the mobile observability scrubber's `clawdi_attempt` query
+# key, the `__Host-clawdi_files_grant` cookie comment, the historical `clawdi_cli` column note
+# and the Telegram sample bot handle in the scenario doc. The `clawdi_cloud_environments` field
+# (INV-008, a keep) and the retired-command refusal test (INV-007, done) are no longer fenced
+# here; they moved to the permanent scope below, and the pattern excludes the field name so this
+# scope claims only what 06.6 owns.
+# `*` not `+`: the bare literal "clawdi_" followed by a hex digest would not be covered by a
+# one-or-more quantifier.
+# CLASS: DEFERRED -> 06.6
+re:clawdi_(?!cloud_environments)[a-z_]*
+
+# ---------------------------------------------------------------------------
+# C-6 -- the pinned upstream `clawdi_cloud_environments` field and the retired-command refusal test.
+# ---------------------------------------------------------------------------
+# INV-008 keeps `clawdi_cloud_environments`: it is the field name of the pinned upstream /v2
+# hosted-deployment contract, which the dashboard reads and the e2e stubs and test fixtures
+# mirror. INV-007 renamed the channel pair, unpair and help commands in 06.5.10-18; the web logic
+# test proves the retired pairing command is refused, so it spells the retired name once (split
+# so no `clawdi_pair` literal survives for the plan's git-grep criterion).
 # CLASS: PERMANENT
-re:clawdi_[a-z_]*
+re:clawdi_cloud_environments
 # 06.5.10-18: the web logic test proves the retired pairing command is refused, so it spells the
 # retired name once (split so no `clawdi_pair` literal survives for the plan's git-grep criterion).
 re:^apps/web/src/hosted/v2/channels/channel-linking\.logic\.test\.ts:[0-9]+:\s*const retired = \["/clawdi"
@@ -285,28 +301,15 @@ CLAWDI_DEFAULT_DEPLOY_API_URL
 #   apps/web/src/hosted/problem-code-contract.test.ts:87 is an incidental catch, not a state root:
 #     the line carries the ESCAPED regex literal `api\.clawdi\.ai`, so the `clawdi.ai` substring
 #     entry cannot see it and the `\.clawdi` regex here is what covers it.
-# The FIFTH is residue and is why this scope stays deferred:
-#   docs/scenarios/scenario-6-skills-portable-instructions.md:139 documents
-#     `.clawdi/skills.json in project root`. No per-project `.clawdi` directory exists --
-#     state-root.ts:39 sets STATE_DIR_NAME = ".iforge" and packages/cli/src implements no
-#     project-root skills.json at all. Plan 03.3-20 swept nine `~/.clawdi` sites in this same
-#     file, so the document now says `~/.iforge/skills/` in one place and `.clawdi/` in another.
-#     It survived that sweep because 03.3-20's allow-list gate is anchored on `~/\.clawdi`, with
-#     the tilde, and this site has no tilde. One line, in a document banner-marked HISTORICAL.
-# Retiring this scope today would fail the residual scanner with that one finding, which is still
-# removing a fence without fixing the line underneath (D-10). Whoever fixes it retires this scope
-# in the same change -- and should consider splitting `CLAWDI_HOME` out first, since that entry is
-# durable by the env contract and only the `\.clawdi` regex is holding residue.
-# The receiving owner is the broken-windows ledger rather than a phase, because no phase exists
-# to name and the head of this file forbids inventing one. That is not the weaker choice:
-# /gsd-ship blocks while a ledger entry is open, which is more than a phase number commits.
-# THE LEDGER ID BELOW WAS CORRECTED by plan 03.3-24 from #109 to #110. Every deferral 03.3-14
-# wrote into this file named an id one lower than the entry it meant: #109 is 03.3-14's own
-# measurement record, while #110 is the entry that enumerates the state-root documentation sites
-# this scope fences ("roughly 44 DOCUMENTATION sites ... apps/web/public/skill.md:142,263 were in
-# the same set and ARE fixed by 03.3-14"). A deferral that names the wrong entry reads as a
-# decision while committing nobody, which is the exact failure `unclassified_sections` exists for.
-# CLASS: DEFERRED -> WINDOWS #110
+# The FIFTH site, docs/scenarios/scenario-6-skills-portable-instructions.md:139, was the last
+# product-facing line and now says `.iforge/skills.json` (06.5.10-27). The documentation sites
+# WINDOWS #110 named all say `.iforge` now, so #110 is fixed and this scope no longer fences any
+# document that tells a reader where their state lives.
+# What it still fences is internal and owned by 06.6: apps/desktop and apps/mobile text and
+# scripts (row desktop-mobile-state-root-text) and the `CLAWDI_HOME` env register name (INV-025).
+# That is the split the previous revision of this note asked for: `CLAWDI_HOME` is durable by the
+# env contract until 06.6 moves the register, and the `\.clawdi` regex fences only apps internals.
+# CLASS: DEFERRED -> 06.6
 re:(^|[^A-Za-z0-9])\.clawdi(/|\b)
 CLAWDI_HOME
 
@@ -375,14 +378,14 @@ path:packages/cli/tests/fixtures/legacy-local-clawdi/*
 # fixture is the byte-exact Store package the backend and CLI tests hash to a pinned
 # `sha256-tree-v1` digest (`CLAWDI_AGENT_PLUGIN_DIGEST` in backend/tests/test_runtime_source.py),
 # so rewriting one byte of it silently breaks the digest cases, the same reason as the
-# pre-ledger fixture above. The `ai.clawdi` manifest extension namespace, the Store path
-# `v2/plugins/clawdi` and the package's `secret://clawdi/auth-token` reference are names the
-# Store and every package manifest carry; the runtime reads them byte for byte, and the CLI rule
-# set keeps the same names as KEEP:upstream-contract. Upstream contract, not copy.
+# pre-ledger fixture above. The `ai.clawdi` manifest extension namespace and the Store path
+# `v2/plugins/clawdi` are names the Store and every package manifest carry; the runtime reads them
+# byte for byte, and the CLI rule set keeps the same names as KEEP:upstream-contract. Upstream
+# contract, not copy.
 # CLASS: PERMANENT
 path:packages/cli/tests/fixtures/agent-plugins/clawdi/*
 re:^docs/architecture\.md:\d+:.*(`Clawdi-AI/store`|`ai\.clawdi`)
-re:^docs/managed-runtime\.md:\d+:.*(`ai\.clawdi`|`v2/plugins/clawdi`|`secret://clawdi/auth-token`)
+re:^docs/managed-runtime\.md:\d+:.*(`ai\.clawdi`|`v2/plugins/clawdi`)
 
 # ---------------------------------------------------------------------------
 # D-07 / X-6 -- the clawdi.ai domains baked into the production build.
@@ -525,34 +528,17 @@ re:^CHANGELOG\.md:\d+:.*clawdi://
 HOME/clawdi
 CLAWDI_RUNTIME_USER=clawdi
 
-# A-P1 / X-1 -- host filesystem roots the managed runtime owns, and the systemd drop-in
-# filename it writes. Same migration-not-sweep class as X-2 and X-3: renaming them orphans
-# state on live hosts.
-# RE-DECLARED by plan 03.3-14 into a permanent carve-out. P33-21 names /etc/clawdi,
-# /var/lib/clawdi and /run/clawdi explicitly as a stated carve-out with its reason, and
-# /var/cache/clawdi is the fourth root of the same systemd-owned bootstrap boundary.
-# scripts/check_rebrand_coexistence.py records the identical decision as _HOSTED_ROOT_REASON
-# against the constants that construct these paths, so the ledger and this file agree.
-# `/usr/local/bin/clawdi` is the tenant PATH entry the hosted image may expose while root
-# convergence starts; the image is outside this repository and 06.1-SYNC-LEDGER rules that the
-# hosted tenant CLI path stays under this name. Plan 06.5.10-14 moved the npm layout that entry
-# points at (D-20) and retired the `/usr/local/share/clawdi` bootstrap fence with the UAT image
-# and script (D-16): the bootstrap tarball is now `/usr/local/share/iforge/bootstrap/`.
-# Two entries under this heading are NOT hosted roots and are kept for their own reasons:
-# 10-clawdi-hosted.conf is the pre-rename drop-in filename that plan 03.3-05 gave a DUAL-READ
-# reader -- the writer emits only the current spelling, and this is the name the reader must
-# still recognise on an already-installed host -- and ~/clawdi-ui-screenshots is a local
-# screenshot directory named once in docs/v2-ui-ux-final-sweep.md, which no install depends on.
-# Measured 2026-09-10: covers 63 hits, sole fence for 59.
+# X-1 (history) -- the pre-rename host filesystem roots, as the CHANGELOG records them. Plan
+# 06.5.10-26 retired the PERMANENT host-root fence that stood here (scope 583d4fff): the code,
+# the runtime docs, the UAT script and every test already use /etc/iforge, /var/lib/iforge,
+# /var/cache/iforge, /run/iforge, maintained/iforge and /usr/local/bin/iforge (D-16), and the
+# reader the old comment named for 10-clawdi-hosted.conf no longer exists (D-18). What remains
+# is release history: CHANGELOG.md lines 42-82 describe v0.13.40 to v0.13.43 under the roots they
+# shipped with and cannot be renamed retroactively (D-14). It is fenced by LINE PATTERN, never by
+# path, so a new CHANGELOG line naming a retired root still fails; backend/tests/
+# test_rebrand_guards.py proves no line above the pre-rename history banner is reached.
 # CLASS: PERMANENT
-/etc/clawdi
-/var/lib/clawdi
-/var/cache/clawdi
-/run/clawdi
-/usr/local/bin/clawdi
-maintained/clawdi
-~/clawdi-ui-screenshots
-10-clawdi-hosted.conf
+re:^CHANGELOG\.md:\d+:.*(?:/etc/clawdi|/var/lib/clawdi|/var/cache/clawdi|/run/clawdi)
 
 # C-3 -- the sibling private control-plane repository, cited by path and by URL.
 # CLASS: PERMANENT
@@ -562,8 +548,11 @@ clawdi-hosted
 # clawdi.runtime.yaml and bin/clawdi.mjs, plus the type URLs and upstream-owned keys. The C-4
 # entry above only matches the `.vN`-suffixed shape. (The runtime bundle and manifest ids and
 # the bundle media type moved in 06.5.10-15; the egress, agent plugin and managed WhatsApp ids
-# and keys moved in 06.5.10-16.)
-# CLASS: PERMANENT
+# and keys moved in 06.5.10-16.) What is left under this entry is internal (06.6, D-13/D-19):
+# the apps/web and apps/mobile storage keys and test fixtures, the preinstallation spec id and the
+# ui-parity fixture host. INV-042 is the umbrella row that maps it; each name it matches carries
+# its own itemized row.
+# CLASS: DEFERRED -> 06.6
 #
 # NARROWED by plan 03.1-13 with a `(?<!@)` lookbehind, and RE-DECLARED from
 # `DEFERRED -> 03.1-13` to PERMANENT in the same change. Plan 11 declared it DEFERRED only
@@ -655,19 +644,33 @@ clawdi-mcp
 # Measured 2026-09-11: covers 16 hits, sole fence for 13.
 # The id below was corrected from #111 to #112 by plan 03.3-24 -- #112 is the entry that carries
 # the bundled-skill prose, #111 carries the README destinations. See the X-1 scope above.
-# CLASS: DEFERRED -> WINDOWS #112
-`clawdi`
+# 06.5.10-27 NARROWED this scope and re-declared it. Every product-facing site WINDOWS #112 named
+# now says `iforge` (the bundled skill, the aggregate, the catalog reservation, the bootstrap path
+# and this repository), so #112 is fixed. The whole-tree entry is replaced by a line pattern over
+# the three managed-provider documents, because the managed provider id is `clawdi` until 06.5.9
+# renames it (CLAWDI_MANAGED_PROVIDER_ID; row managed-provider-docs-name). The CHANGELOG history
+# that names the bare identifier moved to its own CHANGELOG-only scope below.
+# CLASS: DEFERRED -> 06.5.9
+re:^(docs/ai-provider-agent-contract-audit\.md|docs/ai-providers\.md|packages/cli/docs/openclaw-v2-model-projection\.md):\d+:.*`clawdi`
+
+# D-14 -- the bare backticked identifier in CHANGELOG.md history. Those releases were published
+# before the rename (the pre-rename boundary the CHANGELOG banner names) and the record is
+# immutable. A line pattern, never a path fence: a new CHANGELOG entry that names `clawdi` must
+# still fail, and backend/tests/test_rebrand_guards.py's history-boundary test proves this entry
+# covers no line above the boundary.
+# CLASS: PERMANENT
+re:^CHANGELOG\.md:\d+:.*`clawdi`
 
 # C-7 (widened) -- persisted identifiers that carry the old name as a VALUE rather than as
-# a variable name: the JWT audience, the managed provider id, the reserved provider
-# credential-profile namespace and the managed_by discriminator (the egress placeholder token
-# moved to `iforge-egress-placeholder` in 06.5.10-15 and its entry was deleted). Also
+# a variable name: the managed provider id, the reserved provider credential-profile namespace
+# and the managed_by discriminator (the egress placeholder token moved to
+# `iforge-egress-placeholder` in 06.5.10-15 and the JWT audience to `iforge-cloud-api` in
+# 06.5.10-24; both entries were deleted, INV-049). What stays is INV-048's, owned by 06.5.9. Also
 # upstream #973's reserved placeholder env NAME the runtime writes into an agent's own config
 # (manifest `runtimeEnvName`); it is not user-set, so no `IFORGE_*` alias names it (06.1-04,
 # user directive 2026-09-30).
 # CLASS: PERMANENT
 CLAWDI_AI_API_KEY
-clawdi-cloud-api
 clawdi-managed-v2
 clawdi-<provider-hash>
 clawdi:<provider-hash>
@@ -945,12 +948,6 @@ EXPO_PUBLIC_CLAWDI_ENV
 EXPO_PUBLIC_CLAWDI_COMPUTE_API_URL
 clawdi-ui-parity
 .cache/clawdi/android-preview
-
-# C-4 class -- the wire schema id written as a shape in the `--json` contract prose of
-# docs/cli-development.md (`clawdi.<name>.v1`). The literal ids it describes are covered by the
-# C-4 entry above; the metavariable form is not a rewritable name.
-# CLASS: PERMANENT
-clawdi.<name>.v1
 
 # ---------------------------------------------------------------------------
 # Upstream sync step 3 (06.5-16) -- desktop identity, contributor knobs, shared symbols.

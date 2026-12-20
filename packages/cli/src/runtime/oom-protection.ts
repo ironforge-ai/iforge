@@ -3,8 +3,8 @@ import { totalmem } from "node:os";
 import { posix } from "node:path";
 
 const MIB = 1024 * 1024;
-const BEGIN = "# ClawdiOOMProtection=v1";
-const END = "# EndClawdiOOMProtection";
+const BEGIN = "# IforgeOOMProtection=v1";
+const END = "# EndIforgeOOMProtection";
 
 function readOptional(path: string): string | null {
 	try {
@@ -71,7 +71,7 @@ export function platformOomProtectionLines(): string[] {
 /** These settings may wait for a natural start; changing them must not restart a gateway. */
 export function withoutOomProtection(contents: string): string {
 	return contents.replace(
-		/^# ClawdiOOMProtection=v1\r?\n(?:MemoryAccounting=yes\r?\n)?OOMPolicy=continue\r?\n(?:Environment=TERMINAL_LOCAL_MEMORY_MAX_MB=[1-9]\d*\r?\n)?# EndClawdiOOMProtection(?:\r?\n|$)/gm,
+		/^# IforgeOOMProtection=v1\r?\n(?:MemoryAccounting=yes\r?\n)?OOMPolicy=continue\r?\n(?:Environment=TERMINAL_LOCAL_MEMORY_MAX_MB=[1-9]\d*\r?\n)?# EndIforgeOOMProtection(?:\r?\n|$)/gm,
 		"",
 	);
 }

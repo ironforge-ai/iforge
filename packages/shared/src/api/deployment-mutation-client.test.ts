@@ -182,7 +182,7 @@ test("runtime handoff issuance binds auth, version and exact published endpoint 
 
 test("Files handoff binds auth and version and accepts only a one-time code on the Files origin", async () => {
 	const files = "https://files.example.test/";
-	const redeem = "https://files.example.test/__clawdi/files/handoff?code=abc_123-XYZ";
+	const redeem = "https://files.example.test/__iforge/files/handoff?code=abc_123-XYZ";
 	let reply: () => Response = () =>
 		Response.json({
 			url: redeem,
@@ -228,16 +228,18 @@ test("Files handoff binds auth and version and accepts only a one-time code on t
 		]);
 		for (const rejected of [
 			handoff(redeem, "v2"),
-			handoff("https://other.example.test/__clawdi/files/handoff?code=abc"),
-			handoff("http://files.example.test/__clawdi/files/handoff?code=abc"),
+			handoff("https://other.example.test/__iforge/files/handoff?code=abc"),
+			handoff("http://files.example.test/__iforge/files/handoff?code=abc"),
 			handoff("https://files.example.test/?code=abc"),
-			handoff("https://files.example.test/__clawdi/files/handoff?code=abc&next=/"),
-			handoff("https://files.example.test/__clawdi/files/handoff?code="),
-			handoff("https://files.example.test/__clawdi/files/handoff?code=abc&code=def"),
-			handoff("https://files.example.test/__clawdi/x/../files/handoff?code=abc"),
-			handoff("https://files.example.test/__clawdi/files/handoff/..?code=abc"),
-			handoff("https://files.example.test/__clawdi/files/handoff?code=abc#x"),
-			handoff("https://user@files.example.test/__clawdi/files/handoff?code=abc"),
+			handoff("https://files.example.test/__iforge/files/handoff?code=abc&next=/"),
+			handoff("https://files.example.test/__iforge/files/handoff?code="),
+			handoff("https://files.example.test/__iforge/files/handoff?code=abc&code=def"),
+			handoff("https://files.example.test/__iforge/x/../files/handoff?code=abc"),
+			// The retired path is not an alias: a redeem URL under it is refused.
+			handoff("https://files.example.test/__clawdi/files/handoff?code=abc"),
+			handoff("https://files.example.test/__iforge/files/handoff/..?code=abc"),
+			handoff("https://files.example.test/__iforge/files/handoff?code=abc#x"),
+			handoff("https://user@files.example.test/__iforge/files/handoff?code=abc"),
 		]) {
 			reply = rejected;
 			await expect(client.createFilesHandoff("deployment", "v1", files)).rejects.toHaveProperty(
@@ -261,7 +263,7 @@ test("Files handoff binds auth and version and accepts only a one-time code on t
 			"unavailable",
 		]);
 		expect(filesHandoffFailure(new FilesEndpointChangedError())).toBe("changed");
-		expect(requests).toHaveLength(18);
+		expect(requests).toHaveLength(19);
 	} finally {
 		server.stop(true);
 	}

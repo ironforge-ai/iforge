@@ -450,25 +450,6 @@ COEXISTENCE_CARVE_OUTS: tuple[tuple[str, str, str], ...] = (
         "HOSTED_RUNTIME_GID = 10_001",
         _HOSTED_USER_REASON,
     ),
-    # Test-local isolated-tree names, recorded by 03.3-02's re-measurement so a later reader does
-    # not mistake them for state-root sites the collapse missed. Each is a directory created
-    # inside a `mkdtemp` sandbox and handed to the CLI as an EXPLICIT whole-tree override; the
-    # name is arbitrary and claims nothing in any shared namespace, which is what puts it outside
-    # the P33-01 rationale. They are also outside the 03.3-09 classifier's scope, which is
-    # non-test source only (P33-11), so no later plan in this phase owns them.
-    (
-        "packages/cli/src/commands/serve-handlers.test.ts",
-        'process.env.CLAWDI_HOME = join(tmpHome, ".clawdi");',
-        "A temp-directory name inside a per-case sandbox, passed as an explicit override rather "
-        "than resolved as a state root; it names no shared machine-local namespace and there is "
-        "no upstream clawdi that could collide with a mkdtemp path.",
-    ),
-    (
-        "packages/cli/src/serve/project-skill-reconcile.test.ts",
-        'process.env.CLAWDI_HOME = join(root, ".clawdi");',
-        "Same shape as the serve-handlers fixture above: an arbitrary sandbox directory handed to "
-        "the CLI as an explicit whole-tree override, not a resolved state root.",
-    ),
     # Port 18789 -- CONTEXT's P33-01 table lists it as a collision. That framing does not survive
     # measurement, and the measurement is recorded here rather than the assumption.
     (

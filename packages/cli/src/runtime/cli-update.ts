@@ -69,7 +69,9 @@ const RUNTIME_VERIFY_TIMEOUT_MS = 20_000;
 const CLI_VERIFY_CACHE_MAX_AGE_MS = 300_000;
 const CLI_RETRY_INITIAL_BACKOFF_MS = 60_000;
 const CLI_RETRY_MAX_BACKOFF_MS = 3_600_000;
-const HOSTED_TENANT_PATH_CLI = "/usr/local/bin/clawdi";
+// npm names the global link after the package's bin key, so `@iforge/cli` installs `iforge`. The
+// early return in removeHostedCliPathExposure keeps the OpenClaw image's native link out of reach.
+export const HOSTED_TENANT_PATH_CLI = "/usr/local/bin/iforge";
 export const HOSTED_SYSTEM_NPM_CLI = "/usr/local/lib/node_modules/@iforge/cli/bin/iforge.mjs";
 
 const runtimeCliVerificationSchema = z
@@ -158,12 +160,12 @@ export function removeHostedCliPathExposure(paths: RuntimePaths): void {
 	}
 	if (!node.isSymbolicLink()) {
 		throw new Error(
-			`hosted tenant PATH contains an unmanaged clawdi entrypoint: ${HOSTED_TENANT_PATH_CLI}`,
+			`hosted tenant PATH contains an unmanaged iforge entrypoint: ${HOSTED_TENANT_PATH_CLI}`,
 		);
 	}
 	const target = resolve(dirname(HOSTED_TENANT_PATH_CLI), readlinkSync(HOSTED_TENANT_PATH_CLI));
 	if (target !== HOSTED_SYSTEM_NPM_CLI) {
-		throw new Error(`hosted tenant PATH contains an unmanaged clawdi symlink target: ${target}`);
+		throw new Error(`hosted tenant PATH contains an unmanaged iforge symlink target: ${target}`);
 	}
 	rmSync(HOSTED_TENANT_PATH_CLI);
 }
@@ -867,7 +869,7 @@ function swapActiveCli(activePath: string, activeTarget: string): void {
 	const dir = dirname(activePath);
 	ensureManagedCliDirectory(dirname(dir));
 	ensureManagedCliDirectory(dir);
-	const tmp = `${dir}/.clawdi.next.${process.pid}.${Date.now()}`;
+	const tmp = `${dir}/.iforge.next.${process.pid}.${Date.now()}`;
 	try {
 		rmSync(tmp, { force: true });
 		symlinkSync(activeTarget, tmp);

@@ -125,7 +125,7 @@ describe("runtime paths", () => {
 		expect(paths.mode).toBe("local");
 		expect(paths.localConfig).toBe(join(stateRootFor(home), "config.json"));
 		expect(paths.localAuth).toBe(join(stateRootFor(home), "auth.json"));
-		expect(paths.workspaceRoot).toBe(join(home, "clawdi"));
+		expect(paths.workspaceRoot).toBe(join(home, "iforge"));
 		expect(paths.serviceStateRoot).toBe("/var/lib/iforge");
 		expect(paths.runRoot).toBe("/run/iforge");
 	});
@@ -145,8 +145,8 @@ describe("runtime paths", () => {
 		expect(paths.mode).toBe("hosted");
 		expect(paths.userHome).toBe(home);
 		expect(paths.workspaceRoot).toBe(home);
-		expect(paths.cliManagedBin).toBe(join(state, "maintained", "clawdi", "bin", "clawdi"));
-		expect(paths.cliNpmPrefix).toBe(join(state, "maintained", "clawdi", "npm"));
+		expect(paths.cliManagedBin).toBe(join(state, "maintained", "iforge", "bin", "iforge"));
+		expect(paths.cliNpmPrefix).toBe(join(state, "maintained", "iforge", "npm"));
 		expect(paths.cliNpmCache).toBe(join(root, "var", "cache", "clawdi", "npm"));
 		expect(paths.egressProfileRoot).toBe(join(run, "egress"));
 		expect(paths.egressProfileBundle).toBe(join(run, "egress", "profiles.json"));
@@ -644,7 +644,7 @@ describe("runtime manifest datasource", () => {
 			expect(JSON.stringify(loaded.manifest.egressProfiles)).not.toContain("sk-runtime");
 			expect(loaded.secretValues).toEqual({
 				[TEST_HOSTED_CODEX_SECRET_REF]: "sk-codex-tool",
-				"secret://clawdi/auth-token": "test-runtime-auth-token",
+				"secret://iforge/auth-token": "test-runtime-auth-token",
 				"secret://provider.default.apiKey": "sk-runtime",
 				"secret://runtime/openclaw/gateway-token": "test-openclaw-gateway-token",
 			});
@@ -1534,7 +1534,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 							transport: "streamable-http",
 							headers: {
 								Authorization: {
-									secretRef: "secret://clawdi/auth-token",
+									secretRef: "secret://iforge/auth-token",
 									prefix: "Bearer ",
 								},
 							},
@@ -1546,7 +1546,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 					agents: [{ agentType: "openclaw", environmentId: "env_same_token" }],
 				},
 			},
-			secretValues: { "secret://clawdi/auth-token": runtimeAuthToken },
+			secretValues: { "secret://iforge/auth-token": runtimeAuthToken },
 		});
 		let manifestFetches = 0;
 		const { captured, restore } = mockFetch([
@@ -1724,8 +1724,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 	it("fails closed instead of selecting a historical duplicate runtime account", () => {
 		for (const runtime of ["openclaw", "hermes"] as const) {
 			for (const provider of ["telegram", "discord"] as const) {
-				const firstAccount = "clawdi_00000000000000000000000000000001";
-				const secondAccount = "clawdi_00000000000000000000000000000002";
+				const firstAccount = "iforge_00000000000000000000000000000001";
+				const secondAccount = "iforge_00000000000000000000000000000002";
 				const agentRef = (account: string) =>
 					`secret://channels/${provider}/${account}/agent-token`;
 				const placeholderRef = (account: string) =>
@@ -2168,12 +2168,29 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 
 	it("writes the iforge managed locale block that Hermes service fingerprints cover", () => {
 		expect(managedLocaleBlock({ language: "en", timezone: "UTC" })).toBe(
-			"<!-- >>> clawdi managed locale >>>\n" +
+			"<!-- >>> iforge managed locale >>>\n" +
 				"## iforge managed locale\n\n" +
 				"Use `en` as the default response language unless the user explicitly requests another language.\n" +
 				"Interpret ambiguous dates and times in `UTC` unless the user specifies another timezone.\n" +
-				"<!-- <<< clawdi managed locale <<< -->",
+				"<!-- <<< iforge managed locale <<< -->",
 		);
+	});
+
+	it("does not recognise the retired locale frame: it stays user content and a new block is appended", () => {
+		const workspace = join(root, "retired-locale");
+		const soulPath = join(workspace, "SOUL.md");
+		const block = managedLocaleBlock({ language: "fr", timezone: "Europe/Paris" });
+		const retired = [
+			"<!-- >>> clawdi managed locale >>>",
+			"Use `en` as the default response language unless the user explicitly requests another language.",
+			"<!-- <<< clawdi managed locale <<< -->",
+		].join("\n");
+		const existing = `User identity.\n\n${retired}\n`;
+		mkdirSync(workspace, { recursive: true });
+		writeFileSync(soulPath, existing);
+		const result = nextManagedLocaleFileContent(soulPath, block);
+		expect(result).toEqual({ existing, next: `${existing}\n${block}\n` });
+		expect(result).not.toHaveProperty("repaired");
 	});
 
 	it.each([
@@ -2203,8 +2220,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 			const damagedBlock =
 				conflict === "malformed"
 					? desiredBlock.replace(
-							"<!-- <<< clawdi managed locale <<< -->",
-							"<!-- <<< clawdi managed locale >>>",
+							"<!-- <<< iforge managed locale <<< -->",
+							"<!-- <<< iforge managed locale >>>",
 						)
 					: `${desiredBlock}\n\n${desiredBlock}`;
 			const damagedSoul = Buffer.from(
@@ -2273,8 +2290,8 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 					}
 				}
 				const soul = readFileSync(soulPath, "utf-8");
-				expect(soul.match(/<!-- >>> clawdi managed locale >>>/g)).toHaveLength(1);
-				expect(soul.match(/<!-- <<< clawdi managed locale <<< -->/g)).toHaveLength(1);
+				expect(soul.match(/<!-- >>> iforge managed locale >>>/g)).toHaveLength(1);
+				expect(soul.match(/<!-- <<< iforge managed locale <<< -->/g)).toHaveLength(1);
 				expect(
 					warnings.mock.calls.filter(([event]) => event === "runtime.managed_locale_conflicts"),
 				).toHaveLength(0);
@@ -2312,12 +2329,12 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 				.map((line) => `${line}\n`),
 			"\n",
 			`${oldLanguage}\n`,
-			"<!-- >>> clawdi managed locale >>>\n",
+			"<!-- >>> iforge managed locale >>>\n",
 			"## iforge managed locale\r\n",
 			"\r\n",
 			"\r\n",
 			"Keep this within the damaged block.\n",
-			"<!-- <<< clawdi managed locale >>>\n",
+			"<!-- <<< iforge managed locale >>>\n",
 			" ## iforge managed locale\n",
 			"CLAWDI MANAGED LOCALE\n",
 			"Notes without final newline",
@@ -2344,12 +2361,12 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 		const home = join(root, "home", "clawdi");
 		const workspace = join(home, ".openclaw", "workspace");
 		const soulPath = join(workspace, "SOUL.md");
-		const existing = Buffer.from("User identity.\n<!-- >>> clawdi managed locale >>>\n");
+		const existing = Buffer.from("User identity.\n<!-- >>> iforge managed locale >>>\n");
 		mkdirSync(workspace, { recursive: true });
 		writeFileSync(soulPath, existing);
 		const manifest = runtimeWatchLocaleManifest(home, 1);
 		// Valid manifests cannot generate conflicting markers; exercise the defensive boundary.
-		manifest.locale = { language: "en", timezone: "UTC\n<!-- >>> clawdi managed locale >>>" };
+		manifest.locale = { language: "en", timezone: "UTC\n<!-- >>> iforge managed locale >>>" };
 		expect(nextManagedLocaleFileContent(soulPath, managedLocaleBlock(manifest.locale))).toEqual({
 			conflict: "malformed",
 		});
@@ -2405,7 +2422,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 		converge("fr", "Europe/Paris");
 		const soul = readFileSync(soulPath, "utf-8");
 		expect(soul.startsWith("User preface.\n\nUser epilogue.\n")).toBe(true);
-		expect(soul.match(/clawdi managed locale/g)).toHaveLength(2);
+		expect(soul.match(/<!-- [<>]{3} iforge managed locale/g)).toHaveLength(2);
 		expect(soul).toContain("`fr`");
 		expect(soul).toContain("`Europe/Paris`");
 		expect(readFileSync(userPath, "utf-8")).toBe("User profile stays untouched.\n");
@@ -2766,7 +2783,7 @@ chmod +x "$HOME/.hermes/hermes-agent/venv/bin/python"
 								],
 							},
 						},
-						secretValues: { "secret://clawdi/auth-token": "runtime-auth-token" },
+						secretValues: { "secret://iforge/auth-token": "runtime-auth-token" },
 					}),
 			},
 		]);

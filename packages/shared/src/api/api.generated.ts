@@ -2171,7 +2171,7 @@ export interface paths {
          *     referenced one of their own sessions or a shared link.
          *
          *     Owner-only path → `public=False`: no `url:` line in the front-matter
-         *     and `source` is `clawdi-session` instead of `clawdi-shared-session`
+         *     and `source` is `iforge-session` instead of `iforge-shared-session`
          *     so the LLM can tell the two apart if it cares.
          */
         get: operations["export_owned_session_markdown_v1_sessions__session_id__export_md_get"];
@@ -8992,7 +8992,7 @@ export interface components {
              * Platform
              * @constant
              */
-            platform: "clawdi";
+            platform: "iforge";
             /**
              * Transport
              * @constant

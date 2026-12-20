@@ -1876,8 +1876,10 @@ def test_the_rule_set_places_every_occurrence_in_the_real_tree() -> None:
     assert stranded == [], f"{len(stranded)} occurrences match no rule: {stranded[:5]}"
     # A floor against "applied to almost nothing", not a census. Upstream sync step 3 (06.1-08)
     # deleted CLI code carrying the old name (runtime convergence rewrite, #1229 adapters), so
-    # the tree measured 981 occurrences before its sweep and 968 after; the floor sits below that.
-    assert len(occurrences) > 900, "the rule set was applied to almost nothing"
+    # the tree measured 981 occurrences before its sweep and 968 after; the floor sat below that.
+    # The 06.5.10 gap-closure plans rename the tenant, operator and CLI names this rule set once
+    # classified, so the tree measured 886 after plan 25; the floor is re-based below that.
+    assert len(occurrences) > 800, "the rule set was applied to almost nothing"
 
 
 def test_every_keep_the_real_tree_produces_names_a_reason() -> None:

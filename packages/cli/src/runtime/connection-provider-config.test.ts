@@ -567,6 +567,9 @@ export async function mutateConfigFile(options) {
 			if (runtime === "openclaw") {
 				for (const fields of [
 					{ authHeader: false },
+					// A retired provider name is not this product's: no alias, so the native key wins.
+					{ apiKey: { source: "env", provider: "clawdi-connection", id: envName } },
+					{ apiKey: { source: "file", provider: "clawdi-runtime", id: `/${envName}` } },
 					{ headers: { Authorization: "user-token" } },
 					{
 						models: [

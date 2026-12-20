@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseEnv } from "node:util";
-import { renderVaultEnv, updateVaultEnv, type VaultMaterial } from "./vault-env";
+import { readVaultBinding, renderVaultEnv, updateVaultEnv, type VaultMaterial } from "./vault-env";
 
 const apiUrl = "https://api.example.test";
 const material: VaultMaterial = {
@@ -35,6 +35,16 @@ afterEach(() => {
 });
 
 describe("Vault file binding", () => {
+	test("writes the iforge binding marker and reads no other", () => {
+		const output = renderVaultEnv("", apiUrl, material);
+		expect(output).toContain("# iforge-vault-binding ");
+		expect(output).not.toContain("clawdi-vault-binding");
+		expect(readVaultBinding(output)?.vaultId).toBe(material.vault_id);
+		// The retired marker is not a binding: no alias, so it reads as an ordinary comment.
+		expect(
+			readVaultBinding(output.replace("# iforge-vault-binding ", "# clawdi-vault-binding ")),
+		).toBe(undefined);
+	});
 	test("round trips literal secrets and preserves unrelated multiline assignments", () => {
 		const untouched = "# user comment\nexport OTHER='line 1\nline 2' # keep\n";
 		for (const value of [
@@ -106,6 +116,18 @@ describe("Vault file binding", () => {
 		expect(readFileSync(out, "utf8")).toBe(before);
 		execFileSync("git", ["add", "-f", "--", out], { cwd: dir });
 		await expect(updateVaultEnv(out, load)).rejects.toThrow("Git-ignored");
+	});
+	test("the pull lock is <target>.iforge-lock and a retired lock name is not honoured", async () => {
+		const dir = temporary();
+		const out = join(dir, ".env");
+		writeFileSync(out, "OTHER=keep\n");
+		const load = async () => ({ apiUrl, material });
+		writeFileSync(`${out}.iforge-lock`, "");
+		await expect(updateVaultEnv(out, load)).rejects.toThrow(".iforge-lock");
+		rmSync(`${out}.iforge-lock`);
+		// A leftover lock under the pre-rename name is only a file: it does not block a pull.
+		writeFileSync(`${out}.clawdi-lock`, "");
+		await expect(updateVaultEnv(out, load)).resolves.toMatchObject({ fields: 1 });
 	});
 	test("rejects symlinks, competing pulls and edits made during network I/O", async () => {
 		const dir = temporary();

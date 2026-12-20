@@ -173,7 +173,7 @@ only schema version, display metadata, and optional runtime/executable
 compatibility. It does not declare authentication.
 
 The built-in iforge Skill and MCP server remain first-party runtime
-infrastructure, not an Agent Plugin. The catalog name `clawdi` is reserved:
+infrastructure, not an Agent Plugin. The catalog name `iforge` is reserved:
 new desired-state writes fail closed, while historical rows remain readable
 and explicitly removable but are inert during runtime projection. Third-party
 public remote and stdio components keep using the generic Agent Plugins
@@ -603,7 +603,7 @@ The safe MCP inventory API may contain only explicit user declarations whose
 provenance is supported by a user management contract. This release has no such
 contract, so the dashboard does not expose an MCP page. A valid private
 platform-only state is projected as empty and unknown server declarations fail
-closed. The preinstalled `clawdi` aggregate and its dynamic Composio tools stay
+closed. The preinstalled `iforge` aggregate and its dynamic Composio tools stay
 behind `POST /v1/mcp/clawdi`; neither is a user-manageable MCP inventory row.
 
 ## Channels

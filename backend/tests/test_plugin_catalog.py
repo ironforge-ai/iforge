@@ -144,6 +144,8 @@ async def test_catalog_fetch_resolves_head_then_uses_the_exact_commit() -> None:
     assert document.plugins[0].name == "clawdi"
     assert requests[0].url == httpx.URL("https://api.github.com/repos/Clawdi-AI/store/commits/main")
     assert requests[0].headers["accept"] == "application/vnd.github.sha"
+    assert requests[0].headers["user-agent"] == "iforge-plugin-catalog/1"
+    assert requests[1].headers["user-agent"] == "iforge-plugin-catalog/1"
     assert requests[1].url == httpx.URL(
         f"https://raw.githubusercontent.com/Clawdi-AI/store/{revision}/v2/catalog.json"
     )

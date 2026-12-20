@@ -267,7 +267,7 @@ if (process.platform !== "win32") {
 }
 
 function createFixture(): Fixture {
-	const root = mkdtempSync(join(tmpdir(), "clawdi-daemon-rpc-e2e-"));
+	const root = mkdtempSync(join(tmpdir(), "iforge-daemon-rpc-e2e-"));
 	const home = join(root, "home");
 	const clawdiHome = join(root, "clawdi-state");
 	const stateDir = join(root, "serve-state");

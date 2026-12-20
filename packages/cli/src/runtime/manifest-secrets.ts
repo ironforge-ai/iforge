@@ -178,7 +178,7 @@ function egressSidecarOnlySecretRefs(manifest: RuntimeManifest): string[] {
 		if (profileRecord?.owner === "mcp-projection") {
 			collectSecretRefs(profile, refs);
 		}
-		if (profileRecord?.owner === "clawdi-native-channels") {
+		if (profileRecord?.owner === "iforge-native-channels") {
 			collectChannelRewriteSecretRefs(profileRecord, refs);
 		}
 	}

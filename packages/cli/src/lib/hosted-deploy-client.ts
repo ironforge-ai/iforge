@@ -39,7 +39,7 @@ import { getCliVersion } from "./version";
 const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_CHECKOUT_ATTEMPTS = 3;
 const MAX_CHECKOUT_RETRY_AFTER_MS = 2_000;
-const USER_AGENT = `clawdi-cli/${getCliVersion()}`;
+const USER_AGENT = `iforge-cli/${getCliVersion()}`;
 
 type HostedResult<T> = { data?: T; error?: unknown; response: Response };
 

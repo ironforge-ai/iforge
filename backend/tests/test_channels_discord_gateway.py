@@ -521,7 +521,7 @@ def test_discord_gateway_helpers_build_protocol_payloads():
         "d": {
             "token": "discord-token",
             "intents": 513,
-            "properties": {"os": "linux", "browser": "clawdi", "device": "clawdi"},
+            "properties": {"os": "linux", "browser": "iforge", "device": "iforge"},
         },
     }
     assert discord_resume_payload(

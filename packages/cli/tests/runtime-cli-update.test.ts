@@ -30,7 +30,7 @@ import {
 
 import { withoutOomProtection } from "../src/runtime/oom-protection";
 
-import { getRuntimePaths } from "../src/runtime/paths";
+import { getRuntimePaths, type RuntimePaths } from "../src/runtime/paths";
 
 import { readSystemdUnitSnapshot } from "../src/runtime/systemd-transaction";
 
@@ -216,9 +216,9 @@ chmod +x "$prefix/bin/iforge"
 				RUNTIME_SYSTEMD_DROP_IN_FILE,
 			);
 			const renderedDropIn = readFileSync(gatewayDropIn, "utf8");
-			expect(renderedDropIn).toContain("# ClawdiOOMProtection=v1");
+			expect(renderedDropIn).toContain("# IforgeOOMProtection=v1");
 			const releasedDropIn = withoutOomProtection(renderedDropIn);
-			expect(releasedDropIn).not.toContain("# ClawdiOOMProtection");
+			expect(releasedDropIn).not.toContain("# IforgeOOMProtection");
 			writeFileSync(gatewayDropIn, releasedDropIn);
 			// Reproduce 0.14.101's full-byte receipt independently of the current reader.
 			const oldGatewayReceipt = createHash("sha256")
@@ -1130,13 +1130,13 @@ exit 64
 	  if [ "$1" = "--prefix" ]; then prefix="$2"; shift 2; else shift; fi
 	done
 	install -d "$prefix/bin"
-	cat > "$prefix/bin/clawdi" <<'SH'
+	cat > "$prefix/bin/iforge" <<'SH'
 	#!/usr/bin/env bash
 	if [ "\${1:-}" = "--version" ]; then echo "9.9.9-test.1"; exit 0; fi
 	if [ "\${1:-} \${2:-} \${3:-}" = "runtime verify --json" ]; then echo '{"status":"ok"}'; exit 0; fi
 	exit 64
 	SH
-	chmod +x "$prefix/bin/clawdi"
+	chmod +x "$prefix/bin/iforge"
 	`,
 		);
 		chmodSync(join(bin, "npm"), 0o700);
@@ -1167,6 +1167,23 @@ exit 64
 });
 
 describe("hosted CLI package identity", () => {
+	it("names the tenant PATH link npm creates for the scoped package bin key", () => {
+		expect(cliUpdate.HOSTED_TENANT_PATH_CLI).toBe("/usr/local/bin/iforge");
+	});
+
+	it("leaves /usr/local/bin alone unless the runtime is the iforge tenant at /home/iforge", () => {
+		// The OpenClaw image keeps its base USER (`node`, HOME `/home/node`) and links its own native
+		// CLI at /usr/local/bin/iforge; the guard must return before it reads that path.
+		const paths = { mode: "hosted", userHome: "/home/node" } as RuntimePaths;
+		expect(() => cliUpdate.removeHostedCliPathExposure(paths)).not.toThrow();
+		expect(() =>
+			cliUpdate.removeHostedCliPathExposure({
+				mode: "local",
+				userHome: "/home/iforge",
+			} as RuntimePaths),
+		).not.toThrow();
+	});
+
 	it("keeps the hosted system npm layout under the scoped package directory", () => {
 		expect(cliUpdate.HOSTED_SYSTEM_NPM_CLI).toBe(
 			"/usr/local/lib/node_modules/@iforge/cli/bin/iforge.mjs",

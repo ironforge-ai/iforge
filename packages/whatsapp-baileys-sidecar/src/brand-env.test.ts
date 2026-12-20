@@ -94,9 +94,9 @@ describe("refuseUserSuppliedInternalNames", () => {
 		// `CLAWDI_WA_EGRESS` is an iptables chain name and `CLAWDI_HOME` is the deferred state
 		// root (D-07/X-1). Neither has a public spelling, so neither could have been "supplied
 		// under the wrong one".
-		const env: NodeJS.ProcessEnv = { CLAWDI_WA_EGRESS: "chain", CLAWDI_HOME: "/var/lib/clawdi" };
+		const env: NodeJS.ProcessEnv = { CLAWDI_WA_EGRESS: "chain", CLAWDI_HOME: "/var/lib/iforge" };
 		expect(refuseUserSuppliedInternalNames(env)).toEqual([]);
-		expect(env).toEqual({ CLAWDI_WA_EGRESS: "chain", CLAWDI_HOME: "/var/lib/clawdi" });
+		expect(env).toEqual({ CLAWDI_WA_EGRESS: "chain", CLAWDI_HOME: "/var/lib/iforge" });
 	});
 
 	it("does not let an empty public value rescue a user-supplied internal name", () => {

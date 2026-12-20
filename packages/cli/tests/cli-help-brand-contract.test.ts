@@ -73,7 +73,7 @@ const HELP_CARVE_OUTS: HelpCarveOut[] = [
 	// `config/rebrand-allowlist.txt`: that file is plan 03.3-14's, and a fence covering zero hits
 	// is harmless to the residual scanner. `~/.clawdi` stood here too, fencing `iforge migrate --help`;
 	// the command was removed with every other Clawdi-name alias (user directive, 2026-09-30).
-	// `/run/clawdi/` stood here, citing the hosted run root, until the platform-identity move
+	// The pre-rename hosted run root stood here until the platform-identity move
 	// (P33-21 reversed 2026-09-11, commit b04e4160). The only help site it covered was the
 	// `iforge daemon run --auth-token-file` example, which prints the path derived from
 	// `DEFAULT_RUN_ROOT` -- now `/run/iforge` -- so the entry stopped covering anything. Removed in

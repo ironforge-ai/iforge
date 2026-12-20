@@ -114,7 +114,7 @@ test("reserved Skill/header errors stay local and foreign response identities fa
 		fetch: async () => Response.json({ deployment_id: "foreign", skill_key: "foreign" }),
 	});
 	await expect(
-		client.apply("dep", "rv1", "key", { action: "uninstall", skillKey: "clawdi" }),
+		client.apply("dep", "rv1", "key", { action: "uninstall", skillKey: "iforge" }),
 	).rejects.toMatchObject({ status: 400 });
 	await expect(
 		client.apply("dep", "rv1", "bad\nkey", { action: "uninstall", skillKey: "demo" }),
@@ -124,4 +124,20 @@ test("reserved Skill/header errors stay local and foreign response identities fa
 	await expect(client.get("dep", "demo")).rejects.toThrow("API response could not be read");
 	for (const path of ["owner/repo/a\\b", "owner/repo/../other", "owner/repo//a"])
 		expect(() => parseWorkspaceSkillGitHubInput(path)).toThrow();
+});
+
+test("the retired skill key is an ordinary key and reaches the network", async () => {
+	let calls = 0;
+	const client = createWorkspaceSkillClient({
+		baseUrl: "https://hosted.example",
+		getToken: async () => "fixture",
+		fetch: async () => {
+			calls++;
+			return Response.json({ deployment_id: "foreign", skill_key: "foreign" });
+		},
+	});
+	await client
+		.apply("dep", "rv1", "key", { action: "uninstall", skillKey: "clawdi" })
+		.catch(() => undefined);
+	expect(calls).toBe(1);
 });

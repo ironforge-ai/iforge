@@ -128,12 +128,11 @@ RUNTIME_BUNDLE_V2_SCHEMA_VERSION = "iforge.hosted-runtime.bundle.v2"
 # Renderer contract: bump this value whenever emitted desired-state material changes.
 # A bump makes each Agent render and backfill once on its next manifest poll, spreading
 # the fleet work naturally. Forgetting it can make an old ETag return 304 indefinitely.
-RUNTIME_SOURCE_RENDERER_REVISION = "runtime-source.v7"
+RUNTIME_SOURCE_RENDERER_REVISION = "runtime-source.v8"
 RUNTIME_CAPABILITIES_HEADER = "X-Iforge-Runtime-Capabilities"
 RUNTIME_AGENT_PLUGINS_MANIFEST_CAPABILITY = "agent-plugins-manifest-v1"
 RUNTIME_AGENT_PLUGIN_GITHUB_RELEASE_SOURCE_CAPABILITY = "agent-plugin-github-release-source-v1"
 LEGACY_BOOTSTRAP_PROJECTION_REVISION = "legacy-bootstrap-cli.v1"
-_CLAWDI_AUTH_TOKEN_SECRET_REF = "secret://clawdi/auth-token"
 _SUPPORTED_RUNTIMES = {"hermes", "openclaw"}
 _MANAGED_PROVIDER_RUNTIME_ENV = "CLAWDI_AI_API_KEY"
 _CODEX_TOOL_SECRET_REF = "secret://tool.codex.apiKey"
@@ -1058,16 +1057,16 @@ def render_runtime_source(
     if mcp_document is None:
         mcp = None
     else:
-        clawdi_mcp = mcp_document.servers.get("clawdi")
-        public_clawdi_mcp_url = f"{public_api_url.rstrip('/')}/v1/mcp/clawdi"
-        if isinstance(clawdi_mcp, HostedRuntimePlatformMcpServer):
-            mcp_document.servers["clawdi"] = HostedRuntimeRemoteMcpServer(
-                url=public_clawdi_mcp_url,
-                transport=clawdi_mcp.transport,
-                headers=clawdi_mcp.headers,
+        platform_mcp = mcp_document.servers.get("iforge")
+        public_platform_mcp_url = f"{public_api_url.rstrip('/')}/v1/mcp/clawdi"
+        if isinstance(platform_mcp, HostedRuntimePlatformMcpServer):
+            mcp_document.servers["iforge"] = HostedRuntimeRemoteMcpServer(
+                url=public_platform_mcp_url,
+                transport=platform_mcp.transport,
+                headers=platform_mcp.headers,
             )
-        elif isinstance(clawdi_mcp, HostedRuntimeRemoteMcpServer):
-            clawdi_mcp.url = public_clawdi_mcp_url
+        elif isinstance(platform_mcp, HostedRuntimeRemoteMcpServer):
+            platform_mcp.url = public_platform_mcp_url
         mcp = mcp_document.model_dump(mode="json")
     skills = _project_runtime_skills(
         workspace_skills,
@@ -1493,7 +1492,7 @@ def render_runtime_source(
                         "credsSecretRef": credential_ref,
                         "authCert": {
                             "SERIAL": auth_cert.serial,
-                            "ISSUER": "clawdi",
+                            "ISSUER": "iforge",
                             "PUBLIC_KEY": buffer_json(auth_cert.root_public_key),
                         },
                     },

@@ -180,7 +180,7 @@ const FILE_BROWSER_AMD64_SHA256 =
 const FILE_BROWSER_ARM64_SHA256 =
 	"3e18838ae33750a25da434dc6156a359968bf7935e01bdd884711f47f08ad92f";
 const TEST_HOSTED_SECRET_VALUES = {
-	"secret://clawdi/auth-token": "test-auth-token",
+	"secret://iforge/auth-token": "test-auth-token",
 	"secret://runtime/openclaw/gateway-token": "gateway-token",
 	"secret://tool.codex.apiKey": "test-codex-provider-key",
 };
@@ -461,7 +461,7 @@ function baseManifest(
 		instanceId: "hri_reconcile",
 		generation: 1,
 		issuedAt: "2026-07-01T00:00:00.000Z",
-		workspaceRoot: join(paths.userHome, "clawdi"),
+		workspaceRoot: join(paths.userHome, "iforge"),
 		controlPlane: { apiUrl: "https://cloud-api.example.test" },
 		runtimes: openclaw?.run
 			? {
@@ -1025,7 +1025,7 @@ def list_profile_names():
 							url: "https://mcp.example.test/clawdi",
 							transport: "streamable-http",
 							headers: {
-								Authorization: { secretRef: "secret://clawdi/auth-token", prefix: "Bearer " },
+								Authorization: { secretRef: "secret://iforge/auth-token", prefix: "Bearer " },
 							},
 						},
 					},
@@ -2786,7 +2786,7 @@ fi
 			models: [{ id: "user-selected-model" }],
 			baseUrl: provider.baseUrl,
 			auth: "api-key",
-			apiKey: { source: "env", provider: "clawdi-native", id: "GEMINI_API_KEY" },
+			apiKey: { source: "env", provider: "iforge-native", id: "GEMINI_API_KEY" },
 		});
 		expect(configured.plugins.entries.google.config).toEqual({ webSearch: { enabled: false } });
 		expect(configured.secrets.providers.default).toEqual({
@@ -2852,7 +2852,7 @@ fi
 		if (action === "switch")
 			expect(restored.models.providers.anthropic.apiKey).toEqual({
 				source: "env",
-				provider: "clawdi-native",
+				provider: "iforge-native",
 				id: "ANTHROPIC_API_KEY",
 			});
 		const retried = convergeRuntimeManifest(nextLoad, paths);
@@ -3094,7 +3094,7 @@ fi
 		});
 		mkdirSync(join(paths.systemdUserRoot, "openclaw-gateway.service.d"), { recursive: true });
 		writeFileSync(
-			join(paths.systemdUserRoot, "openclaw-gateway.service.d", "10-clawdi-hosted.conf"),
+			join(paths.systemdUserRoot, "openclaw-gateway.service.d", "10-iforge-hosted.conf"),
 			`${GENERATED_RUNTIME_SYSTEMD_FILE_HEADER}\n[Service]\nEnvironmentFile=${envPath}\n`,
 		);
 		writeFileSync(
@@ -3213,7 +3213,7 @@ fi
 		const candidate = JSON.parse(
 			projectOpenClawProviderFileSecrets(input, { TEST_KEY: "failed-candidate" }, paths.userHome),
 		);
-		const candidatePath = candidate.secrets.providers["clawdi-runtime"].path;
+		const candidatePath = candidate.secrets.providers["iforge-runtime"].path;
 		const command = join(paths.userHome, ".local", "bin", "openclaw");
 		writeFakeGatewayCli({
 			path: command,
@@ -3247,7 +3247,7 @@ fi
 				models: {
 					providers: {
 						clawdi: {
-							apiKey: { source: "file", provider: "clawdi-runtime", id: "/CLAWDI_AI_API_KEY" },
+							apiKey: { source: "file", provider: "iforge-runtime", id: "/CLAWDI_AI_API_KEY" },
 						},
 					},
 				},
@@ -3452,7 +3452,7 @@ writeFileSync(${JSON.stringify(configPath)}, JSON.stringify({auth:{concurrent:"n
 			{
 				models: {
 					providers: {
-						google: { apiKey: { source: "env", provider: "clawdi-native", id: "GEMINI_API_KEY" } },
+						google: { apiKey: { source: "env", provider: "iforge-native", id: "GEMINI_API_KEY" } },
 					},
 				},
 				gateway: { auth: { token: "tenant-token" } },
@@ -3498,7 +3498,7 @@ writeFileSync(${JSON.stringify(configPath)}, JSON.stringify({auth:{concurrent:"n
 		expect(config.gateway.auth.token).toBe("tenant-token");
 		expect(config.agents.defaults.model.primary).toBe("iforge/model-one");
 		expect(
-			JSON.parse(readFileSync(config.secrets.providers["clawdi-runtime"].path, "utf8")),
+			JSON.parse(readFileSync(config.secrets.providers["iforge-runtime"].path, "utf8")),
 		).toEqual({
 			CLAWDI_AI_API_KEY: "managed-key",
 			GEMINI_API_KEY: "native-key",
@@ -3719,7 +3719,7 @@ writeFileSync(${JSON.stringify(configPath)}, JSON.stringify({auth:{concurrent:"n
 				join(paths.userHome, ".hermes", ".env"),
 				"TELEGRAM_BOT_TOKEN=native-telegram-token\nDISCORD_BOT_TOKEN=native-discord-token\n",
 			);
-			const accountKey = "clawdi_50000000000040008000000000000005";
+			const accountKey = "iforge_50000000000040008000000000000005";
 			const linkId = "60000000-0000-4000-8000-000000000006";
 			const credentialId = "80000000-0000-4000-8000-000000000011";
 			const agentRef = `secret://channels/whatsapp/${accountKey}/links/${linkId}/agent-token`;
@@ -4633,10 +4633,8 @@ writeFileSync(${JSON.stringify(configPath)}, JSON.stringify({auth:{concurrent:"n
 		const enabledSourcedId = "review-pr";
 		const disabledId = "disabled-review-pr";
 		const disabledTarget = join(skillsRoot, disabledId);
-		const legacyReceiptDirectory = join(skillsRoot, ".clawdi-manifest-receipts");
 		const openClawSkillsRoot = join(paths.userHome, ".openclaw", "workspace", "skills");
 		const openClawEnabledSourcedTarget = join(openClawSkillsRoot, enabledSourcedId);
-		const openClawLegacyReceiptDirectory = join(openClawSkillsRoot, ".clawdi-manifest-receipts");
 		const platformReceiptDirectory = join(paths.managedResourceRoot, "skill-receipts");
 		const bundledSource = resolve(
 			import.meta.dir,
@@ -4686,16 +4684,6 @@ writeFileSync(${JSON.stringify(configPath)}, JSON.stringify({auth:{concurrent:"n
 		writeFileSync(join(disabledTarget, "SKILL.md"), "# Review PR\n");
 		mkdirSync(openClawEnabledSourcedTarget, { recursive: true });
 		writeFileSync(join(openClawEnabledSourcedTarget, "SKILL.md"), "# Legacy Review PR\n");
-		mkdirSync(legacyReceiptDirectory, { recursive: true });
-		writeFileSync(
-			join(legacyReceiptDirectory, `${disabledId}.json`),
-			'{"schemaVersion":"clawdi.hermesManifestSkillReceipt.v2"}\n',
-		);
-		mkdirSync(openClawLegacyReceiptDirectory, { recursive: true });
-		writeFileSync(
-			join(openClawLegacyReceiptDirectory, `${enabledSourcedId}.json`),
-			'{"schemaVersion":"clawdi.openclawManifestSkillReceipt.v2"}\n',
-		);
 		mkdirSync(join(platformReceiptDirectory, "hermes"), { recursive: true });
 		writeFileSync(join(platformReceiptDirectory, "hermes", "iforge.json"), "{}\n");
 		reserveManagedSkill({
@@ -4775,8 +4763,6 @@ writeFileSync(${JSON.stringify(configPath)}, JSON.stringify({auth:{concurrent:"n
 		});
 		expect(existsSync(disabledTarget)).toBe(false);
 		expect(managedSkillReservationState(disabledTarget, disabledId)).toBe("unreserved");
-		expect(existsSync(legacyReceiptDirectory)).toBe(false);
-		expect(existsSync(openClawLegacyReceiptDirectory)).toBe(false);
 		expect(existsSync(platformReceiptDirectory)).toBe(false);
 	});
 
@@ -5446,10 +5432,7 @@ installReservedManagedSkill(${JSON.stringify({
 		expect(shouldIgnoreUserSkill(target, "iforge")).toBe(true);
 
 		const targetBeforeRetiredReceipts = statSync(target).ino;
-		const legacyReceiptDirectory = join(dirname(target), ".clawdi-manifest-receipts");
 		const platformReceiptDirectory = join(paths.managedResourceRoot, "skill-receipts");
-		mkdirSync(legacyReceiptDirectory, { recursive: true });
-		writeFileSync(join(legacyReceiptDirectory, "clawdi.json"), "{}\n");
 		mkdirSync(join(platformReceiptDirectory, "openclaw"), { recursive: true });
 		writeFileSync(join(platformReceiptDirectory, "openclaw", "clawdi.json"), "{}\n");
 		const reconverged = convergeRuntimeManifest(
@@ -5459,7 +5442,6 @@ installReservedManagedSkill(${JSON.stringify({
 		expect([...reconverged.installErrors, ...reconverged.resourceProjectionErrors]).toEqual([]);
 		expect(statSync(target).ino).toBe(targetBeforeRetiredReceipts);
 		expect(readFileSync(sourceLog, "utf8").trim().split("\n")).toHaveLength(1);
-		expect(existsSync(legacyReceiptDirectory)).toBe(false);
 		expect(existsSync(platformReceiptDirectory)).toBe(false);
 
 		const targetBeforeRepair = statSync(target).ino;
@@ -6693,7 +6675,7 @@ fi
 								transport: "streamable-http",
 								headers: {
 									Authorization: {
-										secretRef: "secret://clawdi/auth-token",
+										secretRef: "secret://iforge/auth-token",
 										prefix: "Bearer ",
 									},
 								},
@@ -7965,10 +7947,10 @@ const PRE_CHANGE_FILE_BROWSER_UNIT = [
 	"TasksMax=128",
 	// Upstream OOM protection (platformOomProtectionLines) is part of every generated
 	// platform unit, so the capture carries the block after the baseline directives.
-	"# ClawdiOOMProtection=v1",
+	"# IforgeOOMProtection=v1",
 	"MemoryAccounting=yes",
 	"OOMPolicy=continue",
-	"# EndClawdiOOMProtection",
+	"# EndIforgeOOMProtection",
 	"EnvironmentFile={{ENV_ROOT}}/iforge-files.service.env",
 	// The config path is the service binary's sibling `filebrowser.yaml`, which the binary
 	// placeholder's replacement renders as `{{FB_SERVICE_BINARY}}.yaml`.

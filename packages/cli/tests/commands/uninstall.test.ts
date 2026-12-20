@@ -31,7 +31,7 @@ const saved = { ...process.env };
 beforeEach(() => {
 	home = mkdtempSync(join(tmpdir(), "clawdi-uninstall-"));
 	process.env.HOME = home;
-	process.env.CLAWDI_HOME = join(home, ".clawdi");
+	process.env.CLAWDI_HOME = join(home, ".iforge");
 	delete process.env.CLAWDI_AUTH_TOKEN;
 	delete process.env.CLAWDI_UNINSTALL_KEEP_CLI;
 	delete process.env.ZDOTDIR;
@@ -78,7 +78,7 @@ function nativeInstall(installedBy?: "desktop") {
 }
 
 function localIntegration(agent: "claude_code" | "codex", owned = true) {
-	const registration = join(home, ".clawdi/environments", `${agent}.json`);
+	const registration = join(home, ".iforge/environments", `${agent}.json`);
 	mkdirSync(dirname(registration), { recursive: true });
 	writeFileSync(
 		registration,
@@ -108,7 +108,7 @@ function localIntegration(agent: "claude_code" | "codex", owned = true) {
 
 (process.platform === "win32" ? describe.skip : describe)("uninstall", () => {
 	test("full cleanup reuses daemon, teardown, and sign-out without deleting agent data", async () => {
-		const env = join(home, ".clawdi/environments/claude_code.json");
+		const env = join(home, ".iforge/environments/claude_code.json");
 		mkdirSync(dirname(env), { recursive: true });
 		writeFileSync(env, JSON.stringify({ id: "agent-kept", agent_type: "claude_code" }));
 		const skill = join(home, ".claude/skills/iforge");
@@ -152,7 +152,7 @@ function localIntegration(agent: "claude_code" | "codex", owned = true) {
 			);
 			expect(existsSync(skill)).toBe(false);
 			expect(existsSync(service)).toBe(false);
-			expect(existsSync(join(home, ".clawdi"))).toBe(false);
+			expect(existsSync(join(home, ".iforge"))).toBe(false);
 			expect(readFileSync(history, "utf8")).toBe("keep agent data");
 		} finally {
 			output.mockRestore();
@@ -232,7 +232,7 @@ function localIntegration(agent: "claude_code" | "codex", owned = true) {
 					"/v1/cli/auth/oauth/revoke",
 				]);
 				expect(result.status).toBe(status === 200 ? "completed" : "failed");
-				expect(existsSync(join(home, ".clawdi"))).toBe(false);
+				expect(existsSync(join(home, ".iforge"))).toBe(false);
 			} finally {
 				restore();
 			}
@@ -305,7 +305,7 @@ function localIntegration(agent: "claude_code" | "codex", owned = true) {
 	});
 
 	test("continues after a service failure and exits nonzero", async () => {
-		mkdirSync(join(home, ".clawdi"));
+		mkdirSync(join(home, ".iforge"));
 		const result = await uninstall(
 			{ yes: true },
 			{
@@ -317,7 +317,7 @@ function localIntegration(agent: "claude_code" | "codex", owned = true) {
 		);
 		expect(result.status).toBe("failed");
 		expect(result.steps.find((step) => step.step === "daemon")?.status).toBe("failed");
-		expect(existsSync(join(home, ".clawdi"))).toBe(false);
+		expect(existsSync(join(home, ".iforge"))).toBe(false);
 		expect(process.exitCode).toBe(1);
 	});
 });

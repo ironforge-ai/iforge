@@ -60,7 +60,7 @@ function fixture(scenario = "success") {
 						PATH: process.env.PATH,
 						HOME: home,
 						USERPROFILE: home,
-						CLAWDI_HOME: join(home, ".clawdi"),
+						CLAWDI_HOME: join(home, ".iforge"),
 						IFORGE_API_URL: "https://api.contract.test",
 						IFORGE_DEPLOY_API_URL: "https://deploy.contract.test",
 						IFORGE_NO_AUTO_UPDATE: "1",

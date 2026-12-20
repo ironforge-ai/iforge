@@ -136,7 +136,7 @@ def test_enums_are_enforced(overrides: dict[str, str], needle: str) -> None:
 
 def test_open_rename_callers_must_hold_token() -> None:
     """An open rename row's file:line callers must still hold its token."""
-    row = _row(status="open", callers="app/a.py:7")
+    row = _row(owner="06.5.11", status="open", callers="app/a.py:7")
     hit = ["app/a.py:7:call to clawdi here"]
 
     holds = inventory.validate_inventory(
@@ -287,7 +287,7 @@ def test_keep_and_defer_counts_must_match() -> None:
 
 def test_open_rename_callers_must_match_computed() -> None:
     """An open rename row lists exactly the callers a fresh scan finds."""
-    row = _row(status="open", callers="app/a.py:7")
+    row = _row(owner="06.5.11", status="open", callers="app/a.py:7")
 
     with pytest.raises(inventory.InventoryError, match="refresh_rebrand_inventory"):
         inventory.validate_inventory(
@@ -297,17 +297,97 @@ def test_open_rename_callers_must_match_computed() -> None:
         )
 
 
+# --- 06.5.10-28: a closed phase may own no open rename row -------------------------------------
+
+
+def test_a_closed_owner_may_not_hold_an_open_rename_row() -> None:
+    """The 06.5.10 verification found 39 rename rows left open while every checker was green.
+
+    A phase listed in CLOSED_OWNERS has closed, so a rename it owns must be done; the message
+    names the row, the owner and the two ways out.
+    """
+    assert "06.5.10" in inventory.CLOSED_OWNERS
+
+    open_row = _row(status="open", callers="app/a.py:7")
+    with pytest.raises(inventory.InventoryError, match=r"INV-001") as raised:
+        inventory.validate_inventory(
+            rows=[open_row],
+            read_line=lambda _row, _path, _line: '"name": "clawdi"',
+            grep=lambda _row: ['app/a.py:7:"name": "clawdi"'],
+        )
+
+    message = str(raised.value)
+    assert "06.5.10" in message
+    assert "open" in message
+    assert "done" in message  # the way out: land the rename
+    assert "re-own" in message  # the other way out: hand the row to an open phase, with a reason
+
+
+def test_a_done_row_of_a_closed_owner_passes() -> None:
+    done = inventory.validate_inventory(rows=[_row(status="done")], grep=_no_hits)
+
+    assert done.rows == 1
+    assert done.done == 1
+
+
+def test_an_open_rename_row_of_an_open_phase_passes() -> None:
+    row = _row(owner="06.5.11", status="open", callers="app/a.py:7")
+
+    result = inventory.validate_inventory(
+        rows=[row],
+        read_line=lambda _row, _path, _line: '"name": "clawdi"',
+        grep=lambda _row: ['app/a.py:7:"name": "clawdi"'],
+    )
+
+    assert result.callers == 1
+
+
+def test_keep_and_defer_rows_are_not_closed_owner_rows() -> None:
+    keep = _keep_row(callers="0")
+    defer = _defer_row()
+
+    assert inventory.validate_inventory(rows=[keep, defer], grep=_no_hits).rows == 2
+    # A closed phase never owns a keep or a defer row, so the rule has nothing to say about them;
+    # a keep row's owner is `-` and a defer row's is 06.6.
+    assert keep["owner"] not in inventory.CLOSED_OWNERS
+    assert defer["owner"] not in inventory.CLOSED_OWNERS
+
+
+def test_closed_owners_are_rename_owners() -> None:
+    assert set(inventory.CLOSED_OWNERS) <= set(inventory.RENAME_OWNERS)
+
+
+def test_the_real_inventory_has_no_open_row_owned_by_a_closed_phase() -> None:
+    import csv
+
+    paths = sorted((_REPO_ROOT / ".planning" / "phases").glob("06.5.10-*/06.5.10-INVENTORY.csv"))
+    if not paths:
+        pytest.skip("no .planning in the clean test runner")
+    with paths[0].open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    stuck = [
+        row["row_id"]
+        for row in rows
+        if row["decision"] == "rename"
+        and row["owner"] in inventory.CLOSED_OWNERS
+        and row["status"] != "done"
+    ]
+
+    assert stuck == []
+
+
 def test_refresh_is_idempotent() -> None:
     """Refreshing twice is the same as once, and the markdown groups by decision then owner."""
     refresher = _refresher()
     hits = ["z/b.py:10:clawdi", "a/a.py:2:clawdi", "a/a.py:11:clawdi"]
     rows = [
-        _row(row_id="INV-003", status="open", token="clawdi"),
+        _row(row_id="INV-003", owner="06.5.11", status="open", token="clawdi"),
         _keep_row(row_id="INV-002", callers="0", token="clawdi"),
         _row(row_id="INV-001"),
         _row(
             row_id="INV-004",
             source="live-state",
+            owner="06.5.11",
             status="open",
             callers="probe:units",
             token="clawdi",
@@ -325,7 +405,8 @@ def test_refresh_is_idempotent() -> None:
     assert by_id["INV-004"]["callers"] == "probe:units"
 
     markdown = refresher.render_markdown(once)
-    assert markdown.count("\n### ") == 2
+    # rename / 06.5.10 (INV-001), rename / 06.5.11 (INV-003, INV-004), keep / -.
+    assert markdown.count("\n### ") == 3
     assert "INV-003" in markdown
     assert markdown.index("| decision |") < markdown.index("### ")
 
@@ -334,7 +415,14 @@ def test_refresh_touches_only_callers() -> None:
     """A refresh can never close a row, reopen one or widen residue_ok."""
     refresher = _refresher()
     rows = [
-        _row(row_id="INV-001", status="open", residue_ok="docs", scopes="0123abcd", notes="n"),
+        _row(
+            row_id="INV-001",
+            owner="06.5.11",
+            status="open",
+            residue_ok="docs",
+            scopes="0123abcd",
+            notes="n",
+        ),
         _keep_row(row_id="INV-002", callers="9", scopes="89abcdef"),
     ]
     before = [dict(row) for row in rows]
@@ -435,7 +523,7 @@ def test_a_row_of_another_source_does_not_cover() -> None:
     """Coverage is per source: a live-state row names a probe, never a file."""
     hits = ["backend/app/x.py:3:clawdi_foo"]
     live = _defer_row(source="live-state", callers="probe:cli_package_spec_old", decision="rename")
-    live.update(owner="06.5.10", new_name="iforge_foo", cutover="migration", status="open")
+    live.update(owner="06.5.11", new_name="iforge_foo", cutover="migration", status="open")
 
     with pytest.raises(inventory.InventoryError, match=r"backend/app/x\.py:3"):
         _complete([live], hits)
@@ -494,6 +582,7 @@ def _id_row(token: str, family: str = "cli-json-id", **overrides: str) -> dict[s
         "family": family,
         "token": token,
         "paths": "",
+        "owner": "06.5.11",
         "status": "open",
         "callers": "",
         "row_id": f"INV-{abs(hash(token)) % 900 + 100}",
@@ -628,6 +717,7 @@ def _live_row(callers: str) -> dict[str, str]:
         family="db-rows",
         token="clawdi@",
         paths="",
+        owner="06.5.11",
         status="open",
         cutover="migration",
         callers=callers,

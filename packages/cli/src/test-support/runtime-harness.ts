@@ -653,7 +653,7 @@ export const TEST_HOSTED_CODEX_SECRET_VALUES = {
 };
 
 export const TEST_RUNTIME_SERVICE_SECRET_VALUES = {
-	"secret://clawdi/auth-token": "test-runtime-auth-token",
+	"secret://iforge/auth-token": "test-runtime-auth-token",
 	"secret://runtime/openclaw/gateway-token": "test-openclaw-gateway-token",
 };
 
@@ -770,7 +770,7 @@ export function hostedRuntimeBundleResponse(
 	const channelBindings = payload.channelBindings ?? [];
 	const selectedRuntime = payload.manifest.runtime;
 	const runtimeServiceSecretValues = {
-		"secret://clawdi/auth-token": TEST_RUNTIME_SERVICE_SECRET_VALUES["secret://clawdi/auth-token"],
+		"secret://iforge/auth-token": TEST_RUNTIME_SERVICE_SECRET_VALUES["secret://iforge/auth-token"],
 		...(selectedRuntime === "openclaw"
 			? {
 					"secret://runtime/openclaw/gateway-token":
@@ -1373,8 +1373,8 @@ export function seedRuntimeWatchLocaleBaseline(
 		offline: false,
 		secretValues: {
 			...TEST_HOSTED_CODEX_SECRET_VALUES,
-			"secret://clawdi/auth-token":
-				TEST_RUNTIME_SERVICE_SECRET_VALUES["secret://clawdi/auth-token"],
+			"secret://iforge/auth-token":
+				TEST_RUNTIME_SERVICE_SECRET_VALUES["secret://iforge/auth-token"],
 			"secret://runtime/openclaw/gateway-token":
 				TEST_RUNTIME_SERVICE_SECRET_VALUES["secret://runtime/openclaw/gateway-token"],
 		},

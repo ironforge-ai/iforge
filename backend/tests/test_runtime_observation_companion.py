@@ -229,7 +229,7 @@ def test_runtime_observation_accepts_explicitly_truncated_systemd_summary() -> N
         "units": [
             {
                 "scope": "system",
-                "name": "clawdi-runtime-watch.service",
+                "name": "iforge-runtime-watch.service",
                 "activeState": "active",
                 "subState": "running",
                 "status": "ok",

@@ -881,8 +881,8 @@ async def test_real_websockets_discord_gateway_transport_contract(
                 "intents": 513,
                 "properties": {
                     "os": "linux",
-                    "browser": "clawdi",
-                    "device": "clawdi",
+                    "browser": "iforge",
+                    "device": "iforge",
                 },
             },
         }

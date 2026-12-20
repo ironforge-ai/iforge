@@ -43,7 +43,7 @@ def read_credential_pool(provider_id=None):
     pool = json.loads(path.read_text()) if path.exists() else {}
     return pool if provider_id is None else pool.get(provider_id, [])
 def write_credential_pool(provider_id, entries, *, removed_ids=()${legacyWriter ? "" : ", status_cleared_ids=()"}):
-    assert all(e["id"] == "clawdi-native-api-key" for e in entries)
+    assert all(e["id"] == "iforge-native-api-key" for e in entries)
     pool = read_credential_pool()
     prior = {e["id"]: e for e in pool.get(provider_id, []) if e["id"] not in removed_ids}
     for entry in entries:
@@ -138,7 +138,7 @@ test("native credentials use the official managed Hermes interpreter", () => {
 			.pool()
 			.anthropic.some(
 				(row: { id: string; access_token: string }) =>
-					row.id === "clawdi-native-api-key" && row.access_token === credential.apiKey,
+					row.id === "iforge-native-api-key" && row.access_token === credential.apiKey,
 			),
 	).toBe(true);
 });
@@ -159,7 +159,7 @@ test.each([false, true])(
 			f.userEntry,
 		);
 		const own = connected.anthropic.find(
-			(row: { id: string }) => row.id === "clawdi-native-api-key",
+			(row: { id: string }) => row.id === "iforge-native-api-key",
 		);
 		expect(own.priority).toBeLessThan(f.userEntry.priority);
 		own.last_status = "exhausted";
@@ -168,17 +168,17 @@ test.each([false, true])(
 		expect(repeat.status).toBe(0);
 		expect(JSON.parse(repeat.stdout).changed).toBe(false);
 		expect(
-			f.pool().anthropic.find((row: { id: string }) => row.id === "clawdi-native-api-key")
+			f.pool().anthropic.find((row: { id: string }) => row.id === "iforge-native-api-key")
 				.last_status,
 		).toBe("exhausted");
 		const rotated = f.run([{ ...credential, apiKey: "rotated-key" }], { anthropic: "fill_first" });
 		expect(rotated.status).toBe(0);
 		const pool = f.pool();
 		expect(
-			pool.anthropic.find((row: { id: string }) => row.id === "clawdi-native-api-key"),
+			pool.anthropic.find((row: { id: string }) => row.id === "iforge-native-api-key"),
 		).toMatchObject({ access_token: "rotated-key", base_url: credential.baseUrl });
 		expect(
-			pool.anthropic.find((row: { id: string }) => row.id === "clawdi-native-api-key").last_status,
+			pool.anthropic.find((row: { id: string }) => row.id === "iforge-native-api-key").last_status,
 		).toBeUndefined();
 		expect(pool.anthropic.find((row: { id: string }) => row.id === "personal")).toEqual(
 			f.userEntry,
@@ -268,7 +268,7 @@ test("invalid strategy ownership fails before mutating credentials", () => {
 
 test("conflicting or malformed native rows are preserved without adoption", () => {
 	const f = fixture();
-	const original = JSON.stringify({ anthropic: [{ ...f.userEntry, id: "clawdi-native-api-key" }] });
+	const original = JSON.stringify({ anthropic: [{ ...f.userEntry, id: "iforge-native-api-key" }] });
 	writeFileSync(f.auth, original);
 	expect(f.run([credential], {}).status).toBe(1);
 	expect(readFileSync(f.auth, "utf8")).toBe(original);

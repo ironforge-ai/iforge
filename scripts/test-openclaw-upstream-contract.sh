@@ -165,8 +165,8 @@ if [[ "${1:-}" == "--in-container" ]]; then
 	exit
 fi
 
-image="clawdi-openclaw-upstream-contract:local-$$"
-container="clawdi-openclaw-upstream-contract-$$"
+image="iforge-openclaw-upstream-contract:local-$$"
+container="iforge-openclaw-upstream-contract-$$"
 output_dir="$(mktemp -d)"
 
 cleanup() {

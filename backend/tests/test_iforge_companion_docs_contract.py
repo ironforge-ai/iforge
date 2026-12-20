@@ -271,10 +271,10 @@ _CURRENT_PLATFORM_ROOT_CLAIMS = (
     # `WorkingDirectory=/home/iforge` was retired at sync step 2 (06.1-05): upstream #1107 took
     # `WorkingDirectory` out of the hosted drop-in, which the official base unit now owns alone,
     # so the document's drop-in example correctly no longer states it.
-    # The npm-package segments deliberately did NOT move: the managed CLI is still the `clawdi`
-    # npm package, so its path segment stays `clawdi` UNDER the renamed platform root. This is
-    # asserted so a later pass that "finishes the rename" cannot quietly break the resolver.
-    "/var/lib/iforge/maintained/clawdi/bin/clawdi",
+    # The managed CLI is the `@iforge/cli` npm package, whose bin key is `iforge`; since
+    # 06.5.10-26 its activation path is `maintained/iforge/bin/iforge` under the platform root.
+    # This is asserted so the document cannot drift from what `getRuntimePaths` returns.
+    "/var/lib/iforge/maintained/iforge/bin/iforge",
     "/var/cache/iforge/npm",
 )
 

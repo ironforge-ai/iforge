@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { listJsonlFiles } from "./session-files";
 
 test("preserves adapter visibility rules and fails on a non-directory inventory", () => {
-	const root = mkdtempSync(join(tmpdir(), "clawdi-session-files-"));
+	const root = mkdtempSync(join(tmpdir(), "iforge-session-files-"));
 	try {
 		mkdirSync(join(root, ".hidden"));
 		writeFileSync(join(root, ".hidden", "session.jsonl"), "{}\n");

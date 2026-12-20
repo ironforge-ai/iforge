@@ -64,7 +64,7 @@ from tests.test_hosted_runtime_secrets import foreign_ciphertext
 _ADMIN_KEY = "test-vault-key-rotation-admin-secret"
 _ADMIN_AUTH = {"X-Admin-Key": _ADMIN_KEY}
 _CLERK_ISSUER = "https://vault-key-rotation.clerk.example.test"
-_AUTH_TOKEN_REF = "secret://clawdi/auth-token"
+_AUTH_TOKEN_REF = "secret://iforge/auth-token"
 _GATEWAY_TOKEN_REF = "secret://runtime/openclaw/gateway-token"
 _ORIGINAL_VALUES = {
     _AUTH_TOKEN_REF: "original-runtime-auth-token",

@@ -41,7 +41,7 @@ _GITHUB_RAW_CATALOG_URL = (
 )
 _HTTP_HEADERS = {
     "Accept": "application/vnd.github.sha",
-    "User-Agent": "clawdi-plugin-catalog/1",
+    "User-Agent": "iforge-plugin-catalog/1",
     "X-GitHub-Api-Version": "2022-11-28",
 }
 _MAX_HEAD_SHA_RESPONSE_BYTES = 128

@@ -108,7 +108,7 @@ describe("pollSessionPaths", () => {
 	});
 
 	test("bounds tracked entries and requests a full scan when the cap is exceeded", async () => {
-		const root = mkdtempSync(join(tmpdir(), "clawdi-session-snapshot-cap-"));
+		const root = mkdtempSync(join(tmpdir(), "iforge-session-snapshot-cap-"));
 		const abort = new AbortController();
 		let now = 0;
 		let sleepCalls = 0;
@@ -357,7 +357,7 @@ describe("pollSessionPaths", () => {
 });
 
 test("watchSessions returns immediately for a pre-aborted real fs watch", async () => {
-	const root = mkdtempSync(join(tmpdir(), "clawdi-session-pre-abort-"));
+	const root = mkdtempSync(join(tmpdir(), "iforge-session-pre-abort-"));
 	const abort = new AbortController();
 	abort.abort();
 	let stableCalls = 0;
@@ -380,7 +380,7 @@ test("debounces rapid fs events into one concrete changed-path batch", async () 
 		close(): void {}
 	}
 
-	const root = mkdtempSync(join(tmpdir(), "clawdi-session-path-batch-"));
+	const root = mkdtempSync(join(tmpdir(), "iforge-session-path-batch-"));
 	const abort = new AbortController();
 	let onChange: (eventType?: string, filename?: string | Buffer | null) => void = () => {};
 	let fireStable = () => {};
@@ -440,8 +440,8 @@ test("falls back once when an attached fs watcher emits an asynchronous error", 
 	}
 
 	const roots = [
-		mkdtempSync(join(tmpdir(), "clawdi-session-async-watch-error-a-")),
-		mkdtempSync(join(tmpdir(), "clawdi-session-async-watch-error-b-")),
+		mkdtempSync(join(tmpdir(), "iforge-session-async-watch-error-a-")),
+		mkdtempSync(join(tmpdir(), "iforge-session-async-watch-error-b-")),
 	];
 	const abort = new AbortController();
 	const watchers: InjectedWatcher[] = [];
@@ -514,7 +514,7 @@ test("absorbs late watcher errors after a partial attach has switched to polling
 		}
 	}
 
-	const root = mkdtempSync(join(tmpdir(), "clawdi-session-partial-watch-error-"));
+	const root = mkdtempSync(join(tmpdir(), "iforge-session-partial-watch-error-"));
 	const watcher = new InjectedWatcher();
 	const abort = new AbortController();
 	let pollCalls = 0;
@@ -625,7 +625,7 @@ test("Hermes WAL commits change the production watch signature while state.db st
  * asserted rather than assumed.
  */
 test("attaches a watcher for every path in a 52-path fan-out without truncating", async () => {
-	const root = mkdtempSync(join(tmpdir(), "clawdi-session-fanout-"));
+	const root = mkdtempSync(join(tmpdir(), "iforge-session-fanout-"));
 	// 13 stores x { db, -wal, -shm, -journal } — the shape both Hermes adapters
 	// produce for a multi-profile install, materialized so every path exists.
 	const paths: string[] = [];
@@ -676,7 +676,7 @@ test("attaches a watcher for every path in a 52-path fan-out without truncating"
 }, 5_000);
 
 test("OpenClaw WAL commits change the production watch signature while its database stays fixed", async () => {
-	const root = mkdtempSync(join(tmpdir(), "clawdi-openclaw-wal-watch-"));
+	const root = mkdtempSync(join(tmpdir(), "iforge-openclaw-wal-watch-"));
 	const previousHome = process.env.HOME;
 	const previousStateDir = process.env.OPENCLAW_STATE_DIR;
 	const stateRoot = join(root, ".openclaw");

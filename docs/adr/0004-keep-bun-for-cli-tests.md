@@ -128,7 +128,7 @@ fidelity benefit.
 - A Node runner is not added as a dependency, so install size and two-runner
   configuration drift are avoided.
 - Production fidelity should continue to improve through focused tests that run
-  `dist` and `bin/clawdi.mjs` with Node, rather than by moving Bun-specific build
+  `dist` and `bin/iforge.mjs` with Node, rather than by moving Bun-specific build
   contract tests onto a partial compatibility layer.
 
 ## Reconsideration Criteria

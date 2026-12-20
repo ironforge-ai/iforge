@@ -1146,7 +1146,7 @@ exit 64
 								},
 							],
 							secretValues: {
-								"secret://clawdi/auth-token": "file-runtime-token",
+								"secret://iforge/auth-token": "file-runtime-token",
 								"secret://runtime/openclaw/gateway-token": "gateway-token-watch",
 								[TEST_HOSTED_CODEX_SECRET_REF]: "sk-codex-tool",
 								"secret://provider.default.apiKey": "sk-provider-watch",
@@ -1401,7 +1401,7 @@ exit 64
 							...payload,
 							secretValues: {
 								...payload.secretValues,
-								"secret://clawdi/auth-token": daemonToken,
+								"secret://iforge/auth-token": daemonToken,
 								...(gatewayToken
 									? { "secret://runtime/openclaw/gateway-token": gatewayToken }
 									: {}),

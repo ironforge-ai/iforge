@@ -550,7 +550,7 @@ exits 0 against the runner's throwaway database.
 
 ## Credential-kind request metrics
 
-`clawdi_backend_authenticated_requests_total` counts successful authentications
+`iforge_backend_authenticated_requests_total` counts successful authentications
 once at the auth dependency boundary, including requests subsequently rejected
 by route authorization. Invalid/expired credentials are not counted. Its only
 labels are `kind` and `surface`; they never contain keys, IDs, or user data.
@@ -577,7 +577,7 @@ whose token is already available in the shell:
 
 ```bash
 curl -fsS -H "Authorization: Bearer ${METRICS_BEARER_TOKEN}" http://localhost:8000/metrics \
-  | rg '^clawdi_backend_authenticated_requests_total'
+  | rg '^iforge_backend_authenticated_requests_total'
 ```
 
 Done: `scripts/test.sh backend tests/test_metrics.py` verifies bearer protection,
@@ -703,7 +703,7 @@ JWT signature/JWKS verification precedes pair acquisition; principal authority
 is still resolved under the original transaction locks afterwards.
 Only control transactions additionally set a code-owned 5s `lock_timeout` per
 lock acquisition. PostgreSQL SQLSTATE `55P03` becomes a sanitized 503 with
-`Retry-After: 1`, counted by `clawdi_backend_db_control_lock_timeouts_total`,
+`Retry-After: 1`, counted by `iforge_backend_db_control_lock_timeouts_total`,
 not the pool-timeout counter. Ordinary and read-only snapshot pools do not
 inherit this lock timeout.
 It isolates pool starvation, not PostgreSQL row locks, CPU saturation, or
@@ -831,7 +831,7 @@ existing admin key:
 curl -sS -X PUT http://localhost:8000/v1/admin/settings/clerk_cli_oauth \
   -H "X-Admin-Key: ${ADMIN_API_KEY}" \
   -H "Content-Type: application/json" \
-  -d '{"value":{"enabled":true,"schema_version":1,"issuer":"https://clerk.example","client_id":"client_cli","application_id":"oauthapp_cli","audience":"clawdi-cloud-api","authorized_parties":["https://accounts.example"]}}'
+  -d '{"value":{"enabled":true,"schema_version":1,"issuer":"https://clerk.example","client_id":"client_cli","application_id":"oauthapp_cli","audience":"iforge-cloud-api","authorized_parties":["https://accounts.example"]}}'
 ```
 
 Done: the command returns HTTP 200 JSON containing
@@ -1325,11 +1325,11 @@ Recommended PostHog insights (UTC, display observation coverage):
 
 Operational aggregates remain in authenticated Prometheus `/metrics`:
 
-- Rate: `sum by (route_group) (rate(clawdi_backend_http_requests_total[5m]))`.
-- Server error ratio: `sum by (route_group) (rate(clawdi_backend_http_requests_total{status_class="5xx"}[5m])) / sum by (route_group) (rate(clawdi_backend_http_requests_total[5m]))`; chart `4xx` separately.
-- P95 response-header latency: `histogram_quantile(0.95, sum by (le,route_group) (rate(clawdi_backend_http_request_duration_seconds_bucket[5m])))`. Streams exclude stream lifetime.
-- Session-route failure requests: `sum(rate(clawdi_backend_http_requests_total{route_group="sessions",status_class=~"4xx|5xx"}[5m]))`. This includes all session-route errors, not only sync writes.
-- Connector authentication failures, including degraded 200 reads: `rate(clawdi_backend_connector_auth_failures_total[5m])`.
+- Rate: `sum by (route_group) (rate(iforge_backend_http_requests_total[5m]))`.
+- Server error ratio: `sum by (route_group) (rate(iforge_backend_http_requests_total{status_class="5xx"}[5m])) / sum by (route_group) (rate(iforge_backend_http_requests_total[5m]))`; chart `4xx` separately.
+- P95 response-header latency: `histogram_quantile(0.95, sum by (le,route_group) (rate(iforge_backend_http_request_duration_seconds_bucket[5m])))`. Streams exclude stream lifetime.
+- Session-route failure requests: `sum(rate(iforge_backend_http_requests_total{route_group="sessions",status_class=~"4xx|5xx"}[5m]))`. This includes all session-route errors, not only sync writes.
+- Connector authentication failures, including degraded 200 reads: `rate(iforge_backend_connector_auth_failures_total[5m])`.
 
 Labels use fixed route groups, HTTP method enums and status classes, without
 entity IDs or raw paths. Existing channel, database and embedding series keep

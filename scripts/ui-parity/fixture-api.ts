@@ -2681,7 +2681,7 @@ on("POST", "/v2/deployments/{deployment_id}/files/handoff", ({ params, request }
 	if (request.headers.get("if-match") !== `"${deployment.resource.metadata.resourceVersion}"`)
 		return new Reply(412, { detail: "Files handoff does not match the current deployment" });
 	return {
-		url: new URL("/__clawdi/files/handoff?code=fixture", deployment.files_endpoint.url).href,
+		url: new URL("/__iforge/files/handoff?code=fixture", deployment.files_endpoint.url).href,
 		expires_at: new Date(Date.now() + 60_000).toISOString(),
 		deployment_resource_version: deployment.resource.metadata.resourceVersion,
 	} satisfies DeploySchemas["V2HostedFilesHandoff"];

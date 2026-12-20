@@ -74,7 +74,7 @@ function fixture(
 	writeFileSync(needDaemonReload, options.needDaemonReload ?? "no");
 	writeFileSync(
 		join(paths.systemdSystemRoot, daemon),
-		"[Service]\nExecStart=/usr/bin/clawdi serve\n",
+		"[Service]\nExecStart=/usr/bin/iforge serve\n",
 	);
 	writeFileSync(join(paths.systemdEnvRoot, `${daemon}.env`), 'CLI="0.14.101"\n');
 	const log = join(root, "commands.log");
@@ -128,7 +128,7 @@ function commit(paths: RuntimePaths, activated: Record<string, string>): void {
 }
 
 function dropInContents(withOom: boolean, unit = gateway): string {
-	return `${GENERATED_RUNTIME_SYSTEMD_FILE_HEADER}\n[Service]\n${withOom ? `${oom}\n` : ""}EnvironmentFile=/run/clawdi/systemd/env/${unit}.env\n`;
+	return `${GENERATED_RUNTIME_SYSTEMD_FILE_HEADER}\n[Service]\n${withOom ? `${oom}\n` : ""}EnvironmentFile=/run/iforge/systemd/env/${unit}.env\n`;
 }
 
 // Independent reproductions of the released digest formats. The old
@@ -499,10 +499,10 @@ for (const scope of ["system", "user"] as const) {
 test("adding memory accounting to released OOM policies reloads both managers without restarting units", () => {
 	const f = fixture();
 	const daemonUnit = join(f.paths.systemdSystemRoot, daemon);
-	const releasedOom = "# ClawdiOOMProtection=v1\nOOMPolicy=continue\n# EndClawdiOOMProtection\n";
+	const releasedOom = "# IforgeOOMProtection=v1\nOOMPolicy=continue\n# EndIforgeOOMProtection\n";
 	const daemonWithoutOom = readFileSync(daemonUnit, "utf8");
 	const gatewayHeader = `${GENERATED_RUNTIME_SYSTEMD_FILE_HEADER}\n[Service]\n`;
-	const gatewayEnvFile = `EnvironmentFile=/run/clawdi/systemd/env/${gateway}.env\n`;
+	const gatewayEnvFile = `EnvironmentFile=/run/iforge/systemd/env/${gateway}.env\n`;
 	writeFileSync(daemonUnit, `${daemonWithoutOom}${releasedOom}`);
 	writeFileSync(f.dropIn, `${gatewayHeader}${releasedOom}${gatewayEnvFile}`);
 	// Reproduce the released activation receipts without the current reader.
@@ -579,7 +579,7 @@ test("Clawdi-owned base-unit changes restart active services", () => {
 	commit(f.paths, Object.fromEntries([...before.system, ...before.user]));
 	writeFileSync(
 		join(f.paths.systemdSystemRoot, daemon),
-		"[Service]\nExecStart=/usr/bin/clawdi serve --changed\n",
+		"[Service]\nExecStart=/usr/bin/iforge serve --changed\n",
 	);
 	const apply = applySystemdRuntimeUpdate(f.paths, before, readSystemdUnitSnapshot(f.paths), {});
 	expect(apply).toMatchObject({ applied: true, systemUnitsChanged: [daemon] });

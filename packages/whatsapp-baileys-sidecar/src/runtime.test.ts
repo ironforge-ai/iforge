@@ -244,9 +244,22 @@ describe("physical Baileys runtime", () => {
 		const loggedOut = await runtime.logoutPairing();
 
 		expect(harness.logoutCalls).toBe(1);
+		expect(harness.logoutReasons).toEqual(["iforge user requested linked-device logout"]);
 		expect(harness.physicalAuthResets).toBe(1);
 		expect(loggedOut).toEqual({ status: "stopped", registered: false });
 		await runtime.stop();
+	});
+
+	it("names iforge when the provider transport is stopped", async () => {
+		const harness = createHarness();
+		const runtime = new BaileysSocketRuntime(sidecarConfig(), harness.dependencies);
+		await runtime.start();
+
+		await runtime.stop();
+
+		expect(harness.endedErrors.map((error) => error.message)).toEqual([
+			"iforge WhatsApp provider transport stopped",
+		]);
 	});
 
 	it("serializes concurrent QR starts onto one physical socket", async () => {
@@ -721,6 +734,7 @@ function createHarness(options: HarnessOptions = {}) {
 		additionalNodes?: readonly BinaryNode[];
 	}> = [];
 	const endedErrors: Error[] = [];
+	const logoutReasons: Array<string | undefined> = [];
 	const pairingCodePhones: string[] = [];
 	const socketConfigurations: Array<Parameters<ProviderSocketFactory>[0]> = [];
 	let logoutCalls = 0;
@@ -806,7 +820,8 @@ function createHarness(options: HarnessOptions = {}) {
 					throw new Error("injected cancel failure");
 				}
 			},
-			async logout() {
+			async logout(reason) {
+				logoutReasons.push(reason);
 				logoutCalls += 1;
 				if (logoutFailuresRemaining > 0) {
 					logoutFailuresRemaining -= 1;
@@ -846,6 +861,7 @@ function createHarness(options: HarnessOptions = {}) {
 		retryMessages,
 		relayRequests,
 		endedErrors,
+		logoutReasons,
 		pairingCodePhones,
 		socketConfigurations,
 		get logoutCalls() {

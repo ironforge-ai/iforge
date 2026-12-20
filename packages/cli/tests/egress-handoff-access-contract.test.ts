@@ -27,8 +27,8 @@ import { ensureRuntimeStateDirs } from "../src/runtime/state";
  *  - uid/gid 10001: the tenant workload user (member of no privileged groups),
  *  - uid/gid 10002: the egress sidecar identity that mitmproxy drops to.
  *
- * /etc/clawdi, /var/lib/clawdi, and /var/cache/clawdi are 0700 root-owned;
- * /run/clawdi is 0711 root-owned so only explicitly named handoff files are
+ * /etc/iforge, /var/lib/iforge, and /var/cache/iforge are 0700 root-owned;
+ * /run/iforge is 0711 root-owned so only explicitly named handoff files are
  * reachable by other identities. This test simulates kernel access checks
  * (traversal needs x on every ancestor, read needs r on the file itself)
  * because CI runs the suite as an unprivileged user and the writers only
@@ -261,7 +261,7 @@ esac
 			],
 		};
 		fixture.secretValues = {
-			"secret://clawdi/auth-token": "handoff-runtime-auth-token",
+			"secret://iforge/auth-token": "handoff-runtime-auth-token",
 			"secret://runtime/openclaw/gateway-token": "handoff-gateway-token",
 			"secret://tool.codex.apiKey": "handoff-codex-key",
 			[HANDOFF_TEST_SECRET_REF]: "handoff-sidecar-secret",

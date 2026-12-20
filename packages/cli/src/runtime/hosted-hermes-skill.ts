@@ -164,7 +164,7 @@ function nativeSource(skillId: string, source: HostedSkillSource) {
 			? `${source.url.slice("https://github.com/".length)}${source.path ? `/${source.path}` : ""}`
 			: `project/${source.projectId}/${skillId}@${source.contentHash}`;
 	return {
-		source: source.type === "github" ? "github" : "clawdi",
+		source: source.type === "github" ? "github" : "iforge",
 		identifier,
 		scanSource: identifier,
 		identity: hostedSkillArchiveSourceIdentity(skillId, source),
@@ -314,7 +314,7 @@ function nativeOwnedSource(targetDir: string, identity: string) {
 	}
 	return {
 		identity,
-		source: type === "github" ? "github" : "clawdi",
+		source: type === "github" ? "github" : "iforge",
 		identifier:
 			type === "github"
 				? `${origin.slice("https://github.com/".length)}${pathOrHash ? `/${pathOrHash}` : ""}`

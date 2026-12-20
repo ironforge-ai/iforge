@@ -2056,7 +2056,7 @@ def _auth_cert() -> WhatsAppAuthCert:
     intermediate = generate_key_pair()
     return WhatsAppAuthCert(
         serial=0,
-        issuer="clawdi",
+        issuer="iforge",
         root_public_key=root.public,
         root_private_key=root.private,
         intermediate_public_key=intermediate.public,

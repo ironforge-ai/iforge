@@ -53,11 +53,11 @@ async def test_red_records_once_at_headers_for_session_requests(outcome, monkeyp
 )
 async def test_red_metric_math_and_bounded_labels(template, group):
     labels = {"route_group": group, "method": "OTHER", "status_class": "4xx"}
-    before = registry.get_sample_value("clawdi_backend_http_requests_total", labels) or 0
+    before = registry.get_sample_value("iforge_backend_http_requests_total", labels) or 0
     duration_labels = {"route_group": group, "method": "OTHER"}
     durations = (
         registry.get_sample_value(
-            "clawdi_backend_http_request_duration_seconds_count", duration_labels
+            "iforge_backend_http_request_duration_seconds_count", duration_labels
         )
         or 0
     )
@@ -71,10 +71,10 @@ async def test_red_metric_math_and_bounded_labels(template, group):
         await send({"type": "http.response.body", "body": b""})
 
     await _collect(RequestTimingMiddleware(inner, slow_ms=750), scope)
-    assert registry.get_sample_value("clawdi_backend_http_requests_total", labels) == before + 1
+    assert registry.get_sample_value("iforge_backend_http_requests_total", labels) == before + 1
     assert (
         registry.get_sample_value(
-            "clawdi_backend_http_request_duration_seconds_count", duration_labels
+            "iforge_backend_http_request_duration_seconds_count", duration_labels
         )
         == durations + 1
     )

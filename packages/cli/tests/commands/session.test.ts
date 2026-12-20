@@ -21,7 +21,7 @@ let originalApiUrl: string | undefined;
 beforeEach(() => {
 	originalHome = process.env.HOME;
 	originalApiUrl = process.env.CLAWDI_API_URL;
-	tmpHome = mkdtempSync(join(tmpdir(), "clawdi-session-command-"));
+	tmpHome = mkdtempSync(join(tmpdir(), "iforge-session-command-"));
 	process.env.HOME = tmpHome;
 	process.env.CLAWDI_API_URL = "http://localhost:8000";
 	seedAuthAndEnv(tmpHome, "codex");

@@ -114,7 +114,7 @@ describe("run command project folder selection", () => {
 					HOME: "/home/clawdi",
 					CLAWDI_RUNTIME_USER: "clawdi",
 					CLAWDI_AUTH_TOKEN: "runtime-auth-token",
-					CLAWDI_EGRESS_SECRET_FILE: "/run/clawdi/secrets/egress-secrets.json",
+					CLAWDI_EGRESS_SECRET_FILE: "/run/iforge/secrets/egress-secrets.json",
 					HTTPS_PROXY: "http://127.0.0.1:19090",
 					CLAWDI_PROVIDER_PLACEHOLDER_TOKEN: "iforge-egress-placeholder",
 				},
@@ -165,9 +165,9 @@ describe("run command project folder selection", () => {
 					PATH: "/home/clawdi/.local/bin:/usr/bin",
 					CLAWDI_RUNTIME_USER: "clawdi",
 					CLAWDI_AUTH_TOKEN: "runtime-auth-token",
-					CLAWDI_EGRESS_SECRET_FILE: "/run/clawdi/secrets/egress-secrets.json",
+					CLAWDI_EGRESS_SECRET_FILE: "/run/iforge/secrets/egress-secrets.json",
 					HTTPS_PROXY: "http://127.0.0.1:19090",
-					SSL_CERT_FILE: "/run/clawdi/egress-scratch/sidecars/test/ca.pem",
+					SSL_CERT_FILE: "/run/iforge/egress-scratch/sidecars/test/ca.pem",
 				},
 			},
 			{
@@ -195,7 +195,7 @@ describe("run command project folder selection", () => {
 		expect(child.env.LOGNAME).toBe("clawdi");
 		expect(child.env.PATH).toBe("/home/clawdi/.local/bin:/usr/bin");
 		expect(child.env.HTTPS_PROXY).toBe("http://127.0.0.1:19090");
-		expect(child.env.SSL_CERT_FILE).toBe("/run/clawdi/egress-scratch/sidecars/test/ca.pem");
+		expect(child.env.SSL_CERT_FILE).toBe("/run/iforge/egress-scratch/sidecars/test/ca.pem");
 		expect(child.env.CLAWDI_AUTH_TOKEN).toBeUndefined();
 		expect(child.env.CLAWDI_EGRESS_SECRET_FILE).toBeUndefined();
 	});
@@ -729,7 +729,7 @@ describe("run command project folder selection", () => {
 		process.env.PATH = `${join(
 			serviceStateRoot,
 			"maintained",
-			"clawdi",
+			"iforge",
 			"bin",
 		)}:/usr/local/bin:/usr/bin`;
 		delete process.env.CLAWDI_AUTH_TOKEN;

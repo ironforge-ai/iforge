@@ -33,7 +33,7 @@ from tests.hosted_runtime_fixtures import (
 
 def test_runtime_secret_values_idempotency_identity_is_stable_and_domain_separated() -> None:
     values = {
-        "secret://clawdi/auth-token": SecretStr("same-value"),
+        "secret://iforge/auth-token": SecretStr("same-value"),
         "secret://runtime/openclaw/gateway-token": SecretStr("gateway-value"),
     }
 
@@ -42,7 +42,7 @@ def test_runtime_secret_values_idempotency_identity_is_stable_and_domain_separat
     changed = runtime_secret_values_idempotency_identity(
         {
             **values,
-            "secret://clawdi/auth-token": SecretStr("different-value"),
+            "secret://iforge/auth-token": SecretStr("different-value"),
         }
     )
 
@@ -68,7 +68,7 @@ def test_hosted_runtime_secret_compare_rejects_unknown_key_version() -> None:
     row = HostedRuntimeSecret(
         id=uuid4(),
         environment_id=uuid4(),
-        secret_ref="secret://clawdi/auth-token",
+        secret_ref="secret://iforge/auth-token",
         encrypted_value=ciphertext,
         nonce=nonce,
         key_version="vault.future",
@@ -77,7 +77,7 @@ def test_hosted_runtime_secret_compare_rejects_unknown_key_version() -> None:
     with pytest.raises(RuntimeError, match="Unsupported hosted runtime secret key version"):
         hosted_runtime_secret_values_changed(
             [row],
-            {"secret://clawdi/auth-token": SecretStr("same-value")},
+            {"secret://iforge/auth-token": SecretStr("same-value")},
         )
 
 
@@ -92,7 +92,7 @@ def test_hosted_runtime_secret_compare_rejects_unknown_key_version() -> None:
 _ADMIN_KEY = "test-hosted-runtime-secrets-admin-secret"
 _ADMIN_AUTH = {"X-Admin-Key": _ADMIN_KEY}
 _CLERK_ISSUER = "https://hosted-runtime-secrets.clerk.example.test"
-_AUTH_TOKEN_REF = "secret://clawdi/auth-token"
+_AUTH_TOKEN_REF = "secret://iforge/auth-token"
 _GATEWAY_TOKEN_REF = "secret://runtime/openclaw/gateway-token"
 _ORIGINAL_SECRET_VALUES = {
     _AUTH_TOKEN_REF: "original-runtime-auth-token",
@@ -463,7 +463,7 @@ def test_really_encrypted_batch_renders_every_secret_when_all_rows_are_readable(
     source = _render_with_secrets(batch, environment_id)
 
     assert (
-        source.secret_values["secret://clawdi/auth-token"] == _READABLE_PLAINTEXTS["runtime-auth"]
+        source.secret_values["secret://iforge/auth-token"] == _READABLE_PLAINTEXTS["runtime-auth"]
     )
 
 

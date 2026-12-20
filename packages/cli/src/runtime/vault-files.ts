@@ -237,7 +237,7 @@ function atomicFile(directory: VaultDirectory, name: string, content: string): v
 		verifyFile(directory, name);
 		return;
 	}
-	const temp = filePath(directory, `.clawdi-${randomUUID()}`);
+	const temp = filePath(directory, `.iforge-${randomUUID()}`);
 	let opened: number | undefined;
 	try {
 		opened = openSync(

@@ -49,19 +49,19 @@ describe("runtime egress env projection", () => {
 				LANG: "C.UTF-8",
 				NODE_OPTIONS: "--inspect",
 				CLAWDI_AUTH_TOKEN: "runtime-auth",
-				CLAWDI_EGRESS_ENV_FILE: "/run/clawdi/egress.env",
-				CLAWDI_EGRESS_PROFILE_BUNDLE: "/run/clawdi/egress-profiles.json",
-				CLAWDI_EGRESS_SECRET_FILE: "/run/clawdi/egress-secrets.json",
+				CLAWDI_EGRESS_ENV_FILE: "/run/iforge/egress.env",
+				CLAWDI_EGRESS_PROFILE_BUNDLE: "/run/iforge/egress-profiles.json",
+				CLAWDI_EGRESS_SECRET_FILE: "/run/iforge/egress-secrets.json",
 				HTTPS_PROXY: "http://proxy.invalid:8080",
 			},
-			{ home: "/run/clawdi/egress-ca" },
+			{ home: "/run/iforge/egress-ca" },
 		);
 
 		expect(env).toEqual({
 			PATH: "/usr/bin",
 			LANG: "C.UTF-8",
-			CLAWDI_EGRESS_ENV_FILE: "/run/clawdi/egress.env",
-			HOME: "/run/clawdi/egress-ca",
+			CLAWDI_EGRESS_ENV_FILE: "/run/iforge/egress.env",
+			HOME: "/run/iforge/egress-ca",
 		});
 	});
 
@@ -69,19 +69,19 @@ describe("runtime egress env projection", () => {
 		const env = buildEgressEngineEnv(
 			{
 				PATH: "/usr/bin",
-				CLAWDI_EGRESS_PROFILE_BUNDLE: "/run/clawdi/egress-profiles.json",
-				CLAWDI_EGRESS_SECRET_FILE: "/run/clawdi/egress-secrets.json",
+				CLAWDI_EGRESS_PROFILE_BUNDLE: "/run/iforge/egress-profiles.json",
+				CLAWDI_EGRESS_SECRET_FILE: "/run/iforge/egress-secrets.json",
 				CLAWDI_EGRESS_ENGINE_BINARY_PATH: "/opt/mitmdump",
 			},
-			{ home: "/run/clawdi/egress-ca" },
+			{ home: "/run/iforge/egress-ca" },
 		);
 
 		expect(env).toEqual({
 			PATH: "/usr/bin",
 			CLAWDI_EGRESS_ENV_FILE: "",
-			CLAWDI_EGRESS_PROFILE_BUNDLE: "/run/clawdi/egress-profiles.json",
-			CLAWDI_EGRESS_SECRET_FILE: "/run/clawdi/egress-secrets.json",
-			HOME: "/run/clawdi/egress-ca",
+			CLAWDI_EGRESS_PROFILE_BUNDLE: "/run/iforge/egress-profiles.json",
+			CLAWDI_EGRESS_SECRET_FILE: "/run/iforge/egress-secrets.json",
+			HOME: "/run/iforge/egress-ca",
 		});
 	});
 });

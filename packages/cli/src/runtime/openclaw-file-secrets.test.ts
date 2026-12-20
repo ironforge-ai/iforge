@@ -43,10 +43,10 @@ describe("OpenClaw file credentials", () => {
 				home,
 			),
 		);
-		const path = first.secrets.providers["clawdi-runtime"].path;
+		const path = first.secrets.providers["iforge-runtime"].path;
 		expect(first.models.providers.clawdi.apiKey).toEqual({
 			source: "file",
-			provider: "clawdi-runtime",
+			provider: "iforge-runtime",
 			id: "/CLAWDI_AI_API_KEY",
 		});
 		expect(JSON.stringify(first)).not.toContain("key-one");
@@ -56,11 +56,11 @@ describe("OpenClaw file credentials", () => {
 		const same = JSON.parse(
 			projectOpenClawProviderFileSecrets(input, { CLAWDI_AI_API_KEY: "key-one" }, home),
 		);
-		expect(same.secrets.providers["clawdi-runtime"].path).toBe(path);
+		expect(same.secrets.providers["iforge-runtime"].path).toBe(path);
 		const next = JSON.parse(
 			projectOpenClawProviderFileSecrets(input, { CLAWDI_AI_API_KEY: "key-two" }, home),
 		);
-		expect(next.secrets.providers["clawdi-runtime"].path).not.toBe(path);
+		expect(next.secrets.providers["iforge-runtime"].path).not.toBe(path);
 		// The old snapshot remains resolvable while a running gateway loads the candidate.
 		expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ CLAWDI_AI_API_KEY: "key-one" });
 		mkdirSync(join(home, ".openclaw"));
@@ -109,7 +109,7 @@ function credentialGeneration(home: string, key: string): { path: string; config
 		{ CLAWDI_AI_API_KEY: key },
 		home,
 	);
-	return { path: JSON.parse(config).secrets.providers["clawdi-runtime"].path, config };
+	return { path: JSON.parse(config).secrets.providers["iforge-runtime"].path, config };
 }
 
 function credentialHome(): string {

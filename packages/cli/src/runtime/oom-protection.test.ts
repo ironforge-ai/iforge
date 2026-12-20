@@ -25,10 +25,10 @@ afterEach(() => {
 
 test("uses the tightest visible ancestor limit rather than host RAM", () => {
 	const files: Record<string, string> = {
-		"/proc/self/cgroup": "0::/system.slice/clawdi-runtime-watch.service\n",
+		"/proc/self/cgroup": "0::/system.slice/iforge-runtime-watch.service\n",
 		"/sys/fs/cgroup/memory.max": String(4 * GIB),
 		"/sys/fs/cgroup/system.slice/memory.max": String(3 * GIB),
-		"/sys/fs/cgroup/system.slice/clawdi-runtime-watch.service/memory.max": "max",
+		"/sys/fs/cgroup/system.slice/iforge-runtime-watch.service/memory.max": "max",
 	};
 	expect(runtimeMemoryBudget((path) => files[path] ?? null, 64 * GIB)).toBe(3 * GIB);
 	files["/sys/fs/cgroup/system.slice/memory.max"] = "invalid";
@@ -60,7 +60,7 @@ test("renders continue policy and the official Hermes memory control", () => {
 	expect(openclaw.join("\n")).not.toContain("Environment=");
 });
 
-test("excludes only recognized Clawdi policy blocks and preserves all other bytes", () => {
+test("excludes only recognized iforge policy blocks and preserves all other bytes", () => {
 	const original = "[Service]\nExecStart=/bin/sleep 30\n";
 	const policy = gatewayOomProtectionLines("hermes", 4 * GIB).join("\n");
 	expect(withoutOomProtection(`${original}${policy}\n`)).toBe(original);
@@ -77,8 +77,16 @@ test("excludes only recognized Clawdi policy blocks and preserves all other byte
 		`${original}${outside}`,
 	);
 	expect(withoutOomProtection(`${original}${policy}`)).toBe(original);
-	const incomplete = `${original}${policy.replace("# EndClawdiOOMProtection", "")}`;
+	const incomplete = `${original}${policy.replace("# EndIforgeOOMProtection", "")}`;
 	expect(withoutOomProtection(incomplete)).toBe(incomplete);
+});
+
+test("the retired OOM frame is not recognised: no legacy reader", () => {
+	const original = "[Service]\nExecStart=/bin/sleep 30\n";
+	const retired = "# ClawdiOOMProtection=v1\nOOMPolicy=continue\n# EndClawdiOOMProtection\n";
+	expect(withoutOomProtection(`${original}${retired}`)).toBe(`${original}${retired}`);
+	expect(platformOomProtectionLines().join("\n")).not.toContain("Clawdi");
+	expect(gatewayOomProtectionLines("hermes", 4 * GIB).join("\n")).not.toContain("Clawdi");
 });
 
 function commitActivation(paths: RuntimePaths, snapshot: SystemdUnitSnapshot): void {

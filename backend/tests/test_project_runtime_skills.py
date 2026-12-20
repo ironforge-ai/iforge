@@ -1136,6 +1136,44 @@ async def test_link_rejects_project_skill_name_outside_native_runtime_contract(
 
 
 @pytest.mark.asyncio
+async def test_project_skill_cannot_shadow_the_managed_iforge_skill(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    seed_user: User,
+    workspace_project: Project,
+    channel_agent,
+):
+    await _make_runtime_renderable(db_session, user=seed_user, agent_id=channel_agent.id)
+    shadow = await _upload_project_skill(
+        client, workspace_project.id, "devops/shadow", local_skill_key="iforge"
+    )
+    assert shadow.status_code == 200, shadow.text
+    ordinary = await _upload_project_skill(
+        client, workspace_project.id, "devops/retired-name", local_skill_key="clawdi"
+    )
+    assert ordinary.status_code == 200, ordinary.text
+    skills = {
+        skill.skill_key: skill
+        for skill in (
+            await db_session.execute(
+                select(Skill).where(Skill.project_id == workspace_project.id, Skill.is_active)
+            )
+        ).scalars()
+    }
+
+    refused = await client.put(
+        f"/v1/agents/{channel_agent.id}/skill-references/{skills['devops/shadow'].id}"
+    )
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == {"code": "runtime_manifest_managed_skill"}
+
+    accepted = await client.put(
+        f"/v1/agents/{channel_agent.id}/skill-references/{skills['devops/retired-name'].id}"
+    )
+    assert accepted.status_code == 202, accepted.text
+
+
+@pytest.mark.asyncio
 async def test_project_skill_limit_blocks_link_and_first_skill_before_mutation(
     client: httpx.AsyncClient,
     db_session: AsyncSession,

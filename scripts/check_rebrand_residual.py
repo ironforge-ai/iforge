@@ -268,7 +268,7 @@ OUT_OF_SCOPE: dict[str, str] = {
     "packages/cli/tsconfig.json": "Compiler configuration; carries no brand token.",
     "tools": "Developer tooling; carries no brand token.",
     "patches": "Upstream package patches (libsignal logging fix #994, D-06); no brand surface.",
-    ".gitignore": "X-1: ignores `.clawdi.env` and the CLI's local broker directory.",
+    ".gitignore": "Ignores `.iforge.env` and the CLI's local broker directory.",
     ".dockerignore": "Build context filter; carries no brand token.",
     "LICENSE": "Upstream copyright notice; a fork does not rewrite it.",
     "packages/cli/LICENSE": "Upstream copyright notice; a fork does not rewrite it.",

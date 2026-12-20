@@ -588,7 +588,7 @@ function bootstrapSecrets(entry: PostizCompanionManifest): Record<string, string
 			email: ADMIN_EMAIL,
 			password: ADMIN_PASSWORD,
 		}),
-		"secret://clawdi/auth-token": RUNTIME_TOKEN,
+		"secret://iforge/auth-token": RUNTIME_TOKEN,
 	};
 }
 

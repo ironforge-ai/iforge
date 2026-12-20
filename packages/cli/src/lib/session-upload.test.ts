@@ -35,10 +35,10 @@ const originalClawdiHome = process.env.CLAWDI_HOME;
 const roots: string[] = [];
 
 beforeEach(() => {
-	const root = mkdtempSync(join(tmpdir(), "clawdi-session-upload-"));
+	const root = mkdtempSync(join(tmpdir(), "iforge-session-upload-"));
 	roots.push(root);
 	process.env.HOME = root;
-	process.env.CLAWDI_HOME = join(root, ".clawdi");
+	process.env.CLAWDI_HOME = join(root, ".iforge");
 });
 
 afterEach(() => {

@@ -1005,7 +1005,7 @@ async def test_malformed_skill_upload_logs_validation_reason(
     response = await client.post(
         f"/v1/projects/{project_id}/skills/upload",
         data={"skill_key": "missing-file"},
-        headers={"User-Agent": "clawdi-cli/test"},
+        headers={"User-Agent": "iforge-cli/test"},
     )
 
     assert response.status_code == 422
@@ -1013,7 +1013,7 @@ async def test_malformed_skill_upload_logs_validation_reason(
     assert any(
         "request_validation_failed" in message
         and "/skills/upload" in message
-        and "clawdi-cli/test" in message
+        and "iforge-cli/test" in message
         and "content_type=" in message
         and "file" in message
         for message in messages

@@ -22,7 +22,7 @@ import { runtimePlatformRootForPath, writeRuntimePlatformFileAtomic } from "./st
 export const runtimeNameSchema = z
 	.string()
 	.regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/)
-	.refine((name) => name !== "clawdi", "Runtime name is reserved.");
+	.refine((name) => name !== "iforge", "Runtime name is reserved.");
 export type RuntimeName = z.infer<typeof runtimeNameSchema>;
 
 export const runtimeServiceNameSchema = z

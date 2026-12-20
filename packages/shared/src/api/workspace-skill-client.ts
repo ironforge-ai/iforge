@@ -94,7 +94,7 @@ export function createWorkspaceSkillClient(options: ApiClientOptions) {
 				path: { deployment_id: readResourceId(id) },
 				header: deploymentMutationHeaders(version, key),
 			};
-			if (mutation.action === "uninstall" && mutation.skillKey === "clawdi")
+			if (mutation.action === "uninstall" && mutation.skillKey === "iforge")
 				throw new ApiClientError(400, "reserved_skill");
 			const result = await transport.read(
 				(init) =>

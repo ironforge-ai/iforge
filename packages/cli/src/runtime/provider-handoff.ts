@@ -101,7 +101,7 @@ export function applyProviderIdentityHandoff(
 					(!!provider.api_key_env && provider.api_key_env !== handoff.envName)
 				: ref?.source !== "env" ||
 					ref.id !== handoff.envName ||
-					!["default", "clawdi-connection"].includes(String(ref.provider)))
+					!["default", "iforge-connection"].includes(String(ref.provider)))
 		)
 			throw new Error("Native credential reference does not match the authorized handoff");
 		assertCurrent();

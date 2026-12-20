@@ -60,7 +60,7 @@ function dispatchCall(overrides: Partial<CompanionDispatchCall> = {}): Companion
 		path_template: "/api/resources",
 		arguments: { path: "/" },
 		jti: "0123456789abcdef",
-		aud: "clawdi-runtime-companion-dispatch",
+		aud: "iforge-runtime-companion-dispatch",
 		exp: NOW_SECONDS + 30,
 		...overrides,
 	};

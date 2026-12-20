@@ -194,7 +194,7 @@ esac
 				npmPrefix: paths.cliNpmPrefix,
 				npmCache: paths.cliNpmCache,
 				activePath: paths.cliManagedBin,
-				activeTarget: join(paths.cliNpmPrefix, "bin", "clawdi"),
+				activeTarget: join(paths.cliNpmPrefix, "bin", "iforge"),
 				version: "0.0.0-stale",
 				verification: {
 					verifiedAt: "2026-07-13T06:00:00.000Z",

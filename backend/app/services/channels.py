@@ -433,7 +433,7 @@ def hash_token(value: str) -> str:
 
 
 def channel_runtime_account_key(account_id: UUID) -> str:
-    return f"clawdi_{account_id.hex}"
+    return f"iforge_{account_id.hex}"
 
 
 def channel_runtime_placeholder_token(
@@ -452,7 +452,7 @@ def channel_runtime_placeholder_token(
     suffix = hashlib.sha256(identity.encode()).hexdigest()[:32]
     if provider == CHANNEL_PROVIDER_TELEGRAM:
         return f"999999999:{suffix}"
-    return f"clawdi_{suffix}"
+    return f"iforge_{suffix}"
 
 
 def verify_hashed_token(raw: str, expected_hash: str) -> bool:

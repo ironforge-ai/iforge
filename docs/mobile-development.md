@@ -1033,7 +1033,7 @@ normally. These live checks, TestFlight privacy validation and store metadata
 inputs remain outstanding; see [mobile store compliance](mobile-store-compliance.md).
 
 The October 3 probe generated both Android and iOS projects in one disposable
-Bun 1.4.2 container with `test.example.clawdi.probe` and `links.example.test`.
+Bun 1.4.2 container with `test.example.iforge.probe` and `links.example.test`.
 Android's application ID/namespace and iOS Debug/Release bundle identifiers
 matched the injected value; associated-domain/intent-filter metadata was present.
 The first Android generation warned that `expo-system-ui` was missing. After

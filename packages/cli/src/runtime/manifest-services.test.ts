@@ -149,9 +149,12 @@ test("preserves pre-cleanup Hermes revisions and managed digests for hosted dash
 	// cannot be reproduced here. Re-recorded for iforge inputs (06.5-14): no iforge host has run
 	// the pre-cleanup argv, so there is no deployed revision to preserve. The gateway revision
 	// was re-recorded again in 06.5-35, when the managed locale heading it hashes became
-	// `## iforge managed locale`; beta tenants are recreated, so no old revision is carried.
+	// `## iforge managed locale`; beta tenants are recreated, so no old revision is carried. It was
+	// re-recorded a third time in 06.5.10-25, when the managed-locale block markers and the OOM
+	// drop-in frame it hashes became iforge; dev and stage tenants are disposable, so again no
+	// deployed revision is preserved.
 	expect(revisions).toEqual({
-		gateway: "1713f52148770fb673d52f4645b84f85",
+		gateway: "53e6b06577f7337600bd372ea15386ab",
 		dashboard: "36c566944ad0b6334c312bc6583d4ba9",
 	});
 	writeRuntimeSystemdState({
@@ -942,8 +945,8 @@ esac
 	test("repairs managed OpenClaw account drift without replacing native siblings or policies", () => {
 		const paths = tempRuntimePaths();
 		const command = join(paths.userHome, ".local", "bin", "openclaw");
-		const accountKey = "clawdi_50000000000040008000000000000005";
-		const tokenEnv = "CLAWDI_CHANNEL_TELEGRAM_CLAWDI_50000000000040008000000000000005_AGENT_TOKEN";
+		const accountKey = "iforge_50000000000040008000000000000005";
+		const tokenEnv = "CLAWDI_CHANNEL_TELEGRAM_IFORGE_50000000000040008000000000000005_AGENT_TOKEN";
 		const tokenRef = `secret://channels/telegram/${accountKey}/placeholder-token`;
 		const managed = {
 			enabled: true,
@@ -1087,7 +1090,7 @@ esac
 			instanceId: "hri_test",
 			generation: 1,
 			issuedAt: "2026-07-01T00:00:00.000Z",
-			workspaceRoot: join(paths.userHome, "clawdi"),
+			workspaceRoot: join(paths.userHome, "iforge"),
 			controlPlane: { apiUrl: "https://cloud-api.example.test" },
 			runtimes: {
 				openclaw: {
@@ -1125,7 +1128,7 @@ esac
 			sourcePath: "inline-test",
 			offline: false,
 			secretValues: {
-				"secret://clawdi/auth-token": "test-token",
+				"secret://iforge/auth-token": "test-token",
 				"secret://runtime/openclaw": "runtime-byok-value",
 				"secret://service/hermes-dashboard": "service-byok-value",
 			},
@@ -1268,7 +1271,7 @@ esac
 		expect(serviceConfig.egressProfileBundlePath).toBeNull();
 
 		expect(existsSync(join(paths.serviceStateRoot, "bin", "hermes"))).toBe(false);
-		expect(existsSync(join(paths.serviceStateRoot, "bin", "clawdi"))).toBe(false);
+		expect(existsSync(join(paths.serviceStateRoot, "bin", "iforge"))).toBe(false);
 		expect(existsSync(join(paths.serviceStateRoot, "bin", ".clawdi-runtime-command-shim"))).toBe(
 			false,
 		);
@@ -1322,7 +1325,7 @@ esac
 			instanceId: "hri_installer_order",
 			generation: 1,
 			issuedAt: "2026-07-01T00:00:00.000Z",
-			workspaceRoot: join(paths.userHome, "clawdi"),
+			workspaceRoot: join(paths.userHome, "iforge"),
 			controlPlane: { apiUrl: "https://cloud-api.example.test" },
 			runtimes: {
 				openclaw: {
@@ -1579,7 +1582,7 @@ esac
 			instanceId: "hri_uninstall",
 			generation: 1,
 			issuedAt: "2026-07-01T00:00:00.000Z",
-			workspaceRoot: join(paths.userHome, "clawdi"),
+			workspaceRoot: join(paths.userHome, "iforge"),
 			controlPlane: { apiUrl: "https://cloud-api.example.test" },
 			runtimes: {
 				openclaw: {
@@ -1678,7 +1681,7 @@ esac
 			instanceId: "hri_no_systemd",
 			generation: 1,
 			issuedAt: "2026-07-01T00:00:00.000Z",
-			workspaceRoot: join(paths.userHome, "clawdi"),
+			workspaceRoot: join(paths.userHome, "iforge"),
 			controlPlane: { apiUrl: "https://cloud-api.example.test" },
 			runtimes: {
 				openclaw: {
@@ -1742,7 +1745,7 @@ cat > '${logPath}'
 			instanceId: "hri_locale_no_systemd",
 			generation: 1,
 			issuedAt: "2026-07-01T00:00:00.000Z",
-			workspaceRoot: join(paths.userHome, "clawdi"),
+			workspaceRoot: join(paths.userHome, "iforge"),
 			controlPlane: { apiUrl: "https://cloud-api.example.test" },
 			locale: { language: "en", timezone: "UTC" },
 			runtimes: {
@@ -1804,7 +1807,7 @@ cat > '${logPath}'
 			instanceId: "hri_install_failure",
 			generation: 1,
 			issuedAt: "2026-07-01T00:00:00.000Z",
-			workspaceRoot: join(paths.userHome, "clawdi"),
+			workspaceRoot: join(paths.userHome, "iforge"),
 			controlPlane: { apiUrl: "https://cloud-api.example.test" },
 			runtimes: {
 				openclaw: {
@@ -1950,7 +1953,7 @@ esac
 			instanceId: "hri_uninstall_failure",
 			generation: 1,
 			issuedAt: "2026-07-01T00:00:00.000Z",
-			workspaceRoot: join(paths.userHome, "clawdi"),
+			workspaceRoot: join(paths.userHome, "iforge"),
 			controlPlane: { apiUrl: "https://cloud-api.example.test" },
 			runtimes: {
 				openclaw: {

@@ -574,7 +574,7 @@ async def test_runtime_observed_endpoint_returns_desired_observed_health(
         live_sync={"enabled": False, "agents": []},
         recovery={"cacheManifest": True, "allowOfflineBoot": True},
         runtimes=_test_runtimes(),
-        mcp={"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}},
+        mcp={"servers": {"iforge": {"command": "iforge", "args": ["mcp"]}}},
         skills={
             "entries": {
                 "clawdi": {"enabled": True, "version": 1},
@@ -758,7 +758,7 @@ async def test_mcp_inventory_exposes_only_proven_user_declarations(
         "servers": [],
     }
 
-    state.mcp = {"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}}
+    state.mcp = {"servers": {"iforge": {"command": "iforge", "args": ["mcp"]}}}
     await db_session.commit()
     platform_only = await client.get(f"/v1/agents/{env_id}/mcp")
     assert platform_only.status_code == 200, platform_only.text
@@ -820,7 +820,7 @@ async def test_mcp_inventory_exposes_only_proven_user_declarations(
 
     state.mcp = {
         "servers": {
-            "clawdi": {"command": "clawdi", "args": ["mcp"]},
+            "iforge": {"command": "iforge", "args": ["mcp"]},
             "unproven": {"command": "private", "args": []},
         }
     }
@@ -834,7 +834,7 @@ async def test_mcp_inventory_exposes_only_proven_user_declarations(
         "servers": [],
     }
 
-    state.mcp = {"servers": {"clawdi": {"command": "other", "args": ["mcp"]}}}
+    state.mcp = {"servers": {"iforge": {"command": "other", "args": ["mcp"]}}}
     await db_session.commit()
     unexpected_reserved_declaration = await client.get(f"/v1/agents/{env_id}/mcp")
     assert unexpected_reserved_declaration.status_code == 200, unexpected_reserved_declaration.text
@@ -844,6 +844,13 @@ async def test_mcp_inventory_exposes_only_proven_user_declarations(
         "availability": "unavailable",
         "servers": [],
     }
+
+    state.mcp = {"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}}
+    await db_session.commit()
+    retired_key = await client.get(f"/v1/agents/{env_id}/mcp")
+    assert retired_key.status_code == 200, retired_key.text
+    assert retired_key.json()["availability"] == "unavailable"
+    assert retired_key.json()["servers"] == []
 
     state.mcp = {"servers": {"malformed": {"url": "https://mcp.example.test"}}}
     await db_session.commit()
@@ -1543,7 +1550,7 @@ async def test_runtime_observed_endpoint_surfaces_supervisor_errors(
             "status": "error",
             "programs": [
                 {
-                    "name": "clawdi-openclaw",
+                    "name": "iforge-openclaw",
                     "state": "FATAL",
                     "status": "error",
                     "description": "Exited too quickly",
@@ -1563,7 +1570,7 @@ async def test_runtime_observed_endpoint_surfaces_supervisor_errors(
     assert payload["health"]["status"] == "error"
     assert "supervisor_error" in payload["health"]["reasons"]
     assert payload["observed"]["diagnostics"]["supervisor"]["programs"][0]["name"] == (
-        "clawdi-openclaw"
+        "iforge-openclaw"
     )
 
 

@@ -33,7 +33,7 @@ describe("agentSkillTargetDir exhaustiveness", () => {
 	// `Record<AgentType, …>`, so adding a member to the AGENT_TYPES tuple
 	// produces NO compile error here. The fallthrough returns null,
 	// `installBuiltinSkill` returns early with no message, and the bundled
-	// `clawdi` skill never lands — MCP tools are then unavailable inside that
+	// `iforge` skill never lands — MCP tools are then unavailable inside that
 	// runtime with no error anywhere. Iterating the tuple converts the whole
 	// class of omission into a failing test, for future agent types too.
 	//

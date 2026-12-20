@@ -21,15 +21,15 @@ describe("runtime impact revisions", () => {
 	test("changes sidecar revision for an addon-only update", () => {
 		const program = {
 			transparentPort: 8080,
-			profileBundlePath: "/run/clawdi/egress/profiles.json",
-			secretFilePath: "/run/clawdi/secrets/egress.json",
+			profileBundlePath: "/run/iforge/egress/profiles.json",
+			secretFilePath: "/run/iforge/secrets/egress.json",
 			engine: {
 				status: "ready" as const,
 				version: "12.2.3",
 				url: "https://downloads.mitmproxy.org/12.2.3/mitmproxy-12.2.3-linux-x86_64.tar.gz",
 				sha256: "a".repeat(64),
-				cacheDir: "/var/cache/clawdi/mitmproxy",
-				binaryPath: "/var/cache/clawdi/mitmproxy/mitmdump",
+				cacheDir: "/var/cache/iforge/mitmproxy",
+				binaryPath: "/var/cache/iforge/mitmproxy/mitmdump",
 			},
 			addonSha256: "b".repeat(64),
 		};

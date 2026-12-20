@@ -4,7 +4,7 @@ import type { RuntimePaths } from "./paths";
 import { runtimeSecretValue } from "./secret-values";
 import { writeRuntimePlatformFileAtomic } from "./state";
 
-export const RUNTIME_AUTH_TOKEN_SECRET_REF = "secret://clawdi/auth-token";
+export const RUNTIME_AUTH_TOKEN_SECRET_REF = "secret://iforge/auth-token";
 
 export function readRuntimeAuthToken(paths: RuntimePaths): string | null {
 	try {

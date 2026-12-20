@@ -1406,12 +1406,12 @@ async def get_agent_mcp_inventory(
 
 def _is_platform_only_mcp(persisted: PersistedHostedRuntimeMcp) -> bool:
     """Recognize the complete canonical built-in declaration, not its id alone."""
-    if set(persisted.servers) != {"clawdi"}:
+    if set(persisted.servers) != {"iforge"}:
         return False
-    server = persisted.servers["clawdi"]
+    server = persisted.servers["iforge"]
     return isinstance(server, HostedRuntimePlatformMcpServer) or (
         isinstance(server, HostedRuntimeStdioMcpServer)
-        and server.command == "clawdi"
+        and server.command == "iforge"
         and server.args == ["mcp"]
     )
 
@@ -4011,7 +4011,7 @@ async def export_owned_session_markdown(
     referenced one of their own sessions or a shared link.
 
     Owner-only path → `public=False`: no `url:` line in the front-matter
-    and `source` is `clawdi-session` instead of `clawdi-shared-session`
+    and `source` is `iforge-session` instead of `iforge-shared-session`
     so the LLM can tell the two apart if it cares.
     """
     bound_env = _bound_env_id(auth)

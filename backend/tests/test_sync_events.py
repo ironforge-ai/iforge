@@ -1235,11 +1235,11 @@ async def test_pending_events_cleared_on_rollback_hook(db_session: AsyncSession)
     from app.services.sync_events import _on_session_rollback
 
     sync_session = db_session.sync_session
-    sync_session.info["_clawdi_pending_sse_events"] = [
+    sync_session.info["_iforge_pending_sse_events"] = [
         (uuid.uuid4(), {"type": "skill_changed", "skill_key": "ghost"}),
     ]
     _on_session_rollback(sync_session)
-    assert "_clawdi_pending_sse_events" not in sync_session.info
+    assert "_iforge_pending_sse_events" not in sync_session.info
 
 
 @pytest.mark.parametrize(

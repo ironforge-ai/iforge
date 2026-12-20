@@ -1,6 +1,6 @@
 # Channel Runtime Manifest
 
-> HISTORICAL / RETIRED - The `clawdi.runtime.yaml` user-file CLI (`runtime
+> HISTORICAL / RETIRED - The `iforge.runtime.yaml` user-file CLI (`runtime
 > plan/apply` and `runtime status --file`) has been removed. See
 > [Managed Runtime](../managed-runtime.md) for Hosted desired-state convergence
 > and [Native Channels Product Model](native-channels-product-model.md) for the
@@ -24,7 +24,7 @@ What existed at retirement:
   process.
 - Core Hosted manifests carry the controller-selected AI Provider binding and
   the runtime reconciler projects it into Hermes or OpenClaw native config.
-- `iforge runtime plan/status/apply` reads `clawdi.runtime.yaml`, creates or
+- `iforge runtime plan/status/apply` reads `iforge.runtime.yaml`, creates or
   reuses private channel accounts, links accessible bots to agents, emits pair
   codes, and writes enabled runtime outputs with private file permissions.
 
@@ -41,7 +41,7 @@ Still intentionally out of scope for this baseline:
 
 ## Decision
 
-Add a `clawdi.runtime.yaml` manifest with a `channels` section. The manifest is
+Add a `iforge.runtime.yaml` manifest with a `channels` section. The manifest is
 the user CLI surface for channel runtime configuration. It composes existing
 user APIs; it does not add admin behavior to the CLI.
 
@@ -145,7 +145,7 @@ outputs:
 
 ## Apply Behavior
 
-`iforge runtime apply -f clawdi.runtime.yaml` should:
+`iforge runtime apply -f iforge.runtime.yaml` should:
 
 1. Parse and validate the manifest.
 2. Resolve all provider token and secret env refs.
@@ -340,10 +340,10 @@ Link. A real live-account message drill has not been executed.
 ## CLI Commands
 
 ```bash
-iforge runtime plan -f clawdi.runtime.yaml
-iforge runtime apply -f clawdi.runtime.yaml
-iforge runtime apply -f clawdi.runtime.yaml --dry-run --json
-iforge runtime status -f clawdi.runtime.yaml --json
+iforge runtime plan -f iforge.runtime.yaml
+iforge runtime apply -f iforge.runtime.yaml
+iforge runtime apply -f iforge.runtime.yaml --dry-run --json
+iforge runtime status -f iforge.runtime.yaml --json
 ```
 
 Command boundaries:
@@ -417,7 +417,7 @@ boundary.
 
 ## Implementation Plan
 
-1. Add parser and validator for `clawdi.runtime.yaml`.
+1. Add parser and validator for `iforge.runtime.yaml`.
 2. Add `iforge runtime plan/apply/status`.
 3. Implement idempotent account and link reconciliation through user APIs.
 4. Implement dotenv projection with private atomic writes.

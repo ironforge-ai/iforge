@@ -3852,7 +3852,9 @@ async def test_control_plane_list_hides_historical_credentials_and_unlink_revoke
     account = await db_session.get(ChannelAccount, UUID(account_id))
     assert account is not None
     # Seed historical persisted state without reopening tenant-credential admission.
-    await load_or_create_whatsapp_auth_cert(db_session, account=account)
+    created_cert = await load_or_create_whatsapp_auth_cert(db_session, account=account)
+    loaded_cert = await load_or_create_whatsapp_auth_cert(db_session, account=account)
+    assert (created_cert.issuer, loaded_cert.issuer) == ("iforge", "iforge")
     first = await mint_whatsapp_agent_credential(
         db_session,
         account=account,

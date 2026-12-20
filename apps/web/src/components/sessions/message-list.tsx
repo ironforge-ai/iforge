@@ -175,7 +175,7 @@ function MessageBlock({
 				) : null}
 
 				{/* `wrap-anywhere` (overflow-wrap: anywhere) lets long unbroken runs
-				    — typically inline `<code>` like `clawdi.memory_search({...})` —
+				    — typically inline `<code>` like `iforge.memory_search({...})` —
 				    wrap inside the flex column instead of pushing the page wider
 				    than the viewport. Affects min-content sizing too, so the
 				    enclosing flex chain shrinks correctly on narrow screens.

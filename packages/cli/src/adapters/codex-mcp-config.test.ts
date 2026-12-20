@@ -6,8 +6,8 @@ import { ensureCodexMcpServer, removeCodexMcpServer } from "./codex-mcp-config";
 
 const invocation = {
 	command: "/home/test/.bun/bin/node",
-	args: ["/home/test/.local/lib/clawdi/bin/clawdi.mjs", "mcp"],
-	entryPath: "/home/test/.local/lib/clawdi/bin/clawdi.mjs",
+	args: ["/home/test/.local/lib/iforge/bin/iforge.mjs", "mcp"],
+	entryPath: "/home/test/.local/lib/iforge/bin/iforge.mjs",
 };
 
 let root = "";

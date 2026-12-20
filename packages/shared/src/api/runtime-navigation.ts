@@ -82,7 +82,7 @@ export function resolveRuntimeUiCredentials(
 }
 
 /** Hosted's reserved one-time redeem route; Files ForwardAuth consumes it before FileBrowser. */
-const FILES_HANDOFF_PATH = "/__clawdi/files/handoff";
+const FILES_HANDOFF_PATH = "/__iforge/files/handoff";
 
 /** Accepts only a single-code redeem URL on the reviewed Files origin for the current version. */
 export function resolveFilesHandoff(

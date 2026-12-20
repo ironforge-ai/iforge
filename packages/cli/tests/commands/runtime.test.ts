@@ -15,7 +15,7 @@ describe("runtime sidecar egress logging", () => {
 		expect(
 			buildMitmdumpArgs({
 				transparentPort: 25_080,
-				caDir: "/run/clawdi/egress/ca",
+				caDir: "/run/iforge/egress/ca",
 				addonPath: "/opt/clawdi/egress-addon.py",
 			}),
 		).toEqual([
@@ -26,7 +26,7 @@ describe("runtime sidecar egress logging", () => {
 			"--listen-port",
 			"25080",
 			"--set",
-			"confdir=/run/clawdi/egress/ca",
+			"confdir=/run/iforge/egress/ca",
 			"--set",
 			"stream_large_bodies=1",
 			"--set",

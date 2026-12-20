@@ -538,7 +538,7 @@ async def test_session_batch_clamps_negative_duration_and_logs_user_agent(
     r = await client.post(
         "/v1/sessions/batch",
         json=payload,
-        headers={"user-agent": "clawdi-cli/1.2.3-test"},
+        headers={"user-agent": "iforge-cli/1.2.3-test"},
     )
 
     assert r.status_code == 200, r.text
@@ -558,7 +558,7 @@ async def test_session_batch_clamps_negative_duration_and_logs_user_agent(
         and record.getMessage().startswith("session_batch_duration_clamped")
     ]
     assert len(clamp_logs) == 1
-    assert "user_agent='clawdi-cli/1.2.3-test'" in clamp_logs[0]
+    assert "user_agent='iforge-cli/1.2.3-test'" in clamp_logs[0]
     assert "count=1" in clamp_logs[0]
     assert "sess-clock-skew" in clamp_logs[0]
 

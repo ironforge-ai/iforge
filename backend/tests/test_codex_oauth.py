@@ -38,6 +38,22 @@ async def test_device_authorization_preserves_retry_after() -> None:
 
 
 @pytest.mark.asyncio
+async def test_device_authorization_presents_the_iforge_client_identity() -> None:
+    seen: list[httpx.Headers] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers)
+        return httpx.Response(429, headers={"Retry-After": "1"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(CodexOAuthUpstreamError):
+            await start_device_authorization(client, "client-id")
+
+    assert seen[0]["user-agent"] == "iforge"
+    assert seen[0]["originator"] == "iforge"
+
+
+@pytest.mark.asyncio
 async def test_device_poll_treats_openai_pending_response_as_pending() -> None:
     async def handler(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == CODEX_DEVICE_TOKEN_URL

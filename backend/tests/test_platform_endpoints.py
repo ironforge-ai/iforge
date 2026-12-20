@@ -54,7 +54,7 @@ _TEST_HOSTED_INTEGRATIONS_CLI_PACKAGE_SPEC = "@iforge/cli@1.2.5-test"
 _TEST_LOCALE = {"language": "en", "timezone": "America/Los_Angeles"}
 _TEST_SYSTEM = {}
 _TEST_SECRET_VALUES = {
-    "secret://clawdi/auth-token": "runtime-auth-token-test",
+    "secret://iforge/auth-token": "runtime-auth-token-test",
     "secret://runtime/openclaw/gateway-token": "openclaw-gateway-token-test",
 }
 _TEST_HERMES_DASHBOARD_AUTH = {
@@ -163,7 +163,7 @@ def _runtime_payload(agent_id: uuid.UUID) -> dict[str, object]:
             ],
         },
         "recovery": {"cacheManifest": True, "allowOfflineBoot": True},
-        "mcp": {"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}},
+        "mcp": {"servers": {"iforge": {"command": "iforge", "args": ["mcp"]}}},
         "skills": {"entries": {"clawdi": {"enabled": True, "version": 1}}},
         "tools": _TEST_TOOLS,
         "secretValues": dict(_TEST_SECRET_VALUES),
@@ -403,7 +403,7 @@ async def test_platform_clerk_owner_full_lifecycle_and_audit(
     assert runtime.json()["environment_id"] == str(agent_id)
     runtime_state = await db_session.get(HostedRuntimeState, agent_id)
     assert runtime_state is not None
-    assert runtime_state.mcp == {"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}}
+    assert runtime_state.mcp == {"servers": {"iforge": {"command": "iforge", "args": ["mcp"]}}}
     assert runtime_state.skills == {"entries": {"clawdi": {"enabled": True, "version": 1}}}
     assert runtime_state.tools == _TEST_TOOLS
 
@@ -749,6 +749,48 @@ async def test_platform_runtime_state_cli_package_spec_is_the_scoped_iforge_pack
         f"/v1/platform/agents/{agent_id}/runtime-state",
         headers=_headers("cli-spec-scoped"),
         json={**body, "cli_package_spec": "@iforge/cli@1.2.3"},
+    )
+    assert accepted.status_code == 200, accepted.text
+
+
+@pytest.mark.asyncio
+async def test_platform_runtime_state_refuses_the_retired_platform_mcp_discriminator(
+    platform_client,
+    db_session,
+    seed_user,
+):
+    owner = _clerk_owner(seed_user)
+    agent_id = uuid.uuid4()
+    provider_id = CANONICAL_CODEX_TOOL_PROVIDER_ID
+    await ensure_canonical_codex_tool_provider(db_session, seed_user)
+    created = await _create_platform_agent(
+        platform_client,
+        owner,
+        agent_id,
+        key="platform-mcp-agent-create",
+    )
+    assert created.status_code == 200, created.text
+
+    body = _runtime_body(owner, agent_id, provider_id=provider_id)
+    platform_server = {
+        "platform": "clawdi",
+        "transport": "streamable-http",
+        "headers": {},
+    }
+    retired = await platform_client.put(
+        f"/v1/platform/agents/{agent_id}/runtime-state",
+        headers=_headers("platform-mcp-retired"),
+        json={**body, "mcp": {"servers": {"iforge": platform_server}}},
+    )
+    assert retired.status_code == 422, retired.text
+
+    accepted = await platform_client.put(
+        f"/v1/platform/agents/{agent_id}/runtime-state",
+        headers=_headers("platform-mcp-canonical"),
+        json={
+            **body,
+            "mcp": {"servers": {"iforge": {**platform_server, "platform": "iforge"}}},
+        },
     )
     assert accepted.status_code == 200, accepted.text
 

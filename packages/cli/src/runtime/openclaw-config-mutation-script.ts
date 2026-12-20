@@ -51,7 +51,7 @@ const applyMergePatch = (target, source, path = []) => {
 const applyChannelPatch = (draft) => {
   const desired = structuredClone(patch);
   const channels = {};
-  const logicalCredential = (ref) => ref?.source === "file" && ref.provider === "clawdi-runtime" &&
+  const logicalCredential = (ref) => ref?.source === "file" && ref.provider === "iforge-runtime" &&
     typeof ref.id === "string" && ref.id.startsWith("/") && /^[A-Za-z_][A-Za-z0-9_]*$/.test(ref.id.slice(1))
     ? { source: "env", provider: "default", id: ref.id.slice(1) } : ref;
   for (const provider of ["telegram", "discord", "whatsapp"]) {

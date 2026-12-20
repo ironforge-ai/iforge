@@ -69,6 +69,11 @@ SOURCES: tuple[str, ...] = ("clawdi-fork", "iforge-hosted", "runtime-image", "li
 MATCHES: tuple[str, ...] = ("fixed", "regex")
 DECISIONS: tuple[str, ...] = ("rename", "keep", "defer")
 RENAME_OWNERS: tuple[str, ...] = ("06.5.10", "06.5.9", "06.5.11", "06.5.11.1")
+# A phase listed here has closed, so a rename row it owns must be done. The 06.5.10 verification
+# found 39 such rows open while every checker was green: the checkers prove a row's callers and a
+# done row's absence, never that every rename row got done. A later phase appends itself when it
+# closes.
+CLOSED_OWNERS: tuple[str, ...] = ("06.5.10",)
 DEFER_OWNER = "06.6"
 KEEP_OWNER = "-"
 # D-08 upstream-owned, D-14 history, D-06 (c) generated. These are the only reasons a name
@@ -284,6 +289,19 @@ def _is_verifiable(row: Row) -> bool:
 
 def _fail(row: Row, message: str) -> InventoryError:
     return InventoryError(f"{row['row_id']}: {message}")
+
+
+def _check_closed_owner(row: Row) -> None:
+    """A rename row owned by a closed phase must be done: the phase can no longer land it."""
+    if row["decision"] != "rename" or row["owner"] not in CLOSED_OWNERS:
+        return
+    if row["status"] != "done":
+        raise _fail(
+            row,
+            f"rename row is {row['status']} but its owner {row['owner']} is closed "
+            f"(CLOSED_OWNERS); land the rename and mark the row done, or re-own the row to an "
+            "open phase with a reason in its notes",
+        )
 
 
 def _split(value: str) -> list[str]:
@@ -719,6 +737,7 @@ def validate_inventory(
     seen: set[str] = set()
     for row in rows:
         validate_row(row)
+        _check_closed_owner(row)
         if row["row_id"] in seen:
             raise _fail(row, "row_id is duplicated")
         seen.add(row["row_id"])

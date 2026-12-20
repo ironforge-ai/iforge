@@ -1910,7 +1910,7 @@ describe("daemon startup Agent lookup", () => {
 		}) => Promise<void>,
 		options: { profilesSupported?: boolean } = {},
 	): Promise<void> {
-		const root = mkdtempSync(join(tmpdir(), "clawdi-daemon-startup-"));
+		const root = mkdtempSync(join(tmpdir(), "iforge-daemon-startup-"));
 		const originalFetch = globalThis.fetch;
 		const originalStderrWrite = process.stderr.write;
 		const originalHome = process.env.CLAWDI_HOME;

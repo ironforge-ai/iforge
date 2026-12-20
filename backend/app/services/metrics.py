@@ -20,20 +20,20 @@ registry = CollectorRegistry()
 logger = logging.getLogger(__name__)
 
 http_requests = Counter(
-    "clawdi_backend_http_requests_total",
+    "iforge_backend_http_requests_total",
     "API requests by bounded route group and response class",
     ["route_group", "method", "status_class"],
     registry=registry,
 )
 http_request_duration = Histogram(
-    "clawdi_backend_http_request_duration_seconds",
+    "iforge_backend_http_request_duration_seconds",
     "Time to response headers (streams exclude stream lifetime)",
     ["route_group", "method"],
     buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30),
     registry=registry,
 )
 connector_auth_failures = Counter(
-    "clawdi_backend_connector_auth_failures_total",
+    "iforge_backend_connector_auth_failures_total",
     "Connector provider authentication failures, including degraded reads",
     registry=registry,
 )
@@ -63,7 +63,7 @@ def record_api_response(route_group: str, method: str, status_code: int, duratio
 
 
 authenticated_requests = Counter(
-    "clawdi_backend_authenticated_requests_total",
+    "iforge_backend_authenticated_requests_total",
     "Authenticated requests by credential kind",
     ["kind", "surface"],
     registry=registry,
@@ -186,55 +186,55 @@ companion_billing_reconcile_mismatches = Counter(
     registry=registry,
 )
 event_loop_lag = Histogram(
-    "clawdi_backend_event_loop_lag_seconds",
+    "iforge_backend_event_loop_lag_seconds",
     "Delay beyond the backend event loop's one-second sampling interval",
     buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5),
     registry=registry,
 )
 db_query_duration = Histogram(
-    "clawdi_backend_db_query_duration_seconds",
+    "iforge_backend_db_query_duration_seconds",
     "Time spent executing backend database statements",
     buckets=(0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5),
     registry=registry,
 )
 db_connection_hold_duration = Histogram(
-    "clawdi_backend_db_connection_hold_duration_seconds",
+    "iforge_backend_db_connection_hold_duration_seconds",
     "Time backend database connections remain checked out",
     buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15, 60),
     registry=registry,
 )
 db_pool_checked_out = Gauge(
-    "clawdi_backend_db_pool_checked_out",
+    "iforge_backend_db_pool_checked_out",
     "Number of backend database connections currently checked out",
     multiprocess_mode="livesum",
     registry=registry,
 )
 db_pool_timeouts = Counter(
-    "clawdi_backend_db_pool_timeouts_total",
+    "iforge_backend_db_pool_timeouts_total",
     "Requests rejected because the backend database pool was exhausted",
     registry=registry,
 )
 db_control_lock_timeouts = Counter(
-    "clawdi_backend_db_control_lock_timeouts_total",
+    "iforge_backend_db_control_lock_timeouts_total",
     "Control requests rejected because PostgreSQL could not acquire a lock in time",
     registry=registry,
 )
 embedding_in_flight = Gauge(
-    "clawdi_backend_embedding_in_flight",
+    "iforge_backend_embedding_in_flight",
     "Embedding requests currently executing or waiting on the configured backend",
     ["backend"],
     multiprocess_mode="livesum",
     registry=registry,
 )
 embedding_duration = Histogram(
-    "clawdi_backend_embedding_duration_seconds",
+    "iforge_backend_embedding_duration_seconds",
     "End-to-end embedding request latency by backend and outcome",
     ["backend", "outcome"],
     buckets=(0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 15, 30),
     registry=registry,
 )
 embedding_rejections = Counter(
-    "clawdi_backend_embedding_rejections_total",
+    "iforge_backend_embedding_rejections_total",
     "Embedding requests rejected before inference",
     ["backend", "reason"],
     registry=registry,

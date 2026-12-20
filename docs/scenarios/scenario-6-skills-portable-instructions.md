@@ -136,7 +136,7 @@ iforge skills apply --agent codex
 ## Per-Project Skill Configuration
 
 ```json
-// .clawdi/skills.json in project root
+// .iforge/skills.json in project root
 {
   "skills": ["github-workflow", "composio"],
   "exclude": ["web-search"]

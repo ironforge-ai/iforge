@@ -17,8 +17,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-ENTRY_ID = "clawdi-native-api-key"
-SOURCE = "manual:clawdi-native-api-key"
+ENTRY_ID = "iforge-native-api-key"
+SOURCE = "manual:iforge-native-api-key"
 LABEL = "iforge BYOK"
 PROVIDER_ID = re.compile(r"^[a-z][a-z0-9-]{0,119}$")
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { ApiClient } from "./api-client";
+import { getCliVersion } from "./version";
 
 const originalFetch = globalThis.fetch;
 
@@ -19,6 +20,27 @@ describe("ApiClient.uploadSkill", () => {
 				".system.tar.gz",
 			),
 		).rejects.toThrow("Invalid skill_key (length=7, components=1, reason=invalid_component_start)");
+	});
+});
+
+describe("outbound identity", () => {
+	it("sends User-Agent iforge-cli/<version> and never the retired clawdi-cli identity", async () => {
+		const agents: Array<string | null> = [];
+		globalThis.fetch = Object.assign(
+			async (_request: RequestInfo | URL, init?: RequestInit) => {
+				const request = _request instanceof Request ? _request : new Request(_request, init);
+				agents.push(request.headers.get("user-agent"));
+				return Response.json({ status: "uploaded", content_hash: "hash" });
+			},
+			{ preconnect: originalFetch.preconnect },
+		);
+		await new ApiClient({ requireAuth: false }).uploadSessionContent(
+			"session",
+			Buffer.from("x"),
+			"session.json",
+			{ environmentId: "agent", expectedContentHash: "hash" },
+		);
+		expect(agents).toEqual([`iforge-cli/${getCliVersion()}`]);
 	});
 });
 

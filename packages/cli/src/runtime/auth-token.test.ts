@@ -11,6 +11,14 @@ describe("runtime credential reads", () => {
 		expect(readRuntimeCredential({})).toBeNull();
 	});
 
+	test("resolves the iforge ref and fails closed on the retired one", () => {
+		expect(RUNTIME_AUTH_TOKEN_SECRET_REF).toBe("secret://iforge/auth-token");
+		expect(readRuntimeCredential({ "secret://iforge/auth-token": "runtime-token" })).toBe(
+			"runtime-token",
+		);
+		expect(readRuntimeCredential({ "secret://clawdi/auth-token": "retired-token" })).toBeNull();
+	});
+
 	test("does not accept ambient or legacy secret aliases", () => {
 		expect(
 			readRuntimeCredential({

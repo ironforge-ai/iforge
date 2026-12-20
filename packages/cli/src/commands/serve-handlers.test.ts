@@ -252,7 +252,7 @@ describe("daemon install activation failure", () => {
 		const originalPath = process.env.PATH;
 		const originalToken = process.env.CLAWDI_AUTH_TOKEN;
 		const originalArgv1 = process.argv[1];
-		const tmpHome = mkdtempSync(join(tmpdir(), "clawdi-daemon-install-failure-"));
+		const tmpHome = mkdtempSync(join(tmpdir(), "iforge-daemon-install-failure-"));
 		const stubBin = join(tmpHome, "bin");
 		const fakeEntry = join(tmpHome, "clawdi-bin");
 		const unit = join(tmpHome, ".config", "systemd", "user", daemonUnitFileName());
@@ -360,7 +360,7 @@ describe("full control RPC handler surface", () => {
 		const originalToken = process.env.CLAWDI_AUTH_TOKEN;
 		const originalFetch = globalThis.fetch;
 		const tmpHome = mkdtempSync(join(tmpdir(), "clawdi-rpc-auth-"));
-		process.env.CLAWDI_HOME = join(tmpHome, ".clawdi");
+		process.env.CLAWDI_HOME = join(tmpHome, ".iforge");
 		delete process.env.CLAWDI_AUTH_TOKEN;
 		globalThis.fetch = Object.assign(async () => new Response("", { status: 401 }), {
 			preconnect: originalFetch.preconnect,
@@ -398,7 +398,7 @@ describe("full control RPC handler surface", () => {
 		const originalToken = process.env.CLAWDI_AUTH_TOKEN;
 		const originalFetch = globalThis.fetch;
 		const tmpHome = mkdtempSync(join(tmpdir(), "clawdi-rpc-auth-binding-"));
-		process.env.CLAWDI_HOME = join(tmpHome, ".clawdi");
+		process.env.CLAWDI_HOME = join(tmpHome, ".iforge");
 		delete process.env.CLAWDI_AUTH_TOKEN;
 		const requests: Request[] = [];
 		globalThis.fetch = Object.assign(
@@ -446,7 +446,7 @@ describe("full control RPC handler surface", () => {
 		const originalClawdiHome = process.env.CLAWDI_HOME;
 		const originalToken = process.env.CLAWDI_AUTH_TOKEN;
 		const tmpHome = mkdtempSync(join(tmpdir(), "clawdi-rpc-auth-replace-"));
-		process.env.CLAWDI_HOME = join(tmpHome, ".clawdi");
+		process.env.CLAWDI_HOME = join(tmpHome, ".iforge");
 		delete process.env.CLAWDI_AUTH_TOKEN;
 		try {
 			const [{ createControlRpcHandlers }, { setAuth }] = await Promise.all([
@@ -478,7 +478,7 @@ describe("full control RPC handler surface", () => {
 		const originalToken = process.env.CLAWDI_AUTH_TOKEN;
 		const originalFetch = globalThis.fetch;
 		const tmpHome = mkdtempSync(join(tmpdir(), "clawdi-rpc-device-"));
-		process.env.CLAWDI_HOME = join(tmpHome, ".clawdi");
+		process.env.CLAWDI_HOME = join(tmpHome, ".iforge");
 		delete process.env.CLAWDI_AUTH_TOKEN;
 		let tokenCalls = 0;
 		let tokenError = "authorization_pending";
@@ -589,7 +589,7 @@ describe("full control RPC handler surface", () => {
 		const originalToken = process.env.CLAWDI_AUTH_TOKEN;
 		const originalFetch = globalThis.fetch;
 		const tmpHome = mkdtempSync(join(tmpdir(), "clawdi-rpc-oauth-complete-"));
-		process.env.CLAWDI_HOME = join(tmpHome, ".clawdi");
+		process.env.CLAWDI_HOME = join(tmpHome, ".iforge");
 		delete process.env.CLAWDI_AUTH_TOKEN;
 		try {
 			const [{ createControlRpcHandlers }, config] = await Promise.all([
@@ -700,7 +700,7 @@ describe("full control RPC handler surface", () => {
 describe("daemon HTTP RPC listener safety", () => {
 	it("does not create or open the control RPC listener in hosted mode", async () => {
 		const originalRuntimeMode = process.env.CLAWDI_RUNTIME_MODE;
-		const root = mkdtempSync(join(tmpdir(), "clawdi-hosted-rpc-disabled-"));
+		const root = mkdtempSync(join(tmpdir(), "iforge-hosted-rpc-disabled-"));
 		const controlDir = join(root, "control");
 		const abort = new AbortController();
 		process.env.CLAWDI_RUNTIME_MODE = "hosted";
@@ -756,7 +756,7 @@ describe("daemon HTTP RPC listener safety", () => {
 		const originalHome = process.env.CLAWDI_HOME;
 		const originalToken = process.env.CLAWDI_AUTH_TOKEN;
 		const tmpHome = mkdtempSync(join(tmpdir(), "clawdi-rpc-listen-"));
-		process.env.CLAWDI_HOME = join(tmpHome, ".clawdi");
+		process.env.CLAWDI_HOME = join(tmpHome, ".iforge");
 		delete process.env.CLAWDI_AUTH_TOKEN;
 		try {
 			const { serve } = await import("./serve");

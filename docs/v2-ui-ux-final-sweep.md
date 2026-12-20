@@ -10,7 +10,7 @@ after the last full visual pass.
   (`/v2`, `/me`) and cloud-api (`/v1`) responses — the same host-stub pattern as
   `apps/web/e2e/hosted-{smoke,billing,openclaw,channels,rail-nav}.pw.ts` — so every surface and state (empty, loading,
   error, populated, gated) renders deterministically. 40 surfaces × light+dark
-  captured. Screenshots live at `~/clawdi-ui-screenshots/v2-final-sweep/`
+  captured. Screenshots live at `~/iforge-ui-screenshots/v2-final-sweep/`
   (referenced by filename below; **not committed** per repo policy).
 - **Contract:** `DESIGN.md` (Collections section is binding). Code cross-checks in
   `apps/web/src/hosted/**`.

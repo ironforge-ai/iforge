@@ -299,7 +299,7 @@ TEST_HOSTED_INTEGRATIONS_CLI_PACKAGE_SPEC = "@iforge/cli@1.2.5-test"
     ("secret_ref", "accepted"),
     [
         ("secret://provider.default.apiKey", True),
-        ("secret://clawdi/auth-token", True),
+        ("secret://iforge/auth-token", True),
         ("secret://", False),
         ("env://", False),
         ("env://INVALID-NAME", False),
@@ -382,19 +382,21 @@ def test_hosted_mcp_accepts_public_literals_and_secret_ref_credentials() -> None
 
 def test_hosted_platform_mcp_keeps_secret_ref_header_boundary() -> None:
     server = {
-        "platform": "clawdi",
+        "platform": "iforge",
         "transport": "streamable-http",
         "headers": {
             "Authorization": {
-                "secretRef": "secret://clawdi/auth-token",
+                "secretRef": "secret://iforge/auth-token",
                 "prefix": "Bearer ",
             }
         },
     }
-    HostedRuntimeMcp.model_validate({"servers": {"clawdi": server}})
+    HostedRuntimeMcp.model_validate({"servers": {"iforge": server}})
     server["headers"] = {"Authorization": "literal-token"}
     with pytest.raises(ValidationError, match="must use secretRef"):
-        HostedRuntimeMcp.model_validate({"servers": {"clawdi": server}})
+        HostedRuntimeMcp.model_validate({"servers": {"iforge": server}})
+    with pytest.raises(ValidationError):
+        HostedRuntimeMcp.model_validate({"servers": {"iforge": {**server, "platform": "clawdi"}}})
 
 
 async def _create_bundle_runtime(admin_client, db_session, seed_user):
@@ -1766,7 +1768,7 @@ async def test_admin_runtime_state_binds_and_advances_apply_generation_at_same_c
             "generation": 4,
             "cli_package_spec": "@iforge/cli@1.2.4-test",
             "runtimes": checkpoint_runtimes,
-            "mcp": {"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}},
+            "mcp": {"servers": {"iforge": {"command": "iforge", "args": ["mcp"]}}},
             "skills": {"entries": {"clawdi": {"enabled": True, "version": 2}}},
         },
     )
@@ -1778,7 +1780,7 @@ async def test_admin_runtime_state_binds_and_advances_apply_generation_at_same_c
     assert state.apply_generation == 3
     assert state.cli_package_spec == "@iforge/cli@1.2.4-test"
     assert state.runtimes["openclaw"]["primary_model"]["model"] == "gpt-checkpoint-next"
-    assert state.mcp == {"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}}
+    assert state.mcp == {"servers": {"iforge": {"command": "iforge", "args": ["mcp"]}}}
     assert state.skills == {"entries": {"clawdi": {"enabled": True, "version": 2}}}
 
 
@@ -3413,7 +3415,7 @@ async def test_admin_runtime_state_clears_optional_state(
         cli_package_spec=TEST_HOSTED_INTEGRATIONS_CLI_PACKAGE_SPEC,
         egress_engine=TEST_EGRESS_ENGINE_PIN,
         egress_profiles=TEST_EGRESS_PROFILES,
-        mcp={"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}},
+        mcp={"servers": {"iforge": {"command": "iforge", "args": ["mcp"]}}},
         skills={"entries": {"clawdi": {"enabled": True, "version": 1}}},
         tools={**TEST_CODEX_TOOLS, "catalog": "clawdi-default"},
     )
@@ -3457,7 +3459,7 @@ async def test_equal_generation_optional_state_clear_is_material_conflict(
         cli_package_spec=TEST_HOSTED_INTEGRATIONS_CLI_PACKAGE_SPEC,
         egress_engine=TEST_EGRESS_ENGINE_PIN,
         egress_profiles=TEST_EGRESS_PROFILES,
-        mcp={"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}},
+        mcp={"servers": {"iforge": {"command": "iforge", "args": ["mcp"]}}},
         skills={"entries": {"clawdi": {"enabled": True, "version": 1}}},
         tools={**TEST_CODEX_TOOLS, "catalog": "clawdi-default"},
     )
@@ -3477,7 +3479,7 @@ async def test_equal_generation_optional_state_clear_is_material_conflict(
     assert state.generation == 7
     assert state.egress_engine == TEST_EGRESS_ENGINE_PIN
     assert state.egress_profiles == TEST_EGRESS_PROFILES
-    assert state.mcp == {"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}}
+    assert state.mcp == {"servers": {"iforge": {"command": "iforge", "args": ["mcp"]}}}
     assert state.skills == {"entries": {"clawdi": {"enabled": True, "version": 1}}}
     assert state.tools == {**TEST_CODEX_TOOLS, "catalog": "clawdi-default"}
 
@@ -3521,7 +3523,7 @@ async def test_runtime_manifest_projects_mcp_skills_and_tools_desired_state(
         admin_client,
         str(env.id),
         cli_package_spec=TEST_HOSTED_INTEGRATIONS_CLI_PACKAGE_SPEC,
-        mcp={"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}},
+        mcp={"servers": {"iforge": {"command": "iforge", "args": ["mcp"]}}},
         skills={"entries": {"clawdi": {"enabled": True, "version": 1}}},
         tools={
             **TEST_CODEX_TOOLS,
@@ -3537,7 +3539,7 @@ async def test_runtime_manifest_projects_mcp_skills_and_tools_desired_state(
 
     assert response.status_code == 200, response.text
     manifest = response.json()["manifest"]
-    assert manifest["mcp"] == {"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}}
+    assert manifest["mcp"] == {"servers": {"iforge": {"command": "iforge", "args": ["mcp"]}}}
     assert manifest["skills"] == {"entries": {"clawdi": {"enabled": True, "version": 1}}}
     assert manifest["tools"] == {
         "catalog": "clawdi-default",
@@ -4117,7 +4119,7 @@ async def test_admin_runtime_state_rejects_removed_bridge_field(
                 }
             },
         ),
-        ("mcp", {"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"], "token": "secret"}}}),
+        ("mcp", {"servers": {"iforge": {"command": "iforge", "args": ["mcp"], "token": "secret"}}}),
         ("mcp", {"servers": {"bad name": {"command": "clawdi", "args": ["mcp"]}}}),
         (
             "mcp",
@@ -4721,7 +4723,7 @@ async def test_runtime_manifest_keeps_historical_reserved_plugin_inert(
     assert state is not None
     state.mcp = {
         "servers": {
-            "clawdi": {"command": "clawdi", "args": ["mcp"]},
+            "iforge": {"command": "iforge", "args": ["mcp"]},
             "workspace-tools": {"command": "node", "args": ["workspace-tools.js"]},
         }
     }
@@ -4745,13 +4747,13 @@ async def test_runtime_manifest_keeps_historical_reserved_plugin_inert(
     db_session.add(
         PluginCatalogEntry(
             snapshot_revision=catalog_revision,
-            name="clawdi",
+            name="iforge",
             version="1.0.0",
             agent_plugins_schema=("https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"),
             source={
                 "type": "github",
                 "url": "https://github.com/Clawdi-AI/store",
-                "path": "v2/plugins/clawdi",
+                "path": "v2/plugins/iforge",
                 "commit": catalog_revision,
             },
             content_digest=(
@@ -4766,14 +4768,14 @@ async def test_runtime_manifest_keeps_historical_reserved_plugin_inert(
         AgentPluginInstallation(
             id=installation_id,
             environment_id=env.id,
-            plugin_name="clawdi",
+            plugin_name="iforge",
             catalog_revision=catalog_revision,
             version="1.0.0",
             agent_plugins_schema=("https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"),
             source={
                 "type": "github",
                 "url": "https://github.com/Clawdi-AI/store",
-                "path": "v2/plugins/clawdi",
+                "path": "v2/plugins/iforge",
                 "commit": catalog_revision,
             },
             content_digest=(
@@ -4805,7 +4807,7 @@ async def test_runtime_manifest_keeps_historical_reserved_plugin_inert(
         assert "agentPlugins" not in manifest
         assert "egressProfiles" not in manifest
         assert set(manifest["mcp"]["servers"]) == {
-            "clawdi",
+            "iforge",
             "workspace-tools",
         }
         assert set(manifest["skills"]["entries"]) == {
@@ -5088,7 +5090,7 @@ async def test_runtime_bundle_revision_tracks_projected_and_secret_changes_only(
         account.name = "Renamed channel"
         await db_session.commit()
         irrelevant = await fetch(client)
-        state.mcp = {"servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}}
+        state.mcp = {"servers": {"iforge": {"command": "iforge", "args": ["mcp"]}}}
         state.skills = {"entries": {"clawdi": {"enabled": True, "version": 1}}}
         await db_session.commit()
         integrations_enabled = await fetch(client)
@@ -5132,7 +5134,7 @@ async def test_runtime_bundle_revision_tracks_projected_and_secret_changes_only(
     assert identity(irrelevant) == identity(initial)
     assert identity(integrations_enabled) != identity(irrelevant)
     assert integrations_enabled.json()["manifest"]["mcp"] == {
-        "servers": {"clawdi": {"command": "clawdi", "args": ["mcp"]}}
+        "servers": {"iforge": {"command": "iforge", "args": ["mcp"]}}
     }
     assert integrations_enabled.json()["manifest"]["skills"] == {
         "entries": {"clawdi": {"enabled": True, "version": 1}}

@@ -117,7 +117,7 @@ test("runtime-user commands exclude platform credentials and tenant-writable PAT
 		process.env.PATH = `${join(home, ".local", "bin")}:${join(home, ".openclaw", "bin")}:/usr/local/bin:/usr/bin`;
 		process.env.CLAWDI_AUTH_TOKEN = "platform-auth-token";
 		process.env.CLAWDI_DAEMON_RPC_TOKEN = "platform-daemon-token";
-		process.env.CLAWDI_EGRESS_SECRET_FILE = "/run/clawdi/egress-secrets.json";
+		process.env.CLAWDI_EGRESS_SECRET_FILE = "/run/iforge/egress-secrets.json";
 
 		const result = spawnRuntimeUserCommand(
 			process.execPath,
@@ -296,7 +296,7 @@ describe("privilege-drop command descriptors", () => {
 			"clawdi",
 			"/home/clawdi",
 			"test",
-			["-r", "/run/clawdi/ca.pem"],
+			["-r", "/run/iforge/ca.pem"],
 			{
 				currentUid: 0,
 				runtimeUid: 10_001,
@@ -317,7 +317,7 @@ describe("privilege-drop command descriptors", () => {
 				"LOGNAME=clawdi",
 				"test",
 				"-r",
-				"/run/clawdi/ca.pem",
+				"/run/iforge/ca.pem",
 			],
 			env: {
 				HOME: "/home/clawdi",

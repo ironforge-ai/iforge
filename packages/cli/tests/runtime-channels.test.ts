@@ -78,7 +78,7 @@ installRuntimeTestHooks();
 
 describe("runtime manifest datasource", () => {
 	it("reconciles environment-scoped hosted bundle channel create, rotation, and removal", () => {
-		const accountKey = "clawdi_00000000000000000000000000000001";
+		const accountKey = "iforge_00000000000000000000000000000001";
 		const agentRef = `secret://channels/telegram/${accountKey}/agent-token`;
 		const placeholderRef = `secret://channels/telegram/${accountKey}/placeholder-token`;
 		const placeholder = "999999999:0123456789abcdef0123456789abcdef";
@@ -166,7 +166,7 @@ describe("runtime manifest datasource", () => {
 							},
 							logging: { redactHeaders: ["authorization"], redactUrlPatterns: [] },
 							priority: 201,
-							owner: "clawdi-native-channels",
+							owner: "iforge-native-channels",
 						},
 						{
 							id: "explicit-provider-profile",
@@ -263,7 +263,7 @@ describe("runtime manifest datasource", () => {
 			const hotApply = watchState !== "default";
 			const credentialReference = (id: string) =>
 				hotApply
-					? { source: "file", provider: "clawdi-runtime", id: `/${id}` }
+					? { source: "file", provider: "iforge-runtime", id: `/${id}` }
 					: { source: "env", provider: "default", id };
 			installSuccessfulSystemctlFixture();
 			setRuntimeApplyGeneration(7, CANONICAL_TEST_CONTEXT);
@@ -419,7 +419,7 @@ exit 64
 									"secret://channels/discord/clawdi_acctdiscord1/agent-token":
 										"discord-agent-token-init",
 									"secret://channels/discord/clawdi_acctdiscord1/placeholder-token":
-										"clawdi_00000000000000000000000000000000",
+										"iforge_00000000000000000000000000000000",
 								},
 							},
 							{ etag: testBundleEtag("manifest-etag-init-7") },
@@ -520,7 +520,7 @@ exit 64
 				const gatewayEnv = readSystemdEnvFile(getRuntimePaths(), "openclaw-gateway");
 				for (const placeholder of [
 					"999999999:00000000000000000000000000000000",
-					"clawdi_00000000000000000000000000000000",
+					"iforge_00000000000000000000000000000000",
 				]) {
 					if (hotApply) expect(gatewayEnv).not.toContain(placeholder);
 					else expect(gatewayEnv).toContain(placeholder);
@@ -550,7 +550,7 @@ exit 64
 				const cachedSecretsText = readFileSync(paths.managedSecretCacheFile, "utf-8");
 				expect(cachedSecretsText).toContain("placeholder-token");
 				expect(cachedSecretsText).toContain("999999999:");
-				expect(cachedSecretsText).toContain("clawdi_");
+				expect(cachedSecretsText).toContain("iforge_");
 				expect(cachedSecretsText).toContain("agent-token-init");
 				expect(cachedSecretsText).toContain("discord-agent-token-init");
 				expect(statSync(paths.managedSecretCacheFile).mode & 0o777).toBe(0o600);
@@ -821,7 +821,7 @@ exit 64
 				[telegramAgentRef]: "123456789:telegram-agent-token",
 				[telegramPlaceholderRef]: `999999999:${"a".repeat(32)}`,
 				[discordAgentRef]: "discord-agent-token",
-				[discordPlaceholderRef]: `clawdi_${"b".repeat(32)}`,
+				[discordPlaceholderRef]: `iforge_${"b".repeat(32)}`,
 			},
 			channelBindings: [telegramBinding, discordBinding],
 		};
@@ -905,7 +905,7 @@ exit 64
 		);
 		const hermesEnv = readSystemdEnvFile(getRuntimePaths(), "hermes-gateway");
 		expect(hermesEnv).toMatch(/TELEGRAM_BOT_TOKEN="999999999:[a-f0-9]{32}"/);
-		expect(hermesEnv).toMatch(/DISCORD_BOT_TOKEN="clawdi_[a-f0-9]{32}"/);
+		expect(hermesEnv).toMatch(/DISCORD_BOT_TOKEN="iforge_[a-f0-9]{32}"/);
 		expect(hermesEnv).not.toContain("telegram-agent-token");
 		expect(hermesEnv).not.toContain("discord-agent-token");
 		expect(hermesEnv).toContain('TELEGRAM_ALLOW_ALL_USERS="true"');
@@ -914,7 +914,7 @@ exit 64
 		const nativeEnvPath = join(home, ".hermes", ".env");
 		const nativeEnv = parseEnv(readFileSync(nativeEnvPath, "utf-8"));
 		expect(nativeEnv.TELEGRAM_BOT_TOKEN).toBe(`999999999:${"a".repeat(32)}`);
-		expect(nativeEnv.DISCORD_BOT_TOKEN).toBe(`clawdi_${"b".repeat(32)}`);
+		expect(nativeEnv.DISCORD_BOT_TOKEN).toBe(`iforge_${"b".repeat(32)}`);
 		const profileBundle = readFileSync(getRuntimePaths().egressProfileBundle, "utf-8");
 		expect(profileBundle).toContain("/v1/channels/telegram");
 		expect(profileBundle).toContain("/v1/channels/discord");
@@ -932,7 +932,7 @@ exit 64
 		expect(discordOnlyHermesConfig).not.toHaveProperty("discord.enabled");
 		const discordOnlyNativeEnv = parseEnv(readFileSync(nativeEnvPath, "utf-8"));
 		expect(discordOnlyNativeEnv).not.toHaveProperty("TELEGRAM_BOT_TOKEN");
-		expect(discordOnlyNativeEnv.DISCORD_BOT_TOKEN).toBe(`clawdi_${"b".repeat(32)}`);
+		expect(discordOnlyNativeEnv.DISCORD_BOT_TOKEN).toBe(`iforge_${"b".repeat(32)}`);
 		expect(discordOnlyHermesConfig.group_sessions_per_user).toBe(false);
 		expect(discordOnlyHermesConfig.thread_sessions_per_user).toBe(true);
 		expect(discordOnlyHermesConfig.telegram).toMatchObject({
@@ -1010,13 +1010,13 @@ exit 64
 		const workspace = join(home, "clawdi");
 		const hermesBin = join(home, ".local", "bin", "hermes");
 		const accountId = "00000000-0000-4000-8000-000000000001";
-		const accountKey = "clawdi_000000000000";
+		const accountKey = "iforge_000000000000";
 		const linkId = "60000000-0000-4000-8000-000000000006";
 		const credentialId = "80000000-0000-4000-8000-000000000011";
 		const agentTokenSecretRef = `secret://channels/whatsapp/${accountKey}/links/${linkId}/agent-token`;
 		const capabilitySecretRef = `secret://channels/whatsapp/${accountKey}/links/${linkId}/egress-capability`;
 		const credentialSecretRef = `secret://channels/whatsapp/${accountKey}/credentials/${credentialId}/creds-json`;
-		const capability = `clawdi_${"0".repeat(32)}`;
+		const capability = `iforge_${"0".repeat(32)}`;
 		const sessionDir = join(home, ".hermes", "platforms", "whatsapp", "session");
 		const baileysSocket = join(hermesManagedBaileysRoot(home), "lib", "Socket", "socket.js");
 		const legacySessionDir = join(home, ".hermes", "whatsapp", "session");
@@ -1546,9 +1546,9 @@ exit 64
 		const configPath = writeFakeOpenClawConfigMutationSdk(home);
 		const bindings = (["telegram", "discord"] as const).map((provider) => ({
 			provider,
-			accountKey: `clawdi_${provider}`,
-			agentTokenSecretRef: `secret://channels/${provider}/clawdi_${provider}/agent-token`,
-			placeholderTokenSecretRef: `secret://channels/${provider}/clawdi_${provider}/placeholder-token`,
+			accountKey: `iforge_${provider}`,
+			agentTokenSecretRef: `secret://channels/${provider}/iforge_${provider}/agent-token`,
+			placeholderTokenSecretRef: `secret://channels/${provider}/iforge_${provider}/placeholder-token`,
 		}));
 		const secrets = Object.fromEntries(
 			bindings.flatMap((binding) => [
@@ -1557,7 +1557,7 @@ exit 64
 					binding.placeholderTokenSecretRef,
 					binding.provider === "telegram"
 						? `999999999:${"0".repeat(32)}`
-						: `clawdi_${"0".repeat(32)}`,
+						: `iforge_${"0".repeat(32)}`,
 				],
 			]),
 		);
@@ -1573,7 +1573,7 @@ exit 64
 		expect(initial.installErrors).toEqual([]);
 		expect(initial.resourceProjectionErrors).toEqual([]);
 		const discord = JSON.parse(readFileSync(configPath, "utf8")).channels.discord;
-		expect(discord.accounts).toHaveProperty("clawdi_discord");
+		expect(discord.accounts).toHaveProperty("iforge_discord");
 
 		// A later plugin failure must not block Telegram or withdraw the working Discord account.
 		writeFileSync(discordUnavailable, "");
@@ -1590,11 +1590,11 @@ exit 64
 		]);
 		expect(committed).toEqual([2]);
 		const configured = JSON.parse(readFileSync(configPath, "utf8"));
-		expect(configured.channels.telegram.accounts).toHaveProperty("clawdi_telegram");
+		expect(configured.channels.telegram.accounts).toHaveProperty("iforge_telegram");
 		expect(configured.channels.discord).toEqual(discord);
 		expect(configured.plugins.entries.discord.enabled).toBe(true);
 		expect(readSystemdEnvFile(paths, "openclaw-gateway")).toContain(
-			"CLAWDI_CHANNEL_TELEGRAM_CLAWDI_TELEGRAM_AGENT_TOKEN=",
+			"CLAWDI_CHANNEL_TELEGRAM_IFORGE_TELEGRAM_AGENT_TOKEN=",
 		);
 	});
 
@@ -1607,7 +1607,7 @@ exit 64
 		const openclawPluginSource = join(home, ".openclaw", "extensions", "whatsapp", "index.js");
 		const baileysRoot = join(dirname(openclawPluginSource), "node_modules", "baileys");
 		const accountId = "00000000-0000-4000-8000-000000000001";
-		const accountKey = "clawdi_000000000000";
+		const accountKey = "iforge_000000000000";
 		const linkId = "60000000-0000-4000-8000-000000000006";
 		const credentialId = "80000000-0000-4000-8000-000000000011";
 		const authDir = join(home, ".openclaw", "credentials", "whatsapp", accountKey);
@@ -1679,7 +1679,7 @@ exit 64
 			[telegramAgentTokenRef]: "telegram-agent-token",
 			[telegramPlaceholderRef]: `999999999:${"0".repeat(32)}`,
 			[whatsappAgentTokenRef]: "whatsapp-agent-token",
-			[whatsappCapabilityRef]: `clawdi_${"0".repeat(32)}`,
+			[whatsappCapabilityRef]: `iforge_${"0".repeat(32)}`,
 			[whatsappCredentialRef]: JSON.stringify({
 				advSecretKey: "wa-openclaw-secret",
 				me: { id: "15551234567:1@s.whatsapp.net" },
@@ -2029,9 +2029,9 @@ exit 64
 		});
 		const bindings = (["telegram", "discord"] as const).map((provider) => ({
 			provider,
-			accountKey: `clawdi_${provider}`,
-			agentTokenSecretRef: `secret://channels/${provider}/clawdi_${provider}/agent-token`,
-			placeholderTokenSecretRef: `secret://channels/${provider}/clawdi_${provider}/placeholder-token`,
+			accountKey: `iforge_${provider}`,
+			agentTokenSecretRef: `secret://channels/${provider}/iforge_${provider}/agent-token`,
+			placeholderTokenSecretRef: `secret://channels/${provider}/iforge_${provider}/placeholder-token`,
 		}));
 		const secrets = Object.fromEntries(
 			bindings.flatMap((binding) => [
@@ -2040,7 +2040,7 @@ exit 64
 					binding.placeholderTokenSecretRef,
 					binding.provider === "telegram"
 						? `999999999:${"0".repeat(32)}`
-						: `clawdi_${"0".repeat(32)}`,
+						: `iforge_${"0".repeat(32)}`,
 				],
 			]),
 		);
@@ -2051,9 +2051,9 @@ exit 64
 		const configured = JSON.parse(readFileSync(configPath, "utf8"));
 		expect(configured.channels.discord.accounts).toMatchObject({
 			personal,
-			clawdi_discord: { enabled: true },
+			iforge_discord: { enabled: true },
 		});
-		expect(configured.channels.telegram.accounts).toHaveProperty("clawdi_telegram");
+		expect(configured.channels.telegram.accounts).toHaveProperty("iforge_telegram");
 		expect(configured.session.dmScope).toBe("per-account-channel-peer");
 
 		const telegramOnly = bindings.filter((binding) => binding.provider === "telegram");
@@ -2075,7 +2075,7 @@ exit 64
 		expect(remaining.plugins.entries.discord.enabled).toBe(true);
 		expect(remaining.channels.telegram).toEqual(configured.channels.telegram);
 		expect(readSystemdEnvFile(paths, "openclaw-gateway")).not.toContain(
-			"CLAWDI_CHANNEL_DISCORD_CLAWDI_DISCORD_AGENT_TOKEN=",
+			"CLAWDI_CHANNEL_DISCORD_IFORGE_DISCORD_AGENT_TOKEN=",
 		);
 
 		const unlinkedLoad = await hostedChannelBundleLoad(home, "openclaw", 3, [], {});
@@ -2086,7 +2086,7 @@ exit 64
 		expect(final.channels.discord).toEqual(remaining.channels.discord);
 		expect(final.session.dmScope).toBe("per-account-channel-peer");
 		expect(readSystemdEnvFile(paths, "openclaw-gateway")).not.toContain(
-			"CLAWDI_CHANNEL_TELEGRAM_CLAWDI_TELEGRAM_AGENT_TOKEN=",
+			"CLAWDI_CHANNEL_TELEGRAM_IFORGE_TELEGRAM_AGENT_TOKEN=",
 		);
 		expect(readFileSync(openclawPluginInstalls, "utf-8")).toBe(
 			"plugins install @openclaw/discord --force --accept-capabilities\n",

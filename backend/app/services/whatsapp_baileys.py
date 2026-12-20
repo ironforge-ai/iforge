@@ -1597,7 +1597,7 @@ async def _create_whatsapp_auth_cert(
     await db.flush()
     return row, WhatsAppAuthCert(
         serial=0,
-        issuer="clawdi",
+        issuer="iforge",
         root_public_key=root["public"],
         root_private_key=root["private"],
         intermediate_public_key=intermediate["public"],
@@ -1608,7 +1608,7 @@ async def _create_whatsapp_auth_cert(
 def _decrypt_whatsapp_auth_cert(row: ChannelWhatsAppAuthCert) -> WhatsAppAuthCert:
     return WhatsAppAuthCert(
         serial=row.serial,
-        issuer="clawdi",
+        issuer="iforge",
         root_public_key=row.root_public_key,
         root_private_key=base64.b64decode(
             decrypt(row.encrypted_root_private_key, row.root_private_key_nonce)

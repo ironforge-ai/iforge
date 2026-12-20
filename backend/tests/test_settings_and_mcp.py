@@ -212,7 +212,7 @@ async def test_legacy_composio_bridge_rejects_missing_and_invalid_bearer_tokens(
 
     monkeypatch.setattr(settings, "encryption_key", "test-encryption-key-at-least-32-bytes")
     labels = {"kind": "mcp_bridge_token", "surface": "mcp_bridge"}
-    before = registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
+    before = registry.get_sample_value("iforge_backend_authenticated_requests_total", labels) or 0
     transport = ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
         missing = await ac.post("/v1/mcp/composio", json={"method": "tools/list"})
@@ -228,7 +228,7 @@ async def test_legacy_composio_bridge_rejects_missing_and_invalid_bearer_tokens(
     assert invalid.json() == {"detail": "Invalid token"}
 
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", labels) or 0
     ) == before
 
 
@@ -330,7 +330,7 @@ async def test_legacy_composio_bridge_rejects_unknown_methods_without_upstream_s
     monkeypatch.setattr(mcp_bridge, "async_session_factory", auth_session)
     token = create_mcp_bridge_token(seed_user.clerk_id)
     labels = {"kind": "mcp_bridge_token", "surface": "mcp_bridge"}
-    before = registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
+    before = registry.get_sample_value("iforge_backend_authenticated_requests_total", labels) or 0
     transport = ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
         responses = [
@@ -351,7 +351,7 @@ async def test_legacy_composio_bridge_rejects_unknown_methods_without_upstream_s
         }
 
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", labels)
         == before + 2
     )
 

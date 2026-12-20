@@ -27,7 +27,7 @@ beforeEach(() => {
 	priorClawdiHome = process.env.CLAWDI_HOME;
 	priorApiUrl = process.env.CLAWDI_API_URL;
 	priorFetch = globalThis.fetch;
-	stateDir = join(tmpdir(), `clawdi-hosted-auth-${crypto.randomUUID()}`);
+	stateDir = join(tmpdir(), `iforge-hosted-auth-${crypto.randomUUID()}`);
 	mkdirSync(stateDir, { recursive: true });
 	process.env.CLAWDI_HOME = stateDir;
 	process.env.CLAWDI_API_URL = "https://cloud.example.test";

@@ -106,7 +106,7 @@ restarting the existing daemon keeps its current service definition.
 All commands and every `--json` surface follow this contract:
 
 - Emit exactly one JSON object with a string `schemaVersion` such as
-  `"clawdi.<name>.v1"`. Lists belong in a named array inside that object.
+  `"iforge.<name>.v1"`. Lists belong in a named array inside that object.
 - Format each JSON object on one line, including Desktop sign-in progress on
   stderr, so consumers can read streaming events one line at a time.
 - Write results to stdout. Write errors, progress, and prompts to stderr so
@@ -1291,7 +1291,7 @@ The file is atomically replaced with POSIX permissions `0600`, together with its
 (use WSL on Windows).
 Targets in a Git repository must already be untracked and ignored; parent directories
 must not be symlinks or writable by other users. A per-target lock rejects overlapping
-pulls; after a crashed process, remove its `.clawdi-lock` only after confirming it stopped.
+pulls; after a crashed process, remove its `.iforge-lock` only after confirming it stopped.
 The file uses literal dotenv quoting (including multiline values), not a shell script:
 load it with a dotenv reader, rather than `source`. Values that cannot round-trip safely
 through dotenv quoting are rejected instead of modified. No secret values appear in

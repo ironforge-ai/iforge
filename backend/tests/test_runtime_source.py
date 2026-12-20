@@ -125,7 +125,7 @@ def _use_agent_plugin_state(
     assert state is not None
     state.mcp = {
         "servers": {
-            "clawdi": {"command": "clawdi", "args": ["mcp"]},
+            "iforge": {"command": "iforge", "args": ["mcp"]},
             "workspace-tools": {"command": "node", "args": ["workspace-tools.js"]},
         }
     }
@@ -271,7 +271,7 @@ def _batch(
                 HostedRuntimeSecret(
                     id=AUTH_TOKEN_SECRET_ID,
                     environment_id=ENV_ID,
-                    secret_ref="secret://clawdi/auth-token",
+                    secret_ref="secret://iforge/auth-token",
                     encrypted_value=b"runtime-auth-ciphertext",
                     nonce=b"runtime-auth-nonce",
                     key_version="vault.v1",
@@ -540,12 +540,12 @@ def test_runtime_source_revision_uses_only_projected_descriptor_and_secret_sourc
     assert initial.channel_bindings == [
         {
             "provider": "telegram",
-            "accountKey": f"clawdi_{ACCOUNT_ID.hex}",
+            "accountKey": f"iforge_{ACCOUNT_ID.hex}",
             "agentTokenSecretRef": (
-                f"secret://channels/telegram/clawdi_{ACCOUNT_ID.hex}/agent-token"
+                f"secret://channels/telegram/iforge_{ACCOUNT_ID.hex}/agent-token"
             ),
             "placeholderTokenSecretRef": (
-                f"secret://channels/telegram/clawdi_{ACCOUNT_ID.hex}/placeholder-token"
+                f"secret://channels/telegram/iforge_{ACCOUNT_ID.hex}/placeholder-token"
             ),
         }
     ]
@@ -561,7 +561,7 @@ def test_runtime_source_revalidates_persisted_agent_plugins_before_rendering() -
         _render(batch)
 
 
-def test_runtime_source_owns_the_public_clawdi_mcp_url() -> None:
+def test_runtime_source_owns_the_public_iforge_mcp_url() -> None:
     first = _batch()
     second = _batch()
     for batch in (first, second):
@@ -569,12 +569,12 @@ def test_runtime_source_owns_the_public_clawdi_mcp_url() -> None:
         assert state is not None
         state.mcp = {
             "servers": {
-                "clawdi": {
-                    "platform": "clawdi",
+                "iforge": {
+                    "platform": "iforge",
                     "transport": "streamable-http",
                     "headers": {
                         "Authorization": {
-                            "secretRef": "secret://clawdi/auth-token",
+                            "secretRef": "secret://iforge/auth-token",
                             "prefix": "Bearer ",
                         }
                     },
@@ -583,38 +583,64 @@ def test_runtime_source_owns_the_public_clawdi_mcp_url() -> None:
         }
     second_state = second.rows[ENV_ID].state
     assert second_state is not None
-    second_state.mcp["servers"]["clawdi"] = {
-        **second_state.mcp["servers"]["clawdi"],
+    second_state.mcp["servers"]["iforge"] = {
+        **second_state.mcp["servers"]["iforge"],
         "url": "https://stale-hosted.example/v1/mcp/clawdi",
     }
-    del second_state.mcp["servers"]["clawdi"]["platform"]
+    del second_state.mcp["servers"]["iforge"]["platform"]
 
     first_render = _render(first)
     second_render = _render(second)
 
-    assert first_render.manifest["mcp"]["servers"]["clawdi"]["url"] == (
+    assert first_render.manifest["mcp"]["servers"]["iforge"]["url"] == (
         "https://cloud.test/v1/mcp/clawdi"
     )
     assert first_render.source_revision == second_render.source_revision
     first_state = first.rows[ENV_ID].state
     assert first_state is not None
-    assert first_state.mcp["servers"]["clawdi"] == {
-        "platform": "clawdi",
+    assert first_state.mcp["servers"]["iforge"] == {
+        "platform": "iforge",
         "transport": "streamable-http",
         "headers": {
             "Authorization": {
-                "secretRef": "secret://clawdi/auth-token",
+                "secretRef": "secret://iforge/auth-token",
                 "prefix": "Bearer ",
             }
         },
     }
 
 
-def test_runtime_source_keeps_builtin_clawdi_and_makes_reserved_desired_row_inert() -> None:
+def test_channel_runtime_identity_values_are_iforge() -> None:
+    account_key = channel_runtime_account_key(ACCOUNT_ID)
+
+    assert account_key == f"iforge_{ACCOUNT_ID.hex}"
+    for provider in ("discord", "whatsapp"):
+        token = channel_runtime_placeholder_token(provider, account_key, link_id=ACCOUNT_ID)
+        assert token.startswith("iforge_")
+        assert len(token) == len("iforge_") + 32
+    telegram = channel_runtime_placeholder_token("telegram", account_key)
+    assert telegram.startswith("999999999:")
+
+
+def test_runtime_source_refuses_a_platform_server_that_keeps_the_retired_discriminator() -> None:
+    batch = _batch()
+    state = batch.rows[ENV_ID].state
+    assert state is not None
+    state.mcp = {
+        "servers": {
+            "iforge": {"platform": "clawdi", "transport": "streamable-http", "headers": {}},
+        }
+    }
+
+    with pytest.raises(RuntimeSourceError, match="MCP or skills state is invalid"):
+        _render(batch)
+
+
+def test_runtime_source_keeps_builtin_iforge_and_makes_reserved_desired_row_inert() -> None:
     batch = _batch()
     reserved = _agent_plugin_row(
-        package_key="clawdi",
-        store_path="v2/plugins/clawdi",
+        package_key="iforge",
+        store_path="v2/plugins/iforge",
     )
     generic = _agent_plugin_row(
         installation_id=UUID("01987b48-b641-79f2-b839-92ae5fc782ff"),
@@ -633,7 +659,7 @@ def test_runtime_source_keeps_builtin_clawdi_and_makes_reserved_desired_row_iner
 
     assert "agentPlugins" not in legacy_client.manifest
     assert set(capable_client.manifest["agentPlugins"]["installations"]) == {"acme-tools"}
-    assert set(capable_client.manifest["mcp"]["servers"]) == {"clawdi", "workspace-tools"}
+    assert set(capable_client.manifest["mcp"]["servers"]) == {"iforge", "workspace-tools"}
     assert set(capable_client.manifest["skills"]["entries"]) == {
         "clawdi",
         "workspace-helper",
@@ -678,7 +704,7 @@ def test_runtime_source_binds_whatsapp_capability_and_revision_to_link_credentia
                 "credsSecretRef": credential_ref,
                 "authCert": {
                     "SERIAL": 7,
-                    "ISSUER": "clawdi",
+                    "ISSUER": "iforge",
                     "PUBLIC_KEY": {
                         "type": "Buffer",
                         "data": "cnJycnJycnJycnJycnJycnJycnJycnJycnJycnJycnI=",
@@ -1371,12 +1397,12 @@ def test_runtime_source_account_keys_use_full_uuid_and_avoid_prefix_collisions()
 
     assert first.channel_bindings == second.channel_bindings
     assert [binding["accountKey"] for binding in first.channel_bindings] == [
-        f"clawdi_{ACCOUNT_ID.hex}",
-        f"clawdi_{PREFIX_COLLISION_ACCOUNT_ID.hex}",
+        f"iforge_{ACCOUNT_ID.hex}",
+        f"iforge_{PREFIX_COLLISION_ACCOUNT_ID.hex}",
     ]
     assert all(
-        len(binding["accountKey"]) == len("clawdi_") + 32
-        and binding["accountKey"].removeprefix("clawdi_")
+        len(binding["accountKey"]) == len("iforge_") + 32
+        and binding["accountKey"].removeprefix("iforge_")
         in {ACCOUNT_ID.hex, PREFIX_COLLISION_ACCOUNT_ID.hex}
         for binding in first.channel_bindings
     )
@@ -1406,13 +1432,13 @@ def test_runtime_bundle_matches_shared_golden(monkeypatch) -> None:
     )
     fixture_path = Path(__file__).parents[2] / "test-fixtures/runtime-bundle-v2.golden.json"
     golden = json.loads(fixture_path.read_text())
-    expected_revision = "dadff4f7999d32338e3e307005a7c9c3af567fb614729d0b66624c2627b222d4"
+    expected_revision = "707f4dcb255c2d05fefc8a90dbb700b9c664d7936efdd061710cc98a7cd5e2dd"
     assert (
         RUNTIME_SOURCE_RENDERER_REVISION,
         source.source_revision,
         golden["sourceRevision"],
     ) == (
-        "runtime-source.v7",
+        "runtime-source.v8",
         expected_revision,
         expected_revision,
     ), (

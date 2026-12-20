@@ -13,6 +13,7 @@ import {
 } from "../src/lib/clerk-oauth";
 import { type ClerkOAuthAuth, getStoredAuth, setAuth, setConfig } from "../src/lib/config";
 import { HostedDeployClient } from "../src/lib/hosted-deploy-client";
+import { getCliVersion } from "../src/lib/version";
 
 const CLOUD_ORIGIN = "https://cloud.example.test";
 const HOSTED_ORIGIN = "https://hosted.example.test";
@@ -263,6 +264,21 @@ describe("Hosted shared OAuth profile binding", () => {
 		process.env.CLAWDI_DEPLOY_API_URL = "https://attacker-hosted.example.test";
 		await client.getPlans();
 		expect(urls).toEqual([`${HOSTED_ORIGIN}/v2/subscription/plans`]);
+	});
+
+	test("sends User-Agent iforge-cli/<version> to the Deploy API", async () => {
+		setAuth(oauthAuth());
+		const agents: Array<string | null> = [];
+		const client = new HostedDeployClient({
+			apiBaseUrl: CLOUD_ORIGIN,
+			baseUrl: HOSTED_ORIGIN,
+			fetch: async (request) => {
+				agents.push(request.headers.get("user-agent"));
+				return Response.json([]);
+			},
+		});
+		await client.getPlans();
+		expect(agents).toEqual([`iforge-cli/${getCliVersion()}`]);
 	});
 
 	test("rejects Hosted mismatch and an auth-file replacement before fetch", async () => {

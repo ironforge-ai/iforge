@@ -292,7 +292,7 @@ async def put_agent_skill_reference(
         if source.project_id == skill.project_id and source.id != skill.id
     ]
     identities.append(identity)
-    if identities[-1].local_skill_key == "clawdi":
+    if identities[-1].local_skill_key == "iforge":
         raise HTTPException(status.HTTP_409_CONFLICT, {"code": "runtime_manifest_managed_skill"})
     await assert_agent_accepts_project_skills(
         db, agent_id=agent_id, project_id=skill.project_id, skill_identities=identities

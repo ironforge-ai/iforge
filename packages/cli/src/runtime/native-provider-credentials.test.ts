@@ -88,7 +88,7 @@ describe("native provider credentials", () => {
 			const owned = {
 				baseUrl: "https://generativelanguage.googleapis.com/v1beta",
 				auth: "api-key",
-				apiKey: { source: "env", provider: "clawdi-native", id: "GEMINI_API_KEY" },
+				apiKey: { source: "env", provider: "iforge-native", id: "GEMINI_API_KEY" },
 				models: [{ id: "user-model" }],
 			};
 			const candidates = [
@@ -139,7 +139,7 @@ process.stdout.write(fs.readFileSync(${JSON.stringify(report)}, "utf8"));
 			const owned = {
 				baseUrl: "https://generativelanguage.googleapis.com/v1beta",
 				auth: "api-key",
-				apiKey: { source: "env", provider: "clawdi-native", id: "__OPENCLAW_REDACTED__" },
+				apiKey: { source: "env", provider: "iforge-native", id: "__OPENCLAW_REDACTED__" },
 			};
 			writeFileSync(
 				report,
@@ -262,11 +262,11 @@ process.exit(${report.status});
 					google: {
 						baseUrl: "https://generativelanguage.googleapis.com/v1beta",
 						auth: "api-key",
-						apiKey: { source: "env", provider: "clawdi-native", id: "GEMINI_API_KEY" },
+						apiKey: { source: "env", provider: "iforge-native", id: "GEMINI_API_KEY" },
 					},
 				},
 			},
-			secrets: { providers: { "clawdi-native": { source: "env" } } },
+			secrets: { providers: { "iforge-native": { source: "env" } } },
 		});
 	});
 

@@ -403,19 +403,19 @@ async def test_agent_plugin_install_rejects_guaranteed_nonconvergence_before_per
 
 
 @pytest.mark.asyncio
-async def test_reserved_clawdi_catalog_and_historical_desired_state_are_safe(
+async def test_reserved_iforge_catalog_and_historical_desired_state_are_safe(
     client,
     db_session,
     channel_agent,
 ) -> None:
-    revision = await _activate_catalog(db_session, name="clawdi")
-    catalog = await client.get("/v1/plugin-catalog/clawdi")
+    revision = await _activate_catalog(db_session, name="iforge")
+    catalog = await client.get("/v1/plugin-catalog/iforge")
     assert catalog.status_code == 200, catalog.text
     assert catalog.json()["installable"] is False
     assert catalog.json()["installability_reason"] == "reserved_name"
 
     rejected = await client.put(
-        f"/v1/agents/{channel_agent.id}/agent-plugins/clawdi",
+        f"/v1/agents/{channel_agent.id}/agent-plugins/iforge",
         json={},
     )
     assert rejected.status_code == 409, rejected.text
@@ -423,14 +423,14 @@ async def test_reserved_clawdi_catalog_and_historical_desired_state_are_safe(
 
     row = AgentPluginInstallation(
         environment_id=channel_agent.id,
-        plugin_name="clawdi",
+        plugin_name="iforge",
         catalog_revision=revision,
         version="1.0.0",
         agent_plugins_schema="https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
         source={
             "type": "github",
             "url": "https://github.com/Clawdi-AI/store",
-            "path": "v2/plugins/clawdi",
+            "path": "v2/plugins/iforge",
             "commit": revision,
         },
         content_digest=f"sha256-tree-v1:{'a' * 64}",
@@ -438,15 +438,15 @@ async def test_reserved_clawdi_catalog_and_historical_desired_state_are_safe(
     db_session.add(row)
     await db_session.commit()
 
-    desired = await client.get(f"/v1/agents/{channel_agent.id}/agent-plugins/clawdi")
+    desired = await client.get(f"/v1/agents/{channel_agent.id}/agent-plugins/iforge")
     desired_list = await client.get(f"/v1/agents/{channel_agent.id}/agent-plugins")
     assert desired.status_code == 200, desired.text
-    assert desired.json()["plugin_name"] == "clawdi"
+    assert desired.json()["plugin_name"] == "iforge"
     assert desired_list.status_code == 200, desired_list.text
-    assert [item["plugin_name"] for item in desired_list.json()["plugins"]] == ["clawdi"]
+    assert [item["plugin_name"] for item in desired_list.json()["plugins"]] == ["iforge"]
     assert _project_agent_plugins((row,)) is None
 
-    removed = await client.delete(f"/v1/agents/{channel_agent.id}/agent-plugins/clawdi")
+    removed = await client.delete(f"/v1/agents/{channel_agent.id}/agent-plugins/iforge")
     assert removed.status_code == 202, removed.text
     assert removed.json()["desired_state"] == "absent"
     assert await db_session.get(AgentPluginInstallation, row.id) is None

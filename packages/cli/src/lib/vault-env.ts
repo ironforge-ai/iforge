@@ -22,7 +22,7 @@ import type { components } from "@iforge/shared/api";
 import { z } from "zod";
 
 export type VaultMaterial = components["schemas"]["VaultMaterializeResponse"];
-const MARKER = "# clawdi-vault-binding ";
+const MARKER = "# iforge-vault-binding ";
 const bindingSchema = z
 	.object({
 		version: z.literal(1),
@@ -273,13 +273,13 @@ export async function updateVaultEnv(
 	}
 	const path = outputPath;
 	requireUntrackedIgnored(path);
-	const lock = `${path}.clawdi-lock`;
+	const lock = `${path}.iforge-lock`;
 	let lockFd: number;
 	try {
 		lockFd = openSync(lock, "wx", 0o600);
 	} catch {
 		throw new Error(
-			"Target is locked; wait for the other pull or remove a stale .clawdi-lock after verifying it stopped.",
+			"Target is locked; wait for the other pull or remove a stale .iforge-lock after verifying it stopped.",
 		);
 	}
 	let staging: string | undefined;
@@ -289,7 +289,7 @@ export async function updateVaultEnv(
 		const output = renderVaultEnv(before, apiUrl, material);
 		if (Buffer.byteLength(output) > 4 * 1024 * 1024)
 			throw new Error("Materialized env file exceeds 4 MiB; select a smaller section.");
-		staging = mkdtempSync(join(parent, ".clawdi-vault-"));
+		staging = mkdtempSync(join(parent, ".iforge-vault-"));
 		writeFileSync(join(staging, ".gitignore"), "*\n", { mode: 0o600 });
 		const temporary = join(staging, "env");
 		requireUntrackedIgnored(temporary);

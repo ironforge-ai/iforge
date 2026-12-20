@@ -65,7 +65,7 @@ async def test_dev_auth_bypass_authenticates_web_route_and_creates_personal_proj
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
             labels = {"kind": "dev_bypass", "surface": "user"}
             before = (
-                registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels)
+                registry.get_sample_value("iforge_backend_authenticated_requests_total", labels)
                 or 0
             )
             response = await ac.get(
@@ -75,7 +75,7 @@ async def test_dev_auth_bypass_authenticates_web_route_and_creates_personal_proj
 
         assert response.status_code == 200
         assert (
-            registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels)
+            registry.get_sample_value("iforge_backend_authenticated_requests_total", labels)
             == before + 1
         )
         body = response.json()

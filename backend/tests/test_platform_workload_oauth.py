@@ -1264,7 +1264,7 @@ async def test_companion_routes_accept_admin_and_scoped_workload(
         "kind": "admin_key" if credential_kind == "admin" else "platform_workload",
         "surface": "v2_runtime",
     }
-    before = registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
+    before = registry.get_sample_value("iforge_backend_authenticated_requests_total", labels) or 0
     missing = await workload_harness.client.post(
         path,
         headers={"Idempotency-Key": idempotency_key},
@@ -1301,7 +1301,7 @@ async def test_companion_routes_accept_admin_and_scoped_workload(
     assert ambiguous.status_code == 400, ambiguous.text
 
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", labels) or 0
     ) == before
     settings.platform_legacy_admin_auth_enabled = False
     disabled = await workload_harness.client.post(
@@ -1362,13 +1362,13 @@ async def test_companion_routes_accept_admin_and_scoped_workload(
     if credential_kind == "workload":
         settings.platform_legacy_admin_auth_enabled = False
     before_success = (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", labels) or 0
     )
     response = await workload_harness.client.post(path, headers=headers, json=valid_body)
 
     assert response.status_code == 200, response.text
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", labels)
         == before_success + 1
     )
 
@@ -2407,7 +2407,7 @@ async def test_platform_credential_selection_legacy_flag_ambiguity_and_no_fallba
     seed_user,
 ):
     labels = {"kind": "admin_key", "surface": "platform"}
-    before = registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
+    before = registry.get_sample_value("iforge_backend_authenticated_requests_total", labels) or 0
     owner = _owner(seed_user)
     admin_success = await workload_harness.client.post(
         "/v1/platform/agents",
@@ -2416,7 +2416,7 @@ async def test_platform_credential_selection_legacy_flag_ambiguity_and_no_fallba
     )
     assert admin_success.status_code == 200, admin_success.text
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", labels)
         == before + 1
     )
 
@@ -2428,14 +2428,14 @@ async def test_platform_credential_selection_legacy_flag_ambiguity_and_no_fallba
     )
     assert disabled.status_code == 401, disabled.text
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", labels)
         == before + 1
     )
     settings.platform_legacy_admin_auth_enabled = True
 
     workload_labels = {"kind": "platform_workload", "surface": "platform"}
     workload_before = (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", workload_labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", workload_labels)
         or 0
     )
     token = await _access_token(workload_harness, "platform:agents:create")
@@ -2446,7 +2446,7 @@ async def test_platform_credential_selection_legacy_flag_ambiguity_and_no_fallba
     )
     assert workload_success.status_code == 200, workload_success.text
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", workload_labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", workload_labels)
         == workload_before + 1
     )
     ambiguous = await workload_harness.client.post(
@@ -2492,11 +2492,11 @@ async def test_platform_credential_selection_legacy_flag_ambiguity_and_no_fallba
     assert repeated.status_code == 400, repeated.text
 
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", labels)
         == before + 1
     )
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", workload_labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", workload_labels)
         == workload_before + 1
     )
 

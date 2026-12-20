@@ -38,8 +38,8 @@ describe("runtime paths", () => {
 		);
 		expect(paths.runRoot).toBe("/run/iforge");
 		expect(paths.bootStatus).toBe("/var/lib/iforge/status/boot-status.json");
-		expect(paths.cliManagedBin).toBe("/var/lib/iforge/maintained/clawdi/bin/clawdi");
-		expect(paths.cliNpmPrefix).toBe("/var/lib/iforge/maintained/clawdi/npm");
+		expect(paths.cliManagedBin).toBe("/var/lib/iforge/maintained/iforge/bin/iforge");
+		expect(paths.cliNpmPrefix).toBe("/var/lib/iforge/maintained/iforge/npm");
 		expect(paths.cliNpmCache).toBe("/var/cache/iforge/npm");
 		expect(paths.fileBrowserInstallRoot).toBe("/var/lib/iforge/maintained/filebrowser");
 		expect(paths.managedResourceRoot).toBe("/var/lib/iforge/managed-resources");
@@ -50,16 +50,16 @@ describe("runtime paths", () => {
 	});
 
 	test("derives isolated config and cache roots from a service-state fixture", () => {
-		process.env.CLAWDI_SERVICE_STATE_DIR = "/tmp/runtime-fixture/var/lib/clawdi";
-		process.env.CLAWDI_RUN_DIR = "/tmp/runtime-fixture/run/clawdi";
+		process.env.CLAWDI_SERVICE_STATE_DIR = "/tmp/runtime-fixture/var/lib/iforge";
+		process.env.CLAWDI_RUN_DIR = "/tmp/runtime-fixture/run/iforge";
 
 		const paths = getRuntimePaths({ mode: "hosted" });
 
-		expect(paths.configurationRoot).toBe("/tmp/runtime-fixture/etc/clawdi");
-		expect(paths.fileBrowserConfigRoot).toBe("/tmp/runtime-fixture/run/clawdi/files");
-		expect(paths.fileBrowserConfig).toBe("/tmp/runtime-fixture/run/clawdi/files/filebrowser.yaml");
-		expect(paths.cacheRoot).toBe("/tmp/runtime-fixture/var/cache/clawdi");
-		expect(paths.clawdiHome).toBe("/tmp/runtime-fixture/var/lib/clawdi-user");
+		expect(paths.configurationRoot).toBe("/tmp/runtime-fixture/etc/iforge");
+		expect(paths.fileBrowserConfigRoot).toBe("/tmp/runtime-fixture/run/iforge/files");
+		expect(paths.fileBrowserConfig).toBe("/tmp/runtime-fixture/run/iforge/files/filebrowser.yaml");
+		expect(paths.cacheRoot).toBe("/tmp/runtime-fixture/var/cache/iforge");
+		expect(paths.clawdiHome).toBe("/tmp/runtime-fixture/var/lib/iforge-user");
 		expect(paths.fileBrowserStateRoot).toBe("/var/lib/iforge-files");
 	});
 

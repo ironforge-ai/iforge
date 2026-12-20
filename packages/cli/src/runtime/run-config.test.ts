@@ -17,6 +17,7 @@ import {
 	type RuntimeRunSettings,
 	readRuntimeRunConfigForCommand,
 	readRuntimeServiceRunConfig,
+	runtimeNameSchema,
 	runtimeRunConfigPath,
 	writeRuntimeRunConfig,
 } from "./run-config";
@@ -42,6 +43,14 @@ function runSettings(command: string, args: string[]): RuntimeRunSettings {
 afterEach(() => {
 	process.env = { ...originalEnv };
 	for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+describe("runtime names", () => {
+	test("reserves iforge and treats clawdi as an ordinary name", () => {
+		expect(runtimeNameSchema.safeParse("iforge").success).toBe(false);
+		expect(runtimeNameSchema.safeParse("clawdi").success).toBe(true);
+		expect(runtimeNameSchema.safeParse("work").success).toBe(true);
+	});
 });
 
 describe("runtime run config services", () => {

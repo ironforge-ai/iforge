@@ -165,8 +165,8 @@ describe("runtime apply identity", () => {
 	});
 
 	test.each([
-		["source", "/etc/clawdi/runtime-source.json"],
-		["sourcePath", "/etc/clawdi/runtime-source.json"],
+		["source", "/etc/iforge/runtime-source.json"],
+		["sourcePath", "/etc/iforge/runtime-source.json"],
 		["manifestUrl", "https://runtime.test/v1/runtime/manifest"],
 		["authTokenEnv", "CLAWDI_AUTH_TOKEN"],
 		["runtimeMode", "hosted"],
@@ -183,7 +183,7 @@ describe("runtime apply identity", () => {
 	test.each([
 		["env", "CLAWDI_AUTH_TOKEN"],
 		["path", "/run/secrets/clawdi-auth-token"],
-		["tokenRef", "secret://clawdi/auth-token"],
+		["tokenRef", "secret://iforge/auth-token"],
 	])("rejects removed manifest source auth field %s", (field, value) => {
 		const root = mkdtempSync(join(tmpdir(), "clawdi-removed-manifest-auth-field-"));
 		roots.push(root);

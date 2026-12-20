@@ -53,7 +53,7 @@ printf 'Copying repository inputs to the test container\n'
 timeout --verbose --kill-after=15s 120s tar -C "$repo_root" \
 	--exclude=.git --exclude=.paseo --exclude=.kamal \
 	--exclude=.ssh --exclude=.aws --exclude=.kube --exclude=.gnupg \
-	--exclude=.npmrc --exclude=.netrc --exclude=.clawdi.env \
+	--exclude=.npmrc --exclude=.netrc --exclude=.iforge.env \
 	--exclude=.env --exclude='.env.*' --exclude='.envrc*' \
 	--exclude=node_modules --exclude=.venv --exclude=__pycache__ --exclude='*.pyc' \
 	--exclude=.pytest_cache --exclude=.ruff_cache --exclude=.turbo \

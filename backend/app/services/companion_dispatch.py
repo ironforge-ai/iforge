@@ -78,7 +78,7 @@ from app.services.audit import _sanitize_audit_details
 # The audience every dispatch envelope is minted for and verified against. A decoder that ignores
 # `aud` accepts any token the control plane ever signed for any purpose -- including the MCP
 # bridge tokens minted with the same key in `app/services/composio.py`.
-COMPANION_DISPATCH_AUDIENCE = "clawdi-runtime-companion-dispatch"
+COMPANION_DISPATCH_AUDIENCE = "iforge-runtime-companion-dispatch"
 
 # Hard-pinned as a LITERAL list, never derived from the token header. See the module docstring.
 _DISPATCH_ALGORITHMS = ["HS256"]
@@ -469,7 +469,7 @@ async def await_call_result(
 # A DIFFERENT audience from `COMPANION_DISPATCH_AUDIENCE`. One decoder accepting the other's
 # tokens would make a continuation -- which the agent holds -- presentable to a runtime as a
 # pre-authorized call, which is the whole thing the dispatch envelope's audience exists to stop.
-COMPANION_APPROVAL_AUDIENCE = "clawdi-agent-companion-approval"
+COMPANION_APPROVAL_AUDIENCE = "iforge-agent-companion-approval"
 
 # Hard-pinned as a LITERAL list, never derived from the token header. Same reasoning as
 # `_DISPATCH_ALGORITHMS`: algorithm confusion is the footgun PyJWT deliberately will not close for

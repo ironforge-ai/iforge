@@ -35,7 +35,7 @@ beforeEach(() => {
 	process.env.HOME = dir;
 	// `install()` calls `realpathSync.native(process.argv[1])` to
 	// bake an absolute path into the unit file. Tests need that
-	// path to exist on disk; pinning to `/usr/local/bin/clawdi`
+	// path to exist on disk; pinning to `/usr/local/bin/iforge`
 	// works locally for devs who installed the CLI globally but
 	// blew up CI and dev machines without it. Drop a stub
 	// executable in the per-case tmp dir and point argv[1] at it.

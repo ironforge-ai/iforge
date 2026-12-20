@@ -570,14 +570,14 @@ async def test_authenticated_api_key_requests_count_once_and_expired_keys_do_not
 
     app.dependency_overrides[get_session] = override_session
     labels = {"kind": kind, "surface": "user"}
-    before = registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
+    before = registry.get_sample_value("iforge_backend_authenticated_requests_total", labels) or 0
     async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
         response = await ac.get(
             "/v1/auth/me", headers={"Authorization": f"Bearer {minted.raw_key}"}
         )
         assert response.status_code == 200, response.text
         assert (
-            registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels)
+            registry.get_sample_value("iforge_backend_authenticated_requests_total", labels)
             == before + 1
         )
         minted.api_key.expires_at = datetime.now(UTC) - timedelta(seconds=1)
@@ -585,7 +585,7 @@ async def test_authenticated_api_key_requests_count_once_and_expired_keys_do_not
         expired = await ac.get("/v1/auth/me", headers={"Authorization": f"Bearer {minted.raw_key}"})
         assert expired.status_code == 401, expired.text
         assert (
-            registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels)
+            registry.get_sample_value("iforge_backend_authenticated_requests_total", labels)
             == before + 1
         )
 

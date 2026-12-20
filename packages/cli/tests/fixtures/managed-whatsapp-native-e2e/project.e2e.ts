@@ -38,13 +38,13 @@ test("projects and reconciles the real managed WhatsApp runtime", () => {
 		.parse(scenario.channelMaterial);
 
 	const accountId = "50000000-0000-4000-8000-000000000005";
-	const accountKey = "clawdi_50000000000040008000000000000005";
+	const accountKey = "iforge_50000000000040008000000000000005";
 	const linkId = "60000000-0000-4000-8000-000000000006";
 	const credentialId = "80000000-0000-4000-8000-000000000011";
 	const agentTokenSecretRef = `secret://channels/whatsapp/${accountKey}/links/${linkId}/agent-token`;
 	const capabilitySecretRef = `secret://channels/whatsapp/${accountKey}/links/${linkId}/egress-capability`;
 	const credentialSecretRef = `secret://channels/whatsapp/${accountKey}/credentials/${credentialId}/creds-json`;
-	const capability = `clawdi_${"0".repeat(32)}`;
+	const capability = `iforge_${"0".repeat(32)}`;
 	const manifest: RuntimeManifestLoad = {
 		...runtimeManifest(runtime, home),
 		channelBindings: [

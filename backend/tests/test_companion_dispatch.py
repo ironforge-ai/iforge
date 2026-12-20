@@ -28,6 +28,7 @@ from app.core.config import settings
 from app.models.companion_dispatch import CompanionDispatchCall
 from app.services.audit import SECRETISH_KEY_PARTS
 from app.services.companion_dispatch import (
+    COMPANION_APPROVAL_AUDIENCE,
     COMPANION_DISPATCH_AUDIENCE,
     CompanionDispatchArgumentError,
     CompanionDispatchClaimError,
@@ -37,6 +38,7 @@ from app.services.companion_dispatch import (
     complete_call,
     enqueue_call,
     mint_dispatch_call,
+    verify_continuation,
     verify_dispatch_call,
 )
 from tests.conftest import create_env_with_project
@@ -140,6 +142,42 @@ def test_verify_raises_on_a_token_minted_for_another_audience() -> None:
 
     with pytest.raises(CompanionDispatchTokenError):
         verify_dispatch_call(foreign)
+
+
+def _foreign_token(audience: str) -> str:
+    return jwt.encode(
+        {
+            "companion_key": "filebrowser",
+            "verb": "list_dir",
+            "method": "GET",
+            "path_template": "/api/resources",
+            "arguments": {},
+            "action_sha256": "a" * 64,
+            "approval_id": uuid4().hex,
+            "jti": uuid4().hex,
+            "aud": audience,
+            "exp": datetime.now(UTC) + timedelta(seconds=30),
+        },
+        settings.encryption_key,
+        algorithm="HS256",
+    )
+
+
+def test_the_audiences_are_iforge_and_refuse_the_retired_values_and_each_other() -> None:
+    assert COMPANION_DISPATCH_AUDIENCE == "iforge-runtime-companion-dispatch"
+    assert COMPANION_APPROVAL_AUDIENCE == "iforge-agent-companion-approval"
+
+    # No alias: a token minted for a retired audience is refused by its own decoder.
+    with pytest.raises(CompanionDispatchTokenError):
+        verify_dispatch_call(_foreign_token("clawdi-runtime-companion-dispatch"))
+    with pytest.raises(CompanionDispatchTokenError):
+        verify_continuation(_foreign_token("clawdi-agent-companion-approval"))
+
+    # The two audiences still refuse each other's tokens.
+    with pytest.raises(CompanionDispatchTokenError):
+        verify_dispatch_call(_foreign_token(COMPANION_APPROVAL_AUDIENCE))
+    with pytest.raises(CompanionDispatchTokenError):
+        verify_continuation(_foreign_token(COMPANION_DISPATCH_AUDIENCE))
 
 
 async def _environment(db_session: AsyncSession, seed_user):

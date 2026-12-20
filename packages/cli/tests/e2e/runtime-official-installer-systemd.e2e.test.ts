@@ -31,7 +31,11 @@ import {
 import { getCliVersion } from "../../src/lib/version";
 import { readRuntimeAppliedState } from "../../src/runtime/applied-state";
 import { applyRuntimeBundleChannelsToManifestLoad } from "../../src/runtime/channels";
-import { reconcilePendingRuntimeCliUpgrade } from "../../src/runtime/cli-update";
+import {
+	HOSTED_TENANT_PATH_CLI,
+	reconcilePendingRuntimeCliUpgrade,
+	removeHostedCliPathExposure,
+} from "../../src/runtime/cli-update";
 import { observeComponents } from "../../src/runtime/component-observation";
 import { hostedAiProviderCatalog } from "../../src/runtime/hosted-provider-resolution";
 import {
@@ -627,7 +631,7 @@ exec /usr/bin/systemctl "$@"
 				manifest: hostedManifest,
 				channelBindings: [],
 				secretValues: {
-					"secret://clawdi/auth-token": `virgin-${runtime}-daemon-token`,
+					"secret://iforge/auth-token": `virgin-${runtime}-daemon-token`,
 					"secret://tool.codex.apiKey": `virgin-${runtime}-codex-key`,
 					...(runtime === "openclaw"
 						? { "secret://runtime/openclaw/gateway-token": gatewayToken }
@@ -1722,8 +1726,8 @@ test("runs Files as the tenant while preserving platform isolation", () => {
 	const systemNpmCli = "/usr/local/lib/node_modules/@iforge/cli/bin/iforge.mjs";
 	mkdirSync(dirname(systemNpmCli), { recursive: true });
 	writeFileSync(systemNpmCli, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-	symlinkSync("../lib/node_modules/@iforge/cli/bin/iforge.mjs", "/usr/local/bin/clawdi");
-	const tenantClawdi = () =>
+	symlinkSync("../lib/node_modules/@iforge/cli/bin/iforge.mjs", HOSTED_TENANT_PATH_CLI);
+	const tenantIforge = () =>
 		spawnSync(
 			"runuser",
 			[
@@ -1735,11 +1739,12 @@ test("runs Files as the tenant while preserving platform isolation", () => {
 				"PATH=/usr/local/bin:/usr/bin:/bin",
 				"/bin/sh",
 				"-c",
-				"command -v clawdi",
+				"command -v iforge",
 			],
 			{ encoding: "utf8" },
 		);
-	expect(tenantClawdi().stdout.trim()).toBe("/usr/local/bin/clawdi");
+	expect(HOSTED_TENANT_PATH_CLI).toBe("/usr/local/bin/iforge");
+	expect(tenantIforge().stdout.trim()).toBe("/usr/local/bin/iforge");
 	const globalServiceDropInRoot = join(paths.systemdSystemRoot, "service.d");
 	mkdirSync(globalServiceDropInRoot, { recursive: true });
 	writeFileSync(
@@ -1944,9 +1949,20 @@ http.createServer((request, response) => {
 	expect(statSync(paths.clawdiHome).mode & 0o777).toBe(0o750);
 	expect([statSync(rootOwnedSentinel).uid, statSync(rootOwnedSentinel).gid]).toEqual([0, 0]);
 	expect([statSync(rootOwnedControl).uid, statSync(rootOwnedControl).gid]).toEqual([0, 0]);
-	const tenantClawdiAfterConverge = tenantClawdi();
-	expect(tenantClawdiAfterConverge.status).not.toBe(0);
-	expect(tenantClawdiAfterConverge.stdout).toBe("");
+	const tenantIforgeAfterConverge = tenantIforge();
+	expect(tenantIforgeAfterConverge.status).not.toBe(0);
+	expect(tenantIforgeAfterConverge.stdout).toBe("");
+	// Fail closed (upstream #924): anything on the tenant PATH that is not the npm link throws.
+	symlinkSync("/usr/bin/true", HOSTED_TENANT_PATH_CLI);
+	expect(() => removeHostedCliPathExposure(paths)).toThrow(
+		"hosted tenant PATH contains an unmanaged iforge symlink target",
+	);
+	rmSync(HOSTED_TENANT_PATH_CLI);
+	writeFileSync(HOSTED_TENANT_PATH_CLI, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+	expect(() => removeHostedCliPathExposure(paths)).toThrow(
+		"hosted tenant PATH contains an unmanaged iforge entrypoint",
+	);
+	rmSync(HOSTED_TENANT_PATH_CLI);
 
 	expect(spawnSync("getent", ["passwd", "iforge-files"]).status).not.toBe(0);
 	for (const config of [openClawConfig, hermesConfig]) {

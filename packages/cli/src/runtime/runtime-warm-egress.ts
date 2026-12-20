@@ -54,7 +54,7 @@ export async function generateAnonymousEgressCa(
 	ensureRuntimePlatformDirectory(paths, dirname(paths.egressSystemCaFile), { mode: 0o711 });
 	chmodSync(dirname(paths.egressSystemCaFile), 0o711);
 	if (!existsSync(paths.egressCaCert)) {
-		// The maintained artifact lives below root-only /var/lib/clawdi. Normal
+		// The maintained artifact lives below root-only /var/lib/iforge. Normal
 		// egress uses a systemd read-only bind; anonymous warm-up projects the same
 		// verified binary into the traversable runtime root before dropping uid.
 		writeRuntimePlatformFileAtomic(

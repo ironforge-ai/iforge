@@ -29,7 +29,7 @@ test("sharing retains canonical event positions and does not widen excerpt scope
 
 test("share revocation accepts actual 204 responses and Markdown export preserves text", async () => {
 	const requests: { method: string; path: string; query: string; body: unknown }[] = [];
-	const markdown = "---\nsource: clawdi-session\n---\n# Private conversation\n";
+	const markdown = "---\nsource: iforge-session\n---\n# Private conversation\n";
 	let html = false;
 	const server = Bun.serve({
 		hostname: "127.0.0.1",

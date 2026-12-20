@@ -53,10 +53,10 @@ export function isOwnedRuntimeSystemdEntry(
 	// them: this predicate is the single ownership test seven sites share, and an exemption
 	// applied at six of them is the shape of the defect it exists to prevent.
 	//
-	// It became load-bearing with the P33-20 move (03.3-05). Before it, `clawdi-serve.service`
-	// matched neither branch and was skipped by accident; after it, `iforge-serve.service` matches
-	// the cheap name branch, and without this line a hosted converge would delete the daemon unit
-	// a user installed with `iforge daemon install`.
+	// It became load-bearing with the P33-20 move (03.3-05). Before it, the serve unit carried the
+	// upstream product's name, which matched neither branch, so it was skipped by accident; after
+	// it, `iforge-serve.service` matches the cheap name branch, and without this line a hosted
+	// converge would delete the daemon unit a user installed with `iforge daemon install`.
 	if (isServeDaemonSystemdUnit(name)) return false;
 	return name.startsWith(RUNTIME_SYSTEMD_OWNED_NAME_PREFIX) || carriesGeneratedHeader();
 }

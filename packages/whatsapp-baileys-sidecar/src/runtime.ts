@@ -191,7 +191,7 @@ export class BaileysSocketRuntime implements BaileysRuntime {
 		this.status = "stopped";
 		try {
 			if (socket) {
-				await socket.end(new Error("Clawdi WhatsApp provider transport stopped"));
+				await socket.end(new Error("iforge WhatsApp provider transport stopped"));
 			}
 		} finally {
 			this.closeState();
@@ -315,7 +315,7 @@ export class BaileysSocketRuntime implements BaileysRuntime {
 			}
 			const resetGeneration = this.physicalAuthResetGeneration;
 			try {
-				await socket.logout("Clawdi user requested linked-device logout");
+				await socket.logout("iforge user requested linked-device logout");
 			} catch (error: unknown) {
 				// A failed request does not confirm companion-device removal. Keep
 				// this socket so a retry cannot create a second physical owner.

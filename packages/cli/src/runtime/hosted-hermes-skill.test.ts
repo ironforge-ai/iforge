@@ -200,6 +200,8 @@ describe("Hermes public native Skill pipeline", () => {
 			expect(existsSync(snapshot)).toBe(false);
 			const entry = readHostedHermesSkillRecords(home).review;
 			expect(entry).toMatchObject({
+				// Hermes records the Hub source label verbatim; a project skill carries ours.
+				source: source.type === "github" ? "github" : "iforge",
 				trust_level: "community",
 				scan_verdict: "safe",
 				metadata: { clawdi_source_identity: hostedSkillArchiveSourceIdentity("review", source) },

@@ -53,7 +53,7 @@ const goldenPath = resolve(
 	"../../../../test-fixtures/runtime-bundle-v2.golden.json",
 );
 const EXPECTED_GOLDEN_SOURCE_REVISION =
-	"dadff4f7999d32338e3e307005a7c9c3af567fb614729d0b66624c2627b222d4";
+	"707f4dcb255c2d05fefc8a90dbb700b9c664d7936efdd061710cc98a7cd5e2dd";
 const originalEnv = { ...process.env };
 const originalFetch = globalThis.fetch;
 const roots: string[] = [];
@@ -298,12 +298,12 @@ describe("hosted runtime bundle v2", () => {
 		expect(projected.manifest.projection?.channels).toMatchObject({
 			telegram: {
 				accounts: {
-					clawdi_50000000000000000000000000000005: {
+					iforge_50000000000000000000000000000005: {
 						enabled: true,
 						botToken: {
 							source: "env",
 							provider: "default",
-							id: "CLAWDI_CHANNEL_TELEGRAM_CLAWDI_50000000000000000000000000000005_AGENT_TOKEN",
+							id: "CLAWDI_CHANNEL_TELEGRAM_IFORGE_50000000000000000000000000000005_AGENT_TOKEN",
 						},
 					},
 				},
@@ -321,13 +321,13 @@ describe("hosted runtime bundle v2", () => {
 			.record(z.string(), z.unknown())
 			.parse(JSON.parse(readFileSync(goldenPath, "utf-8")));
 		const accountId = "50000000-0000-4000-8000-000000000005";
-		const accountKey = "clawdi_50000000000040008000000000000005";
+		const accountKey = "iforge_50000000000040008000000000000005";
 		const linkId = "60000000-0000-4000-8000-000000000006";
 		const credentialId = "80000000-0000-4000-8000-000000000011";
 		const agentRef = `secret://channels/whatsapp/${accountKey}/links/${linkId}/agent-token`;
 		const capabilityRef = `secret://channels/whatsapp/${accountKey}/links/${linkId}/egress-capability`;
 		const credentialRef = `secret://channels/whatsapp/${accountKey}/credentials/${credentialId}/creds-json`;
-		const capability = `clawdi_${"0".repeat(32)}`;
+		const capability = `iforge_${"0".repeat(32)}`;
 		const secretValues = z.record(z.string(), z.string()).parse(raw.secretValues);
 		const bundle = {
 			...raw,
@@ -492,12 +492,12 @@ describe("hosted runtime bundle v2", () => {
 				},
 				mcp: {
 					servers: {
-						clawdi: {
+						iforge: {
 							url: "https://cloud-api.test/v1/mcp/clawdi",
 							transport: "streamable-http",
 							headers: {
 								Authorization: {
-									secretRef: "secret://clawdi/auth-token",
+									secretRef: "secret://iforge/auth-token",
 									prefix: "Bearer ",
 								},
 							},
@@ -509,12 +509,12 @@ describe("hosted runtime bundle v2", () => {
 		});
 		expect(load.manifest.projection?.mcp).toEqual({
 			servers: {
-				clawdi: {
+				iforge: {
 					url: "https://cloud-api.test/v1/mcp/clawdi",
 					transport: "streamable-http",
 					headers: {
 						Authorization: {
-							secretRef: "secret://clawdi/auth-token",
+							secretRef: "secret://iforge/auth-token",
 							prefix: "Bearer ",
 						},
 					},
@@ -526,7 +526,7 @@ describe("hosted runtime bundle v2", () => {
 		});
 		expect(load.manifest.egressProfiles?.profiles).toContainEqual(
 			expect.objectContaining({
-				id: "managed-mcp-clawdi",
+				id: "managed-mcp-iforge",
 				owner: "mcp-projection",
 				match: expect.objectContaining({
 					scheme: "https",
@@ -535,7 +535,7 @@ describe("hosted runtime bundle v2", () => {
 					headers: {
 						Authorization: {
 							type: "equals",
-							value: managedMcpHeaderPlaceholder("clawdi", "Authorization"),
+							value: managedMcpHeaderPlaceholder("iforge", "Authorization"),
 							prefix: "Bearer ",
 						},
 					},
@@ -544,7 +544,7 @@ describe("hosted runtime bundle v2", () => {
 					setHeaders: {
 						Authorization: {
 							type: "secretRef",
-							secretRef: "secret://clawdi/auth-token",
+							secretRef: "secret://iforge/auth-token",
 							prefix: "Bearer ",
 						},
 					},
@@ -788,12 +788,12 @@ describe("hosted runtime bundle v2", () => {
 			egressEngine,
 			mcp: {
 				servers: {
-					clawdi: {
+					iforge: {
 						url: "https://cloud-api.test/v1/mcp/clawdi",
 						transport: "streamable-http",
 						headers: {
 							Authorization: {
-								secretRef: "secret://clawdi/auth-token",
+								secretRef: "secret://iforge/auth-token",
 								prefix: "Bearer ",
 							},
 						},
@@ -855,27 +855,27 @@ describe("hosted runtime bundle v2", () => {
 				rewrite?: { setHeaders?: Record<string, { secretRef?: string }> };
 			}>;
 		};
-		const managedClawdiProfile = profileBundle.profiles.find(
-			(profile) => profile.id === "managed-mcp-clawdi",
+		const managedIforgeProfile = profileBundle.profiles.find(
+			(profile) => profile.id === "managed-mcp-iforge",
 		);
-		const managedClawdiSecretRef =
-			managedClawdiProfile?.rewrite?.setHeaders?.Authorization?.secretRef;
-		expect(managedClawdiSecretRef).toBe("secret://clawdi/auth-token");
+		const managedIforgeSecretRef =
+			managedIforgeProfile?.rewrite?.setHeaders?.Authorization?.secretRef;
+		expect(managedIforgeSecretRef).toBe("secret://iforge/auth-token");
 		const initialEgressSecrets = JSON.parse(readFileSync(egressSecretPath, "utf-8")) as Record<
 			string,
 			string
 		>;
-		expect(initialEgressSecrets[managedClawdiSecretRef ?? ""]).toBe("runtime-auth-token-golden");
+		expect(initialEgressSecrets[managedIforgeSecretRef ?? ""]).toBe("runtime-auth-token-golden");
 		validateGeneratedEgressConfig(paths.egressAddon, paths.egressTransparentEnv);
 		const nativeMcpConfig = JSON.parse(readFileSync(openclawConfigPath, "utf-8")) as {
 			mcp: { servers: Record<string, unknown> };
 		};
-		expect(nativeMcpConfig.mcp.servers.clawdi).toEqual({
+		expect(nativeMcpConfig.mcp.servers.iforge).toEqual({
 			requestTimeoutMs: 420_000,
 			url: "https://cloud-api.test/v1/mcp/clawdi",
 			transport: "streamable-http",
 			headers: {
-				Authorization: `Bearer ${managedMcpHeaderPlaceholder("clawdi", "Authorization")}`,
+				Authorization: `Bearer ${managedMcpHeaderPlaceholder("iforge", "Authorization")}`,
 			},
 		});
 		expect(JSON.stringify(nativeMcpConfig)).not.toContain("runtime-auth-token-golden");
@@ -896,7 +896,7 @@ describe("hosted runtime bundle v2", () => {
 		for (const secret of [
 			...sidecarOnlySecrets,
 			"openclaw-gateway-token-golden",
-			"999999999:9ded1453047ec0a48ec3b735075f7448",
+			"999999999:a6b06aa725b0c66e072feda85a245b74",
 		]) {
 			expect(watchEnv).not.toContain(secret);
 		}
@@ -931,12 +931,12 @@ describe("hosted runtime bundle v2", () => {
 			channels: {
 				telegram: {
 					accounts: {
-						clawdi_50000000000000000000000000000005: {
+						iforge_50000000000000000000000000000005: {
 							enabled: true,
 							botToken: {
 								source: "env",
 								provider: "default",
-								id: "CLAWDI_CHANNEL_TELEGRAM_CLAWDI_50000000000000000000000000000005_AGENT_TOKEN",
+								id: "CLAWDI_CHANNEL_TELEGRAM_IFORGE_50000000000000000000000000000005_AGENT_TOKEN",
 							},
 						},
 					},
@@ -959,7 +959,7 @@ describe("hosted runtime bundle v2", () => {
 				...load,
 				secretValues: {
 					...load.secretValues,
-					"secret://clawdi/auth-token": "deployment-auth-token-rotated",
+					"secret://iforge/auth-token": "deployment-auth-token-rotated",
 				},
 				applyContext: {
 					...load.applyContext,
@@ -977,7 +977,7 @@ describe("hosted runtime bundle v2", () => {
 			string,
 			string
 		>;
-		expect(reconciledEgressSecrets["secret://clawdi/auth-token"]).toBe(
+		expect(reconciledEgressSecrets["secret://iforge/auth-token"]).toBe(
 			"deployment-auth-token-rotated",
 		);
 		validateGeneratedEgressConfig(paths.egressAddon, paths.egressTransparentEnv);
@@ -1090,7 +1090,7 @@ describe("hosted runtime bundle v2", () => {
 					...manifest,
 					mcp: {
 						servers: {
-							clawdi: {
+							iforge: {
 								url: "https://cloud-api.test/v1/mcp/clawdi",
 								transport: "streamable-http",
 								headers: { Authorization: { token: "secret" } },
@@ -1513,10 +1513,10 @@ describe("hosted runtime bundle v2", () => {
 		const manifestCache = readFileSync(paths.manifestLastGood, "utf-8");
 		const secretCache = readFileSync(paths.managedSecretCacheFile, "utf-8");
 		expect(manifestCache).not.toContain(
-			"CLAWDI_CHANNEL_TELEGRAM_CLAWDI_50000000000000000000000000000005_AGENT_TOKEN",
+			"CLAWDI_CHANNEL_TELEGRAM_IFORGE_50000000000000000000000000000005_AGENT_TOKEN",
 		);
 		expect(manifestCache).not.toContain("telegram-agent-golden");
-		expect(secretCache).toContain("999999999:9ded1453047ec0a48ec3b735075f7448");
+		expect(secretCache).toContain("999999999:a6b06aa725b0c66e072feda85a245b74");
 		expect(secretCache).toContain("telegram-agent-golden");
 		expect(secretCache).toContain("sk-provider-golden");
 		expect(secretCache).not.toContain("channelBindings");
@@ -1661,13 +1661,13 @@ exit 0
 		const cacheText = readFileSync(paths.managedSecretCacheFile, "utf-8");
 		const cachedSecrets = z.record(z.string(), z.string()).parse(JSON.parse(cacheText));
 		const agentRef =
-			"secret://channels/telegram/clawdi_50000000000000000000000000000005/agent-token";
+			"secret://channels/telegram/iforge_50000000000000000000000000000005/agent-token";
 		const placeholderRef =
-			"secret://channels/telegram/clawdi_50000000000000000000000000000005/placeholder-token";
+			"secret://channels/telegram/iforge_50000000000000000000000000000005/placeholder-token";
 		const providerRef = "secret://tool.codex.apiKey";
 		expect(cachedSecrets).toMatchObject({
 			[agentRef]: "123456789:telegram-agent-golden",
-			[placeholderRef]: "999999999:9ded1453047ec0a48ec3b735075f7448",
+			[placeholderRef]: "999999999:a6b06aa725b0c66e072feda85a245b74",
 			[providerRef]: "sk-provider-golden",
 			"secret://runtime/openclaw/gateway-token": "openclaw-gateway-token-golden",
 		});
@@ -1723,7 +1723,7 @@ exit 0
 		}
 		for (const secret of [
 			"123456789:telegram-agent-golden",
-			"999999999:9ded1453047ec0a48ec3b735075f7448",
+			"999999999:a6b06aa725b0c66e072feda85a245b74",
 			"sk-provider-golden",
 		]) {
 			expect(manifestCacheText).not.toContain(secret);
@@ -1888,7 +1888,7 @@ exit 0
 			sourceRevision: "e".repeat(64),
 			secretValues: {
 				...raw.secretValues,
-				"secret://channels/telegram/clawdi_50000000000000000000000000000005/agent-token":
+				"secret://channels/telegram/iforge_50000000000000000000000000000005/agent-token":
 					"123456789:telegram-agent-rotated",
 			},
 		};

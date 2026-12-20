@@ -149,8 +149,8 @@ Claude Code:
 ```bash
 # Option 2: Pull to local .env file (persists on disk)
 iforge env pull
-# → generates .clawdi.env (0600 permissions)
-# → .gitignore automatically includes .clawdi.env
+# → generates .iforge.env (0600 permissions)
+# → .gitignore automatically includes .iforge.env
 
 # Option 3: Export to current shell (least secure, for quick debugging)
 eval $(iforge env export)

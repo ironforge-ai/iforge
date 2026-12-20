@@ -37,7 +37,7 @@ from app.services.principal_lifecycle import set_clerk_principal_suspension
 
 _ISSUER = "https://clerk.example.test"
 _CLIENT_ID = "client_clawdi_cli"
-_AUDIENCE = "clawdi-cloud-api"
+_AUDIENCE = "iforge-cloud-api"
 _AUTHORIZED_PARTY = "https://accounts.clawdi.test"
 _APPLICATION_ID = "oauthapp_clawdi_cli"
 _SECRET_KEY = "sk_test_clerk_backend"
@@ -164,11 +164,11 @@ async def test_oauth_access_and_session_tokens_are_classified_separately(
     session_labels = {"kind": "clerk_session", "surface": "user"}
     oauth_labels = {"kind": "clerk_oauth_cli", "surface": "user"}
     session_before = (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", session_labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", session_labels)
         or 0
     )
     oauth_before = (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", oauth_labels) or 0
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", oauth_labels) or 0
     )
     session = await get_auth(
         HTTPAuthorizationCredentials(
@@ -201,11 +201,11 @@ async def test_oauth_access_and_session_tokens_are_classified_separately(
     assert oauth.is_cli is False
 
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", session_labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", session_labels)
         == session_before + 1
     )
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", oauth_labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", oauth_labels)
         == oauth_before + 1
     )
 

@@ -20,7 +20,7 @@ import {
 	visitOpenClawConfigDocuments,
 } from "./openclaw-config";
 
-export const OPENCLAW_FILE_SECRET_PROVIDER = "clawdi-runtime";
+export const OPENCLAW_FILE_SECRET_PROVIDER = "iforge-runtime";
 
 /**
  * Project credential references owned by this config patch. The versioned

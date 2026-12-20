@@ -100,12 +100,12 @@ def test_the_refusal_follows_the_contract_and_not_the_clawdi_prefix():
     A refusal driven by the ``CLAWDI_`` prefix rather than by the contract would strip the
     deferred state root and every other internal plumbing name the process legitimately reads.
     """
-    env = {"CLAWDI_HOME": "/var/lib/clawdi", "CLAWDI_WA_EGRESS": "chain"}
+    env = {"CLAWDI_HOME": "/var/lib/iforge", "CLAWDI_WA_EGRESS": "chain"}
 
     refused = refuse_user_supplied_internal_names(env)
 
     assert refused == []
-    assert env == {"CLAWDI_HOME": "/var/lib/clawdi", "CLAWDI_WA_EGRESS": "chain"}
+    assert env == {"CLAWDI_HOME": "/var/lib/iforge", "CLAWDI_WA_EGRESS": "chain"}
 
 
 def test_an_empty_value_is_not_treated_as_set():

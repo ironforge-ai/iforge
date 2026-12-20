@@ -23,7 +23,7 @@ __pycache__/
 # Environment
 .env
 .env.local
-.clawdi.env
+.iforge.env
 .vercel/
 .paseo/
 

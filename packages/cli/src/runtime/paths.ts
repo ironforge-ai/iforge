@@ -158,7 +158,7 @@ export function getRuntimePaths(opts: { mode?: RuntimeMode } = {}): RuntimePaths
 	const fileBrowserConfigRoot = join(runRoot, "files");
 	const statusRoot = join(serviceStateRoot, "status");
 	const maintainedRoot = join(serviceStateRoot, "maintained");
-	const managedCliRoot = join(maintainedRoot, "clawdi");
+	const managedCliRoot = join(maintainedRoot, "iforge");
 	const npmRoot = join(managedCliRoot, "npm");
 	return {
 		mode,
@@ -178,7 +178,7 @@ export function getRuntimePaths(opts: { mode?: RuntimeMode } = {}): RuntimePaths
 		oauthCredentialRoot: join(serviceStateRoot, "oauth-credentials"),
 		maintainedRoot,
 		managedCliRoot,
-		cliManagedBin: join(managedCliRoot, "bin", "clawdi"),
+		cliManagedBin: join(managedCliRoot, "bin", "iforge"),
 		cliNpmPrefix: npmRoot,
 		cliNpmCache: join(cacheRoot, "npm"),
 		userNpmPrefix: userLocalRoot,
@@ -219,6 +219,6 @@ export function getRuntimePaths(opts: { mode?: RuntimeMode } = {}): RuntimePaths
 		egressSystemCaFile: join(runRoot, "egress", "systemd", "ca.pem"),
 		egressServiceBinary: join(runRoot, "egress", "systemd", "mitmdump"),
 		daemonAuthToken: join(runRoot, "secrets", "auth-token"),
-		workspaceRoot: mode === "hosted" ? userHome : join(userHome, "clawdi"),
+		workspaceRoot: mode === "hosted" ? userHome : join(userHome, "iforge"),
 	};
 }

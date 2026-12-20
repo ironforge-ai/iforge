@@ -303,13 +303,13 @@ describe.skipIf(!enabled)("upstream OpenClaw adapter contract", () => {
 		if (!home || !command)
 			throw new Error(`upstream OpenClaw is not installed for ${home || "the current user"}`);
 		process.env.CLAWDI_RUNTIME_MODE = "hosted";
-		scratch = mkdtempSync(join(tmpdir(), "clawdi-openclaw-contract-"));
+		scratch = mkdtempSync(join(tmpdir(), "iforge-openclaw-contract-"));
 		process.env.CLAWDI_SERVICE_STATE_DIR = join(scratch, "state");
 		process.env.CLAWDI_RUNTIME_USER = runtimeUser;
 		process.env.CLAWDI_RUNTIME_HOME = home;
 		process.env.OPENCLAW_STATE_DIR = stateDir;
 		process.env.OPENCLAW_CONFIG_PATH = configPath;
-		process.env.CLAWDI_RUN_DIR = join(home, ".clawdi-run");
+		process.env.CLAWDI_RUN_DIR = join(home, ".iforge-run");
 		mkdirSync(process.env.CLAWDI_RUN_DIR, { recursive: true });
 		workspace = resolveHostedOpenClawWorkspace(home);
 		expect(workspace).toMatch(/^\//);

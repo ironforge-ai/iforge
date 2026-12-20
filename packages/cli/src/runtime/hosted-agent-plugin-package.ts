@@ -799,18 +799,18 @@ function assertPackageIdentity(
 	if (extension === undefined) {
 		throw new Error("Agent Plugin ai.clawdi extension does not match the Store contract");
 	}
-	const clawdi = clawdiExtensionSchema.safeParse(extension);
-	if (!clawdi.success) {
+	const storeExtension = clawdiExtensionSchema.safeParse(extension);
+	if (!storeExtension.success) {
 		throw new Error("Agent Plugin ai.clawdi extension does not match the Store contract");
 	}
-	if (clawdi.data.display.icon) {
-		const icon = clawdi.data.display.icon;
+	if (storeExtension.data.display.icon) {
+		const icon = storeExtension.data.display.icon;
 		const iconPath = icon.startsWith("./") ? icon.slice(2) : "";
 		if (!safeRelativePath(iconPath) || !tree.some((entry) => entry.path === iconPath)) {
 			throw new Error("Agent Plugin ai.clawdi display icon is not a package file");
 		}
 	}
-	return clawdi.data;
+	return storeExtension.data;
 }
 
 function assertClawdiCompatibility(

@@ -224,7 +224,7 @@ boundary.
 ## Core Architecture
 
 The primary hosted runtime model is a Linux-like runtime host. The host image
-provides the OS envelope, a runtime user, a root-only `clawdi` bootstrap path,
+provides the OS envelope, a runtime user, a root-only `iforge` bootstrap path,
 the prerequisites for official Hermes/OpenClaw installers, and a process
 manager. Runtime behavior comes from the manifest and official runtime
 binaries, not from per-agent wrappers. The managed iforge CLI is an
@@ -244,7 +244,7 @@ flowchart TB
 
     subgraph Durable["Durable non-secret state: /var/lib/iforge"]
         Inventory[install-inventory/<runtime>.json]
-        CliBin[root-only maintained/clawdi/bin/clawdi]
+        CliBin[root-only maintained/iforge/bin/iforge]
     end
 
     subgraph TenantState["Tenant-UID CLI state: /var/lib/iforge-user"]
@@ -446,7 +446,7 @@ systemd/image boundary that owns it.
 
 That entrypoint reads the exact managed CLI pin from the authenticated Cloud
 manifest, installs it under a root-only versioned npm prefix, atomically activates
-`/var/lib/iforge/maintained/clawdi/bin/clawdi`, and runs
+`/var/lib/iforge/maintained/iforge/bin/iforge`, and runs
 `runtime init --non-interactive`. `runtime init` is the local administrator
 convergence step. It invokes official non-interactive service installers for
 desired runtime gateway base units inside the managed apply boundary, writes
@@ -1756,7 +1756,7 @@ generic third-party desired-state projection. Clients without it receive no
 proves parsing and download support for the Release source variant; without it,
 only installations using the already-supported commit source are projected.
 Neither token is a version gate. There is no package-specific proof header or
-migration variant. The built-in `clawdi` MCP and Skill remain projected through
+migration variant. The built-in `iforge` MCP and Skill remain projected through
 their existing first-party paths for every client and are never removed in
 response to Agent Plugin state.
 
@@ -1911,7 +1911,7 @@ contract in this release. The dashboard therefore exposes no MCP page. The safe
 inventory API treats a valid empty or platform-only runtime state as an
 available empty inventory; a missing projection is unavailable, and unknown
 server entries without explicit user provenance fail closed. The preinstalled
-`clawdi` aggregate is private infrastructure, and Composio is a dynamic tool
+`iforge` aggregate is private infrastructure, and Composio is a dynamic tool
 source behind `POST /v1/mcp/clawdi`; neither appears
 as a separate MCP row. No URL, header, secret reference, command, argument, or
 environment value is projected to the browser.
@@ -1974,8 +1974,8 @@ future agent.
 ## Managed CLI privilege boundary
 
 The active managed CLI lives at
-`/var/lib/iforge/maintained/clawdi/bin/clawdi`. Its version-specific package
-prefixes live under `/var/lib/iforge/maintained/clawdi/npm`; the npm download
+`/var/lib/iforge/maintained/iforge/bin/iforge`. Its version-specific package
+prefixes live under `/var/lib/iforge/maintained/iforge/npm`; the npm download
 cache is disposable data under `/var/cache/iforge/npm`. The custom prefix is
 load-bearing: each exact version is installed separately, verified, and then
 activated by an atomic symlink switch, while the durable transaction journal
@@ -2004,11 +2004,11 @@ exposing the real provider credential; the shared npm prefix remains outside
 iforge snapshot, ownership, and rollback targets.
 
 The hosted image's bootstrap package may expose
-`/usr/local/bin/clawdi -> ../lib/node_modules/@iforge/cli/bin/iforge.mjs` while root
+`/usr/local/bin/iforge -> ../lib/node_modules/@iforge/cli/bin/iforge.mjs` while root
 convergence starts. Reconciliation removes only that exact system-npm symlink
 and rejects any unexpected entry or target at the same path. All continuing
-platform invocations use `/var/lib/iforge/maintained/clawdi/bin/clawdi`
-directly, so a tenant shell cannot discover `clawdi` through `PATH`.
+platform invocations use `/var/lib/iforge/maintained/iforge/bin/iforge`
+directly, so a tenant shell cannot discover `iforge` through `PATH`.
 
 CLI self-upgrade verifies a new exact package before atomically switching the
 active link inside the root-only managed directory. There is no shared
@@ -2485,7 +2485,7 @@ and ephemeral runtime handoffs. Important outputs include:
 | `/var/lib/iforge/install-inventory/<runtime>.json` | Install/verify observation |
 | `/var/lib/iforge/managed-resources/*.json` | Durable managed Skill and MCP ownership ledgers |
 | `/var/lib/iforge/maintained/filebrowser/candidates/<sha256>/filebrowser` | Root-owned, verified Files executable |
-| `/var/lib/iforge/maintained/clawdi/` | Root-only managed CLI activation and versioned package prefixes |
+| `/var/lib/iforge/maintained/iforge/` | Root-only managed CLI activation and versioned package prefixes |
 | `/var/lib/iforge-user/` | Tenant-owned `0750` hosted CLI state selected by `CLAWDI_HOME` |
 | `/var/lib/iforge-files/` | Tenant-owned `0700` Files DB and component cache state |
 | `/var/lib/iforge/committed-runtime/<content-sha256>.json` | Atomic manifest + secret snapshot selected by runtime-applied |

@@ -770,8 +770,8 @@ def discord_identify_payload(*, token: str, intents: int) -> GatewayFrame:
             "intents": intents,
             "properties": {
                 "os": "linux",
-                "browser": "clawdi",
-                "device": "clawdi",
+                "browser": "iforge",
+                "device": "iforge",
             },
         },
     }

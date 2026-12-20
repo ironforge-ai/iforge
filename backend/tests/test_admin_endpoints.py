@@ -296,7 +296,7 @@ async def test_admin_v1_managed_provider_supports_metadata_only_repair(
 async def test_admin_mint_requires_admin_key(admin_client, seed_user):
     """Without the X-Admin-Key header, endpoint returns 401."""
     labels = {"kind": "admin_key", "surface": "admin"}
-    before = registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
+    before = registry.get_sample_value("iforge_backend_authenticated_requests_total", labels) or 0
     r = await admin_client.post(
         "/v1/admin/auth/keys",
         json={"target_clerk_id": seed_user.clerk_id, "label": "test"},
@@ -304,7 +304,7 @@ async def test_admin_mint_requires_admin_key(admin_client, seed_user):
     assert r.status_code == 401, r.text
 
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", labels) or 0
     ) == before
 
 
@@ -412,7 +412,7 @@ async def test_admin_mint_default_grants_full_account_access(admin_client, db_se
     from app.models.api_key import ApiKey
 
     labels = {"kind": "admin_key", "surface": "admin"}
-    before = registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
+    before = registry.get_sample_value("iforge_backend_authenticated_requests_total", labels) or 0
     r = await admin_client.post(
         "/v1/admin/auth/keys",
         headers=_AUTH,
@@ -420,7 +420,7 @@ async def test_admin_mint_default_grants_full_account_access(admin_client, db_se
     )
     assert r.status_code == 200
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", labels)
         == before + 1
     )
     assert r.json()["scopes"] is None
@@ -3372,7 +3372,7 @@ async def test_admin_agents_alias_registers_with_agent_id_and_runtime_state(
             }
         },
         "secretValues": {
-            "secret://clawdi/auth-token": "admin-runtime-auth-token",
+            "secret://iforge/auth-token": "admin-runtime-auth-token",
             "secret://runtime/openclaw/gateway-token": "admin-openclaw-gateway-token",
         },
         "runtimes": {
@@ -3415,7 +3415,7 @@ async def test_admin_agents_alias_registers_with_agent_id_and_runtime_state(
         ).scalars()
     )
     expected_secrets = {
-        "secret://clawdi/auth-token": "admin-runtime-auth-token",
+        "secret://iforge/auth-token": "admin-runtime-auth-token",
         "secret://runtime/openclaw/gateway-token": "admin-openclaw-gateway-token",
     }
     assert [row.secret_ref for row in secret_rows] == sorted(expected_secrets)

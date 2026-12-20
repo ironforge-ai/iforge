@@ -1173,7 +1173,7 @@ class HostedRuntimeRemoteMcpServer(_StrictHostedWireModel):
 
 
 class HostedRuntimePlatformMcpServer(_StrictHostedWireModel):
-    platform: Literal["clawdi"]
+    platform: Literal["iforge"]
     transport: Literal["streamable-http"]
     headers: dict[str, str | HostedRuntimeMcpSecretHeader] = Field(default_factory=dict)
 

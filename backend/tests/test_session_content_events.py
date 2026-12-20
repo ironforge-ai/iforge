@@ -76,14 +76,14 @@ async def make_session_key(db, user):
 async def test_content_revalidation_does_not_count_additional_requests(db_session, seed_user):
     session, key, credentials = await make_session_key(db_session, seed_user)
     labels = {"kind": "personal_api_key", "surface": "user"}
-    before = registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels) or 0
+    before = registry.get_sample_value("iforge_backend_authenticated_requests_total", labels) or 0
     auth = await get_auth_short_session(credentials)
     assert auth.user_id == seed_user.id
     # The handshake and stream loop revalidate the same credential repeatedly.
     for _ in range(3):
         await _read_version(session.id, credentials, seed_user.id)
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", labels)
         == before + 1
     )
     key.revoked_at = datetime.now(UTC)
@@ -92,7 +92,7 @@ async def test_content_revalidation_does_not_count_additional_requests(db_sessio
         await _read_version(session.id, credentials, seed_user.id)
     assert revoked.value.status_code == 401
     assert (
-        registry.get_sample_value("clawdi_backend_authenticated_requests_total", labels)
+        registry.get_sample_value("iforge_backend_authenticated_requests_total", labels)
         == before + 1
     )
 

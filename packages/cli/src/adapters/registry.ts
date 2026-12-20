@@ -152,7 +152,7 @@ export function agentSkillTargetDir(
 		return join(resolveOpenClawAgentWorkspace(), "skills", skillName);
 	}
 	if (agentType === "hermes" || agentType === "ironhermes") {
-		// D-21, fourth write path. `setup` writes the bundled `clawdi` skill here
+		// D-21, fourth write path. `setup` writes the bundled `iforge` skill here
 		// and `teardown` DELETES it from here, so a home variable pointed at the
 		// other Hermes-lineage runtime would have teardown remove that runtime's
 		// bundled skill. Guarding the derivation covers both commands, plus the
@@ -175,7 +175,7 @@ export function agentSkillTargetDir(
 	}
 	// NOTE: this dispatch is string comparison, NOT `Record<AgentType, …>`, so a
 	// new AGENT_TYPES member compiles fine and lands here. Returning null makes
-	// `installBuiltinSkill` return early with no message, so the bundled `clawdi`
+	// `installBuiltinSkill` return early with no message, so the bundled `iforge`
 	// skill never installs and MCP tools are unavailable inside that runtime with
 	// no error anywhere. `tests/adapters/registry.test.ts` iterates AGENT_TYPES to
 	// make that omission fail loudly instead.

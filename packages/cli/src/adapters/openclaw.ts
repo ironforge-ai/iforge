@@ -1807,7 +1807,7 @@ export class OpenClawAdapter implements AgentAdapterCore {
 			throw new Error("OpenClaw agent workspace changed before Skill install");
 		}
 		const targetDir = join(workspace, "skills", installedSlug);
-		const stagingRoot = mkdtempSync(join(tmpdir(), "clawdi-openclaw-install-"));
+		const stagingRoot = mkdtempSync(join(tmpdir(), "iforge-openclaw-install-"));
 		try {
 			await extractTarGz(stagingRoot, tarGzBytes);
 			const sourceDir = join(stagingRoot, archiveKey);

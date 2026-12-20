@@ -18,12 +18,12 @@ const nativeProviderConfigSchema = z.object({
 	apiKey: z.union([
 		z.strictObject({
 			source: z.literal("env"),
-			provider: z.literal("clawdi-native"),
+			provider: z.literal("iforge-native"),
 			id: z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/),
 		}),
 		z.strictObject({
 			source: z.literal("file"),
-			provider: z.literal("clawdi-runtime"),
+			provider: z.literal("iforge-runtime"),
 			id: z.string().regex(/^\/[A-Za-z_][A-Za-z0-9_]*$/),
 		}),
 	]),
@@ -248,7 +248,7 @@ export function buildNativeOpenClawProviderPatch(
 		providers[id] = {
 			baseUrl: connection.routing.base_url,
 			auth: "api-key",
-			apiKey: { source: "env", provider: "clawdi-native", id: connection.auth.envName },
+			apiKey: { source: "env", provider: "iforge-native", id: connection.auth.envName },
 		};
 	}
 	for (const id of previousNativeIds) {
@@ -266,7 +266,7 @@ export function buildNativeOpenClawProviderPatch(
 					}
 				: {}),
 			...(providerIds.length
-				? { secrets: { providers: { "clawdi-native": { source: "env" } } } }
+				? { secrets: { providers: { "iforge-native": { source: "env" } } } }
 				: {}),
 		},
 	};

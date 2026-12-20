@@ -35,7 +35,7 @@ def _configured_value(**overrides: object) -> dict[str, object]:
         "issuer": "https://Clerk.Example.test:443/",
         "client_id": " client_cli ",
         "application_id": " oauthapp_cli ",
-        "audience": " clawdi-cloud-api ",
+        "audience": " iforge-cloud-api ",
         "authorized_parties": [
             "https://Accounts.Example.test:443/",
             "http://127.0.0.1:18473/",
@@ -69,6 +69,10 @@ async def app_settings_admin_client(
         app.dependency_overrides.update(previous_overrides)
 
 
+def test_openapi_document_is_titled_iforge() -> None:
+    assert app.openapi()["info"]["title"] == "iforge"
+
+
 def test_clerk_cli_oauth_setting_is_strict_atomic_and_canonical() -> None:
     validated = CLERK_CLI_OAUTH_SETTING_ADAPTER.validate_python(_configured_value())
 
@@ -78,7 +82,7 @@ def test_clerk_cli_oauth_setting_is_strict_atomic_and_canonical() -> None:
         "issuer": "https://clerk.example.test",
         "client_id": "client_cli",
         "application_id": "oauthapp_cli",
-        "audience": "clawdi-cloud-api",
+        "audience": "iforge-cloud-api",
         "authorized_parties": [
             "http://127.0.0.1:18473",
             "https://accounts.example.test",
@@ -162,7 +166,7 @@ async def test_admin_app_setting_upsert_is_guarded_canonical_atomic_and_audited(
         "issuer": "https://clerk.example.test",
         "client_id": "client_cli",
         "application_id": "oauthapp_cli",
-        "audience": "clawdi-cloud-api",
+        "audience": "iforge-cloud-api",
         "authorized_parties": [
             "http://127.0.0.1:18473",
             "https://accounts.example.test",

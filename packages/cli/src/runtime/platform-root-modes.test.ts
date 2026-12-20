@@ -83,7 +83,7 @@ exit 0
 		// The canonical Codex secret ensures writeLastGoodSecretValues persists
 		// the cache file directly inside the cache platform root.
 		fixture.secretValues = {
-			"secret://clawdi/auth-token": "runtime-auth-token-root-modes",
+			"secret://iforge/auth-token": "runtime-auth-token-root-modes",
 			"secret://runtime/openclaw/gateway-token": "gateway-token-root-modes",
 			"secret://tool.codex.apiKey": "codex-provider-key-root-modes",
 		};

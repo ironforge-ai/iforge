@@ -8,7 +8,7 @@
 #   2. seed a synthetic user + agent_environment + deploy api_key
 #      (the seed script mints the key directly via the service
 #      layer — no HTTP roundtrip, no shared internal secret)
-#   3. point the CLI at a fresh ~/.clawdi/ + ~/.claude-test/ tree
+#   3. point the CLI at a fresh ~/.iforge/ + ~/.claude-test/ tree
 #   4. run `clawdi daemon run` for ~12s in the background
 #   5. assert: a freshly-written local skill landed on the server
 #   6. assert: a server-side skill change lands back on disk
@@ -27,7 +27,7 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKEND_DIR="$REPO_ROOT/backend"
 TEST_LABEL="serve_e2e"
 TEST_PORT="${TEST_PORT:-18765}"
-SCRATCH=$(mktemp -d -t clawdi-serve-e2e.XXXXXX)
+SCRATCH=$(mktemp -d -t iforge-serve-e2e.XXXXXX)
 LOG_DIR=/tmp/iforge-serve-e2e-last
 rm -rf "$LOG_DIR"
 mkdir -p "$LOG_DIR"
@@ -93,7 +93,7 @@ export IFORGE_AUTH_TOKEN="$RAW_KEY"
 export IFORGE_ENVIRONMENT_ID="$ENV_ID"
 # Public spelling: plan 03.1-16 made this a contract member, so the CLI's entrypoint boundary
 # now REFUSES a bare `CLAWDI_STATE_DIR` and this isolation would silently fall back to the real
-# `~/.clawdi/serve`. The boundary aliases the name below into the register `serve/paths.ts` reads.
+# `~/.iforge/serve`. The boundary aliases the name below into the register `serve/paths.ts` reads.
 export IFORGE_STATE_DIR="$SCRATCH/clawdi-state"
 mkdir -p "$HOME" "$CLAUDE_CONFIG_DIR/skills" "$IFORGE_STATE_DIR"
 
@@ -190,7 +190,7 @@ bold "6) verifying projection correction: Cloud hint → local bytes win"
 # and its bytes are projected back over the transient compatibility write.
 # Read default_project_id via the public API so the test isn't
 # coupled to whichever DB name / port the operator's local
-# postgres uses (the dev DB might be `clawdi_cloud`, `clawdi`,
+# postgres uses (the dev DB might be `iforge_cloud`, `iforge`,
 # or whatever DATABASE_URL says). The deploy key returned by
 # the seed step already has project visibility on its bound env.
 PROJECT_RESP_FILE="$LOG_DIR/project-default.json"

@@ -146,9 +146,9 @@ bootstrap)
 	REGISTRY="${UAT_HOSTED_REGISTRY:-https://registry.npmjs.org}"
 	echo "==> pre-installing the local CLI as version $VERSION"
 	docker exec --env CLI_VERSION="$VERSION" --env CLI_REGISTRY="$REGISTRY" "$CONTAINER" bash -euc '
-		STATE=/srv/iforge/state/maintained/clawdi
+		STATE=/srv/iforge/state/maintained/iforge
 		PREFIX="$STATE/npm/packages/$CLI_VERSION"
-		MANAGED_BIN="$STATE/bin/clawdi"
+		MANAGED_BIN="$STATE/bin/iforge"
 		TARBALL=/usr/local/share/iforge/bootstrap/iforge-local.tgz
 
 		mkdir -p "$PREFIX" "$STATE/bin" "$STATE/status" /srv/iforge/cache/npm

@@ -76,9 +76,9 @@ describe("registerServeCommand", () => {
 			"daemon",
 			"run",
 			"--auth-token-file",
-			"/run/clawdi/secrets/auth-token",
+			"/run/iforge/secrets/auth-token",
 		]);
-		expect(captured.last?.authTokenFile).toBe("/run/clawdi/secrets/auth-token");
+		expect(captured.last?.authTokenFile).toBe("/run/iforge/secrets/auth-token");
 	});
 
 	it("daemon run accepts the non-loopback HTTP RPC opt-in", async () => {

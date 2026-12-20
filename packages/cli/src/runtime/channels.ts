@@ -531,7 +531,7 @@ function buildManagedChannelEgressProfiles(
 					},
 					logging: { redactHeaders: ["authorization"], redactUrlPatterns: [] },
 					priority: 100,
-					owner: "clawdi-native-channels",
+					owner: "iforge-native-channels",
 				});
 			}
 		}
@@ -568,7 +568,7 @@ function buildManagedChannelEgressProfiles(
 				},
 				logging: { redactHeaders: ["authorization"], redactUrlPatterns: [] },
 				priority: 101,
-				owner: "clawdi-native-channels",
+				owner: "iforge-native-channels",
 			});
 			profiles.push({
 				id: `native-${idSuffix}-gateway-managed`,
@@ -594,7 +594,7 @@ function buildManagedChannelEgressProfiles(
 				},
 				logging: { redactHeaders: ["authorization"], redactUrlPatterns: [] },
 				priority: 201,
-				owner: "clawdi-native-channels",
+				owner: "iforge-native-channels",
 			});
 		}
 	}
@@ -629,7 +629,7 @@ function buildManagedChannelEgressProfiles(
 			},
 			logging: { redactHeaders: ["authorization"], redactUrlPatterns: [] },
 			priority: 40,
-			owner: "clawdi-native-channels",
+			owner: "iforge-native-channels",
 		});
 	}
 	return profiles;
@@ -652,7 +652,7 @@ function mergeEgressProfiles(
 }
 
 function isChannelProjectionProfile(profile: EgressProfile): boolean {
-	return profile.owner === "clawdi-native-channels" || profile.owner === "clawdi-native-whatsapp";
+	return profile.owner === "iforge-native-channels" || profile.owner === "iforge-native-whatsapp";
 }
 
 function managedWhatsAppSecretValues(

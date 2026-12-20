@@ -23,7 +23,7 @@ export interface SessionIndexDatabase extends ReadonlySqliteDatabase {
 
 /** Disk-backed indexes keep resume deduplication and branch traversal bounded. */
 export async function openSessionIndex(): Promise<SessionIndexDatabase> {
-	const directory = mkdtempSync(join(tmpdir(), "clawdi-session-index-"));
+	const directory = mkdtempSync(join(tmpdir(), "iforge-session-index-"));
 	let close: (() => void) | undefined;
 	try {
 		const path = join(directory, "index.db");

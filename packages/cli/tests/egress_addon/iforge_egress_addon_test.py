@@ -959,14 +959,14 @@ class AddonProfileInterpreterTest(unittest.TestCase):
                         "setHeaders": {
                             "authorization": {
                                 "type": "secretRef",
-                                "secretRef": "secret://clawdi/auth-token",
+                                "secretRef": "secret://iforge/auth-token",
                                 "prefix": "Bearer ",
                             }
                         },
                     },
                 }
             ],
-            {"secret://clawdi/auth-token": "deployment-token"},
+            {"secret://iforge/auth-token": "deployment-token"},
         )
         wrong_port = Flow(
             scheme="http",

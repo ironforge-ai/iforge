@@ -50,8 +50,8 @@ async def test_control_authority_lock_timeout_is_retryable_and_recovers(
     key_id = minted.api_key.id
     await db_session.commit()
     monkeypatch.setattr(settings, "admin_api_key", "test-control-lock-key")
-    lock_metric = "clawdi_backend_db_control_lock_timeouts_total"
-    pool_metric = "clawdi_backend_db_pool_timeouts_total"
+    lock_metric = "iforge_backend_db_control_lock_timeouts_total"
+    pool_metric = "iforge_backend_db_pool_timeouts_total"
     locks_before = registry.get_sample_value(lock_metric)
     pools_before = registry.get_sample_value(pool_metric)
     assert locks_before is not None

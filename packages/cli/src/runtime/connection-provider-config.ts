@@ -193,9 +193,9 @@ function ownedOpenClawRef(value: unknown, envName: string): boolean {
 	const ref = recordValue(value);
 	return (
 		(ref?.source === "env" &&
-			(ref.provider === "clawdi-connection" || ref.provider === "default") &&
+			(ref.provider === "iforge-connection" || ref.provider === "default") &&
 			ref.id === envName) ||
-		(ref?.source === "file" && ref.provider === "clawdi-runtime" && ref.id === `/${envName}`)
+		(ref?.source === "file" && ref.provider === "iforge-runtime" && ref.id === `/${envName}`)
 	);
 }
 
@@ -298,7 +298,7 @@ function prepareConnection(
 							api: protocol,
 							models: [],
 							auth: "api-key",
-							apiKey: { source: "env", provider: "clawdi-connection", id: envName },
+							apiKey: { source: "env", provider: "iforge-connection", id: envName },
 						}
 					: { base_url: baseUrl, transport: protocol, key_env: envName },
 		};
@@ -343,7 +343,7 @@ function prepareConnection(
 		)
 			throw new NativeProviderConflictError("OpenClaw connection authentication header conflict");
 		fields.auth = "api-key";
-		fields.apiKey = { source: "env", provider: "clawdi-connection", id: envName };
+		fields.apiKey = { source: "env", provider: "iforge-connection", id: envName };
 		if (previous && endpoint !== baseUrl) fields.baseUrl = baseUrl;
 		if (previous && protocol !== expectedApi) fields.api = expectedApi;
 	} else {
@@ -552,7 +552,7 @@ export function applyConnectionProviderTransfers(input: ConnectionContext): bool
 		const config = {
 			models: { providers: patches },
 			...(customProviderConnections(input.manifest, input.runtime).length
-				? { secrets: { providers: { "clawdi-connection": { source: "env" } } } }
+				? { secrets: { providers: { "iforge-connection": { source: "env" } } } }
 				: {}),
 		};
 		if (input.openClawContext.configMutationState.transaction) {

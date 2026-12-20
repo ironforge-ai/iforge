@@ -239,6 +239,242 @@ RENAMED_LITERALS: tuple[tuple[str, str, str, str], ...] = (
         '_DISCORD_GATEWAY_CAPABILITY_AUDIENCE = "iforge_discord_gateway"',
         "06.5.10-18",
     ),
+    # 06.5.10-23 (D-10 pinned name, D-16) -- the built-in MCP server and plugin are `iforge`. The
+    # persisted MCP document is re-rendered on every poll (runtime-source.v8), so no alias reads
+    # the retired key or discriminator.
+    (
+        "backend/app/services/runtime_source.py",
+        'clawdi_mcp = mcp_document.servers.get("clawdi")',
+        'platform_mcp = mcp_document.servers.get("iforge")',
+        "06.5.10-23",
+    ),
+    (
+        "backend/app/schemas/runtime.py",
+        'platform: Literal["clawdi"]',
+        'platform: Literal["iforge"]',
+        "06.5.10-23",
+    ),
+    (
+        "backend/app/schemas/plugin_catalog.py",
+        'RESERVED_AGENT_PLUGIN_NAMES = frozenset({"clawdi"})',
+        'RESERVED_AGENT_PLUGIN_NAMES = frozenset({"iforge"})',
+        "06.5.10-23",
+    ),
+    # 06.5.10-23 (D-10 pinned name: skill `iforge`) -- the managed skill the product ships. The
+    # guard refuses a project skill under that key and the shared client refuses to uninstall it;
+    # the retired key is an ordinary key again.
+    (
+        "backend/app/routes/agent_skills.py",
+        'identities[-1].local_skill_key == "clawdi"',
+        'identities[-1].local_skill_key == "iforge"',
+        "06.5.10-23",
+    ),
+    (
+        "packages/shared/src/api/workspace-skill-client.ts",
+        'mutation.skillKey === "clawdi"',
+        'mutation.skillKey === "iforge"',
+        "06.5.10-23",
+    ),
+    # 06.5.10-23 (D-07, D-16) -- the backend-to-runtime manifest wire values whose producer and
+    # consumer both live here. Hosted tenants read no manifest before 06.5.9, tokens and certs are
+    # minted per request, and no alias accepts a retired value. The auth-token ref is the secret
+    # the CLI resolves; a manifest naming the retired ref resolves nothing.
+    (
+        "packages/cli/src/runtime/auth-token.ts",
+        'RUNTIME_AUTH_TOKEN_SECRET_REF = "secret://clawdi/auth-token"',
+        'RUNTIME_AUTH_TOKEN_SECRET_REF = "secret://iforge/auth-token"',
+        "06.5.10-23",
+    ),
+    (
+        "backend/app/services/companion_dispatch.py",
+        'COMPANION_DISPATCH_AUDIENCE = "clawdi-runtime-companion-dispatch"',
+        'COMPANION_DISPATCH_AUDIENCE = "iforge-runtime-companion-dispatch"',
+        "06.5.10-23",
+    ),
+    (
+        "backend/app/services/companion_dispatch.py",
+        'COMPANION_APPROVAL_AUDIENCE = "clawdi-agent-companion-approval"',
+        'COMPANION_APPROVAL_AUDIENCE = "iforge-agent-companion-approval"',
+        "06.5.10-23",
+    ),
+    (
+        "backend/app/services/whatsapp_baileys.py",
+        'issuer="clawdi",',
+        'issuer="iforge",',
+        "06.5.10-23",
+    ),
+    (
+        "backend/app/services/runtime_source.py",
+        '"ISSUER": "clawdi",',
+        '"ISSUER": "iforge",',
+        "06.5.10-23",
+    ),
+    (
+        "backend/app/services/channels.py",
+        'return f"clawdi_{account_id.hex}"',
+        'return f"iforge_{account_id.hex}"',
+        "06.5.10-23",
+    ),
+    (
+        "backend/app/services/channels.py",
+        'return f"clawdi_{suffix}"',
+        'return f"iforge_{suffix}"',
+        "06.5.10-23",
+    ),
+    (
+        "packages/cli/src/runtime/managed-baileys-compat.ts",
+        "/^clawdi_[a-f0-9]{32}$/.test(value.capability)",
+        "/^iforge_[a-f0-9]{32}$/.test(value.capability)",
+        "06.5.10-23",
+    ),
+    # 06.5.10-24 (D-07, D-16) -- the Prometheus families operators scrape. No scrape config,
+    # dashboard or alert rule in clawdi-fork or iforge-hosted names the retired families
+    # (measured 2026-12-19), so the rename is a code cutover with no alias.
+    (
+        "backend/app/services/metrics.py",
+        '"clawdi_backend_http_requests_total",',
+        '"iforge_backend_http_requests_total",',
+        "06.5.10-24",
+    ),
+    # 06.5.10-24 (D-16) -- the OpenAPI `info.title` and the identity the backend presents to the
+    # Codex device-code endpoint. Upstream already sent an `originator` of its own product name
+    # rather than OpenAI's Codex value, so the endpoint accepts a non-Codex originator; the change
+    # is one constant and reversible.
+    (
+        "backend/app/core/config.py",
+        'app_name: str = "clawdi"',
+        'app_name: str = "iforge"',
+        "06.5.10-24",
+    ),
+    (
+        "backend/app/services/codex_oauth.py",
+        '"originator": "clawdi",',
+        '"originator": "iforge",',
+        "06.5.10-24",
+    ),
+    # 06.5.10-24 (D-16) -- the `source:` value an exported session carries in its front matter.
+    # The value is computed per export, so no live state holds it.
+    (
+        "backend/app/services/session_export.py",
+        "f\"source: {_yaml_escape('clawdi-shared-session')}\",",
+        "f\"source: {_yaml_escape('iforge-shared-session')}\",",
+        "06.5.10-24",
+    ),
+    (
+        "backend/app/services/session_export.py",
+        "f\"source: {_yaml_escape('clawdi-session')}\",",
+        "f\"source: {_yaml_escape('iforge-session')}\",",
+        "06.5.10-24",
+    ),
+    (
+        "packages/cli/src/adapters/sqlite.ts",
+        'join(tmpdir(), "clawdi-session-index-")',
+        'join(tmpdir(), "iforge-session-index-")',
+        "06.5.10-24",
+    ),
+    # 06.5.10-25 (D-16) -- the OpenClaw secret-provider names the CLI writes into tenant OpenClaw
+    # config and recognises on read. No alias: a ref under a retired name is not this product's.
+    (
+        "packages/cli/src/runtime/connection-provider-config.ts",
+        '(ref.provider === "clawdi-connection" || ref.provider === "default") &&',
+        '(ref.provider === "iforge-connection" || ref.provider === "default") &&',
+        "06.5.10-25",
+    ),
+    (
+        "packages/cli/src/runtime/connection-provider-config.ts",
+        'ref.provider === "clawdi-runtime" && ref.id === `/${envName}`',
+        'ref.provider === "iforge-runtime" && ref.id === `/${envName}`',
+        "06.5.10-25",
+    ),
+    # 06.5.10-25 (D-16, D-07: no legacy reader) -- markers written into tenant systemd drop-ins and
+    # context files. No tenant holds a retired block (dev and stage tenants are disposable and
+    # hosted tenants run no reconciliation before 06.5.9), so the old frame is neither read nor
+    # stripped.
+    (
+        "packages/cli/src/runtime/oom-protection.ts",
+        'const BEGIN = "# ClawdiOOMProtection=v1";',
+        'const BEGIN = "# IforgeOOMProtection=v1";',
+        "06.5.10-25",
+    ),
+    (
+        "packages/cli/src/runtime/manifest-runtime-config.ts",
+        'const MANAGED_LOCALE_BLOCK_START = "<!-- >>> clawdi managed locale >>>";',
+        'const MANAGED_LOCALE_BLOCK_START = "<!-- >>> iforge managed locale >>>";',
+        "06.5.10-25",
+    ),
+    # 06.5.10-25 (D-16) -- the dashboard Files handoff redeem path. Only the client validator
+    # moves: no producer of a Files handoff exists in clawdi-fork or iforge-hosted.
+    (
+        "packages/shared/src/api/runtime-navigation.ts",
+        'const FILES_HANDOFF_PATH = "/__clawdi/files/handoff";',
+        'const FILES_HANDOFF_PATH = "/__iforge/files/handoff";',
+        "06.5.10-25",
+    ),
+    # 06.5.10-25 (D-16) -- the Hub source label for a project Skill, written into the Hermes Hub
+    # lock on a tenant and compared back when ownership is checked.
+    (
+        "packages/cli/src/runtime/hosted-hermes-skill.ts",
+        'source: source.type === "github" ? "github" : "clawdi",',
+        'source: source.type === "github" ? "github" : "iforge",',
+        "06.5.10-25",
+    ),
+    (
+        "packages/cli/src/runtime/hosted-hermes-skill.ts",
+        'source: type === "github" ? "github" : "clawdi",',
+        'source: type === "github" ? "github" : "iforge",',
+        "06.5.10-25",
+    ),
+    # 06.5.10-25 (D-16) -- the identity the CLI presents to the backend and writes into a user's env
+    # file. The User-Agent is computed per request and the backend only logs it; the vault marker
+    # is a comment the CLI writes into a binding file on pull, so the cutover is code only.
+    (
+        "packages/cli/src/lib/api-client.ts",
+        "const USER_AGENT = `clawdi-cli/${getCliVersion()}`;",
+        "const USER_AGENT = `iforge-cli/${getCliVersion()}`;",
+        "06.5.10-25",
+    ),
+    (
+        "packages/cli/src/lib/hosted-deploy-client.ts",
+        "const USER_AGENT = `clawdi-cli/${getCliVersion()}`;",
+        "const USER_AGENT = `iforge-cli/${getCliVersion()}`;",
+        "06.5.10-25",
+    ),
+    (
+        "packages/cli/src/lib/vault-env.ts",
+        'const MARKER = "# clawdi-vault-binding ";',
+        'const MARKER = "# iforge-vault-binding ";',
+        "06.5.10-25",
+    ),
+    # 06.5.10-26 (D-16) -- the managed CLI root and its activation bin. No tenant holds the old
+    # root (hosted tenants run no reconciliation before 06.5.9 and the runtime images name no
+    # managed root), so nothing reads the retired path and no state moves.
+    (
+        "packages/cli/src/runtime/paths.ts",
+        'const managedCliRoot = join(maintainedRoot, "clawdi");',
+        'const managedCliRoot = join(maintainedRoot, "iforge");',
+        "06.5.10-26",
+    ),
+    (
+        "packages/cli/src/runtime/paths.ts",
+        'cliManagedBin: join(managedCliRoot, "bin", "clawdi"),',
+        'cliManagedBin: join(managedCliRoot, "bin", "iforge"),',
+        "06.5.10-26",
+    ),
+    # 06.5.10-26 (D-16) -- the tenant PATH link the hosted cleanup removes, named after the bin key
+    # npm uses for `@iforge/cli`. Only the cleanup reads it, and the guard in
+    # removeHostedCliPathExposure keeps the OpenClaw image's own link out of reach.
+    (
+        "packages/cli/src/runtime/cli-update.ts",
+        'const HOSTED_TENANT_PATH_CLI = "/usr/local/bin/clawdi";',
+        'const HOSTED_TENANT_PATH_CLI = "/usr/local/bin/iforge";',
+        "06.5.10-26",
+    ),
+    (
+        "packages/cli/src/runtime/cli-update.ts",
+        "throw new Error(`hosted tenant PATH contains an unmanaged clawdi symlink target: ${target}`);",
+        "throw new Error(`hosted tenant PATH contains an unmanaged iforge symlink target: ${target}`);",
+        "06.5.10-26",
+    ),
 )
 
 # C-10 -- Alembic resolves migrations by revision id, never by filename, so renaming these buys
@@ -325,10 +561,15 @@ MOVABLE_SCHEMA_IDENTIFIERS = frozenset(
 # a26c3fb3 had them). The C-4 check exists to catch a fork-side rename; an identifier upstream
 # no longer writes or reads cannot be renamed by anyone, so it is excluded from the
 # must-resolve set and kept in SCHEMA_IDENTIFIERS as the historical record of the 55.
+# The two Skill receipt ids (``hermesManifestSkillReceipt.v2``, ``openclawManifestSkillReceipt.v2``)
+# join them in 06.5.10-27: upstream collapsed Skill ownership onto the reservation ledger, and the
+# last fork-side reference was the cleanup of the retired receipts directory, deleted because no
+# host carries it.
 RETIRED_UPSTREAM_SCHEMA_IDENTIFIERS = frozenset(
     {
         "clawdi.cliUpgradeState.v2",
         "clawdi.daemonAuthTokenRevision.v1",
+        "clawdi.hermesManifestSkillReceipt.v2",
         "clawdi.hostedManagedConfig.v1",
         "clawdi.hostedManagedMcpServers.v1",
         "clawdi.hostedManagedMcpServers.v2",
@@ -338,6 +579,7 @@ RETIRED_UPSTREAM_SCHEMA_IDENTIFIERS = frozenset(
         "clawdi.managedBaileysPatchReceipt.v4",
         "clawdi.managedBaileysPatchReceipt.v999",
         "clawdi.managedWhatsAppAuth.v1",
+        "clawdi.openclawManifestSkillReceipt.v2",
         "clawdi.runtimeHeartbeatObservation.v1",
         "clawdi.runtimeInstallInventory.v1",
         "clawdi.runtimeInstallReceipts.v1",

@@ -332,7 +332,7 @@ describe.skipIf(!enabled)("upstream Hermes adapter contract", () => {
 		const name = "clawdi-contract-helper";
 		const target = join(hermesHome, "skills", name);
 		const owned = {
-			source: "clawdi",
+			source: "iforge",
 			identifier: `project/contract/${name}@${"c".repeat(64)}`,
 			scanSource: `project/contract/${name}@${"c".repeat(64)}`,
 			identity: `project\0${name}\0contract\0${"c".repeat(64)}`,
@@ -420,7 +420,7 @@ describe.skipIf(!enabled)("upstream Hermes adapter contract", () => {
 			previousProviderIds: [],
 		});
 		expect(added.changed).toBe(true);
-		expect(hermesPoolIds("openrouter")).toEqual(["clawdi-native-api-key"]);
+		expect(hermesPoolIds("openrouter")).toEqual(["iforge-native-api-key"]);
 
 		const removed = reconcileHermesNativeCredentials({
 			...input,

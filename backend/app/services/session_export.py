@@ -89,7 +89,7 @@ def session_share_to_markdown(
     """Serialize a frozen Session share without owner-only metadata."""
     front_matter_lines = [
         "---",
-        f"source: {_yaml_escape('clawdi-shared-session')}",
+        f"source: {_yaml_escape('iforge-shared-session')}",
         f"url: {_yaml_escape(_build_session_share_url(share_id))}",
     ]
     if agent_type:
@@ -133,7 +133,7 @@ def session_to_markdown(
 
     front_matter_lines = [
         "---",
-        f"source: {_yaml_escape('clawdi-session')}",
+        f"source: {_yaml_escape('iforge-session')}",
     ]
     if agent_type:
         front_matter_lines.append(f"agent: {_yaml_escape(agent_type)}")

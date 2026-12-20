@@ -15,7 +15,7 @@ beforeEach(() => {
 	const argv1 = process.argv[1];
 	const platform = spyOn(os, "platform").mockReturnValue("darwin");
 	process.env.HOME = root;
-	process.env.CLAWDI_HOME = join(root, ".clawdi");
+	process.env.CLAWDI_HOME = join(root, ".iforge");
 	delete process.env.CLAWDI_AUTH_TOKEN;
 	const bin = join(root, "bin");
 	mkdirSync(bin);

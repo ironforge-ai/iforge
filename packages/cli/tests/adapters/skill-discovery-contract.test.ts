@@ -76,7 +76,7 @@ describe.each([
 	});
 
 	test("skill discovery does not mutate ownership state", async () => {
-		const legacy = join(tmpHome, ...rootParts, "clawdi");
+		const legacy = join(tmpHome, ...rootParts, "iforge");
 		cpSync(join(import.meta.dir, "../fixtures/legacy-local-clawdi"), legacy, { recursive: true });
 		const ledger = managedSkillReservationLedgerPath();
 		expect(existsSync(ledger)).toBe(false);
@@ -85,7 +85,7 @@ describe.each([
 		expect(existsSync(ledger)).toBe(false);
 		const skills = await adapter.skills.collect();
 		expect(existsSync(ledger)).toBe(false);
-		expect(skills.some((skill) => skill.skillKey === "clawdi")).toBe(true);
+		expect(skills.some((skill) => skill.skillKey === "iforge")).toBe(true);
 		expect((await adapter.skills.listKeys()).sort()).toEqual(
 			skills.map((skill) => skill.skillKey).sort(),
 		);
@@ -93,7 +93,7 @@ describe.each([
 
 	test("discovers safe symlinks and skips unsafe links and hidden recovery directories", async () => {
 		const root = join(tmpHome, ...rootParts);
-		const recovery = join(root, ".clawdi-previous-test");
+		const recovery = join(root, ".iforge-previous-test");
 		mkdirSync(recovery, { recursive: true });
 		writeFileSync(join(recovery, "SKILL.md"), "# Managed recovery artifact\n");
 		for (const key of [

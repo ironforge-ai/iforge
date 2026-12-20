@@ -563,13 +563,13 @@ Repository and service ownership:
 
 | Owner | Responsibility |
 | --- | --- |
-| `clawdi` repo | Native channel tables, user/admin channel APIs, provider webhooks, pair/unpair state machine, visible command replies, provider protocol adapters, workers, agent SDK emulation, and CLI/runtime channel materialization. |
-| First-party hosted control planes | Hosted profile selection, feature flags, and calls into `clawdi` native channel APIs to create or reuse accounts, links, pair codes, and runtime manifests. |
+| `iforge` repo | Native channel tables, user/admin channel APIs, provider webhooks, pair/unpair state machine, visible command replies, provider protocol adapters, workers, agent SDK emulation, and CLI/runtime channel materialization. |
+| First-party hosted control planes | Hosted profile selection, feature flags, and calls into `iforge` native channel APIs to create or reuse accounts, links, pair codes, and runtime manifests. |
 
 First-party hosted control planes must not duplicate channel bindings,
 pair-code claiming, provider webhook handlers, provider protocol state, or
 provider pair-command behavior.
-Those are product-state concerns owned by `clawdi` native Channels. Managed
+Those are product-state concerns owned by `iforge` native Channels. Managed
 runtime code may pass an iforge auth token and selected channel intent into a
 runtime, or call user-facing channel APIs before launch, but canonical channel
 state remains in the native channel backend.

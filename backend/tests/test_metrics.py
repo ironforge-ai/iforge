@@ -40,11 +40,20 @@ def _unlabeled_metric_value(name: str) -> float:
     return float(match.group(1)) if match else 0.0
 
 
+def test_no_metric_family_carries_the_retired_prefix() -> None:
+    families = {
+        line.split()[2] for line in _metrics_text().splitlines() if line.startswith("# TYPE ")
+    }
+    assert "iforge_backend_http_requests_total" in families
+    retired_prefix = "claw" + "di_"  # split so the retired spelling never appears as a literal
+    assert not [name for name in families if name.startswith(retired_prefix)]
+
+
 def test_metrics_exports_all_expected_metrics() -> None:
     text = _metrics_text()
-    assert "clawdi_backend_http_requests_total" in text
-    assert "clawdi_backend_http_request_duration_seconds" in text
-    assert "clawdi_backend_authenticated_requests_total" in text
+    assert "iforge_backend_http_requests_total" in text
+    assert "iforge_backend_http_request_duration_seconds" in text
+    assert "iforge_backend_authenticated_requests_total" in text
     assert "msg_router_inbound_total" in text
     assert "msg_router_outbound_total" in text
     assert "msg_router_outbound_errors_total" in text
@@ -58,38 +67,38 @@ def test_metrics_exports_all_expected_metrics() -> None:
     assert "msg_router_channel_retention_deletions_total" in text
     assert "msg_router_channel_retention_secret_scrubs_total" in text
     assert "msg_router_channel_retention_budget_exhaustions_total" in text
-    assert "clawdi_backend_event_loop_lag_seconds" in text
-    assert "clawdi_backend_db_query_duration_seconds" in text
-    assert "clawdi_backend_db_connection_hold_duration_seconds" in text
-    assert "clawdi_backend_db_pool_checked_out" in text
-    assert "clawdi_backend_db_pool_timeouts_total" in text
-    assert "clawdi_backend_embedding_in_flight" in text
-    assert "clawdi_backend_embedding_duration_seconds" in text
-    assert "clawdi_backend_embedding_rejections_total" in text
+    assert "iforge_backend_event_loop_lag_seconds" in text
+    assert "iforge_backend_db_query_duration_seconds" in text
+    assert "iforge_backend_db_connection_hold_duration_seconds" in text
+    assert "iforge_backend_db_pool_checked_out" in text
+    assert "iforge_backend_db_pool_timeouts_total" in text
+    assert "iforge_backend_embedding_in_flight" in text
+    assert "iforge_backend_embedding_duration_seconds" in text
+    assert "iforge_backend_embedding_rejections_total" in text
 
 
 async def test_database_metrics_follow_connection_lifecycle() -> None:
-    query_count_before = _unlabeled_metric_value("clawdi_backend_db_query_duration_seconds_count")
+    query_count_before = _unlabeled_metric_value("iforge_backend_db_query_duration_seconds_count")
     hold_count_before = _unlabeled_metric_value(
-        "clawdi_backend_db_connection_hold_duration_seconds_count"
+        "iforge_backend_db_connection_hold_duration_seconds_count"
     )
-    checked_out_before = _unlabeled_metric_value("clawdi_backend_db_pool_checked_out")
+    checked_out_before = _unlabeled_metric_value("iforge_backend_db_pool_checked_out")
 
     async with engine.connect() as connection:
         await connection.execute(text("SELECT 1"))
-        assert _unlabeled_metric_value("clawdi_backend_db_pool_checked_out") == (
+        assert _unlabeled_metric_value("iforge_backend_db_pool_checked_out") == (
             checked_out_before + 1
         )
 
     assert (
-        _unlabeled_metric_value("clawdi_backend_db_query_duration_seconds_count")
+        _unlabeled_metric_value("iforge_backend_db_query_duration_seconds_count")
         == query_count_before + 1
     )
     assert (
-        _unlabeled_metric_value("clawdi_backend_db_connection_hold_duration_seconds_count")
+        _unlabeled_metric_value("iforge_backend_db_connection_hold_duration_seconds_count")
         == hold_count_before + 1
     )
-    assert _unlabeled_metric_value("clawdi_backend_db_pool_checked_out") == checked_out_before
+    assert _unlabeled_metric_value("iforge_backend_db_pool_checked_out") == checked_out_before
 
 
 def test_metrics_aggregate_counters_across_processes(tmp_path: Path) -> None:
@@ -119,7 +128,7 @@ def test_metrics_aggregate_counters_across_processes(tmp_path: Path) -> None:
 
     assert 'msg_router_inbound_total{channel="multiprocess-test"} 2.0' in rendered
     assert (
-        'clawdi_backend_authenticated_requests_total{kind="runtime_key",surface="user"} 2.0'
+        'iforge_backend_authenticated_requests_total{kind="runtime_key",surface="user"} 2.0'
         in rendered
     )
 
@@ -214,7 +223,7 @@ def test_authenticated_request_labels_are_fixed_and_have_no_identity_data():
     authenticated_requests.labels(kind="personal_api_key", surface="user").inc()
     rendered = _metrics_text()
     assert (
-        'clawdi_backend_authenticated_requests_total{kind="personal_api_key",surface="user"}'
+        'iforge_backend_authenticated_requests_total{kind="personal_api_key",surface="user"}'
         in rendered
     )
     kinds = {

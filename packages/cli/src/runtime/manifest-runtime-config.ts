@@ -10,10 +10,15 @@ import { mergeRuntimeEnvWithProviderPlaceholders } from "./hosted-provider-resol
 import type { RuntimeManifest } from "./manifest-contract";
 import type { RuntimeName, RuntimeRunSettings, RuntimeServiceName } from "./run-config";
 
-const MANAGED_LOCALE_BLOCK_START = "<!-- >>> clawdi managed locale >>>";
-const MANAGED_LOCALE_BLOCK_END = "<!-- <<< clawdi managed locale <<< -->";
-// Persisted text of the legacy block marker; stale blocks are matched by it and never rewritten.
-const MANAGED_LOCALE_TEXT_MARKER = "clawdi managed locale";
+const MANAGED_LOCALE_BLOCK_START = "<!-- >>> iforge managed locale >>>";
+const MANAGED_LOCALE_BLOCK_END = "<!-- <<< iforge managed locale <<< -->";
+// A delimiter line whose tail was edited is not an exact owned line but is still this block's
+// marker, so a repair drops it. Only the current marker text is matched: a retired marker is
+// plain user content (no legacy reader).
+const MANAGED_LOCALE_DELIMITER_STEMS = [
+	"<!-- >>> iforge managed locale",
+	"<!-- <<< iforge managed locale",
+];
 // Written into the block and matched back when repairing it, so both sides read this constant.
 const MANAGED_LOCALE_HEADING = "## iforge managed locale";
 export function managedLocaleBlock(locale: NonNullable<RuntimeManifest["locale"]>): string {
@@ -61,7 +66,11 @@ function repairManagedLocaleFileContent(existing: string, block: string): string
 		const content = line.replace(/(?:\r\n|\r|\n)$/, "");
 		const headingBlank = followsManagedHeading && content === "";
 		followsManagedHeading = content === MANAGED_LOCALE_HEADING;
-		if (headingBlank || ownedLines.has(content) || content.includes(MANAGED_LOCALE_TEXT_MARKER)) {
+		if (
+			headingBlank ||
+			ownedLines.has(content) ||
+			MANAGED_LOCALE_DELIMITER_STEMS.some((stem) => content.includes(stem))
+		) {
 			continue;
 		}
 		keptLines.push(line);
