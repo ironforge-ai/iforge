@@ -5,6 +5,13 @@ import {
 	spawnRuntimeUserCommand,
 } from "./runtime-user-command";
 
+// Ordered in-tree interpreters under a Hermes app root, relative to it.
+const IN_TREE_PYTHONS = [
+	["venv", "bin", "python"],
+	[".venv", "bin", "python"],
+	[".venv", "bin", "python3"],
+] as const;
+
 const RESOLVE_TIMEOUT_MS = 30_000;
 const RESOLVE_MAX_BUFFER_BYTES = 64 * 1024;
 
@@ -74,14 +81,20 @@ function hermesStorePython(home: string): string {
 	return python;
 }
 
-/** Async counterpart for daemon discovery; uses the same managed runtime contract. */
+/**
+ * Async counterpart for daemon discovery; uses the same managed runtime contract. An in-tree
+ * `venv` wins; the upstream Hermes image keeps its dependencies in `.venv` (D-07a). Only when no
+ * in-tree interpreter exists does it ask the launcher.
+ */
 export async function hermesManagedPythonAsync(
 	home: string,
 	appRoot: string,
 	signal?: AbortSignal,
 ): Promise<string> {
-	const inTree = join(appRoot, "venv", "bin", "python");
-	if (executableExists(inTree)) return inTree;
+	for (const candidate of IN_TREE_PYTHONS) {
+		const inTree = join(appRoot, ...candidate);
+		if (executableExists(inTree)) return inTree;
+	}
 	const options = {
 		maxBufferBytes: RESOLVE_MAX_BUFFER_BYTES,
 		timeoutMs: RESOLVE_TIMEOUT_MS,

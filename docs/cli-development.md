@@ -442,8 +442,12 @@ bun pm pack                # → iforge-cli-<package-version>.tgz
 #    $HERMES_HOME and launches the Hermes TUI as PID 1 — we leave it
 #    idle (never `docker attach`) and chat via fresh `docker exec`
 #    sessions instead, so Ctrl-C can never kill the container.
-#    Two -e flags below are upstream workarounds, not iforge config:
+#    The -e flags below: OPENROUTER_API_KEY and PATH are upstream workarounds,
+#    IFORGE_HERMES_APP_ROOT is iforge config:
 #      OPENROUTER_API_KEY — Hermes's default LLM provider
+#      IFORGE_HERMES_APP_ROOT — the image keeps the Hermes app at
+#                           /opt/hermes, not ~/.hermes/hermes-agent, and
+#                           `iforge push` finds profiles through that app
 #      PATH               — upstream ships the `hermes` shim in
 #                           /opt/hermes/.venv/bin, which isn't on the
 #                           default PATH; without this, entrypoint.sh's
@@ -451,6 +455,7 @@ bun pm pack                # → iforge-cli-<package-version>.tgz
 #    Linux only: add --add-host=host.docker.internal:host-gateway
 docker run -dit --name hermes \
   -e OPENROUTER_API_KEY="$OPENROUTER_API_KEY" \
+  -e IFORGE_HERMES_APP_ROOT=/opt/hermes \
   -e PATH=/opt/hermes/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
   nousresearch/hermes-agent
 
@@ -484,7 +489,7 @@ docker rm -f hermes
 rm iforge-cli-*.tgz
 ```
 
-Two image-specific wrinkles worth knowing:
+Three image-specific wrinkles worth knowing:
 
 - **`HERMES_HOME=/opt/data`** is baked into the image (not `~/.hermes`).
   iforge's `getHermesHome()` reads `$HERMES_HOME` first, so the adapter
@@ -493,6 +498,13 @@ Two image-specific wrinkles worth knowing:
   `/usr/local/bin/`. That's an upstream Dockerfile oversight — the
   `-e PATH=...` above is a workaround; a proper fix would be an
   `ENV PATH=/opt/hermes/.venv/bin:$PATH` in the upstream Dockerfile.
+- **The Hermes app lives at `/opt/hermes` with a `.venv`**, not under
+  `~/.hermes/hermes-agent`. Profile discovery runs the Hermes app's own
+  Python, so set `IFORGE_HERMES_APP_ROOT=/opt/hermes` whenever iforge runs
+  inside the image (`iforge push` and the daemon both discover profiles).
+  Without it, discovery reports `profiles.discovery_incomplete` with
+  `app_root_unavailable` and uploads no Hermes session. That fails closed on
+  purpose, so a session is never attributed to the wrong profile.
 
 Without an API key, `hermes` still launches but can't respond; you'd
 validate installation and adapter `detect()` but not session parsing.

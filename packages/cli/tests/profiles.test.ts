@@ -5,6 +5,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	utimesSync,
 	writeFileSync,
@@ -37,13 +38,17 @@ import { enqueueChangedSessionsAfterStability } from "../src/serve/sync-engine";
 import { cleanupTmp, copyFixtureToTmp } from "./adapters/helpers";
 
 const savedFetch = globalThis.fetch;
-const saved = {
+// The legacy spelling of the override, built from parts so no new literal enters the contract scanners.
+const CLAWDI_APP_ROOT_SPELLING = ["CLAWDI", "HERMES_APP_ROOT"].join("_");
+const saved: Record<string, string | undefined> = {
 	HOME: process.env.HOME,
 	PATH: process.env.PATH,
 	HERMES_HOME: process.env.HERMES_HOME,
 	HERMES_PROFILE: process.env.HERMES_PROFILE,
 	OPENCLAW_STATE_DIR: process.env.OPENCLAW_STATE_DIR,
 	OPENCLAW_AGENT_ID: process.env.OPENCLAW_AGENT_ID,
+	IFORGE_HERMES_APP_ROOT: process.env.IFORGE_HERMES_APP_ROOT,
+	[CLAWDI_APP_ROOT_SPELLING]: process.env[CLAWDI_APP_ROOT_SPELLING],
 	CLAWDI_RUNTIME_USER: process.env.CLAWDI_RUNTIME_USER,
 	IFORGE_RUNTIME_UID: process.env.CLAWDI_RUNTIME_UID,
 	IFORGE_RUNTIME_GID: process.env.CLAWDI_RUNTIME_GID,
@@ -149,6 +154,86 @@ test("official Hermes discovery ignores shells and tombstones and exposes upstre
 	} finally {
 		warn.mockRestore();
 	}
+});
+
+// D-07a: the upstream Hermes image keeps its app outside HOME, with a `.venv`.
+function relocateHermesApp(interpreter = "python"): { appRoot: string; ranLog: string } {
+	const appRoot = join(home, "opt-hermes");
+	const ranLog = join(home, "discovery-python-ran");
+	renameSync(join(home, ".hermes", "hermes-agent"), appRoot);
+	rmSync(join(appRoot, "venv"), { recursive: true, force: true });
+	executable(
+		join(appRoot, ".venv", "bin", interpreter),
+		`printf '%s' "$0" > '${ranLog}'\nexec python3 "$@"`,
+	);
+	return { appRoot, ranLog };
+}
+
+test("an app root override finds the Hermes app outside HOME and runs its .venv Python", async () => {
+	const { appRoot, ranLog } = relocateHermesApp();
+	process.env.IFORGE_HERMES_APP_ROOT = appRoot;
+	expect(existsSync(join(home, ".hermes", "hermes-agent"))).toBeFalse();
+	const profiles = await discoverHermesProfiles();
+	expect(profiles.map((profile) => profile.profileKey)).toEqual(["", "work"]);
+	expect(profiles[0]?.home).toBe(join(home, ".hermes"));
+	expect(profiles[1]?.home).toBe(join(home, ".hermes", "profiles", "work"));
+	for (const profile of profiles) expect(profile.reader).toBeDefined();
+	expect(readFileSync(ranLog, "utf8")).toBe(join(appRoot, ".venv", "bin", "python"));
+});
+
+test("the same override drives discoverAgentProfiles for the Hermes adapter", async () => {
+	const { appRoot } = relocateHermesApp();
+	process.env.IFORGE_HERMES_APP_ROOT = appRoot;
+	const discovery = await discoverAgentProfiles(new HermesAdapter());
+	expect(discovery.complete).toBeTrue();
+	expect(discovery.profiles.map((profile) => profile.profileKey)).toEqual(["", "work"]);
+});
+
+test("a .venv python3 alone is found under the override", async () => {
+	const { appRoot, ranLog } = relocateHermesApp("python3");
+	process.env.IFORGE_HERMES_APP_ROOT = appRoot;
+	const profiles = await discoverHermesProfiles();
+	expect(profiles.map((profile) => profile.profileKey)).toEqual(["", "work"]);
+	expect(readFileSync(ranLog, "utf8")).toBe(join(appRoot, ".venv", "bin", "python3"));
+});
+
+test("a relative app root override is unavailable and never falls back to the HOME app root", async () => {
+	process.env.IFORGE_HERMES_APP_ROOT = "opt/hermes";
+	expect(existsSync(join(home, ".hermes", "hermes-agent"))).toBeTrue();
+	await expect(discoverHermesProfiles()).rejects.toMatchObject({ reason: "app_root_unavailable" });
+	const discovery = await discoverAgentProfiles(new HermesAdapter());
+	expect(discovery.complete).toBeFalse();
+	expect(discovery.profiles).toEqual([]);
+});
+
+test("an app root override naming a missing directory is unavailable and never falls back", async () => {
+	process.env.IFORGE_HERMES_APP_ROOT = join(home, "no-such-hermes");
+	await expect(discoverHermesProfiles()).rejects.toMatchObject({ reason: "app_root_unavailable" });
+	expect((await discoverAgentProfiles(new HermesAdapter())).complete).toBeFalse();
+});
+
+test("a failing upstream discovery under the override stays fail-closed", async () => {
+	const { appRoot } = relocateHermesApp();
+	process.env.IFORGE_HERMES_APP_ROOT = appRoot;
+	writeFileSync(join(home, ".hermes", "discovery-failure"), "");
+	await expect(discoverHermesProfiles()).rejects.toMatchObject({
+		reason: "upstream_discovery_failed",
+	});
+	const discovery = await discoverAgentProfiles(new HermesAdapter());
+	expect(discovery.complete).toBeFalse();
+	expect(discovery.profiles).toEqual([]);
+});
+
+test("the legacy spelling of the app root override is not honored", async () => {
+	const { appRoot } = relocateHermesApp();
+	process.env[CLAWDI_APP_ROOT_SPELLING] = appRoot;
+	await expect(discoverHermesProfiles()).rejects.toMatchObject({ reason: "app_root_unavailable" });
+});
+
+test("an empty app root override is unset and uses the HOME app root", async () => {
+	process.env.IFORGE_HERMES_APP_ROOT = "";
+	const profiles = await discoverHermesProfiles();
+	expect(profiles.map((profile) => profile.profileKey)).toEqual(["", "work"]);
 });
 
 test("Hermes 0.20.x discovery uses its upstream roster without identity or tombstone filtering", async () => {

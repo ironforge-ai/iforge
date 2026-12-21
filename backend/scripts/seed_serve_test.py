@@ -34,7 +34,7 @@ from pathlib import Path
 # packaging scripts as a module.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sqlalchemy import select  # noqa: E402
+from sqlalchemy import func, select  # noqa: E402
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: E402
 
 from app.core.config import settings  # noqa: E402
@@ -43,12 +43,12 @@ from app.models.project import (  # noqa: E402
     PROJECT_KIND_PERSONAL,
     Project,
 )
-from app.models.session import AgentEnvironment  # noqa: E402
+from app.models.session import AgentEnvironment, Session  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services.api_key import mint_api_key  # noqa: E402
 
 
-async def main(label: str, agent_type: str) -> None:
+async def main(label: str, agent_type: str, managed_scopes: list[str] | None = None) -> None:
     engine = create_async_engine(settings.database_url, echo=False, future=True)
     sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
 
@@ -137,6 +137,57 @@ async def main(label: str, agent_type: str) -> None:
         print(f"RAW_KEY={minted.raw_key}")
         print(f"USER_RAW_KEY={user_minted.raw_key}")
 
+        if managed_scopes:
+            # The principal a hosted platform mint produces: managed + env-bound, with an
+            # explicit scope list (API_KEY_MANAGED_ENV_SCOPED). Used by
+            # scripts/hosted-mode-daemon-e2e.sh to prove the exact scope set the hosted-mode
+            # daemon needs, and that a narrower set fails.
+            managed = await mint_api_key(
+                db,
+                user_id=user.id,
+                label=f"e2e-{label}-managed",
+                scopes=managed_scopes,
+                environment_id=env.id,
+                managed=True,
+            )
+            print(f"MANAGED_RAW_KEY={managed.raw_key}")
+
+    await engine.dispose()
+
+
+async def report(label: str) -> None:
+    """Print what the daemon has written for the seeded env: the sessions it owns, its last
+    heartbeat and the last sync error. A heartbeat alone is not a sync, so the e2e asserts the
+    session count too."""
+    engine = create_async_engine(settings.database_url, echo=False, future=True)
+    sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
+    async with sessionmaker() as db:
+        user = (
+            await db.execute(select(User).where(User.clerk_id == f"test_{label}"))
+        ).scalar_one_or_none()
+        env = None
+        if user is not None:
+            env = (
+                await db.execute(
+                    select(AgentEnvironment).where(AgentEnvironment.user_id == user.id)
+                )
+            ).scalar_one_or_none()
+        if env is None:
+            print("SESSIONS=0")
+            print("LAST_SYNC_AT=none")
+            print("LAST_SYNC_ERROR=none")
+        else:
+            sessions = (
+                await db.execute(
+                    select(func.count())
+                    .select_from(Session)
+                    .where(Session.origin_environment_id == env.id)
+                )
+            ).scalar_one()
+            print(f"SESSIONS={sessions}")
+            print(f"LAST_SYNC_AT={env.last_sync_at.isoformat() if env.last_sync_at else 'none'}")
+            error = (env.last_sync_error or "none").replace("\n", " ")[:80]
+            print(f"LAST_SYNC_ERROR={error}")
     await engine.dispose()
 
 
@@ -168,6 +219,17 @@ if __name__ == "__main__":
     )
     ap.add_argument("--agent-type", default="claude_code")
     ap.add_argument(
+        "--managed-scopes",
+        default=None,
+        help="Comma-separated scopes. Also mint a managed env-bound key with exactly these "
+        "scopes and print MANAGED_RAW_KEY=.",
+    )
+    ap.add_argument(
+        "--report",
+        action="store_true",
+        help="Print SESSIONS=, LAST_SYNC_AT= and LAST_SYNC_ERROR= for the seeded env, then exit.",
+    )
+    ap.add_argument(
         "--teardown",
         action="store_true",
         help="Delete the user (and cascade) instead of seeding.",
@@ -176,5 +238,12 @@ if __name__ == "__main__":
 
     if args.teardown:
         asyncio.run(teardown(args.label))
+    elif args.report:
+        asyncio.run(report(args.label))
     else:
-        asyncio.run(main(args.label, args.agent_type))
+        scopes = (
+            [s.strip() for s in args.managed_scopes.split(",") if s.strip()]
+            if args.managed_scopes
+            else None
+        )
+        asyncio.run(main(args.label, args.agent_type, scopes))

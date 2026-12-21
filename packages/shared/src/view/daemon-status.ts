@@ -1,4 +1,5 @@
 import type { components } from "../api/api.generated";
+import { relativeTime } from "./utils";
 
 type Env = components["schemas"]["AgentResponse"];
 type DaemonSyncEvidence = Pick<Env, "sync_enabled" | "last_sync_at" | "last_sync_error">;
@@ -69,7 +70,10 @@ export function isRetryExhaustedError(raw: string | null | undefined): boolean {
 	return typeof raw === "string" && raw.startsWith("retry_exhausted: ");
 }
 
-export function classifyDaemonStatus(env: DaemonSyncEvidence | null | undefined): DaemonStatusKind {
+export function classifyDaemonStatus(
+	env: DaemonSyncEvidence | null | undefined,
+	nowMs: number = Date.now(),
+): DaemonStatusKind {
 	if (!env) return "set-up";
 	// Treat "never heartbeated" the same as "sync disabled" from
 	// the user's POV — both mean the daemon isn't running on this
@@ -79,7 +83,7 @@ export function classifyDaemonStatus(env: DaemonSyncEvidence | null | undefined)
 	// Malformed ISO → NaN. Treat as paused so the user notices,
 	// rather than silently falling through to "live".
 	if (!Number.isFinite(ts)) return "paused";
-	const age = Date.now() - ts;
+	const age = nowMs - ts;
 	// `errored` outranks `paused`: a daemon that last checked in
 	// 3 minutes ago WITH an error should surface the error, not
 	// the staleness. The error is the actionable signal; paused
@@ -146,23 +150,26 @@ const DOT_LABEL: Record<DaemonStatusKind, string> = {
 	paused: "Sync paused",
 };
 
+// Hosted card badge; live keeps the shared label (no secondary badge is shown).
+const HOSTED_BADGE_LABEL: Record<DaemonStatusKind, string> = {
+	live: SHORT_LABEL.live,
+	"set-up": "Sync not started",
+	errored: "Sync error",
+	paused: "Sync not running",
+};
+
 export function daemonStatusVisual(
 	env: DaemonSyncEvidence | null | undefined,
 	source: DaemonStatusSource = "self-managed",
+	now: Date = new Date(),
 ): DaemonStatusVisual {
-	const kind = classifyDaemonStatus(env);
+	const kind = classifyDaemonStatus(env, now.getTime());
 	const isHosted = source === "on-clawdi";
-	const setupLabel = isHosted ? "Sync pending" : DOT_LABEL[kind];
-	const label = kind === "set-up" ? setupLabel : DOT_LABEL[kind];
-	const badgeLabel = isHosted && kind === "set-up" ? "Sync pending" : SHORT_LABEL[kind];
-	const compactLabel = isHosted && kind === "set-up" ? "Pending" : COMPACT_LABEL[kind];
-	const tooltip = isHosted
-		? kind === "set-up"
-			? "Sync will start with the agent's next update."
-			: kind === "paused"
-				? "Sync status is unavailable. Manage this agent in agent settings."
-				: STATUS_TOOLTIP[kind]
-		: STATUS_TOOLTIP[kind];
+	const label = isHosted && kind === "set-up" ? "Sync not started" : DOT_LABEL[kind];
+	const badgeLabel = isHosted ? HOSTED_BADGE_LABEL[kind] : SHORT_LABEL[kind];
+	const compactLabel = isHosted && kind === "set-up" ? "Not started" : COMPACT_LABEL[kind];
+	// The card tooltip is the banner sentence, so the surfaces never disagree.
+	const tooltip = isHosted ? hostedSyncStateLine(env, now).text : STATUS_TOOLTIP[kind];
 
 	return {
 		kind,
@@ -190,4 +197,125 @@ export function daemonStatusPresentation(
 ): { tone: StatusTone; label: string } {
 	const visual = daemonStatusVisual(env, source);
 	return { tone: DAEMON_STATUS_TONES[visual.kind], label: visual.label };
+}
+
+export function daemonStatusTone(kind: DaemonStatusKind): StatusTone {
+	return DAEMON_STATUS_TONES[kind];
+}
+
+export const HOSTED_SYNC_BANNER_COPY = {
+	title: "Sync status",
+	/** `+1 more agent` for exactly one hidden row, otherwise `+<n> more agents`. */
+	overflow: (hidden: number) => (hidden === 1 ? "+1 more agent" : `+${hidden} more agents`),
+} as const;
+
+export const HOSTED_SYNC_BANNER_MAX_ROWS = 5;
+
+const NEVER_SYNCED_LINE =
+	"Sync has not started yet. Sessions and memories appear here after the agent's first sync.";
+
+export type HostedSyncStateLine = { kind: DaemonStatusKind; text: string };
+
+/** The error as one sentence: trailing whitespace dropped, and a period added
+ * only when it does not already end in `.` or `…`. */
+function errorSentence(raw: string | null | undefined): string {
+	const err = formatErrorForDisplay(raw ?? "").trimEnd();
+	if (err === "") return "Sync error.";
+	return `Sync error: ${err}${err.endsWith(".") || err.endsWith("…") ? "" : "."}`;
+}
+
+/**
+ * The one source of the owner-facing sync sentence for a hosted agent. The
+ * Sessions and Memories banner and the agent card tooltip all read this, so
+ * they cannot disagree. Liveness is `last_sync_at` (the sidecar heartbeat),
+ * never `last_seen_at`, which is written only at registration.
+ */
+export function hostedSyncStateLine(
+	env: DaemonSyncEvidence | null | undefined,
+	now: Date = new Date(),
+): HostedSyncStateLine {
+	const kind = classifyDaemonStatus(env, now.getTime());
+	if (kind === "set-up" || !env) return { kind, text: NEVER_SYNCED_LINE };
+
+	// A time is rendered only when it parses and is not implausibly far ahead of
+	// now; one inside the skew tolerance is clamped to now, so "in 2m" and the
+	// dash placeholder never reach the owner.
+	const ts = new Date(env.last_sync_at ?? "").getTime();
+	const usable = Number.isFinite(ts) && ts - now.getTime() <= CLOCK_SKEW_TOLERANCE_MS;
+	const when = usable
+		? relativeTime(new Date(Math.min(ts, now.getTime())).toISOString(), now)
+		: null;
+
+	if (kind === "live") return { kind, text: `Last synced ${when}.` };
+	if (kind === "errored") {
+		const sentence = errorSentence(env.last_sync_error);
+		if (when === null) return { kind, text: sentence };
+		const stale = now.getTime() - ts > FRESH_WINDOW_MS;
+		return {
+			kind,
+			text: stale
+				? `${sentence} Sync not running (last check-in ${when}).`
+				: `${sentence} Last synced ${when}.`,
+		};
+	}
+	return {
+		kind,
+		text: when === null ? "Sync not running." : `Sync not running (last check-in ${when}).`,
+	};
+}
+
+/** Structural tile shape. `AgentTile` satisfies it; agent-tiles.ts imports this
+ * module, so the type is restated here instead of imported. */
+export type HostedSyncTileInput = {
+	id: string;
+	name: string;
+	source: string;
+	setupInProgress?: boolean;
+	env?: Env | null;
+};
+
+export type HostedSyncBannerRow = {
+	key: string;
+	agentId: string | null;
+	name: string;
+	kind: DaemonStatusKind;
+	tone: StatusTone;
+	text: string;
+};
+
+const SYNC_KIND_ORDER: Record<DaemonStatusKind, number> = {
+	errored: 0,
+	paused: 1,
+	"set-up": 2,
+	live: 3,
+};
+
+export function hostedSyncBannerLines(
+	tiles: readonly HostedSyncTileInput[],
+	{ listEmpty, now }: { listEmpty: boolean; now: Date },
+): { rows: HostedSyncBannerRow[]; hiddenCount: number } {
+	const rows: HostedSyncBannerRow[] = [];
+	for (const tile of tiles) {
+		if (tile.source !== "on-clawdi" || tile.setupInProgress === true) continue;
+		const line = hostedSyncStateLine(tile.env, now);
+		if (line.kind === "live" && !listEmpty) continue;
+		rows.push({
+			key: tile.id,
+			agentId: tile.env?.id ?? null,
+			name: tile.name,
+			kind: line.kind,
+			tone: daemonStatusTone(line.kind),
+			text: line.text,
+		});
+	}
+	rows.sort(
+		(a, b) =>
+			SYNC_KIND_ORDER[a.kind] - SYNC_KIND_ORDER[b.kind] ||
+			a.name.localeCompare(b.name) ||
+			a.key.localeCompare(b.key),
+	);
+	return {
+		rows: rows.slice(0, HOSTED_SYNC_BANNER_MAX_ROWS),
+		hiddenCount: Math.max(0, rows.length - HOSTED_SYNC_BANNER_MAX_ROWS),
+	};
 }

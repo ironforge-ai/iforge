@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setImmediate } from "node:timers/promises";
@@ -721,6 +721,20 @@ async function readOfficialSessionInventory(
 	return { entries, storePaths, complete };
 }
 
+/**
+ * The `openclaw` executable the process would run, found on PATH. In the runtime image the package
+ * lives outside HOME (`/app`, with `openclaw` on PATH pointing into it), so the HOME-relative
+ * install locations alone never find the SDK.
+ */
+function openClawCommandOnPath(): string | null {
+	for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+		if (!dir) continue;
+		const candidate = join(dir, "openclaw");
+		if (existsSync(candidate)) return candidate;
+	}
+	return null;
+}
+
 async function readOfficialSessionMessagesFromSdk(
 	entry: OfficialSessionEntry,
 	_home: string,
@@ -729,7 +743,7 @@ async function readOfficialSessionMessagesFromSdk(
 	if (!entry.sessionId) return null;
 	const sdkPath = resolveOpenClawSdkExport(
 		process.env.HOME ?? homedir(),
-		[],
+		[openClawCommandOnPath()],
 		OPENCLAW_SDK_EXPORT_PATHS.sessionTranscript,
 	);
 	if (!sdkPath) {

@@ -1,25 +1,36 @@
 #!/usr/bin/env bash
-# Prove what is inside a tenant runtime image (06.5-28, D-27).
+# Prove what is inside a tenant runtime image (06.5-28, D-27; Hermes sidecar image, 09-17, D-07a).
 #
-#   bash scripts/check_runtime_image.sh IMAGE_REF [--expect-revision SHA]
+#   bash scripts/check_runtime_image.sh [--runtime openclaw|hermes] IMAGE_REF [--expect-revision SHA]
 #
-# IMAGE_REF is an iforge-runtime-openclaw image built from docker/iforge-runtime-openclaw.Dockerfile.
+# IMAGE_REF is an iforge-runtime-openclaw image built from docker/iforge-runtime-openclaw.Dockerfile
+# (the default, --runtime openclaw) or an iforge-runtime-hermes image built from
+# docker/iforge-runtime-hermes.Dockerfile (--runtime hermes). The pin is config/runtime-image.json or
+# config/runtime-image-hermes.json.
 # Checks, in order, each one a stop when it fails: the revision label (equal to SHA when given), the
-# four labels, `iforge --version` equal to packages/cli's version and to its label, the base-digest
-# label equal to config/runtime-image.json, `node openclaw.mjs --version` equal to the base's, and the
-# runtime contract (User, WorkingDir, Entrypoint, Cmd, Healthcheck) equal to the base's.
+# four labels, `iforge --version` equal to packages/cli's version and to its label, the runtime layer
+# (openclaw: `node openclaw.mjs --version` equal to the base's; hermes: the runtime label equal to the
+# pin, the base's layers a strict prefix of the image's, and the Hermes app importable with its own
+# .venv Python), the base-digest label equal to the pin, and the runtime contract (User, WorkingDir,
+# Entrypoint, Cmd, Healthcheck) equal to the base's.
 # Prints `runtime-image: ok` when all pass, else `runtime-image: failed (<check>)` and exits 1.
 set -euo pipefail
 
 usage() {
-	echo "usage: bash scripts/check_runtime_image.sh IMAGE_REF [--expect-revision SHA]" >&2
+	echo "usage: bash scripts/check_runtime_image.sh [--runtime openclaw|hermes] IMAGE_REF [--expect-revision SHA]" >&2
 	exit 2
 }
 
 image=""
 expect=""
+runtime="openclaw"
 while [ "$#" -gt 0 ]; do
 	case "$1" in
+	--runtime)
+		[ "$#" -ge 2 ] || usage
+		runtime="$2"
+		shift 2
+		;;
 	--expect-revision)
 		[ "$#" -ge 2 ] || usage
 		expect="$2"
@@ -34,9 +45,17 @@ while [ "$#" -gt 0 ]; do
 	esac
 done
 [ -n "$image" ] || usage
+case "$runtime" in
+openclaw | hermes) ;;
+*) usage ;;
+esac
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-pin="$root/config/runtime-image.json"
+if [ "$runtime" = "hermes" ]; then
+	pin="$root/config/runtime-image-hermes.json"
+else
+	pin="$root/config/runtime-image.json"
+fi
 cli_pkg="$root/packages/cli/package.json"
 
 fail() {
@@ -52,7 +71,7 @@ base="$(pin_field base_image)" || fail "pin"
 base_digest="${base##*@}"
 cli_version="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "$cli_pkg")" ||
 	fail "cli-package"
-openclaw_version="$(pin_field version)" || fail "pin"
+runtime_version="$(pin_field version)" || fail "pin"
 
 have() { docker image inspect "$1" >/dev/null 2>&1 || docker pull -q "$1" >/dev/null 2>&1; }
 have "$image" || fail "image-unavailable"
@@ -83,8 +102,8 @@ echo "runtime-image-revision: $revision"
 
 # (2) the iforge labels.
 cli_label="$(label "$image" dev.iforge.cli.version)"
-oc_label="$(label "$image" dev.iforge.openclaw.version)"
-[ -n "$cli_label" ] && [ -n "$oc_label" ] || fail "labels"
+rt_label="$(label "$image" "dev.iforge.$runtime.version")"
+[ -n "$cli_label" ] && [ -n "$rt_label" ] || fail "labels"
 
 # (3) the CLI inside the image is the one in this tree, and says so in its label.
 reported="$(docker run --rm --entrypoint /usr/local/bin/iforge "$image" --version 2>/dev/null </dev/null | tr -d '\r' | tail -n 1)" ||
@@ -93,14 +112,36 @@ reported="$(docker run --rm --entrypoint /usr/local/bin/iforge "$image" --versio
 [ "$cli_label" = "$cli_version" ] || fail "cli-label"
 echo "runtime-image-cli: $reported"
 
-# (4) the OpenClaw layer is the pinned one.
-[ "$oc_label" = "$openclaw_version" ] || fail "openclaw-label"
-want_oc="$(docker run --rm "$base" node openclaw.mjs --version 2>/dev/null </dev/null | tr -d '\r' | tail -n 1)" ||
-	fail "openclaw"
-got_oc="$(docker run --rm "$image" node openclaw.mjs --version 2>/dev/null </dev/null | tr -d '\r' | tail -n 1)" ||
-	fail "openclaw"
-[ -n "$want_oc" ] && [ "$got_oc" = "$want_oc" ] || fail "openclaw"
-echo "runtime-image-openclaw: same"
+# (4) the runtime layer is the pinned one.
+if [ "$runtime" = "hermes" ]; then
+	[ "$rt_label" = "$runtime_version" ] || fail "hermes-label"
+	# The image is the pinned base with layers only added: the base's layers are a strict prefix.
+	layers_of() { docker image inspect "$1" --format '{{json .RootFS.Layers}}'; }
+	python3 -I -c '
+import json, sys
+
+base, image = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+sys.exit(0 if base and len(image) > len(base) and image[: len(base)] == base else 1)
+' "$(layers_of "$base")" "$(layers_of "$image")" || fail "hermes-layers"
+	echo "runtime-image-hermes: same"
+	# The Hermes app is importable at /opt/hermes with its own .venv Python (the upstream entrypoint is an
+	# init that must not run for a probe, so the interpreter is the entrypoint).
+	docker run --rm --entrypoint /opt/hermes/.venv/bin/python3 "$image" -c '
+import sys
+
+sys.path.insert(0, "/opt/hermes")
+import hermes_cli.profiles
+' >/dev/null 2>&1 </dev/null || fail "hermes-app"
+	echo "runtime-image-hermes-app: ok"
+else
+	[ "$rt_label" = "$runtime_version" ] || fail "openclaw-label"
+	want_oc="$(docker run --rm "$base" node openclaw.mjs --version 2>/dev/null </dev/null | tr -d '\r' | tail -n 1)" ||
+		fail "openclaw"
+	got_oc="$(docker run --rm "$image" node openclaw.mjs --version 2>/dev/null </dev/null | tr -d '\r' | tail -n 1)" ||
+		fail "openclaw"
+	[ -n "$want_oc" ] && [ "$got_oc" = "$want_oc" ] || fail "openclaw"
+	echo "runtime-image-openclaw: same"
+fi
 
 # (5) the base is the pinned digest.
 [ "$(label "$image" org.opencontainers.image.base.digest)" = "$base_digest" ] || fail "base"

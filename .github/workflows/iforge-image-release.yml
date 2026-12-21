@@ -39,6 +39,7 @@ concurrency:
 env:
   BACKEND_IMAGE_NAME: ghcr.io/ironforge-ai/iforge-backend
   DOCKER_BUILD_RECORD_UPLOAD: "false"
+  RUNTIME_HERMES_IMAGE_NAME: ghcr.io/ironforge-ai/iforge-runtime-hermes
   RUNTIME_IMAGE_NAME: ghcr.io/ironforge-ai/iforge-runtime-openclaw
   SIDECAR_IMAGE_NAME: ghcr.io/ironforge-ai/iforge-whatsapp-baileys-sidecar
   WEB_IMAGE_NAME: ghcr.io/ironforge-ai/iforge-web
@@ -112,16 +113,19 @@ jobs:
 
       - name: Resolve runtime image inputs
         id: runtime-inputs
-        # The OpenClaw pin and the CLI version are read from files in the checkout and written as
-        # step outputs; nothing is interpolated into this script.
+        # The OpenClaw and Hermes pins and the CLI version are read from files in the checkout and
+        # written as step outputs; nothing is interpolated into this script.
         run: |
           python3 -I - >> "$GITHUB_OUTPUT" <<'PY'
           import json
 
           pin = json.load(open("config/runtime-image.json"))
+          hermes = json.load(open("config/runtime-image-hermes.json"))
           cli = json.load(open("packages/cli/package.json"))
           print("base=" + pin["base_image"])
           print("openclaw_version=" + pin["version"])
+          print("hermes_base=" + hermes["base_image"])
+          print("hermes_version=" + hermes["version"])
           print("cli_version=" + cli["version"])
           PY
 
@@ -190,6 +194,31 @@ jobs:
           cache-from: type=gha,scope=iforge-runtime-openclaw-image
           cache-to: type=gha,mode=max,scope=iforge-runtime-openclaw-image
 
+      # The Hermes sidecar image: the pinned Hermes image plus the merged CLI. Pushed by commit sha
+      # only, like the OpenClaw runtime image; signing and the release tag are the operator's.
+      - name: Build and push tenant runtime image (Hermes)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/iforge-runtime-hermes.Dockerfile
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.RUNTIME_HERMES_IMAGE_NAME }}:${{ steps.rev.outputs.sha }}
+          build-args: |
+            HERMES_BASE=${{ steps.runtime-inputs.outputs.hermes_base }}
+            HERMES_VERSION=${{ steps.runtime-inputs.outputs.hermes_version }}
+            IFORGE_SOURCE_COMMIT=${{ steps.rev.outputs.sha }}
+            IFORGE_CLI_VERSION=${{ steps.runtime-inputs.outputs.cli_version }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.rev.outputs.sha }}
+            org.opencontainers.image.created=${{ steps.labels.outputs.created }}
+            org.opencontainers.image.title=iforge Tenant Runtime (Hermes)
+            org.opencontainers.image.description=The pinned Hermes image with the iforge CLI, for the sync sidecar.
+          provenance: false
+          cache-from: type=gha,scope=iforge-runtime-hermes-image
+          cache-to: type=gha,mode=max,scope=iforge-runtime-hermes-image
+
       - name: Validate web image inputs
         if: inputs.build_web
         env:
@@ -232,6 +261,7 @@ jobs:
           echo "- Backend: \`${{ env.BACKEND_IMAGE_NAME }}:${{ steps.rev.outputs.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- WhatsApp sidecar: \`${{ env.SIDECAR_IMAGE_NAME }}:${{ steps.rev.outputs.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- Tenant runtime: \`${{ env.RUNTIME_IMAGE_NAME }}:${{ steps.rev.outputs.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Tenant runtime (Hermes): \`${{ env.RUNTIME_HERMES_IMAGE_NAME }}:${{ steps.rev.outputs.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
           echo "- WhatsApp sidecar deployment revision: \`${{ steps.sidecar-revision.outputs.revision }}\`" >> "$GITHUB_STEP_SUMMARY"
           if [ "${{ inputs.build_web }}" = "true" ]; then
             echo "- Web: \`${{ env.WEB_IMAGE_NAME }}:${{ steps.rev.outputs.sha }}\`" >> "$GITHUB_STEP_SUMMARY"

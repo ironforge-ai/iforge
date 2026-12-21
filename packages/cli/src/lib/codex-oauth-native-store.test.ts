@@ -18,6 +18,7 @@ import {
 	OPENCLAW_SDK_EXPORT_PATHS,
 	oauthCredentialFingerprint,
 	resolveOpenClawSdkExport,
+	resolveOpenClawSdkExportFromManifest,
 } from "./codex-oauth-native-store";
 
 const tempRoots: string[] = [];
@@ -351,5 +352,63 @@ exec "${join(home, ".local", "tools", "node", "bin", "node")}" "${join(packageRo
 				targetMaterial.refreshToken,
 			),
 		});
+	});
+});
+
+describe("OpenClaw SDK export manifest resolution", () => {
+	// A `bun build --compile` binary cannot resolve `openclaw/plugin-sdk/<x>` through createRequire for
+	// a package outside node_modules (the runtime image keeps OpenClaw at /app), so the SDK path is also
+	// read straight from the package manifest's `exports` map.
+	function packageWith(exports: unknown): string {
+		const root = tempRoot();
+		mkdirSync(join(root, "dist", "plugin-sdk"), { recursive: true });
+		writeFileSync(join(root, "package.json"), JSON.stringify({ name: "openclaw", exports }));
+		writeFileSync(join(root, "dist", "plugin-sdk", "session-transcript-runtime.js"), "export {}");
+		return root;
+	}
+
+	test("reads a condition-object export from the manifest", () => {
+		const root = packageWith({
+			"./plugin-sdk/session-transcript-runtime": {
+				default: "./dist/plugin-sdk/session-transcript-runtime.js",
+			},
+		});
+		expect(resolveOpenClawSdkExportFromManifest(root, "session-transcript-runtime")).toBe(
+			join(root, "dist", "plugin-sdk", "session-transcript-runtime.js"),
+		);
+	});
+
+	test("prefers the import condition and accepts a string export", () => {
+		const root = packageWith({
+			"./plugin-sdk/session-transcript-runtime": {
+				require: "./nope.cjs",
+				import: "./dist/plugin-sdk/session-transcript-runtime.js",
+			},
+		});
+		expect(resolveOpenClawSdkExportFromManifest(root, "session-transcript-runtime")).toBe(
+			join(root, "dist", "plugin-sdk", "session-transcript-runtime.js"),
+		);
+		const stringRoot = packageWith({
+			"./plugin-sdk/session-transcript-runtime": "./dist/plugin-sdk/session-transcript-runtime.js",
+		});
+		expect(resolveOpenClawSdkExportFromManifest(stringRoot, "session-transcript-runtime")).toBe(
+			join(stringRoot, "dist", "plugin-sdk", "session-transcript-runtime.js"),
+		);
+	});
+
+	test("refuses a missing export, a missing file and a target outside the package", () => {
+		expect(
+			resolveOpenClawSdkExportFromManifest(packageWith({}), "session-transcript-runtime"),
+		).toBeNull();
+		const missingFile = packageWith({
+			"./plugin-sdk/session-transcript-runtime": "./dist/plugin-sdk/absent.js",
+		});
+		expect(
+			resolveOpenClawSdkExportFromManifest(missingFile, "session-transcript-runtime"),
+		).toBeNull();
+		const escaping = packageWith({
+			"./plugin-sdk/session-transcript-runtime": "../../escape.js",
+		});
+		expect(resolveOpenClawSdkExportFromManifest(escaping, "session-transcript-runtime")).toBeNull();
 	});
 });

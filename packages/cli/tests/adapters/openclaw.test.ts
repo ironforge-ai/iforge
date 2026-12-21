@@ -6,6 +6,7 @@ import {
 	readFileSync,
 	renameSync,
 	rmSync,
+	symlinkSync,
 	utimesSync,
 	writeFileSync,
 } from "node:fs";
@@ -1627,5 +1628,72 @@ describe("OpenClawAdapter.writeSkillArchive + getSkillPath", () => {
 		const extracted = join(tmpHome, ".openclaw", "agents", "main", "skills", "demo", "SKILL.md");
 		expect(existsSync(extracted)).toBe(true);
 		expect(readFileSync(extracted, "utf-8")).toContain("name: demo");
+	});
+});
+
+describe("OpenClawAdapter official transcript SDK discovery", () => {
+	it("finds the OpenClaw package behind the `openclaw` command on PATH when it is not under HOME", async () => {
+		// The runtime-image layout: the package sits at an absolute path outside HOME (/app) and the
+		// `openclaw` on PATH is a symlink into it. The gateway fallback is made to fail, so only the
+		// SDK can supply the transcript (a sidecar on a default bridge has no gateway to call).
+		installOfficialTranscriptFixture(
+			[
+				{
+					id: "container-message",
+					role: "user",
+					content: "container prompt",
+					timestamp: "2026-04-15T10:00:00.000Z",
+				},
+			],
+			"gateway",
+		);
+		const packageRoot = join(tmpHome, "opt", "openclaw-app");
+		mkdirSync(packageRoot, { recursive: true });
+		writeFileSync(
+			join(packageRoot, "package.json"),
+			JSON.stringify({
+				name: "openclaw",
+				type: "module",
+				exports: { "./plugin-sdk/session-transcript-runtime": "./session-transcript-runtime.js" },
+			}),
+		);
+		writeFileSync(
+			join(packageRoot, "session-transcript-runtime.js"),
+			`export async function readVisibleSessionTranscriptMessageEntries() { return ${JSON.stringify(
+				[
+					{
+						entryId: "container-message",
+						createdAt: "2026-04-15T10:00:00.000Z",
+						message: {
+							id: "container-message",
+							role: "user",
+							content: "container prompt",
+							timestamp: "2026-04-15T10:00:00.000Z",
+						},
+					},
+				],
+			)}; }`,
+		);
+		writeFileSync(
+			join(packageRoot, "openclaw.mjs"),
+			`#!/bin/sh
+if [ "$1" = "sessions" ]; then cat "$HOME/.openclaw/official-inventory.json"; exit 0; fi
+if [ "$1 $2" = "agents list" ]; then printf '[{"id":"main","workspace":"%s/.openclaw/agents/main"}]' "$HOME"; exit 0; fi
+exit 1
+`,
+			{ mode: 0o755 },
+		);
+		rmSync(join(tmpHome, "bin", "openclaw"));
+		symlinkSync(join(packageRoot, "openclaw.mjs"), join(tmpHome, "bin", "openclaw"));
+		const session = await new OpenClawAdapter().sessions.resolve("official-fixture", {
+			streaming: false,
+			signal: new AbortController().signal,
+		});
+		if (!session) throw new Error("Expected the official OpenClaw fixture session");
+		const events = [];
+		for await (const event of session.readEvents?.() ?? session.events ?? []) events.push(event);
+		expect(projectEventsToMessages(events).map((message) => message.content)).toEqual([
+			"container prompt",
+		]);
 	});
 });

@@ -96,6 +96,20 @@ export function getHermesHome(): string {
 	return process.env.HERMES_HOME?.trim() || join(home(), ".hermes");
 }
 
+/**
+ * Hermes app root for the daemon's profile discovery (D-07a). The upstream Hermes image keeps
+ * its app at /opt/hermes rather than under `~/.hermes/hermes-agent`; this fork-only public name
+ * is read directly (no internal register) and only profile discovery reads it.
+ *
+ * Returns `undefined` when unset or empty (use the default app root), the value when it is an
+ * absolute path, and `null` when it is set but not absolute (unusable: callers fail closed).
+ */
+export function hermesAppRootOverride(): string | null | undefined {
+	const value = process.env.IFORGE_HERMES_APP_ROOT?.trim();
+	if (!value) return undefined;
+	return isAbsolute(value) ? value : null;
+}
+
 /** DeepSeek Harness: honors `$DSH_HOME`; fallback `~/.dsh`. */
 export function getDshHome(): string {
 	const override = process.env.DSH_HOME;

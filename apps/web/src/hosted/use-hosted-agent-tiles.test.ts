@@ -417,7 +417,7 @@ describe("hostedRuntimeStatusView", () => {
 		expect(view.primary.label).toBe("Running");
 		expect(view.active).toBe(true);
 		expect(view.sync?.kind).toBe("paused");
-		expect(view.secondary?.label).toBe("Sync paused");
+		expect(view.secondary?.label).toBe("Sync not running");
 	});
 
 	test("shows current runtime health degradation as a warning while staying active", () => {
@@ -485,9 +485,17 @@ describe("hostedRuntimeStatusView", () => {
 		const running = hostedRuntimeStatusView("running", null);
 		const creating = hostedRuntimeStatusView("creating", null);
 
-		expect(running.secondary?.label).toBe("Sync pending");
+		expect(running.secondary?.label).toBe("Sync not started");
 		expect(creating.primary.label).toBe("Starting");
 		expect(creating.secondary).toBeNull();
+	});
+
+	test("shows no sync badge while the agents list is unsettled or failed", () => {
+		const view = hostedRuntimeStatusView("running", undefined);
+		expect(view.secondary).toBeNull();
+
+		const [tile] = hostedDeploymentToTiles(hostedDeploymentFixture({ status: "running" }), []);
+		expect(tile?.cardStatus?.labels).toEqual(["Running"]);
 	});
 
 	test("shows a safe runtime failure summary without exposing internal details", () => {

@@ -18,7 +18,7 @@ import { Link, useLocation } from "@tanstack/react-router";
 import type { SortingState } from "@tanstack/react-table";
 import { LayoutList, Link2, Table2 } from "lucide-react";
 import { parseAsBoolean, parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { ApiErrorPanel } from "@/components/api-error-panel";
 import { AgentIcon } from "@/components/dashboard/agent-icon";
 import { ListToolbar } from "@/components/list-toolbar";
@@ -48,6 +48,15 @@ import { cn } from "@/lib/utils";
 // sort option when the search box has text.
 type SortKey = (typeof SORT_KEYS)[number];
 const SESSIONS_RESOURCE = getProjectResourceDefinition("sessions");
+
+const IS_HOSTED_BUILD = import.meta.env.VITE_IFORGE_HOSTED === "true";
+const HostedSyncStateBanner = IS_HOSTED_BUILD
+	? lazy(() =>
+			import("@/hosted/agents/hosted-sync-state-banner").then((m) => ({
+				default: m.HostedSyncStateBanner,
+			})),
+		)
+	: null;
 
 /**
  * Wrap the body in `<Suspense>` because nuqs reads URL state under the hood.
@@ -204,6 +213,9 @@ function SessionsListInner() {
 	);
 
 	const total = data?.total ?? 0;
+	// A settled empty list with no search or filter: the banner then explains
+	// the emptiness with every hosted agent's sync line, live ones included.
+	const listEmpty = data !== undefined && !isPlaceholderData && data.total === 0 && !isFiltered;
 	const pageCount = Math.max(1, Math.ceil(total / params.pageSize));
 	const isListUpdating =
 		data !== undefined &&
@@ -395,6 +407,10 @@ function SessionsListInner() {
 				description={SESSIONS_RESOURCE.managementDescription}
 				actions={<SharedLinksButton />}
 			/>
+
+			<Suspense fallback={null}>
+				{HostedSyncStateBanner ? <HostedSyncStateBanner listEmpty={listEmpty} /> : null}
+			</Suspense>
 
 			{shouldBlockQueryError(error, data) ? (
 				<ApiErrorPanel

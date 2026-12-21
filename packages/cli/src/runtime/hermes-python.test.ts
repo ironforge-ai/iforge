@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { hermesManagedPython } from "./hermes-python";
+import { hermesManagedPython, hermesManagedPythonAsync } from "./hermes-python";
 
 const homes: string[] = [];
 
@@ -73,4 +73,28 @@ test("fails closed when a package-manager install has no committed environment",
 	writePackageManagerInstall(home, null);
 
 	expect(() => hermesManagedPython(home)).toThrow("Hermes has no committed Python environment");
+});
+
+test("an in-tree venv wins over .venv", async () => {
+	const home = tempHome();
+	const appRoot = join(home, "app");
+	const venv = writeExecutable(join(appRoot, "venv", "bin", "python"), "");
+	writeExecutable(join(appRoot, ".venv", "bin", "python"), "");
+	expect(await hermesManagedPythonAsync(home, appRoot)).toBe(venv);
+});
+
+test("a .venv python is used before the launcher", async () => {
+	const home = tempHome();
+	const appRoot = join(home, "app");
+	const dotVenv = writeExecutable(join(appRoot, ".venv", "bin", "python"), "");
+	writeExecutable(join(appRoot, ".venv", "bin", "python3"), "");
+	// No launcher exists under home: asking it would reject.
+	expect(await hermesManagedPythonAsync(home, appRoot)).toBe(dotVenv);
+});
+
+test("a .venv python3 is the last in-tree candidate", async () => {
+	const home = tempHome();
+	const appRoot = join(home, "app");
+	const python3 = writeExecutable(join(appRoot, ".venv", "bin", "python3"), "");
+	expect(await hermesManagedPythonAsync(home, appRoot)).toBe(python3);
 });

@@ -663,3 +663,120 @@ describe("tenant runtime image (D-27)", () => {
 		);
 	});
 });
+
+describe("tenant runtime image, Hermes (D-07a)", () => {
+	const hermesPin = JSON.parse(
+		readFileSync(resolve(import.meta.dir, "../../../config/runtime-image-hermes.json"), "utf8"),
+	) as { base_image: string; repository: string; runtime: string; version: string };
+	const buildSteps = (): WorkflowStep[] => imageRelease.jobs.build?.steps ?? [];
+	const hermesBuildName = "Build and push tenant runtime image (Hermes)";
+	const hermesBuild = (): WorkflowStep | undefined =>
+		buildSteps().find((step) => step.name === hermesBuildName);
+	const hermesDockerfile = readFileSync(
+		resolve(import.meta.dir, "../../../docker/iforge-runtime-hermes.Dockerfile"),
+		"utf8",
+	);
+
+	test("the pin is the Hermes release by digest, in the iforge repository", () => {
+		expect(hermesPin.runtime).toBe("hermes");
+		expect(hermesPin.version).toBe("v1.0.4");
+		expect(hermesPin.base_image).toMatch(
+			/^docker\.io\/nousresearch\/hermes-agent@sha256:[0-9a-f]{64}$/,
+		);
+		expect(hermesPin.repository).toBe("ghcr.io/ironforge-ai/iforge-runtime-hermes");
+	});
+
+	test("builds and pushes the Hermes image from its Dockerfile, by commit sha only", () => {
+		const step = hermesBuild();
+		expect(step?.uses).toStartWith("docker/build-push-action@");
+		expect(step?.with?.file).toBe("docker/iforge-runtime-hermes.Dockerfile");
+		expect(step?.with?.context).toBe(".");
+		expect(step?.with?.platforms).toBe("linux/amd64");
+		expect(step?.with?.push).toBe(true);
+		expect(step?.with?.provenance).toBe(false);
+		expect(step?.if).toBeUndefined();
+		// Exactly one tag: the commit sha. The operator signs the digest and sets the release tag, so
+		// CI never moves a release tag, `dev` or `latest`.
+		expect(step?.with?.tags).toBe(
+			`\${{ env.RUNTIME_HERMES_IMAGE_NAME }}:\${{ steps.rev.outputs.sha }}`,
+		);
+		expect(String(step?.with?.tags).trim().split("\n")).toHaveLength(1);
+		expect(String(step?.with?.tags)).not.toMatch(/dev|latest|v1\./);
+		expect(imageRelease.env?.RUNTIME_HERMES_IMAGE_NAME).toBe(hermesPin.repository);
+	});
+
+	test("feeds the Hermes pin and the CLI version through files, not expression interpolation", () => {
+		const resolveStep = buildSteps().find((step) => step.name === "Resolve runtime image inputs");
+		expect(resolveStep?.id).toBe("runtime-inputs");
+		expect(resolveStep?.run).toContain("config/runtime-image-hermes.json");
+		expect(resolveStep?.run).toContain("hermes_base=");
+		expect(resolveStep?.run).toContain("hermes_version=");
+		expect(resolveStep?.run).not.toContain("${{");
+		const buildArgs = String(hermesBuild()?.with?.["build-args"]);
+		for (const name of [
+			"HERMES_BASE",
+			"HERMES_VERSION",
+			"IFORGE_SOURCE_COMMIT",
+			"IFORGE_CLI_VERSION",
+		]) {
+			expect(buildArgs).toContain(`${name}=`);
+		}
+		expect(buildArgs).toContain("steps.runtime-inputs.outputs.hermes_base");
+		expect(buildArgs).toContain("steps.runtime-inputs.outputs.hermes_version");
+		expect(buildArgs).toContain("steps.runtime-inputs.outputs.cli_version");
+		expect(buildArgs).toContain("steps.rev.outputs.sha");
+		const names = buildSteps().map((step) => step.name);
+		expect(names.indexOf("Resolve runtime image inputs")).toBeGreaterThanOrEqual(0);
+		expect(names.indexOf("Resolve runtime image inputs")).toBeLessThan(
+			names.indexOf(hermesBuildName),
+		);
+	});
+
+	test("labels the image with the revision and the pinned versions", () => {
+		const labels = String(hermesBuild()?.with?.labels);
+		expect(labels).toContain("org.opencontainers.image.revision=${{ steps.rev.outputs.sha }}");
+		expect(labels).toContain("org.opencontainers.image.source=");
+		for (const label of [
+			"org.opencontainers.image.revision",
+			"org.opencontainers.image.base.digest",
+			"dev.iforge.cli.version",
+			"dev.iforge.hermes.version",
+		]) {
+			expect(hermesDockerfile).toContain(label);
+		}
+	});
+
+	test("the final stage adds files and labels only, so the base's runtime contract is inherited", () => {
+		const finalStage = hermesDockerfile.split(/^FROM \$\{HERMES_BASE\}$/m)[1] ?? "";
+		expect(finalStage).not.toBe("");
+		const instructions = finalStage
+			.split("\n")
+			.filter((line) => /^[A-Z]+\s/.test(line))
+			.map((line) => line.split(/\s/)[0]);
+		for (const forbidden of ["RUN", "USER", "WORKDIR", "ENTRYPOINT", "CMD", "HEALTHCHECK", "ENV"]) {
+			expect(instructions).not.toContain(forbidden);
+		}
+		expect(instructions).toContain("COPY");
+		expect(instructions).toContain("LABEL");
+	});
+
+	test("Backend CI gates the Hermes image inputs on push, pull_request and the paths filter", () => {
+		for (const gate of [backendCi.on?.push?.paths, backendCi.on?.pull_request?.paths]) {
+			expect(gate).toEqual(
+				expect.arrayContaining([
+					"docker/iforge-runtime-hermes.Dockerfile",
+					"config/runtime-image-hermes.json",
+				]),
+			);
+		}
+		expect(backendCiSource).toMatch(/- "docker\/iforge-runtime-hermes\.Dockerfile"/g);
+		expect(backendCiSource.match(/- "docker\/iforge-runtime-hermes\.Dockerfile"/g)).toHaveLength(3);
+		expect(backendCiSource.match(/- "config\/runtime-image-hermes\.json"/g)).toHaveLength(3);
+	});
+
+	test("the image summary names the Hermes runtime image", () => {
+		expect(imageReleaseSource).toContain(
+			"Tenant runtime (Hermes): \\`${{ env.RUNTIME_HERMES_IMAGE_NAME }}:${{ steps.rev.outputs.sha }}\\`",
+		);
+	});
+});

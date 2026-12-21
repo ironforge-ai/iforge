@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve as resolvePath, sep } from "node:path";
 
 import type { NativeOAuthCredentialObservation } from "./chatgpt-oauth-reconciliation";
 
@@ -119,10 +119,62 @@ export function openClawPackageRoots(
 	return packageRoots;
 }
 
+type OpenClawSdkExportPath =
+	(typeof OPENCLAW_SDK_EXPORT_PATHS)[keyof typeof OPENCLAW_SDK_EXPORT_PATHS];
+
+function manifestExportTarget(target: unknown): string | null {
+	if (typeof target === "string") return target;
+	if (Array.isArray(target)) {
+		for (const entry of target) {
+			const resolved = manifestExportTarget(entry);
+			if (resolved) return resolved;
+		}
+		return null;
+	}
+	if (target && typeof target === "object") {
+		// The SDK is loaded with a dynamic import(), so the ESM conditions come first.
+		for (const condition of ["import", "node", "default", "require"]) {
+			if (!(condition in target)) continue;
+			const resolved = manifestExportTarget((target as Record<string, unknown>)[condition]);
+			if (resolved) return resolved;
+		}
+	}
+	return null;
+}
+
+/**
+ * Read `openclaw/plugin-sdk/<exportPath>` straight from the package manifest's `exports` map.
+ *
+ * A `bun build --compile` binary resolves a bare package specifier through createRequire only for
+ * packages that sit in a node_modules tree; the runtime image keeps OpenClaw at `/app`, where that
+ * lookup finds nothing even though the package root was found. The manifest is the contract
+ * `resolve` implements, so reading it gives the same file without the resolver.
+ */
+export function resolveOpenClawSdkExportFromManifest(
+	packageRoot: string,
+	exportPath: OpenClawSdkExportPath,
+): string | null {
+	try {
+		const manifest: unknown = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8"));
+		const exportsMap =
+			manifest && typeof manifest === "object" && "exports" in manifest ? manifest.exports : null;
+		if (!exportsMap || typeof exportsMap !== "object") return null;
+		const target = manifestExportTarget(
+			(exportsMap as Record<string, unknown>)[`./plugin-sdk/${exportPath}`],
+		);
+		if (!target?.startsWith("./")) return null;
+		const resolved = resolvePath(packageRoot, target);
+		if (!resolved.startsWith(`${resolvePath(packageRoot)}${sep}`)) return null;
+		return existsSync(resolved) ? resolved : null;
+	} catch {
+		return null;
+	}
+}
+
 export function resolveOpenClawSdkExport(
 	home: string,
 	startPaths: ReadonlyArray<string | null | undefined>,
-	exportPath: (typeof OPENCLAW_SDK_EXPORT_PATHS)[keyof typeof OPENCLAW_SDK_EXPORT_PATHS],
+	exportPath: OpenClawSdkExportPath,
 ): string | null {
 	for (const packageRoot of openClawPackageRoots(home, startPaths)) {
 		try {
@@ -131,8 +183,11 @@ export function resolveOpenClawSdkExport(
 			);
 			if (existsSync(resolved)) return resolved;
 		} catch {
-			// The installed package does not expose this public SDK subpath.
+			// The resolver does not see this package (a compiled binary, or a subpath the installed
+			// package does not expose); the manifest decides.
 		}
+		const fromManifest = resolveOpenClawSdkExportFromManifest(packageRoot, exportPath);
+		if (fromManifest) return fromManifest;
 	}
 	return null;
 }

@@ -11,7 +11,7 @@ import { HermesAdapter } from "./hermes";
 import { createOpenClawProfileReaders } from "./openclaw";
 import { runOpenClawCommand } from "./openclaw-command";
 import { openClawAgentId, parseOpenClawAgentWorkspaces } from "./openclaw-workspace";
-import { getHermesHome, getOpenClawHome } from "./paths";
+import { getHermesHome, getOpenClawHome, hermesAppRootOverride } from "./paths";
 
 const upstreamKey = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/);
 const hermesProfileIdentity = z.object({ name: upstreamKey, home: z.string().refine(isAbsolute) });
@@ -74,7 +74,9 @@ async function discoverHermesInventory(signal?: AbortSignal): Promise<{
 	root: string;
 }> {
 	const userHome = process.env.HOME || homedir();
-	const appRoot = runtimeAppRoot("hermes", userHome);
+	// D-07a: a set override never falls back to the HOME app root.
+	const override = hermesAppRootOverride();
+	const appRoot = override === undefined ? runtimeAppRoot("hermes", userHome) : override;
 	if (!appRoot || !existsSync(appRoot)) throw new ProfileDiscoveryError("app_root_unavailable");
 	const python = await hermesManagedPythonAsync(userHome, appRoot, signal).catch(() => {
 		signal?.throwIfAborted();
