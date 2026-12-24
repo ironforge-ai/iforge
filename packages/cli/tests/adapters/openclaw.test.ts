@@ -51,6 +51,16 @@ beforeEach(() => {
 	writeFileSync(
 		command,
 		`#!/bin/sh
+if [ "$*" = "sessions --help" ]; then
+  # Feature detection: a CLI configured with an official inventory advertises its options; the
+  # legacy fixtures model an OpenClaw that has none and keeps only sessions.json.
+  if [ -f "$HOME/.openclaw/sqlite-session-test" ] || [ -f "$HOME/.openclaw/session-key-only-test" ] || [ -f "$HOME/.openclaw/legacy-inventory-test" ]; then
+    printf 'Usage: openclaw sessions [options]\\n\\nOptions:\\n  --agent <id>\\n  --all-agents\\n  --json\\n  --limit <count>\\n'
+  else
+    printf 'Usage: openclaw sessions [options]\\n\\nOptions:\\n  --json\\n  --store <path>\\n'
+  fi
+  exit 0
+fi
 if [ "$*" = "sessions --json --agent main --limit all" ]; then
   set -- sessions --json --all-agents --limit all
 fi
@@ -407,7 +417,16 @@ describe("OpenClawAdapter.collectSessions", () => {
 				adapter.sessions.resolve("sqlite-session-001"),
 				adapter.skills.listKeys(),
 			]);
-			expect(scan.status).toBe("fulfilled");
+			if (failingCommand === "sessions") {
+				// The first inventory read is refused. It fails the read that made it (fail closed)
+				// instead of quietly becoming an empty legacy scan; the next read recovers.
+				expect(scan).toMatchObject({
+					status: "rejected",
+					reason: { name: "OpenClawInventoryError", reason: "command_failed", exitCode: 1 },
+				});
+			} else {
+				expect(scan.status).toBe("fulfilled");
+			}
 			expect(resolution.status).toBe("fulfilled");
 			if (failingCommand === "agents") {
 				expect(skills).toMatchObject({
@@ -473,7 +492,7 @@ describe("OpenClawAdapter.collectSessions", () => {
 		},
 	);
 
-	describe.each(["sessions", "gateway"])("%s failure fallback", (command) => {
+	describe("gateway failure fallback", () => {
 		it.each([
 			["nonzero exit", `printf '%s' '{"sessions":[],"messages":[]}'; exit 1`],
 			["invalid JSON", "printf 'invalid JSON'; exit 0"],
@@ -484,7 +503,7 @@ describe("OpenClawAdapter.collectSessions", () => {
 				executable,
 				readFileSync(executable, "utf8").replace(
 					"#!/bin/sh",
-					`#!/bin/sh\nif [ "$1" = "${command}" ]; then ${response}; fi`,
+					`#!/bin/sh\nif [ "$1" = "gateway" ]; then ${response}; fi`,
 				),
 			);
 
@@ -492,6 +511,50 @@ describe("OpenClawAdapter.collectSessions", () => {
 
 			expect(session?.messages.map((message) => message.content)).toEqual(["hello", "world"]);
 		});
+	});
+
+	describe("sessions inventory failure", () => {
+		it.each([
+			["nonzero exit", `printf '%s' '{"sessions":[],"messages":[]}'; exit 1`],
+			["invalid JSON", "printf 'invalid JSON'; exit 0"],
+		])("refuses to resolve from sessions.json after %s", async (_failure, response) => {
+			// This CLI advertises the official inventory, so a failed read is not "unsupported".
+			writeFileSync(join(tmpHome, ".openclaw", "legacy-inventory-test"), "enabled");
+			const executable = join(tmpHome, "bin", "openclaw");
+			writeFileSync(
+				executable,
+				readFileSync(executable, "utf8").replace(
+					"#!/bin/sh",
+					`#!/bin/sh\nif [ "$1" = "sessions" ] && [ "$2" != "--help" ]; then ${response}; fi`,
+				),
+			);
+
+			await expect(new OpenClawAdapter().sessions.resolve("oc-session-001")).rejects.toThrow(
+				/session inventory/i,
+			);
+		});
+
+		it.each([
+			["nonzero exit", `printf '%s' '{"sessions":[],"messages":[]}'; exit 1`],
+			["invalid JSON", "printf 'invalid JSON'; exit 0"],
+		])(
+			"still resolves legacy sessions.json after %s from a CLI without the inventory",
+			async (_failure, response) => {
+				// No inventory flag file: the stub's `sessions --help` shows only legacy options.
+				const executable = join(tmpHome, "bin", "openclaw");
+				writeFileSync(
+					executable,
+					readFileSync(executable, "utf8").replace(
+						"#!/bin/sh",
+						`#!/bin/sh\nif [ "$1" = "sessions" ] && [ "$2" != "--help" ]; then ${response}; fi`,
+					),
+				);
+
+				const session = await new OpenClawAdapter().sessions.resolve("oc-session-001");
+
+				expect(session?.messages.map((message) => message.content)).toEqual(["hello", "world"]);
+			},
+		);
 	});
 
 	it("falls back to the legacy inventory when the executable is missing", async () => {

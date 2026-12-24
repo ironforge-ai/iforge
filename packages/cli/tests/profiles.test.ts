@@ -774,7 +774,7 @@ test("OpenClaw official roster honors the configured default and attributes rece
 	);
 	executable(
 		join(home, "bin", "openclaw"),
-		`if [ "$*" = "agents list --json" ]; then printf '[{"id":"main","isDefault":true,"workspace":"%s/agents/main"},{"id":"financial","workspace":"%s/agents/financial"}]' "$OPENCLAW_STATE_DIR" "$OPENCLAW_STATE_DIR"; else exit 1; fi`,
+		`if [ "$*" = "agents list --json" ]; then printf '[{"id":"main","isDefault":true,"workspace":"%s/agents/main"},{"id":"financial","workspace":"%s/agents/financial"}]' "$OPENCLAW_STATE_DIR" "$OPENCLAW_STATE_DIR"; elif [ "$*" = "sessions --help" ]; then printf 'Usage: openclaw sessions [options]\\n  --json\\n'; else exit 1; fi`,
 	);
 	process.env.OPENCLAW_STATE_DIR = stateRoot;
 	process.env.OPENCLAW_AGENT_ID = "financial";
@@ -1207,6 +1207,9 @@ test("profile activity aggregates after lazy OpenClaw batches finish", async () 
 		`
 if [ "$*" = "agents list --json" ]; then
   printf '%s\n' '[{"id":"main","workspace":"${root}/workspace"}]'
+elif [ "$*" = "sessions --help" ]; then
+  # An OpenClaw without the official inventory: sessions.json is the only source.
+  printf 'Usage: openclaw sessions [options]\n  --json\n'
 else exit 1; fi`,
 	);
 	writeFileSync(

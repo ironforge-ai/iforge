@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import type { BigIntStats } from "node:fs";
-import { type FileHandle, open, stat } from "node:fs/promises";
+import { type BigIntStats, constants } from "node:fs";
+import { type FileHandle, lstat, open, realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { safeTruncate } from "../lib/sanitize";
 import { projectEventsToMessages } from "../lib/session-events";
@@ -77,6 +78,102 @@ export class SessionSourceBlockedError extends Error {
 	}
 }
 
+/** A transcript path that does not resolve to a regular file inside its agent's sessions directory. */
+export class SessionPathConfinementError extends Error {
+	constructor(readonly reason: string) {
+		super(`session transcript path is outside the agent sessions directory (${reason})`);
+		this.name = "SessionPathConfinementError";
+	}
+}
+
+function isInside(root: string, path: string): boolean {
+	const fromRoot = relative(root, path);
+	return (
+		fromRoot !== "" &&
+		fromRoot !== ".." &&
+		!fromRoot.startsWith(`..${sep}`) &&
+		!isAbsolute(fromRoot)
+	);
+}
+
+/**
+ * Lexical half of the confinement check: `candidate` (after `..` resolution) must name something
+ * strictly inside `root`. Pure and synchronous, so row handling can refuse a forged path before
+ * any filesystem access. The realpath and no-follow half is {@link openConfinedRegularFile}.
+ */
+export function confineTranscriptPath(root: string, candidate: string): string {
+	const resolved = resolve(root, candidate);
+	if (!isInside(resolve(root), resolved)) throw new SessionPathConfinementError("lexical");
+	return resolved;
+}
+
+export interface ConfinedFile {
+	file: FileHandle;
+	/** The fully resolved path that was opened. */
+	real: string;
+	stat: BigIntStats;
+}
+
+/**
+ * Open `path` read-only only if it resolves (realpath: symlinks and `..` included) to a regular
+ * file inside `root`, and prove the opened file is that one:
+ *
+ * 1. the lexical path must be inside `root` (or its real location);
+ * 2. its realpath must be inside the real root (a symlink to outside, or a symlinked directory
+ *    component, resolves outside and is refused);
+ * 3. the resolved path is opened with `O_NOFOLLOW` (a file swapped for a symlink after step 2
+ *    fails to open) and `O_NONBLOCK` (a FIFO never blocks the open);
+ * 4. the opened descriptor must be a regular file, and the path must still resolve to the same
+ *    place and the same inode (a directory component swapped after step 2 is caught here).
+ *
+ * `afterResolve` runs between steps 2 and 3. It exists so tests can force the race; production
+ * callers do not pass it.
+ */
+export async function openConfinedRegularFile(
+	root: string,
+	path: string,
+	hooks: { afterResolve?: () => void | Promise<void> } = {},
+): Promise<ConfinedFile> {
+	const realRoot = await realpath(root);
+	const lexical = resolve(path);
+	if (!isInside(resolve(root), lexical) && !isInside(realRoot, lexical)) {
+		throw new SessionPathConfinementError("lexical");
+	}
+	const real = await realpath(lexical);
+	if (!isInside(realRoot, real)) throw new SessionPathConfinementError("resolved");
+	await hooks.afterResolve?.();
+	let file: FileHandle;
+	try {
+		file = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+	} catch (error) {
+		if (error instanceof Error && "code" in error && error.code === "ELOOP")
+			throw new SessionPathConfinementError("replaced by a symlink");
+		throw error;
+	}
+	try {
+		const opened = await file.stat({ bigint: true });
+		if (!opened.isFile()) throw new SessionPathConfinementError("not a regular file");
+		let again: string;
+		try {
+			again = await realpath(lexical);
+		} catch {
+			throw new SessionPathConfinementError("changed while opening");
+		}
+		const named = await lstat(real, { bigint: true });
+		if (
+			again !== real ||
+			named.isSymbolicLink() ||
+			named.dev !== opened.dev ||
+			named.ino !== opened.ino
+		)
+			throw new SessionPathConfinementError("changed while opening");
+		return { file, real, stat: opened };
+	} catch (error) {
+		await file.close();
+		throw error;
+	}
+}
+
 /** Pin a file prefix; appends belong to the next scan, rewrites invalidate this reader. */
 export class JsonlSessionSource {
 	private digest: string | undefined;
@@ -89,20 +186,48 @@ export class JsonlSessionSource {
 		readonly stat: BigIntStats,
 		private readonly capturedAtNs: bigint,
 		private readonly context?: SyncReadContext,
+		/** Where later opens read from; a confined source reads its resolved path, never a link. */
+		private readonly openPath: string = path,
+		private readonly noFollow = false,
 	) {}
 
-	static async open(path: string, context?: SyncReadContext): Promise<JsonlSessionSource> {
+	/**
+	 * `confineTo` makes the source read only a regular file that resolves inside that directory,
+	 * opened without following links; every later open of the same source keeps those rules.
+	 * Throws {@link SessionPathConfinementError} for anything else.
+	 */
+	static async open(
+		path: string,
+		context?: SyncReadContext,
+		options: { confineTo?: string } = {},
+	): Promise<JsonlSessionSource> {
 		context?.signal.throwIfAborted();
-		const file = await open(path, "r");
+		const confined = options.confineTo
+			? await openConfinedRegularFile(options.confineTo, path)
+			: undefined;
+		const file = confined?.file ?? (await open(path, "r"));
 		try {
-			const stat = await file.stat({ bigint: true });
+			const stat = confined?.stat ?? (await file.stat({ bigint: true }));
 			const capturedAtNs = BigInt(Date.now()) * 1_000_000n;
 			if (!stat.isFile() || stat.size > BigInt(Number.MAX_SAFE_INTEGER))
 				throw new Error("session source is not a supported regular file");
-			return new JsonlSessionSource(path, stat, capturedAtNs, context);
+			return new JsonlSessionSource(
+				path,
+				stat,
+				capturedAtNs,
+				context,
+				confined?.real ?? path,
+				confined !== undefined,
+			);
 		} finally {
 			await file.close();
 		}
+	}
+
+	private openFile(): Promise<FileHandle> {
+		return this.noFollow
+			? open(this.openPath, constants.O_RDONLY | constants.O_NOFOLLOW)
+			: open(this.openPath, "r");
 	}
 
 	get eager(): boolean {
@@ -116,7 +241,7 @@ export class JsonlSessionSource {
 	}
 
 	async unchanged(): Promise<boolean> {
-		const file = await open(this.path, "r");
+		const file = await this.openFile();
 		try {
 			const current = await file.stat({ bigint: true });
 			return (
@@ -136,7 +261,7 @@ export class JsonlSessionSource {
 
 	private async verifyIdentity(file: FileHandle): Promise<BigIntStats> {
 		const current = await file.stat({ bigint: true });
-		const named = await stat(this.path, { bigint: true });
+		const named = await stat(this.openPath, { bigint: true });
 		if (
 			current.dev !== this.stat.dev ||
 			current.ino !== this.stat.ino ||
@@ -171,7 +296,7 @@ export class JsonlSessionSource {
 	async *records(decode?: SessionSourceDecoder): AsyncGenerator<JsonlRecord> {
 		this.context?.signal.throwIfAborted();
 		if (this.blockedReason) return;
-		const file = await open(this.path, "r");
+		const file = await this.openFile();
 		try {
 			const before = await this.verifyIdentity(file);
 			const digest = createHash("sha256");
@@ -255,7 +380,7 @@ export class JsonlSessionSource {
 		this.context?.signal.throwIfAborted();
 		if (length > SESSION_RECORD_MAX_BYTES || offset < 0 || offset + length > Number(this.stat.size))
 			throw new Error("invalid indexed session record boundary");
-		const file = await open(this.path, "r");
+		const file = await this.openFile();
 		try {
 			await this.verifyIdentity(file);
 			const bytes = Buffer.allocUnsafe(length);

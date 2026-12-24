@@ -63,6 +63,7 @@ import {
 import { createProfileSync } from "../lib/profile-sessions";
 import { normalizeProject } from "../lib/project-path";
 import { computeLastActivityIso, openClawUserActivityRefresh } from "../lib/session-activity";
+import { SessionReadMemo } from "../lib/session-read-memo";
 import {
 	negotiateSessionProtocol,
 	persistSuppressedSession,
@@ -361,6 +362,7 @@ export async function enqueueChangedSessionsAfterStability(
 				environment_id: fence.environmentId,
 				adapter: fence.adapter,
 				source_session_key: fence.sourceSessionKey,
+				...(session.sourceRevision ? { source_revision: session.sourceRevision } : {}),
 				enqueued_at: new Date().toISOString(),
 				attempts: 0,
 			},
@@ -1149,7 +1151,12 @@ async function prepareSkillSync(
 }
 
 interface PreparedSessionSync {
-	queueModule: { module: SessionModule; protocol: SelectedSessionProtocol };
+	queueModule: {
+		module: SessionModule;
+		protocol: SelectedSessionProtocol;
+		/** The scans' read memo: an upload's lookup of its session reuses a recent listing. */
+		readMemo?: SessionReadMemo;
+	};
 	lastPushedHash: Map<string, string>;
 	run(): Promise<void>;
 }
@@ -1175,6 +1182,9 @@ async function prepareSessionSync(
 	}
 	let pendingScan: SessionScanRequest | null = null;
 	let activeScan: Promise<void> | null = null;
+	// What this daemon already read of each session: an unchanged session is not read again, and a session
+	// that cannot be read is retried on a backoff (see lib/session-read-memo.ts).
+	const readMemo = new SessionReadMemo();
 	const sessionScanIssues = new Map<string, string>();
 	const skippedSessionSources = new Map<string, string>();
 
@@ -1199,7 +1209,18 @@ async function prepareSessionSync(
 			const scan = await scanSessionModule(
 				sessions,
 				request,
-				loadFencedSessionSourceRevisions(api, opts, protocol),
+				new Map([
+					...loadFencedSessionSourceRevisions(api, opts, protocol),
+					// Only OpenClaw's scans were built and measured to be told about the queue: the other
+					// adapters' scans get what the sessions lock knows, as they always did.
+					...(opts.adapter.agentType === "openclaw"
+						? queuedSessionRevisions(queue.all(), {
+								apiOrigin: canonicalApiOrigin(api.baseUrl),
+								environmentId: opts.environmentId,
+								adapter: opts.adapter.agentType,
+							})
+						: []),
+				]),
 				{
 					signal: opts.abort,
 					userActivityObservedAt: observedAt.getTime(),
@@ -1207,6 +1228,7 @@ async function prepareSessionSync(
 					userActivityRefresh: refreshRecentActivity
 						? openClawUserActivityRefresh(opts.abort)
 						: undefined,
+					readMemo,
 				},
 			);
 			const observedResources = new Set<string>();
@@ -1345,7 +1367,7 @@ async function prepareSessionSync(
 	};
 
 	return {
-		queueModule: { module: sessions, protocol },
+		queueModule: { module: sessions, protocol, readMemo },
 		lastPushedHash: lastPushedSessionHash,
 		run: async () => {
 			await common.scope.run([
@@ -1380,6 +1402,35 @@ function loadFencedSessionHashes(api: ApiClient, opts: EngineOpts): Map<string, 
 		}
 	}
 	return hashes;
+}
+
+/**
+ * Source revisions of the sessions that are waiting in the upload queue (or being uploaded: an item leaves
+ * the queue only once it is done). A scan that finds such a session unchanged must not read it again; the
+ * revision of a dropped or finished item vanishes with the item, so a lost upload is read and queued afresh.
+ *
+ * Only items of this scan's own fence count (API origin, agent and adapter), like the revisions the sessions
+ * lock supplies: the queue file outlives a login to another origin or agent, and a leftover item there with
+ * the same key and revision must not hide this agent's session from its scan. An item without the whole
+ * fence is a legacy row the drain refuses, so it is no upload that is waiting.
+ */
+export function queuedSessionRevisions(
+	items: readonly QueueItem[],
+	fence: Pick<SessionFence, "apiOrigin" | "environmentId" | "adapter">,
+): Map<string, string> {
+	const revisions = new Map<string, string>();
+	for (const item of items) {
+		if (
+			item.kind === "session_push" &&
+			item.source_revision &&
+			hasSessionFence(item) &&
+			item.api_origin === fence.apiOrigin &&
+			item.environment_id === fence.environmentId &&
+			item.adapter === fence.adapter
+		)
+			revisions.set(item.source_session_key, item.source_revision);
+	}
+	return revisions;
 }
 
 function loadFencedSessionSourceRevisions(
@@ -1839,7 +1890,11 @@ export async function processQueueItem(
 	queue: RetryQueue,
 	item: QueueItem,
 	modules: {
-		sessions: { module: SessionModule; protocol: SelectedSessionProtocol } | null;
+		sessions: {
+			module: SessionModule;
+			protocol: SelectedSessionProtocol;
+			readMemo?: SessionReadMemo;
+		} | null;
 		skills: { module: SkillModule; getProjectId: () => string } | null;
 	},
 	lastPushedHash: Map<string, string>,
@@ -2059,6 +2114,7 @@ export async function processQueueItem(
 			api,
 			item,
 			expectedFence,
+			modules.sessions.readMemo,
 		);
 		// Move the hash from in-flight (touch-storm guard) to
 		// confirmed-pushed (source of truth for re-enqueue dedup).
@@ -2122,6 +2178,7 @@ async function uploadSessionFromQueue(
 	api: ApiClient,
 	item: Extract<QueueItem, { kind: "session_push" }>,
 	fence: SessionFence,
+	readMemo?: SessionReadMemo,
 ): Promise<
 	| { outcome: "applied" | "blocked"; actualHash: string }
 	| { outcome: "absent" }
@@ -2131,6 +2188,7 @@ async function uploadSessionFromQueue(
 	const session = await sessions.resolve(item.source_session_key, {
 		signal: opts.abort,
 		streaming: true,
+		readMemo,
 	});
 	opts.abort.throwIfAborted();
 	if (!session) {
@@ -2211,6 +2269,7 @@ async function uploadSessionFromQueue(
 				const current = await sessions.resolve(item.source_session_key, {
 					signal: opts.abort,
 					streaming: true,
+					readMemo,
 				});
 				opts.abort.throwIfAborted();
 				return (

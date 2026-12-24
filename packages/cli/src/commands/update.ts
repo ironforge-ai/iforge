@@ -944,6 +944,8 @@ function readCommandVersion(command: string, args: string[]): string | null {
 }
 
 function isLongLivedDaemonInvocation(args = process.argv.slice(2)): boolean {
+	// The Hosted OpenClaw reader is a long-lived internal service, never an update candidate.
+	if (args[0] === "openclaw-reader") return true;
 	const commandIndex = args.findIndex((arg) => arg === "daemon");
 	if (commandIndex < 0) return false;
 	const rest = args.slice(commandIndex + 1);

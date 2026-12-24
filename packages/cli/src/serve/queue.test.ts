@@ -39,6 +39,24 @@ beforeEach(() => {
 });
 
 describe("RetryQueue", () => {
+	it("keeps the source revision a session was read at across a restart", async () => {
+		const a = new RetryQueue({ agentType: "claude_code" });
+		a.enqueue({
+			kind: "session_push",
+			local_session_id: "s1",
+			content_hash: "h1",
+			source_revision: "p1:s1:1000",
+			...sessionFence("s1"),
+			enqueued_at: "2026-01-01T00:00:00Z",
+			attempts: 0,
+		});
+		await a.flushPersist();
+		const b = new RetryQueue({ agentType: "claude_code" });
+		b.load();
+		const [item] = b.all();
+		expect(item?.kind === "session_push" && item.source_revision).toBe("p1:s1:1000");
+	});
+
 	it("persists and reloads items across instances", async () => {
 		const a = new RetryQueue({ agentType: "claude_code" });
 		a.enqueue({

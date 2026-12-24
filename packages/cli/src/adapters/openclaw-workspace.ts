@@ -9,10 +9,15 @@ import {
 	resolveOpenClawCommandPath,
 	runOpenClawCommand,
 } from "./openclaw-command";
+import { readerRequestSync } from "./openclaw-reader/client";
+import { OpenClawReaderError, openClawTransport } from "./openclaw-reader/transport";
 
 const WORKSPACE_RESOLUTION_ERROR =
 	"OpenClaw workspace resolution requires `openclaw agents list --json`";
 const WORKSPACE_TIMEOUT_MS = 15_000;
+// The synchronous roster read blocks the whole daemon while it waits, so even through the reader it
+// waits only this long (a few seconds of reader round trip, with generous room).
+const WORKSPACE_READER_MAX_WAIT_MS = 30_000;
 const pollWorkspaces = new WeakMap<object, Map<string, Promise<string>>>();
 
 export interface OpenClawAgentWorkspace {
@@ -42,6 +47,27 @@ export function listOpenClawAgentWorkspaces(): OpenClawAgentWorkspace[] {
 	const runtimeUser = process.env.CLAWDI_RUNTIME_USER?.trim();
 	const asRuntimeUser = Boolean(runtimeUser && runtimeUser !== "root");
 	let result: ReturnType<typeof spawnSync>;
+	try {
+		const transport = openClawTransport();
+		if (transport.mode === "reader") {
+			// Through the keyless reader. Its round trip is several seconds, so a deadline above the
+			// 15 s direct one applies on this path only.
+			const stdout = readerRequestSync(
+				transport.dir,
+				{ op: "agents_list" },
+				{
+					timeoutMs: WORKSPACE_TIMEOUT_MS,
+					maxBuffer: 1024 * 1024,
+					maxWaitMs: WORKSPACE_READER_MAX_WAIT_MS,
+				},
+			).toString("utf8");
+			return requireOpenClawAgentWorkspaces(stdout, asRuntimeUser);
+		}
+	} catch (error) {
+		if (error instanceof OpenClawReaderError)
+			throw workspaceResolutionError(asRuntimeUser, error.message);
+		throw error;
+	}
 	try {
 		const home = process.env.HOME ?? homedir();
 		const args = ["agents", "list", "--json"];
@@ -135,6 +161,8 @@ function workspaceResolutionError(asRuntimeUser: boolean, reason: string): Error
 }
 
 function workspaceCommandFailure(error: unknown): string {
+	// A reader failure names its closed reason; its own (longer) deadline applies on that path.
+	if (error instanceof OpenClawReaderError) return error.message;
 	if (error instanceof Error && "code" in error) {
 		if (error.code === "ENOENT") return "not found on daemon PATH";
 		if (

@@ -67,6 +67,12 @@ type SessionOperationBase = ItemBase & {
 	environment_id?: string;
 	adapter?: AgentType;
 	source_session_key?: string;
+	/**
+	 * The source revision (session id and last-update stamp) this item was read at. While the item waits,
+	 * a scan that sees the same revision does not read the session again; it is only a "read already"
+	 * mark, never the content to send, which is read afresh at upload time.
+	 */
+	source_revision?: string;
 };
 
 export type QueueItem =
@@ -196,6 +202,7 @@ function isQueueItem(raw: unknown): raw is QueueItem {
 		if (r.adapter !== undefined && !isAgentType(r.adapter)) return false;
 		if (r.source_session_key !== undefined && typeof r.source_session_key !== "string")
 			return false;
+		if (r.source_revision !== undefined && typeof r.source_revision !== "string") return false;
 		return true;
 	}
 	return false;

@@ -1,3 +1,4 @@
+import type { SessionReadMemo } from "../lib/session-read-memo";
 import type { AgentType } from "./agent-types";
 
 export interface SessionMessage {
@@ -273,6 +274,11 @@ export interface SyncReadContext {
 	profileScanToken?: object;
 	/** Daemon polling lifetime, seeded by its fresh reconcile operation. */
 	skillPollCycle?: object;
+	/**
+	 * What the daemon remembers of transcripts it already read (OpenClaw): an unchanged session costs no
+	 * read, a session that cannot be read is retried on a backoff. Absent for one-shot callers.
+	 */
+	readMemo?: SessionReadMemo;
 }
 
 export interface SessionModule {

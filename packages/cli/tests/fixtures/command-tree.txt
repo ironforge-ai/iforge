@@ -2703,6 +2703,24 @@
 		"help": "Usage: iforge runtime doctor [options]\n\nDiagnose hosted runtime policy, paths, and last boot state\n\nOptions:\n  --json      Output as JSON\n  -h, --help  display help for command\n\nGlobal options:\n  --no-color  Disable color output (accepted by every command, before --)\n\nExit codes:\n  0  success\n  1  command or API error\n  2  session extract is not configured\n  4  authorization required\n"
 	},
 	{
+		"path": "iforge openclaw-reader",
+		"aliases": [],
+		"description": "Internal: serve OpenClaw state reads to the Hosted sync daemon",
+		"hidden": true,
+		"arguments": [],
+		"options": [],
+		"help": "Usage: iforge openclaw-reader [options] [command]\n\nInternal: serve OpenClaw state reads to the Hosted sync daemon\n\nOptions:\n  -h, --help      display help for command\n\nCommands:\n  help [command]  display help for command\n\nGlobal options:\n  --no-color  Disable color output (accepted by every command, before --)\n\nExit codes:\n  0  success\n  1  command or API error\n  2  session extract is not configured\n  4  authorization required\n"
+	},
+	{
+		"path": "iforge openclaw-reader run",
+		"aliases": [],
+		"description": "Run the keyless OpenClaw reader until it is stopped",
+		"hidden": true,
+		"arguments": [],
+		"options": [],
+		"help": "Usage: iforge openclaw-reader run [options]\n\nRun the keyless OpenClaw reader until it is stopped\n\nOptions:\n  -h, --help  display help for command\n\nGlobal options:\n  --no-color  Disable color output (accepted by every command, before --)\n\nExit codes:\n  0  success\n  1  command or API error\n  2  session extract is not configured\n  4  authorization required\n"
+	},
+	{
 		"path": "iforge vault",
 		"aliases": [],
 		"description": "Manage secrets",

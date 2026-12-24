@@ -301,6 +301,112 @@ complete discovery can mark a missing profile removed. OpenClaw shares one
 official all-agents session inventory per scan and attributes only newly
 observed IDs.
 
+The official inventory read fails closed. The daemon's scan feeds the hosted
+"is the user idle" signal, so a read that was refused or failed must never
+become a complete scan with zero sessions. These failures make the scan throw
+(the heartbeat then reports `session scan: ...` and the runtime activity state
+becomes `unknown`):
+
+- the CLI ran and exited non-zero (for example OpenClaw's state-owner guard
+  refusing a read from another PID namespace): `command_failed`
+- the CLI exists but cannot be started: `command_unrunnable`
+- the read timed out or exceeded its output budget: `timed_out`,
+  `output_too_large`
+- the CLI exited 0 with output that is not an inventory object with a
+  `sessions` array (not JSON, an array, empty): `output_invalid`
+
+A genuinely empty agent (exit 0, `sessions: []`) stays a successful, complete
+scan. The legacy `sessions.json` scan remains only where the official inventory
+is unsupported, decided by feature detection and never by the failure itself:
+no `openclaw` executable file exists, or the CLI's own `sessions --help`
+positively lacks an option the inventory call passes (`--all-agents`,
+`--agent`, `--limit`, `--json`). A help read that fails or is unrecognizable
+proves nothing, so the scan throws. The verdict is cached per executable file
+identity (path, mtime, size), so an upgrade is probed again.
+
+Session rows are data the gateway side can forge, so a row's `sessionFile` (and
+a legacy row's id-derived default `<sessionId>.jsonl`) is confined. The daemon
+reads a transcript only when the path resolves, through realpath with symlinks
+and `..` included, to a regular file strictly inside that agent's own
+`agents/<id>/sessions` directory. The resolved file is opened with `O_NOFOLLOW`
+and `O_NONBLOCK`, must be a regular file, and the path must still resolve to the
+same inode afterwards, so a file or directory component swapped for a symlink
+between the check and the open is refused. Every later open of the same source
+keeps those rules. Official inventory agent ids must also be canonical
+(`[a-z0-9][a-z0-9_-]{0,63}`), since the id names a directory. A refused row is
+not read or uploaded; it appears as a `session scan:` health issue
+("outside the agent sessions directory") and marks the runtime activity
+unknown.
+
+### OpenClaw reader (internal)
+
+OpenClaw refuses state-database reads from a process outside the gateway's PID
+namespace, and the key-holding daemon must stay outside it. The internal
+`iforge openclaw-reader run` command is a keyless service that runs in the
+gateway's namespaces and serves exactly four fixed operations (`agents list`,
+`sessions` inventory, the SDK transcript read, `skills install`) through a
+request/response directory named by `IFORGE_OPENCLAW_READER_DIR`. The wire
+format, trust model and every limit are documented in the module comment of
+`packages/cli/src/adapters/openclaw-reader/protocol.ts`. The exchange directory
+is untrusted: fixed operations only, validated arguments, no path arguments,
+no symlink following, size and age limits, and the reader never receives the
+sync key. Without the variable every call stays direct.
+
+With the variable set, the daemon's guarded calls (`agents list` for the
+workspace and profile roster, the sessions inventory, the transcript read and
+`skills install`) go through the reader and nothing is spawned in the daemon's
+own namespaces; a variable that is set but unusable (a relative path, a missing
+exchange directory) fails the read instead of falling back to a direct one. The
+daemon parses every reply defensively: response files are opened without
+following links, must be regular files owned by the running user within the
+size limits, and must name this very request; a reader that is down, late,
+refused, forged or malformed makes the read fail, never succeed empty, and the
+legacy `sessions.json` scan is never used on this path. Failures on this path
+throw `OpenClawReaderError` with one of: `misconfigured`, `unavailable`,
+`unsupported`, `timeout`, `failed` (the operation exited non-zero or could not
+start), `refused`, `malformed`, `too_large`. The reader's own deadlines (60 s
+roster, 120 s sessions, transcript and install) plus 15 s slack replace the
+15 s workspace deadline on this path only. A `skills install` is staged by the
+daemon under `stage/<id>` and the daemon then verifies the INSTALLED tree
+against its own private copy of the skill, so a staged tree altered by the
+gateway side yields a failed install and a rollback.
+
+While the service runs it also keeps a liveness heartbeat, the file
+`/tmp/iforge-openclaw-reader.heartbeat` on the reader container's own
+filesystem (no mount, no second variable), which the hosted driver's own Docker
+health check for the reader reads. A timer on the reader's event loop refreshes
+the file every 5 s, but only while the serving loop is inside the bound it
+declared for its current step (an idle poll, or one operation's deadline plus
+the 2 s kill grace, each plus 10 s of slack) and its last iteration did not
+throw. A frozen process (SIGSTOP, `docker pause`), a blocked event loop, a loop
+hung past its own deadlines and a loop whose every tick fails therefore all go
+stale, while a legitimate read of up to 120 s does not. It does not prove that
+OpenClaw works or that the next read succeeds. The module comment of
+`packages/cli/src/adapters/openclaw-reader/heartbeat.ts` states the claim, the
+thresholds and the residual risk (a gateway-side process shares the reader's
+PID namespace and uid, so it can already stall the reader and can keep a wedged
+one reading healthy; it can never reach the sync key).
+
+Transcript reads are served by one SDK process that stays up between requests
+(`openclaw-reader/transcript-worker.ts`; the helper is `OPENCLAW_SDK_WORKER_SOURCE` in
+`openclaw-command.ts`). Starting that process (about 1.6 s importing the SDK and 1.4 s loading its config) was
+almost all of a read, which is 15 to 100 ms for an ordinary session. The reader sends it one request per
+stdin line and takes the answer from descriptor 3 as a header line and exactly its length in bytes,
+streamed into the response file as before; stdout and stderr are never read. It exits when its stdin
+closes (the reader's death included), is killed on the reader's shutdown, after 20 s idle (the gaps inside a
+burst of reads are under 0.2 s), and at the latest after 5 minutes, because the SDK captures the OpenClaw
+config once per process; it is also replaced when `openclaw.json` changed (mtime, size, inode), after an
+answer over 2 MiB or a resident size over 450 MiB, and it is ended before every CLI operation, so it never
+shares the reader's 1 GiB with a CLI child. A timeout (process group killed), an over-cap answer, a crash, a
+throw or a malformed answer kills it and fails only that request; the next request starts a fresh process.
+Every read opens the session's store again, so a session written between two reads is seen.
+
+```bash
+bun run --cwd packages/cli test src/adapters/openclaw-reader
+```
+
+Done: the command reports the reader service, protocol and exchange-fs tests passing.
+
 Each OpenClaw Skills reconcile resolves the official workspace once and binds
 both projection passes, Project Skill checks and the following read-only polls
 to that workspace. Event-driven authoritative operations bind their own fresh
@@ -883,6 +989,70 @@ Permanent source skips such as oversized records emit
 `engine.session_source_skipped` warnings without setting the daemon's
 `last_sync_error`. An oversized record from the official OpenClaw SDK or
 Gateway skips only the affected session.
+
+A pass over unchanged OpenClaw sessions costs no transcript read, even when the
+runtime's activity state is `unknown` (which turns every complete pass into a
+baseline pass) or the hosted five-minute activity refresh runs. Each transcript
+read is a whole CLI process (through the hosted reader about five seconds of
+its one CPU), and the revision check alone only knows sessions that were
+uploaded. The daemon therefore keeps an in-memory read memo
+(`packages/cli/src/lib/session-read-memo.ts`, passed to the adapter as
+`SyncReadContext.readMemo`) keyed by session and source revision
+(`p<projection>:<id>:<updatedAt>`, the identity the upload bookkeeping already
+trusts):
+
+- a session that was read keeps the activity that read found (its last user
+  input and every human-input timestamp), and the seven-day count is recomputed
+  for the pass that uses it, so an unchanged session is not read again by a
+  baseline pass or by the refresh (which then spends none of its 64-read, 20 s
+  budget on it); a session found empty is remembered as read for 5 minutes,
+  since it is never uploaded and so never gets an upload revision, and then
+  read again (an empty read can be a transcript that was not written yet, and
+  `updatedAt` need not move when it is);
+- a session that cannot be read (a record over 8 MiB, a transcript over the
+  reader's 16 MiB output cap, a read that fails on its own account twice in a
+  row) is left alone for 5 minutes, then 10, 20, 40 and 60 minutes at most. It
+  is still reported on every pass, so its `unknown` activity state stays: a
+  size limit as a `permanent_skip` scan issue (the skipped-source warning), a
+  repeated failure as a plain scan issue (the `session_scan` health error).
+  The sessions behind it in the inventory are read as usual. A session that
+  changes has a new revision and is read at once; a read that succeeds ends
+  the backoff. Only the session's own failure counts: a worker that exited 1
+  (the SDK read threw) or, in direct mode, an error the session's content
+  raises. The first two such failures in a row still fail the whole scan, as
+  they always did, because a read that raced a writer works next time (the
+  second starts the backoff); from the third the session is isolated as above
+  and the sessions behind it are no longer held back. An outage is never
+  remembered against a session and the next pass asks again: no transcript
+  source answering (a gateway that is down, an OpenClaw without the SDK), the
+  reader or the gateway down or timing out, a worker killed from outside (the
+  memory limit's OOM kill has no exit code), a missing SDK export (exit 2), a
+  worker that could not start and a response that could not be written;
+- a session waiting in the upload queue is not read again either: the queue
+  item records the revision it was read at, and the OpenClaw scan treats that
+  revision as known until the item leaves the queue (a dropped item is read
+  and queued afresh by the next pass). Only items of the scan's own API origin,
+  agent and adapter count; the other adapters' scans are not told about the
+  queue.
+
+An upload looks its session up again before it sends it (twice for the event protocol), and each lookup
+used to list every session (`openclaw sessions`, about 4 s of the reader). The lookup only needs the one
+entry and always reads the transcript afresh, so the memo also keeps the listing the last scan made and a
+lookup within 15 s reuses it; a scan never does. The listing supplies the metadata that the upload's content
+hash does not cover (token counts, label, model), so a session that gained a message after the scan would
+be uploaded with older counts and the next scan, finding the same hash, would never correct them. The
+memo therefore also keeps what each scan read of a revision (the transcript's record count and digest), and a
+lookup whose fresh read differs from that lists afresh once and builds the session from the fresh entry. An
+unchanged session, the common case of a first sync, still shares one listing per 15 s. A session the scan
+never read in this process (a restart with items still queued) cannot be compared and is served from the
+listing as before, and a change that touches only the counts (usage booked after the last message) is not
+seen until the next listing.
+
+The memo lives in the daemon process. After a restart each session is read once
+more (the refresh budget spreads that over a few passes), and the upload
+bookkeeping is unchanged. Its windows are measured with a monotonic clock; a clock that is nonetheless
+stepped back counts as an expired listing and as a retry time that has passed once it lies further away
+than the longest backoff. One-shot callers pass no memo and behave as before.
 
 OpenClaw baseline activity scans also read retained `.jsonl.deleted.*.zst` and
 `.jsonl.reset.*.zst` archives with the built-in `node:zlib` streaming decoder,

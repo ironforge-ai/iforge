@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, delimiter, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { setImmediate } from "node:timers/promises";
@@ -11,6 +11,7 @@ import {
 	OPENCLAW_SDK_EXPORT_PATHS,
 	resolveOpenClawSdkExport,
 } from "../lib/codex-oauth-native-store";
+import { collectRegularFileTree } from "../lib/file-tree";
 import { safeTruncate } from "../lib/sanitize";
 import {
 	computeOpenClawRealUserActivity,
@@ -19,7 +20,13 @@ import {
 } from "../lib/session-activity";
 import { durationSecondsBetween } from "../lib/session-duration";
 import { type SessionEventDraft, sequenceSessionEvents } from "../lib/session-events";
+import {
+	MAX_REMEMBERED_INPUTS,
+	rememberedUserActivityAt,
+	sessionReadMemoKey,
+} from "../lib/session-read-memo";
 import { extractTarGz } from "../lib/tar";
+import { MANAGED_SKILL_TREE_LIMITS } from "../runtime/hosted-bundled-skill";
 import { commandFailureDetail } from "../runtime/hosted-openclaw-skill";
 import {
 	collectManagedSkillTree,
@@ -48,10 +55,19 @@ import {
 import {
 	inheritedOpenClawEnvironment,
 	OpenClawSdkExitError,
+	openClawCommandOnPath,
 	resolveOpenClawCommandPath,
 	runOpenClawCommand,
 	runOpenClawSdkCommand,
 } from "./openclaw-command";
+import {
+	classifyInventoryCommandFailure,
+	type InventoryCommandFailure,
+	inventoryIsUnsupported,
+	OpenClawInventoryError,
+} from "./openclaw-inventory";
+import { readerSkillInstallSync } from "./openclaw-reader/client";
+import { OpenClawReaderError, openClawTransport } from "./openclaw-reader/transport";
 import {
 	openClawAgentId,
 	resolveOpenClawAgentWorkspace,
@@ -70,15 +86,20 @@ import { byteBoundedSessionBatches } from "./session-batches";
 import { jsonlPathsWithin } from "./session-files";
 import {
 	addSessionModel,
+	confineTranscriptPath,
 	describeSessionContent,
 	JsonlSessionSource,
 	readBoundedJsonFile,
 	SESSION_RECORD_MAX_BYTES,
+	SessionPathConfinementError,
 	SessionSourceBlockedError,
 } from "./session-source";
 import { collectSkillsFromDir, enumerateSkillDirs, flatSkillModule } from "./skill-dir";
 import { openSessionIndex } from "./sqlite";
 import { readCommandVersion } from "./version";
+
+/** OpenClaw's canonical agent id, which names `agents/<id>`; anything else is not a directory name. */
+const OPENCLAW_AGENT_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 
 function agentsRoot(home: string) {
 	return join(home, "agents");
@@ -265,6 +286,76 @@ function classifyUserActivity(
 	return activity;
 }
 
+/**
+ * List through the daemon's read memo: with `reuse` a listing the memo holds that is recent enough answers,
+ * otherwise `load` lists and the memo keeps the result for the lookups that follow. `reused` tells which.
+ */
+async function withRememberedListing(
+	context: SyncReadContext | undefined,
+	reuse: boolean,
+	load: () => Promise<OfficialSessionInventory | null>,
+): Promise<{ inventory: OfficialSessionInventory | null; reused: boolean }> {
+	const memo = context?.readMemo;
+	if (memo && reuse) {
+		const recent = memo.recentListing<OfficialSessionInventory>();
+		if (recent) return { inventory: recent, reused: true };
+	}
+	const listed = await load();
+	if (memo && listed) memo.rememberListing(listed);
+	return { inventory: listed, reused: false };
+}
+
+/**
+ * The transcript of a session changed since the scan that read it, so the listing that scan made (reused
+ * for an upload's lookup) describes an older session than the content just read: list afresh.
+ */
+class StaleListingError extends Error {
+	constructor() {
+		super("the session changed after the listing it was resolved from");
+		this.name = "StaleListingError";
+	}
+}
+
+/**
+ * A session's own read failure fails the whole scan this many times in a row (fail closed, and the repeat
+ * confirms it is the session's own); after that the session is isolated and the scan goes on without it.
+ */
+const SCAN_FAILURES_BEFORE_ISOLATION = 2;
+
+/**
+ * A failed transcript read that belongs to the one session, not to the reader, the gateway or the host,
+ * which fail every read alike and must be retried at once when they recover. Through the reader only a
+ * worker that exited 1 qualifies: that is the SDK read throwing (its own code for it). Any other failure
+ * of the exchange is the worker killed from outside (the memory limit's OOM kill has no exit code), a
+ * missing SDK export (exit 2), a worker that could not start, or a response that could not be written.
+ */
+function isSessionBoundReadFailure(error: unknown): boolean {
+	if (error instanceof OpenClawReaderError)
+		return error.failure === "failed" && error.exitCode === 1;
+	if (!(error instanceof Error) || error.name === "AbortError") return false;
+	// A read that raced a writer is retried by the next pass, not backed off.
+	return !error.message.includes("changed during sync");
+}
+
+/**
+ * Settle a session whose transcript cannot be had (a record or transcript over a limit, a read that keeps
+ * failing): its activity is unknown and the scan reports why, and the scan goes on with the next session.
+ * An internal session never counts toward the user's activity.
+ */
+function reportUnreadSession(
+	collection: SessionCollection,
+	session: { refresh: boolean; internal: boolean; transcriptPath: string | null },
+	reason: ActivityIncompleteReason,
+	issue: SessionScanIssue,
+): void {
+	if (!session.internal) {
+		const mark = session.refresh ? markActivityCountUnavailable : markActivityIncomplete;
+		mark(collection.userActivity, collection.incompleteReasons, reason);
+		if (session.transcriptPath) collection.classifiedTranscriptPaths.add(session.transcriptPath);
+	}
+	collection.scanIssues.push(issue);
+}
+
 async function checkActivitySource(
 	activity: SessionUserActivity,
 	source: JsonlSessionSource,
@@ -427,6 +518,7 @@ async function collectCanonicalOpenClawActivity(
 				activity,
 				await readOpenClawTranscriptActivity(
 					transcript.path,
+					sessionsRoot,
 					incompleteReasons,
 					zstdSupport,
 					context,
@@ -520,6 +612,7 @@ function readZstdRuntimeSupport(): Promise<ZstdRuntimeSupport> {
 
 async function readOpenClawTranscriptActivity(
 	path: string,
+	sessionsRoot: string,
 	incompleteReasons: ActivityIncompleteReasons,
 	zstdSupport: () => Promise<ZstdRuntimeSupport>,
 	context?: SyncReadContext,
@@ -533,6 +626,7 @@ async function readOpenClawTranscriptActivity(
 	};
 	let readContext = context;
 	try {
+		confineTranscriptPath(sessionsRoot, path);
 		if (context?.userActivityRefresh) {
 			if (statSync(path).mtimeMs < observedAt - RECENT_USER_INPUT_WINDOW_MS) return activity;
 			const signal = context.userActivityRefresh.claimTranscript();
@@ -556,7 +650,7 @@ async function readOpenClawTranscriptActivity(
 				return activity;
 			}
 		}
-		const source = await JsonlSessionSource.open(path, readContext);
+		const source = await JsonlSessionSource.open(path, readContext, { confineTo: sessionsRoot });
 		for await (const record of source.records(compressed ? decodeOpenClawZstd : undefined))
 			Object.assign(
 				activity,
@@ -567,8 +661,12 @@ async function readOpenClawTranscriptActivity(
 			);
 		await checkActivitySource(activity, source, incompleteReasons);
 		return activity;
-	} catch {
+	} catch (error) {
 		context?.signal.throwIfAborted();
+		if (error instanceof SessionPathConfinementError) {
+			markActivityIncomplete(activity, incompleteReasons, "transcript_reference_invalid");
+			return activity;
+		}
 		markActivityIncomplete(
 			activity,
 			incompleteReasons,
@@ -620,9 +718,9 @@ function warnMissingOpenClawSdkOnce(
 	});
 }
 
-async function runOpenClawJson(
+/** Gateway `chat.history` fallback only: a failed call here means "no history", never an inventory. */
+async function runOpenClawGatewayJson(
 	args: string[],
-	_home: string,
 	context?: SyncReadContext,
 ): Promise<JsonObject | null> {
 	try {
@@ -638,32 +736,67 @@ async function runOpenClawJson(
 	}
 }
 
+/**
+ * The official all-agents (or one-agent) session inventory.
+ *
+ * Returns `null` ONLY when this OpenClaw has no official inventory (no CLI, or a CLI whose own help
+ * lacks the options), which sends the scan to the legacy `sessions.json` path. Every other failure
+ * throws an {@link OpenClawInventoryError}: a refused or failed read must never become a COMPLETE
+ * scan with zero sessions, because that feeds a false "no user input" signal.
+ */
 async function readOfficialSessionInventory(
-	home: string,
+	_home: string,
 	context?: SyncReadContext,
 	profileAgentId?: string,
 	incompleteReasons?: ActivityIncompleteReasons,
 ): Promise<OfficialSessionInventory | null> {
 	const override = profileAgentId;
-	const payload = await runOpenClawJson(
-		[
-			"sessions",
-			"--json",
-			...(override ? ["--agent", override] : ["--all-agents"]),
-			"--limit",
-			"all",
-		],
-		home,
-		context,
-	);
-	if (!payload || !Array.isArray(payload.sessions)) return null;
+	const args = [
+		"sessions",
+		"--json",
+		...(override ? ["--agent", override] : ["--all-agents"]),
+		"--limit",
+		"all",
+	];
+	let stdout: string;
+	try {
+		stdout = await runOpenClawCommand(args, {
+			signal: context?.signal,
+			maxBuffer: OPENCLAW_COMMAND_MAX_BUFFER_BYTES,
+			timeout: 120_000,
+		});
+	} catch (error) {
+		context?.signal.throwIfAborted();
+		// Through the reader there is no legacy sessions.json to fall back to: any reader failure
+		// (down, late, refused, malformed) is a failed read.
+		if (error instanceof OpenClawReaderError) throw error;
+		const failure = classifyInventoryCommandFailure(error);
+		if (await inventoryIsUnsupported(failure, args, context?.signal)) return null;
+		throw new OpenClawInventoryError(failure.reason, failure.exitCode, failure.diagnostic);
+	}
+	let payload: JsonObject | null;
+	try {
+		payload = jsonObject(JSON.parse(stdout));
+	} catch {
+		payload = null;
+	}
+	if (!payload || !Array.isArray(payload.sessions)) {
+		const invalid: InventoryCommandFailure = {
+			reason: "output_invalid",
+			exitCode: null,
+			absent: false,
+		};
+		if (await inventoryIsUnsupported(invalid, args, context?.signal)) return null;
+		throw new OpenClawInventoryError("output_invalid");
+	}
 
 	let complete = true;
 	const entries = payload.sessions.flatMap((value): OfficialSessionEntry[] => {
 		const row = jsonObject(value);
 		const agentId = jsonString(row?.agentId);
 		const key = jsonString(row?.key);
-		if (!row || !agentId || !key) {
+		// The id names a directory under agents/: only canonical ids, never a path.
+		if (!row || !agentId || !key || !OPENCLAW_AGENT_ID.test(agentId)) {
 			complete = false;
 			recordActivityReason(incompleteReasons, "official_inventory_invalid");
 			return [];
@@ -721,32 +854,23 @@ async function readOfficialSessionInventory(
 	return { entries, storePaths, complete };
 }
 
-/**
- * The `openclaw` executable the process would run, found on PATH. In the runtime image the package
- * lives outside HOME (`/app`, with `openclaw` on PATH pointing into it), so the HOME-relative
- * install locations alone never find the SDK.
- */
-function openClawCommandOnPath(): string | null {
-	for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-		if (!dir) continue;
-		const candidate = join(dir, "openclaw");
-		if (existsSync(candidate)) return candidate;
-	}
-	return null;
-}
-
 async function readOfficialSessionMessagesFromSdk(
 	entry: OfficialSessionEntry,
 	_home: string,
 	context?: SyncReadContext,
 ): Promise<JsonObject[] | null> {
 	if (!entry.sessionId) return null;
-	const sdkPath = resolveOpenClawSdkExport(
-		process.env.HOME ?? homedir(),
-		[openClawCommandOnPath()],
-		OPENCLAW_SDK_EXPORT_PATHS.sessionTranscript,
-	);
-	if (!sdkPath) {
+	// Through the reader the SDK is the reader's to find (the daemon names no path), and a failed
+	// read must throw: the gateway `chat.history` fallback below cannot run from this namespace.
+	const viaReader = openClawTransport().mode === "reader";
+	const sdkPath = viaReader
+		? ""
+		: resolveOpenClawSdkExport(
+				process.env.HOME ?? homedir(),
+				[openClawCommandOnPath()],
+				OPENCLAW_SDK_EXPORT_PATHS.sessionTranscript,
+			);
+	if (sdkPath === null) {
 		warnMissingOpenClawSdkOnce("unresolved");
 		return null;
 	}
@@ -785,6 +909,19 @@ async function readOfficialSessionMessagesFromSdk(
 		});
 	} catch (error) {
 		context?.signal.throwIfAborted();
+		if (error instanceof OpenClawReaderError) {
+			// A transcript over the output cap can never be read, whatever the reader does: it is a
+			// property of this one session, not of the reader. It blocks that session (a permanent
+			// scan issue, the activity left incomplete) and not every other session behind it.
+			if (error.failure === "too_large")
+				throw new SessionSourceBlockedError(
+					`openclaw-agent:${entry.agentId}#${entry.sessionId}`,
+					"session transcript exceeds the reader output limit",
+				);
+			throw error;
+		}
+		if (viaReader)
+			throw new OpenClawReaderError("malformed", "OpenClaw reader transcript is not a JSON array");
 		const missingExport = error instanceof OpenClawSdkExitError && error.code === 2;
 		if (missingExport) {
 			warnMissingOpenClawSdkOnce(sdkPath, { exit_code: error.code, signal: error.signal });
@@ -809,6 +946,10 @@ async function readOfficialSessionMessagesFromSdk(
 interface OfficialReadState {
 	available: boolean;
 	userActivity: SessionUserActivity;
+	/** Epoch ms of every human input read, so a later pass can recount the seven-day window without reading. */
+	inputTimes: number[];
+	/** The record count and digest of the transcript as read: equal contents, unchanged session. */
+	content: string | null;
 	modelsUsed: Set<string>;
 	model: string | null;
 	startedAt: Date | null;
@@ -818,7 +959,7 @@ interface OfficialReadState {
 async function* readOfficialSessionMessagesFromGateway(
 	entry: OfficialSessionEntry,
 	state: OfficialReadState,
-	home: string,
+	_home: string,
 	sourcePath: string,
 	context?: SyncReadContext,
 ): AsyncGenerator<JsonObject> {
@@ -831,7 +972,7 @@ async function* readOfficialSessionMessagesFromGateway(
 		let offset = 0;
 		for (let page = 0; page < 10_000; page++) {
 			context?.signal.throwIfAborted();
-			const payload = await runOpenClawJson(
+			const payload = await runOpenClawGatewayJson(
 				[
 					"gateway",
 					"call",
@@ -846,7 +987,6 @@ async function* readOfficialSessionMessagesFromGateway(
 					}),
 					"--json",
 				],
-				home,
 				context,
 			);
 			if (!payload || !Array.isArray(payload.messages)) return;
@@ -894,6 +1034,8 @@ function officialReadState(entry: OfficialSessionEntry): OfficialReadState {
 	return {
 		available: false,
 		userActivity: { lastUserInputAt: null, recentUserInputCount: 0, complete: true },
+		inputTimes: [],
+		content: null,
 		modelsUsed,
 		model: entry.model ?? null,
 		startedAt: null,
@@ -930,10 +1072,16 @@ function officialTranscriptReader(
 			if (Buffer.byteLength(encoded) > SESSION_RECORD_MAX_BYTES)
 				throw new SessionSourceBlockedError(sourcePath);
 			digest.update(encoded).update("\n");
-			state.userActivity = mergeUserActivity(
-				state.userActivity,
-				classifyUserActivity([message], entry.key, entry, observedAt, incompleteReasons),
+			const classified = classifyUserActivity(
+				[message],
+				entry.key,
+				entry,
+				observedAt,
+				incompleteReasons,
 			);
+			state.userActivity = mergeUserActivity(state.userActivity, classified);
+			if (classified.lastUserInputAt && state.inputTimes.length <= MAX_REMEMBERED_INPUTS)
+				state.inputTimes.push(Date.parse(classified.lastUserInputAt));
 			const timestamp = jsonString(message.timestamp) ?? jsonString(message.createdAt);
 			const raw = {
 				type: "message",
@@ -969,6 +1117,7 @@ function officialTranscriptReader(
 		if (pinnedCount === undefined && state.available) {
 			pinnedCount = count;
 			pinnedHash = hash;
+			state.content = `${count}:${hash}`;
 			Object.assign(initial, state);
 		}
 	};
@@ -1079,6 +1228,27 @@ function takeSessionBatch(
 	return batch;
 }
 
+/** A visible, retried (not permanent) scan issue for a refused transcript path. */
+function transcriptPathIssue(path: string, error: SessionPathConfinementError): SessionScanIssue {
+	return { path, reason: error.message };
+}
+
+/** Record a refused transcript path: no upload, activity unknown, an error the daemon reports. */
+function refuseTranscriptPath(
+	collection: SessionCollection,
+	internalSession: boolean,
+	path: string,
+	error: SessionPathConfinementError,
+): void {
+	if (!internalSession)
+		markActivityIncomplete(
+			collection.userActivity,
+			collection.incompleteReasons,
+			"transcript_reference_invalid",
+		);
+	collection.scanIssues.push(transcriptPathIssue(path, error));
+}
+
 interface MaterializedOpenClawSession {
 	session: RawSession | null;
 	userActivity: SessionUserActivity;
@@ -1089,6 +1259,8 @@ interface MaterializedOpenClawSession {
 async function materializeOpenClawJsonlSession(input: {
 	entry: SessionEntry;
 	indexPath: string;
+	/** The agent's own sessions directory: the transcript must resolve to a file inside it. */
+	sessionsRoot: string;
 	projectPath: string | null;
 	sourceAgentId: string;
 	sourceSessionKey: string;
@@ -1098,6 +1270,7 @@ async function materializeOpenClawJsonlSession(input: {
 }): Promise<MaterializedOpenClawSession> {
 	const {
 		entry,
+		sessionsRoot,
 		projectPath,
 		sourceAgentId,
 		sourceSessionKey,
@@ -1118,7 +1291,20 @@ async function materializeOpenClawJsonlSession(input: {
 		if (!internalSession) recordActivityReason(incompleteReasons, "transcript_missing");
 		return { session: null, userActivity: unavailableActivity, incompleteReasons };
 	}
-	const source = await JsonlSessionSource.open(transcriptPath, context);
+	let source: JsonlSessionSource;
+	try {
+		source = await JsonlSessionSource.open(transcriptPath, context, { confineTo: sessionsRoot });
+	} catch (error) {
+		if (!(error instanceof SessionPathConfinementError)) throw error;
+		// A transcript that resolves outside the agent's sessions directory is refused, not read.
+		recordActivityReason(incompleteReasons, "transcript_reference_invalid");
+		return {
+			session: null,
+			userActivity: { lastUserInputAt: null, recentUserInputCount: null, complete: false },
+			incompleteReasons,
+			scanIssue: transcriptPathIssue(transcriptPath, error),
+		};
+	}
 	let startedAt: Date | null = null;
 	let endedAt: Date | null = null;
 	const modelsUsed = new Set<string>();
@@ -1298,14 +1484,12 @@ export class OpenClawAdapter implements AgentAdapterCore {
 			request.kind === "complete" &&
 			(context.materializeUserActivity ?? knownSourceRevisions.size === 0);
 		const incompleteReasons: ActivityIncompleteReasons = new Map();
-		const sharedInventory = this.inventoryReader
-			? await this.inventoryReader(context)
-			: await readOfficialSessionInventory(
-					this.home,
-					context,
-					this.profileAgentId,
-					incompleteReasons,
-				);
+		// A scan always lists afresh; the listing it makes is what a following upload's lookup may reuse.
+		const { inventory: sharedInventory } = await withRememberedListing(context, false, () =>
+			this.inventoryReader
+				? this.inventoryReader(context)
+				: readOfficialSessionInventory(this.home, context, this.profileAgentId, incompleteReasons),
+		);
 		const inventory =
 			sharedInventory && this.profileAgentId
 				? {
@@ -1403,9 +1587,31 @@ export class OpenClawAdapter implements AgentAdapterCore {
 		context?: SyncReadContext,
 	): Promise<RawSession | null> {
 		context?.signal.throwIfAborted();
-		const inventory = this.inventoryReader
-			? await this.inventoryReader(context)
-			: await readOfficialSessionInventory(this.home, context, this.profileAgentId);
+		const load = () =>
+			this.inventoryReader
+				? this.inventoryReader(context)
+				: readOfficialSessionInventory(this.home, context, this.profileAgentId);
+		// The lookup of one session (an upload) needs its entry, not a new listing of every session: a
+		// recent listing serves. Its transcript is read afresh either way, and if that shows the session
+		// changed since the scan that read it, the listing's counts are older than the content it would be
+		// uploaded with (the upload's hash covers the messages only): list afresh once.
+		let { inventory, reused } = await withRememberedListing(context, true, load);
+		for (;;) {
+			try {
+				return await this.firstSessionOf(inventory, localSessionId, context, reused);
+			} catch (error) {
+				if (!reused || !(error instanceof StaleListingError)) throw error;
+				({ inventory, reused } = await withRememberedListing(context, false, load));
+			}
+		}
+	}
+
+	private async firstSessionOf(
+		inventory: OfficialSessionInventory | null,
+		localSessionId: string,
+		context: SyncReadContext | undefined,
+		reusedListing: boolean,
+	): Promise<RawSession | null> {
 		const collection = emptySessionCollection(inventory?.complete ?? true);
 		const batches = inventory
 			? this.collectOfficialSessionsMatching(
@@ -1415,6 +1621,8 @@ export class OpenClawAdapter implements AgentAdapterCore {
 					localSessionId,
 					new Map(),
 					context,
+					false,
+					reusedListing,
 				)
 			: this.collectLegacySessionsMatching(
 					{},
@@ -1489,12 +1697,27 @@ export class OpenClawAdapter implements AgentAdapterCore {
 				const projectPath = entry.acp?.cwd ?? null;
 				if (!matchesProjectFilter(projectPath, absFilter)) continue;
 
-				const transcriptPath = entry.sessionFile
+				const candidatePath = entry.sessionFile
 					? isAbsolute(entry.sessionFile)
 						? entry.sessionFile
 						: join(sessionsDirForAgent, entry.sessionFile)
 					: join(sessionsDirForAgent, `${sessionId}.jsonl`);
-				const normalizedTranscriptPath = resolve(transcriptPath);
+				// Both `sessionFile` and the id-derived default are index data: confine them first.
+				let transcriptPath: string;
+				try {
+					transcriptPath = confineTranscriptPath(sessionsDirForAgent, candidatePath);
+				} catch (error) {
+					if (!(error instanceof SessionPathConfinementError)) throw error;
+					refuseTranscriptPath(
+						collection,
+						isInternalOpenClawSession(indexKey, entry),
+						candidatePath,
+						error,
+					);
+					yield takeSessionBatch(collection);
+					continue;
+				}
+				const normalizedTranscriptPath = transcriptPath;
 				if (transcriptPaths && !transcriptPaths.has(normalizedTranscriptPath)) continue;
 				matchedTranscriptPaths.add(normalizedTranscriptPath);
 				collection.observedLocalSessionIds.push(sessionId);
@@ -1515,6 +1738,7 @@ export class OpenClawAdapter implements AgentAdapterCore {
 								userActivity,
 								await readOpenClawTranscriptActivity(
 									transcriptPath,
+									sessionsDirForAgent,
 									collection.incompleteReasons,
 									this.zstdSupport,
 									context,
@@ -1530,6 +1754,7 @@ export class OpenClawAdapter implements AgentAdapterCore {
 				const materialized = await materializeOpenClawJsonlSession({
 					entry: { ...entry, sessionId, updatedAt },
 					indexPath,
+					sessionsRoot: sessionsDirForAgent,
 					context,
 					projectPath,
 					sourceAgentId,
@@ -1560,9 +1785,13 @@ export class OpenClawAdapter implements AgentAdapterCore {
 		knownSourceRevisions: ReadonlyMap<string, string> = new Map(),
 		context?: SyncReadContext,
 		materializeActivity = false,
+		/** The inventory is a listing made before this call (an upload's lookup): verify it is not stale. */
+		reusedListing = false,
 	): AsyncGenerator<SessionScanBatch> {
 		const absFilter = opts.projectFilter ? resolve(opts.projectFilter) : null;
 		const { classifiedTranscriptPaths, userActivity } = collection;
+		const memo = context?.readMemo;
+		const memoKeys = new Set<string>();
 
 		for (const entry of inventory.entries) {
 			if (this.profileAgentId && entry.agentId !== this.profileAgentId) continue;
@@ -1582,28 +1811,94 @@ export class OpenClawAdapter implements AgentAdapterCore {
 			}
 			const projectPath = entry.spawnedCwd ?? entry.spawnedWorkspaceDir ?? entry.acp?.cwd ?? null;
 			if (!matchesProjectFilter(projectPath, absFilter)) continue;
+			// `sessionFile` is inventory data, which the gateway side can forge: refuse the row
+			// unless it names something inside this agent's own sessions directory.
+			const sessionsDirForAgent = join(agentsRoot(this.home), entry.agentId, "sessions");
+			let transcriptPath: string | null = null;
+			if (entry.sessionFile) {
+				try {
+					transcriptPath = confineTranscriptPath(sessionsDirForAgent, entry.sessionFile);
+				} catch (error) {
+					if (!(error instanceof SessionPathConfinementError)) throw error;
+					refuseTranscriptPath(
+						collection,
+						internalSession,
+						resolve(sessionsDirForAgent, entry.sessionFile),
+						error,
+					);
+					yield takeSessionBatch(collection);
+					continue;
+				}
+			}
 			if (sessionId) collection.observedLocalSessionIds.push(sessionId);
 			const sourceRevision = sessionId
 				? `p${SESSION_PROJECTION_REVISION}:${sessionId}:${updatedAt}`
 				: null;
-			const revisionMatched = sessionId && knownSourceRevisions.get(sessionId) === sourceRevision;
+			// What this process already read of this exact revision (see session-read-memo.ts).
+			const memoKey =
+				memo && sessionId && sourceRevision ? sessionReadMemoKey(entry.agentId, sessionId) : null;
+			if (memoKey) memoKeys.add(memoKey);
+			const remembered =
+				memoKey && sourceRevision ? memo?.activity(memoKey, sourceRevision) : undefined;
+			const revisionMatched = Boolean(
+				(sessionId && knownSourceRevisions.get(sessionId) === sourceRevision) ||
+					// Read and found empty: it is never uploaded, so no upload will ever record its revision.
+					remembered?.empty,
+			);
 			if (revisionMatched && (!materializeActivity || internalSession)) {
 				yield takeSessionBatch(collection);
 				continue;
 			}
-			const sessionsDirForAgent = join(agentsRoot(this.home), entry.agentId, "sessions");
-			const transcriptPath = entry.sessionFile
-				? resolve(sessionsDirForAgent, entry.sessionFile)
-				: null;
 			let readContext = context;
 			const refresh =
 				materializeActivity && (revisionMatched || !sessionId) && context?.userActivityRefresh;
+			/**
+			 * Settle this session from the memo instead of reading it: a read that failed and is still inside
+			 * its backoff window repeats its outcome, and an unchanged session that was read before repeats
+			 * the activity that read found (recounted for this pass's seven-day window). True: handled.
+			 */
+			const replayRemembered = (): boolean => {
+				if (!memo || !memoKey || !sourceRevision) return false;
+				const failure = memo.failure(memoKey, sourceRevision);
+				if (failure) {
+					reportUnreadSession(
+						collection,
+						{ refresh: Boolean(refresh), internal: internalSession, transcriptPath },
+						failure.kind === "blocked" ? "transcript_record_too_large" : "transcript_read_failed",
+						failure.issue,
+					);
+					return true;
+				}
+				// A session no upload has confirmed is read again: its content is still to be sent.
+				if (!remembered || !revisionMatched) return false;
+				for (const reason of remembered.reasons)
+					recordActivityReason(collection.incompleteReasons, reason as ActivityIncompleteReason);
+				let alreadyClassified = false;
+				if (transcriptPath && !internalSession) {
+					alreadyClassified = classifiedTranscriptPaths.has(transcriptPath);
+					classifiedTranscriptPaths.add(transcriptPath);
+				}
+				if (!alreadyClassified)
+					Object.assign(
+						userActivity,
+						mergeUserActivity(
+							userActivity,
+							rememberedUserActivityAt(remembered, context?.userActivityObservedAt ?? Date.now()),
+							Boolean(refresh),
+						),
+					);
+				return true;
+			};
 			if (refresh && context) {
 				if (
 					updatedAt <
 					(context.userActivityObservedAt ?? Date.now()) - RECENT_USER_INPUT_WINDOW_MS
 				) {
 					if (transcriptPath) classifiedTranscriptPaths.add(transcriptPath);
+					yield takeSessionBatch(collection);
+					continue;
+				}
+				if (replayRemembered()) {
 					yield takeSessionBatch(collection);
 					continue;
 				}
@@ -1619,6 +1914,9 @@ export class OpenClawAdapter implements AgentAdapterCore {
 					continue;
 				}
 				readContext = { ...context, signal };
+			} else if (replayRemembered()) {
+				yield takeSessionBatch(collection);
+				continue;
 			}
 			const storePath =
 				inventory.storePaths.get(entry.agentId) ??
@@ -1626,12 +1924,14 @@ export class OpenClawAdapter implements AgentAdapterCore {
 			const sourcePath =
 				transcriptPath ??
 				`${storePath}#${sessionId ?? createHash("sha256").update(entry.key).digest("hex")}`;
+			// The reasons this one read adds, kept apart so a later pass can replay them from the memo.
+			const sessionReasons: ActivityIncompleteReasons = new Map();
 			const reader = officialTranscriptReader(
 				entry,
 				this.home,
 				sourcePath,
 				readContext,
-				collection.incompleteReasons,
+				sessionReasons,
 			);
 			let description: Awaited<ReturnType<typeof describeSessionContent>>;
 			try {
@@ -1648,11 +1948,47 @@ export class OpenClawAdapter implements AgentAdapterCore {
 						);
 						if (transcriptPath) classifiedTranscriptPaths.add(transcriptPath);
 					}
+					// Permanent for this revision: leave the session alone, retrying on a growing backoff.
+					if (memo && memoKey && sourceRevision)
+						memo.recordFailure(
+							memoKey,
+							sourceRevision,
+							{ kind: "blocked", issue: error.toScanIssue() },
+							true,
+						);
+					mergeActivityReasons(collection.incompleteReasons, sessionReasons);
 					collection.scanIssues.push(error.toScanIssue());
 					yield takeSessionBatch(collection);
 					continue;
 				}
-				if (!refresh) throw error;
+				mergeActivityReasons(collection.incompleteReasons, sessionReasons);
+				// A reader failure is infrastructure, never a per-session read problem.
+				if (!refresh || error instanceof OpenClawReaderError) {
+					if (memo && memoKey && sourceRevision && isSessionBoundReadFailure(error)) {
+						const issue: SessionScanIssue = {
+							path: sourcePath,
+							reason: safeTruncate(error instanceof Error ? error.message : String(error), 300),
+						};
+						// The first two failures in a row fail the scan, as they always did (a read that raced a
+						// writer works the next time; the second also starts the backoff). From the third it is
+						// the session's own: left alone on a growing backoff and reported on every pass, and
+						// the sessions behind it in the inventory are not held back.
+						memo.recordFailure(memoKey, sourceRevision, { kind: "failed", issue }, false);
+						if (
+							memo.consecutiveFailures(memoKey, sourceRevision) > SCAN_FAILURES_BEFORE_ISOLATION
+						) {
+							reportUnreadSession(
+								collection,
+								{ refresh: Boolean(refresh), internal: internalSession, transcriptPath },
+								"transcript_read_failed",
+								issue,
+							);
+							yield takeSessionBatch(collection);
+							continue;
+						}
+					}
+					throw error;
+				}
 				markActivityCountUnavailable(
 					userActivity,
 					collection.incompleteReasons,
@@ -1664,6 +2000,7 @@ export class OpenClawAdapter implements AgentAdapterCore {
 				yield takeSessionBatch(collection);
 				continue;
 			}
+			mergeActivityReasons(collection.incompleteReasons, sessionReasons);
 			const transcript = reader.initial.available;
 			if (!transcript && transcriptPath && sessionId && sourceRevision) {
 				if (refresh) {
@@ -1675,6 +2012,7 @@ export class OpenClawAdapter implements AgentAdapterCore {
 								userActivity,
 								await readOpenClawTranscriptActivity(
 									transcriptPath,
+									sessionsDirForAgent,
 									collection.incompleteReasons,
 									this.zstdSupport,
 									context,
@@ -1689,6 +2027,7 @@ export class OpenClawAdapter implements AgentAdapterCore {
 				const legacy = await materializeOpenClawJsonlSession({
 					entry,
 					indexPath: join(sessionsDirForAgent, "sessions.json"),
+					sessionsRoot: sessionsDirForAgent,
 					context,
 					projectPath,
 					sourceAgentId: entry.agentId,
@@ -1707,6 +2046,8 @@ export class OpenClawAdapter implements AgentAdapterCore {
 			}
 			if (!transcript) {
 				const markUnavailable = refresh ? markActivityCountUnavailable : markActivityIncomplete;
+				// No transcript source answered (a gateway that is down, an OpenClaw without the SDK): that is
+				// the install's outage, not the session's, and is never remembered. The next pass asks again.
 				markUnavailable(
 					userActivity,
 					collection.incompleteReasons,
@@ -1715,6 +2056,27 @@ export class OpenClawAdapter implements AgentAdapterCore {
 				continue;
 			}
 			const sessionUserActivity = reader.initial.userActivity;
+			const content = reader.initial.content ?? undefined;
+			// An upload's lookup that reused a listing: the scan remembered what it read of this revision.
+			// If the content now differs, the session changed after that listing was made.
+			if (
+				reusedListing &&
+				remembered?.content !== undefined &&
+				content !== undefined &&
+				content !== remembered.content
+			)
+				throw new StaleListingError();
+			if (memo && memoKey && sourceRevision) {
+				memo.clearFailure(memoKey);
+				memo.rememberActivity(memoKey, sourceRevision, {
+					lastUserInputAt: sessionUserActivity.lastUserInputAt,
+					inputTimes: reader.initial.inputTimes,
+					complete: sessionUserActivity.complete,
+					reasons: [...sessionReasons.keys()],
+					...(description.messageCount === 0 ? { empty: true } : {}),
+					...(content !== undefined ? { content } : {}),
+				});
+			}
 			let alreadyClassified = false;
 			if (transcriptPath && !internalSession) {
 				alreadyClassified = classifiedTranscriptPaths.has(transcriptPath);
@@ -1754,6 +2116,12 @@ export class OpenClawAdapter implements AgentAdapterCore {
 				sourceRevision,
 				realUserInputAt: sessionUserActivity.lastUserInputAt,
 			});
+		}
+		// A whole-inventory pass that saw every row: forget what the memo holds for sessions that are gone.
+		if (memo && localSessionId === undefined && !absFilter && inventory.complete) {
+			for (const agentId of new Set(inventory.entries.map((row) => row.agentId)))
+				if (!this.profileAgentId || agentId === this.profileAgentId)
+					memo.retainAgentSessions(agentId, memoKeys);
 		}
 		yield takeSessionBatch(collection);
 	}
@@ -1816,6 +2184,7 @@ export class OpenClawAdapter implements AgentAdapterCore {
 		expectedWorkspace?: string,
 	): Promise<void> {
 		const home = process.env.HOME ?? homedir();
+		const transport = openClawTransport();
 		const workspace = activeAgentWorkspace();
 		if (expectedWorkspace !== undefined && workspace !== expectedWorkspace) {
 			throw new Error("OpenClaw agent workspace changed before Skill install");
@@ -1835,33 +2204,56 @@ export class OpenClawAdapter implements AgentAdapterCore {
 				withManagedTargetRollback({
 					target: targetDir,
 					operation: () => {
-						const args = [
-							"skills",
-							"install",
-							sourceDir,
-							"--agent",
-							agentId(),
-							"--as",
-							installedSlug,
-							"--force",
-						];
-						const result =
-							runtimeUser && runtimeUser !== "root"
-								? spawnRuntimeUserCommand(resolveOpenClawCommandPath(home), args, home, home, {
-										environmentOverrides: inheritedOpenClawEnvironment(),
-										maxBufferBytes: 1024 * 1024,
-										timeoutMs: 120_000,
-									})
-								: spawnSync("openclaw", args, {
-										encoding: "utf8",
-										env: process.env,
-										maxBuffer: 1024 * 1024,
-										timeout: 120_000,
-									});
-						if (result.status !== 0) {
-							throw new Error(
-								`OpenClaw official Skill install failed: ${commandFailureDetail(result)}`,
-							);
+						if (transport.mode === "reader") {
+							// The keyless reader installs from a staged copy; the verification below still
+							// compares the installed tree with this process's own private source tree.
+							try {
+								readerSkillInstallSync(
+									transport.dir,
+									{
+										agent: agentId(),
+										slug: installedSlug,
+										files: collectRegularFileTree(sourceDir, {
+											limits: MANAGED_SKILL_TREE_LIMITS,
+											resourceLabel: "managed Skill tree",
+										}),
+									},
+									{ timeoutMs: 120_000, maxBuffer: 1024 * 1024 },
+								);
+							} catch (error) {
+								if (error instanceof OpenClawReaderError)
+									throw new Error(`OpenClaw official Skill install failed: ${error.message}`);
+								throw error;
+							}
+						} else {
+							const args = [
+								"skills",
+								"install",
+								sourceDir,
+								"--agent",
+								agentId(),
+								"--as",
+								installedSlug,
+								"--force",
+							];
+							const result =
+								runtimeUser && runtimeUser !== "root"
+									? spawnRuntimeUserCommand(resolveOpenClawCommandPath(home), args, home, home, {
+											environmentOverrides: inheritedOpenClawEnvironment(),
+											maxBufferBytes: 1024 * 1024,
+											timeoutMs: 120_000,
+										})
+									: spawnSync("openclaw", args, {
+											encoding: "utf8",
+											env: process.env,
+											maxBuffer: 1024 * 1024,
+											timeout: 120_000,
+										});
+							if (result.status !== 0) {
+								throw new Error(
+									`OpenClaw official Skill install failed: ${commandFailureDetail(result)}`,
+								);
+							}
 						}
 						if (activeAgentWorkspace() !== workspace) {
 							throw new Error("OpenClaw agent workspace changed during Skill install");

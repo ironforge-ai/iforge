@@ -96,6 +96,11 @@ if [ "$*" = "agents list --json" ]; then
   printf '[{"id":"main","workspace":"%s/.openclaw/agents/main"}]\\n' "$HOME"
   exit 0
 fi
+if [ "$*" = "sessions --help" ]; then
+  # An OpenClaw without the official inventory: sessions.json is its only session source.
+  printf 'Usage: openclaw sessions [options]\\n  --json\\n'
+  exit 0
+fi
 exit 1
 `,
 			{ mode: 0o755 },

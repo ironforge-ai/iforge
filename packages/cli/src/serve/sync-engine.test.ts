@@ -37,6 +37,10 @@ import {
 import { computeSkillArchiveHash } from "../lib/tar";
 import { getCliVersion } from "../lib/version";
 import { releaseManagedSkill, reserveManagedSkill } from "../runtime/managed-skill-reservation";
+import {
+	readRuntimeUserActivityState,
+	runtimeUserActivityStatePath,
+} from "../runtime/user-activity-state";
 import { RetryQueue } from "./queue";
 import * as sessionsWatcher from "./sessions-watcher";
 import type { ServerEvent } from "./sse-client";
@@ -2252,6 +2256,111 @@ export function readVisibleSessionTranscriptMessageEntries({ sessionId }) {
 			);
 		},
 	);
+
+	it("treats a refused OpenClaw inventory read as a failed scan, never as an idle runtime", async () => {
+		const lastSyncErrors = new Set<string | null>();
+		const uploaded: string[] = [];
+		const verified = Promise.withResolvers<void>();
+		let scansFinished = false;
+		await withStartupCase(
+			async (request) => {
+				const path = new URL(request.url).pathname;
+				if (path === "/v1/agents/agent-openclaw")
+					return Response.json({ id: "agent-openclaw", default_project_id: "project-1" });
+				if (path === "/v1/agents/agent-openclaw/profiles")
+					return Response.json(request.method === "GET" ? [] : {});
+				if (path === "/v1/sessions/upload-capabilities") return new Response(null, { status: 404 });
+				if (path.startsWith("/v1/sessions/")) {
+					uploaded.push(path);
+					return Response.json({ rejected: [], needs_content: [], suppressed: [] });
+				}
+				if (path === "/v1/agents/agent-openclaw/sync-heartbeat") {
+					const body = (await request.json()) as { last_sync_error: string | null };
+					if (scansFinished && body.last_sync_error) {
+						lastSyncErrors.add(body.last_sync_error);
+						verified.resolve();
+					}
+					return new Response(null, { status: 204 });
+				}
+				return new Response(`Unexpected request: ${path}`, { status: 500 });
+			},
+			async ({ abortController, root }) => {
+				const stateRoot = join(root, ".openclaw");
+				const bin = join(root, "bin");
+				mkdirSync(bin);
+				mkdirSync(join(stateRoot, "agents", "main", "agent"), { recursive: true });
+				// Production shape of the refusal: exit 1, a JSON error on stdout, nothing on stderr.
+				writeFileSync(
+					join(bin, "openclaw"),
+					`#!/bin/sh
+if [ "$*" = "sessions --help" ]; then printf 'Usage: openclaw sessions\\n  --json\\n  --all-agents\\n  --limit <count>\\n'; exit 0; fi
+if [ "$1" = "sessions" ]; then printf '%s\\n' '{"ok":false,"error":{"message":"OpenClaw config could not be read: ~/.openclaw/openclaw.json"}}'; exit 1; fi
+if [ "$1 $2" = "agents list" ]; then printf '[{"id":"main","workspace":"%s"}]' "$HOME"; exit; fi
+exit 1
+`,
+					{ mode: 0o755 },
+				);
+				const env = new Map(
+					["HOME", "PATH", "OPENCLAW_STATE_DIR", "OPENCLAW_AGENT_ID"].map((key) => [
+						key,
+						process.env[key],
+					]),
+				);
+				process.env.HOME = root;
+				process.env.PATH = `${bin}:${process.env.PATH ?? ""}`;
+				process.env.OPENCLAW_STATE_DIR = stateRoot;
+				delete process.env.OPENCLAW_AGENT_ID;
+				const watcher = spyOn(sessionsWatcher, "watchSessions").mockImplementation(
+					async ({ onPathStable }) => {
+						await onPathStable({ kind: "rescan" });
+						scansFinished = true;
+					},
+				);
+				const deadline = setTimeout(() => abortController.abort(), 8_000);
+				try {
+					const openclaw = new OpenClawAdapter();
+					const running = runSyncEngine({
+						environmentId: "agent-openclaw",
+						adapter: {
+							agentType: openclaw.agentType,
+							detect: () => openclaw.detect(),
+							getVersion: () => openclaw.getVersion(),
+							sessions: openclaw.sessions,
+						},
+						abort: abortController.signal,
+						abortController,
+						heartbeatIntervalMs: 10,
+					});
+					try {
+						await Promise.race([running, verified.promise]);
+					} finally {
+						abortController.abort();
+						await running;
+					}
+					expect([...lastSyncErrors]).toEqual([
+						"session scan: OpenClaw session inventory could not be read (command_failed, exit 1: OpenClaw config could not be read)",
+					]);
+					expect(uploaded).toEqual([]);
+					// The hosted activity signal must be unknown. A complete empty scan would record
+					// "no user input", which reads as an idle runtime.
+					const state = readRuntimeUserActivityState(runtimeUserActivityStatePath("openclaw"));
+					expect(state).toMatchObject({
+						classification: "unknown",
+						recentUserInputCount: null,
+						completeAt: null,
+					});
+				} finally {
+					clearTimeout(deadline);
+					watcher.mockRestore();
+					for (const [key, value] of env) {
+						if (value === undefined) delete process.env[key];
+						else process.env[key] = value;
+					}
+				}
+			},
+			{ profilesSupported: true },
+		);
+	});
 
 	it.each([
 		{ name: "hosted", connected: false, failFirstTick: false },
