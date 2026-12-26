@@ -42,7 +42,7 @@ host-root variables, or JSON registries.
 Kamal 2.12 `directories` are deliberate Docker bind mounts: Kamal creates the
 host directory, applies its configured mode, and then emits `--volume` for the
 container. Use Docker named volumes only for replaceable caches such as
-`iforge-fastembed`. Keep credential state and the Unix socket on narrow,
+`iforge-fastembed-model`. Keep credential state and the Unix socket on narrow,
 explicit host paths because operators must be able to validate ownership,
 snapshot local block storage, restore one physical authority, and share the
 socket with backend roles. Raw `volumes` entries are limited to read-only

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NoReturn
 from uuid import UUID
 
 from fastapi import (
@@ -20,6 +20,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_control_session
+from app.models.ai_provider import AiProvider, AiProviderAuthPayload
 from app.models.api_key import ApiKey
 from app.models.hosted_runtime import HostedRuntimeState
 from app.models.session import AgentEnvironment
@@ -36,6 +37,8 @@ from app.schemas.platform import (
     PlatformOwner,
     PlatformRuntimeStateResponse,
     PlatformRuntimeStateUpsert,
+    PlatformSavedProviderKeyRequest,
+    PlatformSavedProviderKeyResponse,
     RuntimeSourceAuthorityResponse,
 )
 from app.schemas.platform_oauth import (
@@ -68,6 +71,7 @@ from app.services.ai_provider_credentials import (
     reconcile_runtime_oauth_claims,
     release_runtime_oauth_claims,
 )
+from app.services.ai_provider_key_shape import require_key_shape
 from app.services.api_key import mint_api_key
 from app.services.audit import record_control_plane_audit
 from app.services.hosted_runtime_secrets import (
@@ -128,6 +132,7 @@ from app.services.sync_events import (
     queue_environment_runtime_manifest_changed,
     queue_runtime_manifest_changed,
 )
+from app.services.vault_crypto import decrypt
 
 router = APIRouter(prefix="/platform", tags=["platform"])
 
@@ -1528,6 +1533,137 @@ def _runtime_state_changed_fields(
         if getattr(state, field) != body_value:
             changed.append(field)
     return changed
+
+
+# Its own scope, asked for in a token of its own: it is the only grant that reads a stored key.
+_SAVED_KEY_SCOPE = "platform:ai-providers:resolve"
+_SAVED_KEY_ACTION = "ai_provider.saved_key.resolve"
+_SAVED_KEY_PROVIDERS = ("anthropic", "openai", "openrouter")
+_SAVED_KEY_REFUSALS = {
+    "saved_key_missing": (status.HTTP_404_NOT_FOUND, "No saved key was found."),
+    "saved_key_unsupported": (
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        "Only a saved Anthropic, OpenAI or OpenRouter API key can be used.",
+    ),
+    "saved_key_invalid": (
+        status.HTTP_422_UNPROCESSABLE_CONTENT,
+        "The saved key is not a whole key. Save it again.",
+    ),
+}
+
+
+def _saved_key_refusal(code: str) -> tuple[int, dict[str, str]]:
+    status_code, message = _SAVED_KEY_REFUSALS[code]
+    return status_code, {"code": code, "message": message}
+
+
+@router.post("/ai-providers/resolve-key", response_model=PlatformSavedProviderKeyResponse)
+async def resolve_saved_provider_key(
+    body: PlatformSavedProviderKeyRequest,
+    request: Request,
+    response: Response,
+    _auth: PlatformMutationAuth = Depends(require_platform_workload_auth(_SAVED_KEY_SCOPE)),
+    db: AsyncSession = Depends(get_control_session),
+) -> PlatformSavedProviderKeyResponse:
+    """Give a first-party control plane one owner's saved native API key, server to server.
+
+    Every call leaves one audit row without the key. Do not add the idempotency helpers here:
+    they store the response body.
+    """
+    try:
+        target = await _resolve_owner(
+            db,
+            owner=body.owner,
+            resource_type="ai_provider",
+            resource_id=body.provider_id,
+            action=_SAVED_KEY_ACTION,
+            request=request,
+            idempotency_key="resolve",
+        )
+    except HTTPException as error:
+        # An unknown owner reads like an unknown provider; the audit row keeps the difference.
+        if error.status_code != status.HTTP_404_NOT_FOUND:
+            raise
+        raise HTTPException(*_saved_key_refusal("saved_key_missing")) from None
+
+    async def refuse(code: str) -> NoReturn:
+        status_code, detail = _saved_key_refusal(code)
+        await _reject(
+            db,
+            status_code=status_code,
+            detail=detail,
+            result=code,
+            owner=body.owner,
+            owner_user_id=target.id,
+            resource_type="ai_provider",
+            resource_id=body.provider_id,
+            action=_SAVED_KEY_ACTION,
+            request=request,
+            idempotency_key="resolve",
+        )
+        raise AssertionError("unreachable")
+
+    await lock_ai_provider_owner(db, target.id)
+    provider = (
+        await db.execute(
+            select(AiProvider).where(
+                AiProvider.owner_user_id == target.id,
+                AiProvider.provider_id == body.provider_id,
+                AiProvider.archived_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if provider is None:
+        await refuse("saved_key_missing")
+    metadata = provider.auth_metadata or {}
+    if (
+        provider.configuration_mode != "native"
+        or provider.native_provider not in _SAVED_KEY_PROVIDERS
+        or provider.native_variant is not None
+        or provider.auth_type != "api_key"
+        or metadata.get("source") != "managed"
+        or (metadata.get("profile") or "default") != "default"
+    ):
+        await refuse("saved_key_unsupported")
+    payload = (
+        await db.execute(
+            select(AiProviderAuthPayload).where(
+                AiProviderAuthPayload.owner_user_id == target.id,
+                AiProviderAuthPayload.provider_id == provider.provider_id,
+                AiProviderAuthPayload.auth_profile == "default",
+                AiProviderAuthPayload.kind == "api_key",
+                AiProviderAuthPayload.archived_at.is_(None),
+            )
+        )
+    ).scalar_one_or_none()
+    if payload is None:
+        await refuse("saved_key_missing")
+    try:
+        # Keys saved before the shape rule existed are still in the store.
+        api_key = require_key_shape(provider, decrypt(payload.encrypted_payload, payload.nonce))
+    except HTTPException:
+        api_key = None
+    if api_key is None:
+        await refuse("saved_key_invalid")
+    answer = PlatformSavedProviderKeyResponse(
+        native_provider=provider.native_provider, api_key=api_key
+    )
+    _record_platform_audit(
+        db,
+        owner=body.owner,
+        owner_user_id=target.id,
+        resource_type="ai_provider",
+        resource_id=body.provider_id,
+        action=_SAVED_KEY_ACTION,
+        result="success",
+        request=request,
+        idempotency_key="resolve",
+        details={"native_provider": answer.native_provider},
+    )
+    # Committed before the answer leaves: no key is given out without its audit row.
+    await db.commit()
+    response.headers["Cache-Control"] = "no-store"
+    return answer
 
 
 # This scope belongs only to the Hosted native-evidence verifier, not legacy admin

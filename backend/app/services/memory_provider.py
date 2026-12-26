@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Sequence
 from datetime import datetime
 
 from pydantic import BaseModel, JsonValue
-from sqlalchemy import Float, select, text, type_coerce
+from sqlalchemy import Float, func, select, text, type_coerce
 from sqlalchemy.engine import Row
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.query_utils import like_needle
+from app.core.query_utils import escape_like, like_needle
 from app.models.memory import Memory
 from app.services.embedding import Embedder, EmbeddingUpstreamError, resolve_embedder
 from app.services.memory_provider_mem0 import Mem0Provider
@@ -20,6 +21,38 @@ from app.services.memory_types import MemoryItem, MemoryProvider, MemoryProvider
 from app.services.vault_crypto import decrypt_field
 
 log = logging.getLogger(__name__)
+
+# Opening and closing marks that only count when the pair surrounds the whole fact.
+_QUOTE_PAIRS = (('"', '"'), ("'", "'"), ("\u201c", "\u201d"), ("\u2018", "\u2019"))
+# How many of a fact's words narrow the search for a repeat. The comparison is on the whole text.
+_REPEAT_SEARCH_WORDS = 16
+
+
+def _trimmed_memory_text(content: str) -> str:
+    """`content` with single spaces and without surrounding quotes or closing punctuation."""
+    spaced = " ".join(content.split())
+    trimmed = spaced
+    while True:
+        bare = trimmed.rstrip(".!?").rstrip()
+        for opening, closing in _QUOTE_PAIRS:
+            inner = bare[1:-1]
+            surrounds = len(bare) > 1 and bare[0] == opening and bare[-1] == closing
+            # A mark of the same kind inside means the outer two may not belong together.
+            if surrounds and opening not in inner and closing not in inner:
+                bare = inner.strip()
+        if bare == trimmed:
+            # Nothing but punctuation is not the same fact as other punctuation.
+            return trimmed or spaced
+        trimmed = bare
+
+
+def normalized_memory_text(content: str) -> str:
+    """What makes two saved facts the same one.
+
+    Only case, whitespace, surrounding quotes and closing punctuation are ignored. A wider rule
+    would swallow corrections.
+    """
+    return _trimmed_memory_text(content).casefold()
 
 
 class _RawMemorySearchRow(BaseModel):
@@ -67,6 +100,13 @@ class BuiltinProvider:
                 # write isn't silently dropped. Future search will fall
                 # back to FTS/trigram for this row.
                 log.warning("embedder failed at add-time, storing without: %s", exc)
+        repeated = await self._lock_and_find_repeat(uuid.UUID(user_id), content)
+        if repeated is not None:
+            repeated_id = str(repeated.id)
+            if repeated.embedding is None and vec is not None:
+                repeated.embedding = vec
+            await self.db.commit()
+            return {"id": repeated_id, "created": False}
         memory = Memory(
             user_id=uuid.UUID(user_id),
             content=content,
@@ -80,7 +120,31 @@ class BuiltinProvider:
         self.db.add(memory)
         await self.db.commit()
         await self.db.refresh(memory)
-        return {"id": str(memory.id)}
+        return {"id": str(memory.id), "created": True}
+
+    async def _lock_and_find_repeat(self, owner_id: uuid.UUID, content: str) -> Memory | None:
+        """The owner's row holding the same fact, if there is one.
+
+        Takes a lock on owner plus fact that lasts until the transaction ends, so a second save
+        of the same fact waits for this one's row.
+        """
+        words = _trimmed_memory_text(content)
+        normalized = words.casefold()
+        lock_name = f"memory:{owner_id}:{normalized}"
+        await self.db.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended(lock_name, 0)))
+        )
+        # ILIKE narrows the rows; the words as written, because casefolding can change spelling.
+        pattern = "%".join(escape_like(word) for word in words.split(" ")[:_REPEAT_SEARCH_WORDS])
+        rows = await self.db.execute(
+            select(Memory)
+            .where(Memory.user_id == owner_id, Memory.content.ilike(f"%{pattern}%", escape="\\"))
+            .order_by(Memory.created_at, Memory.id)
+        )
+        return next(
+            (row for row in rows.scalars() if normalized_memory_text(row.content) == normalized),
+            None,
+        )
 
     async def search(
         self,
@@ -88,7 +152,16 @@ class BuiltinProvider:
         query: str,
         limit: int = 50,
         category: str | None = None,
+        *,
+        strict: bool = False,
+        vector_wait_seconds: float | None = None,
     ) -> list[MemoryItem]:
+        """Text and vector matches, fused.
+
+        `strict` drops the relaxed vector retry, for a caller that would rather have nothing than
+        a weak match. `vector_wait_seconds` bounds the wait for the query's embedding; past it the
+        text matches are the answer.
+        """
         query = query.strip()
         if not query:
             return []
@@ -98,9 +171,19 @@ class BuiltinProvider:
 
         await self.db.commit()
         try:
-            vec_rows = await self._search_vector(user_id, query, limit, category)
+            vec_rows = await self._search_vector(
+                user_id,
+                query,
+                limit,
+                category,
+                strict=strict,
+                wait_seconds=vector_wait_seconds,
+            )
         except Exception as e:
-            log.warning("vector search failed, using FTS-only: %s", e)
+            # A strict caller is a turn's recall: its words must not reach a log, and an
+            # embedding error can quote the text it was given.
+            reason = type(e).__name__ if strict else e
+            log.warning("vector search failed, using FTS-only: %s", reason)
             return fts_rows
 
         return _reciprocal_rank_fusion((fts_rows, vec_rows), limit)
@@ -169,17 +252,21 @@ class BuiltinProvider:
         query: str,
         limit: int,
         category: str | None,
+        *,
+        strict: bool,
+        wait_seconds: float | None,
     ) -> list[MemoryItem]:
         """pgvector cosine-distance nearest neighbors among rows with embeddings.
 
-        Strict threshold first; if empty, retry with a relaxed threshold
-        so abstract queries against narrowly-phrased memories still surface
+        Strict threshold first; if empty, and the caller is not `strict`, retry with a relaxed
+        threshold so abstract queries against narrowly-phrased memories still surface
         something rather than a pure "not found".
         """
         embedder = self.embedder
         if embedder is None:
             return []
-        q_vec = await embedder.embed(query)
+        # The limit is on the embedding alone: a model that is still loading keeps loading.
+        q_vec = await asyncio.wait_for(embedder.embed(query), wait_seconds)
         rows = await self._run_vector_search(
             user_id,
             q_vec,
@@ -187,7 +274,7 @@ class BuiltinProvider:
             category,
             self.VECTOR_DISTANCE_STRICT,
         )
-        if not rows:
+        if not rows and not strict:
             rows = await self._run_vector_search(
                 user_id,
                 q_vec,

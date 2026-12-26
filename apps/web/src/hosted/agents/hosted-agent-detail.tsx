@@ -73,6 +73,7 @@ import {
 	Settings,
 	TerminalSquare,
 	Trash2,
+	TriangleAlert,
 	WalletCards,
 } from "lucide-react";
 import {
@@ -143,6 +144,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { DataTablePagination } from "@/components/ui/data-table-pagination";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
 	Select,
@@ -162,7 +164,12 @@ import { agentReadinessCopy } from "@/hosted/agents/agent-readiness-state";
 import { useAgentManagedSkills } from "@/hosted/agents/agent-skills-query";
 import { DeploymentCancelAction } from "@/hosted/agents/deployment-cancel-action";
 import { HostedDeploymentDeleteAction } from "@/hosted/agents/deployment-delete-action";
-import { useDeploymentLifecycle, useUpdateDeployment } from "@/hosted/agents/deployment-hooks";
+import {
+	invalidateDeploymentSnapshots,
+	projectAcceptedDeploymentTransition,
+	useDeploymentLifecycle,
+	useUpdateDeployment,
+} from "@/hosted/agents/deployment-hooks";
 import {
 	canQueryHostedAgentSessions,
 	HOSTED_AGENT_SESSIONS_EMPTY_MESSAGE,
@@ -208,6 +215,10 @@ import {
 import { ComputeDunningBanner } from "@/hosted/billing/components/compute-dunning-banner";
 import type { DeploymentUpdateRequest, HostedDeployment } from "@/hosted/billing/contracts";
 import { navigateToAcceptedDeployment } from "@/hosted/billing/deploy/accepted-deployment-navigation";
+import {
+	byokProviderId,
+	PROVIDER_MODEL_MAX_LENGTH,
+} from "@/hosted/billing/deploy/byok-escrow.logic";
 import {
 	fallbackTimezones,
 	LANGUAGE_OPTIONS,
@@ -292,6 +303,17 @@ import { agentPluginDesiredStateQueryOptions } from "@/hosted/v2/agent-plugins/a
 import { AgentPluginsSurface } from "@/hosted/v2/agent-plugins/agent-plugins-surface";
 import { AddProviderDialog } from "@/hosted/v2/ai-providers/add-provider-dialog";
 import {
+	hermesNotices,
+	hostedSavedProviderDirty,
+	hostedSavedProviderUpdate,
+	KEY_NOT_APPLIED_NOTICE,
+	keyStaysNotice,
+	knownModel,
+	type ProviderChangeState,
+	providerApplyStatus,
+	providerKeyNotApplied,
+} from "@/hosted/v2/ai-providers/agent-provider-settings";
+import {
 	aiBindingBuildErrorCopy,
 	buildAiBindingFields,
 	isUnresolvedProviderChoice,
@@ -301,6 +323,7 @@ import {
 } from "@/hosted/v2/ai-providers/ai-provider-binding";
 import { useUserAiProviders } from "@/hosted/v2/ai-providers/ai-providers-hooks";
 import { AuthBadge, ProviderIcon } from "@/hosted/v2/ai-providers/ai-providers-ui";
+import { sameProviderUpdate, sendProviderChange } from "@/hosted/v2/ai-providers/apply-saved-key";
 import { authCardLabel } from "@/hosted/v2/ai-providers/auth-card-label";
 import { ManagedModelPicker } from "@/hosted/v2/ai-providers/managed-model-picker";
 import {
@@ -368,6 +391,7 @@ import { WhatsAppPairDialog } from "@/hosted/v2/channels/whatsapp-pair-dialog";
 import { WhatsAppRepairDialog } from "@/hosted/v2/channels/whatsapp-repair-dialog";
 import { agentDetailQueryOptions } from "@/lib/agent-queries";
 import {
+	AGENT_COMPUTE_PLAN_HASH,
 	type AgentRouteSearch,
 	type AgentSectionId,
 	agentProjectResourceLink,
@@ -495,7 +519,7 @@ function StartComputeAction({
 	) {
 		const needsSubscription = action.target === "subscribe";
 		const subscribe = needsSubscription ? onSubscribe : undefined;
-		const Icon = needsSubscription ? Plus : CreditCard;
+		const Icon = needsSubscription ? Info : CreditCard;
 		return (
 			<Button
 				type="button"
@@ -504,11 +528,16 @@ function StartComputeAction({
 				disabled={disabled || !action.enabled || (needsSubscription && lifecycle.isPending)}
 				onClick={subscribe}
 				render={
-					subscribe ? undefined : (
+					subscribe ? undefined : needsSubscription ? (
+						// No checkout can resubscribe this agent: the card on this page says so.
+						<Link
+							{...agentSectionLink(deployment.agent_id, "settings")}
+							hash={AGENT_COMPUTE_PLAN_HASH}
+						/>
+					) : (
 						<Link
 							to={agentSectionHref(deployment.agent_id, "settings", {
 								settings: "billing-plan",
-								subscription_action: needsSubscription ? "start_new" : undefined,
 							})}
 						/>
 					)
@@ -516,7 +545,7 @@ function StartComputeAction({
 				nativeButton={Boolean(subscribe)}
 			>
 				<Icon className="size-3.5" />
-				{action.label}
+				{needsSubscription ? "See why it can’t start" : action.label}
 			</Button>
 		);
 	}
@@ -807,7 +836,12 @@ export function HostedAgentDetail({
 					/>
 				) : null}
 				{deploymentStatus.known && activeTab === "ai" ? (
-					<AiProviderTab deployment={deployment} runtime={runtime} environmentId={environmentId} />
+					<AiProviderTab
+						key={deployment.resource.id}
+						deployment={deployment}
+						runtime={runtime}
+						environmentId={environmentId}
+					/>
 				) : null}
 				{deploymentStatus.known && activeTab === "channels" ? (
 					!deploymentProjectionQueryable ? (
@@ -1370,7 +1404,7 @@ function OverviewTab({
 	const actionLink =
 		compute.action?.kind === "top_up"
 			? agentSectionLink(agentId, "overview", { settings: "billing-wallet" })
-			: { ...agentSectionLink(agentId, "settings"), hash: "compute-plan-controls" };
+			: { ...agentSectionLink(agentId, "settings"), hash: AGENT_COMPUTE_PLAN_HASH };
 	const ActionIcon =
 		compute.action?.kind === "upgrade"
 			? ArrowUp
@@ -2176,6 +2210,35 @@ function TerminalTab({
 
 // ── AI Providers ─────────────────────────────────────────────────────────────
 
+/**
+ * A saved provider's change sent from the AI tab, followed to the agent's answer. Only the
+ * finished operation says applied; the deployment is read again before anything is said.
+ */
+function useSavedProviderChange(deploymentId: string) {
+	const client = useBillingClient();
+	const qc = useQueryClient();
+	const [change, setChange] = useState<(ProviderChangeState & { newChat: boolean }) | null>(null);
+	async function send(update: DeploymentUpdateRequest, newChat: boolean) {
+		setChange({ phase: "sending", newChat });
+		const outcome = await sendProviderChange({
+			client,
+			deploymentId,
+			update,
+			onAccepted: (accepted) => {
+				projectAcceptedDeploymentTransition(qc, accepted);
+				setChange({ phase: "applying", newChat });
+			},
+		});
+		await qc.invalidateQueries({ queryKey: billingKeys.deployments });
+		invalidateDeploymentSnapshots(qc);
+		if (outcome.kind === "refused") {
+			toast.error("Couldn't update agent settings", { description: outcome.reason });
+		}
+		setChange({ phase: "done", outcome, newChat });
+	}
+	return { change, send, clear: () => setChange(null) };
+}
+
 function AiProviderTab({
 	deployment,
 	runtime,
@@ -2188,6 +2251,13 @@ function AiProviderTab({
 	const providers = useUserAiProviders();
 	const managedModelCatalog = useManagedModelCatalog();
 	const updateDeployment = useUpdateDeployment();
+	const savedChange = useSavedProviderChange(deployment.resource.id);
+	// What was typed, kept only while the choice and the agent's own model stay the same.
+	const [modelEdit, setModelEdit] = useState<{
+		choice: string;
+		base: string;
+		value: string;
+	} | null>(null);
 	const [addProviderOpen, setAddProviderOpen] = useState(false);
 	const updateInProgress =
 		deploymentStatusFromResource(deployment.resource.status).kind === "updating";
@@ -2276,12 +2346,79 @@ function AiProviderTab({
 		syncIdentity: bindingIdentity,
 	});
 	const { bindingMode, primaryModel, primaryProviderChoice } = aiBindingDraft;
-	const dirty =
-		bindingMode !== initialMode ||
-		(bindingMode === "configured" &&
-			(primaryProviderChoice !== initialPrimaryChoice ||
-				(!agentOwnsModels && primaryModel !== currentModel)));
+	// A saved provider iforge can apply a key of: its model is typed here and the change is followed
+	// to the agent. Everything else saves as before.
+	const savedProvider =
+		bindingMode === "configured"
+			? list.find(
+					(provider) =>
+						provider.provider_id === primaryProviderChoice && byokProviderId(provider) !== null,
+				)
+			: undefined;
+	const currentSavedProviderId = currentAuthKind === "api_key" ? primaryProviderRef : null;
+	const agentModel = knownModel(runtimeConfiguration, primaryProviderChoice);
+	const typedModel =
+		modelEdit?.choice === primaryProviderChoice && modelEdit.base === agentModel
+			? modelEdit.value
+			: agentModel;
+	const savedChoice = savedProvider
+		? {
+				providerId: savedProvider.provider_id,
+				providerLabel: providerDisplayLabel(savedProvider),
+				model: typedModel,
+				currentProviderId: currentSavedProviderId,
+				currentModel: currentSavedProviderId
+					? knownModel(runtimeConfiguration, currentSavedProviderId)
+					: "",
+			}
+		: null;
+	const savedUpdate = savedChoice ? hostedSavedProviderUpdate(savedChoice) : null;
+	const dirty = savedChoice
+		? hostedSavedProviderDirty(savedChoice)
+		: bindingMode !== initialMode ||
+			(bindingMode === "configured" &&
+				(primaryProviderChoice !== initialPrimaryChoice ||
+					(!agentOwnsModels && primaryModel !== currentModel)));
+	// With a provider conflict the runtime runs its own settings, not iforge's key.
+	const runsOnSavedKey = currentAuthKind === "api_key" && conflictNotices.length === 0;
+	const managedStays = keyStaysNotice({ runsOnSavedKey, target: "managed" });
+	const unmanagedStays = keyStaysNotice({ runsOnSavedKey, target: "unmanaged" });
+	const stopped = deploymentStatusFromResource(deployment.resource.status).kind === "stopped";
+	const notApplied = providerKeyNotApplied(deployment);
+	const change = savedChange.change;
+	const applying = change !== null && change.phase !== "done";
+	const changeStatus = providerApplyStatus({
+		change,
+		updating: updateInProgress,
+		notApplied,
+		stopped,
+		edited: dirty,
+	});
+	const changedOnItsWay =
+		change?.newChat === true &&
+		(change.phase !== "done" ||
+			change.outcome.kind === "unconfirmed" ||
+			(change.outcome.kind === "applied" && !notApplied));
+	const notices = hermesNotices({
+		runtime,
+		stopped,
+		savedProvider: savedProvider !== undefined,
+		changes: (savedChoice !== null && dirty) || changedOnItsWay,
+	});
+	// Sends the agent's own provider again, with no model: the server keeps the one it has.
+	const offerApplyAgain =
+		currentSavedProviderId !== null &&
+		(notApplied ||
+			list.some(
+				(provider) =>
+					provider.provider_id === currentSavedProviderId && byokProviderId(provider) !== null,
+			));
 	function applyProviderSettings() {
+		if (savedUpdate) {
+			if (savedUpdate.update) void savedChange.send(savedUpdate.update, true);
+			return;
+		}
+		savedChange.clear();
 		let update: DeploymentUpdateRequest;
 		try {
 			update = buildAiBindingFields(aiBindingDraft, {
@@ -2303,6 +2440,16 @@ function AiProviderTab({
 
 	return (
 		<div className="flex flex-col gap-4">
+			{notApplied && !applying && !updateInProgress ? (
+				<Alert className="border-warning/30 bg-warning-muted">
+					<TriangleAlert aria-hidden />
+					<AlertTitle>{KEY_NOT_APPLIED_NOTICE}</AlertTitle>
+					<AlertDescription>
+						What you see below is saved, but the agent is not running it yet. Tap Apply again, under
+						these choices, to try once more.
+					</AlertDescription>
+				</Alert>
+			) : null}
 			<ProviderConflictNotices
 				items={conflictNotices}
 				keepPending={updateDeployment.isPending}
@@ -2315,7 +2462,8 @@ function AiProviderTab({
 					selected={bindingMode === "configured" && primaryProviderChoice === MANAGED_AI_CHOICE}
 					icon={<ProviderIcon provider={MANAGED_PROVIDER_ID} />}
 					title={MANAGED_PROVIDER_LABEL}
-					description={aiBindingCopy.managedDescription}
+					disabled={managedStays !== null}
+					description={managedStays ?? aiBindingCopy.managedDescription}
 				/>
 				<EntityChoiceCard
 					onClick={() => setBindingMode("unmanaged")}
@@ -2326,7 +2474,8 @@ function AiProviderTab({
 						</IconChip>
 					}
 					title={authCardLabel("unmanaged")}
-					description={aiBindingCopy.unmanagedDescription}
+					disabled={unmanagedStays !== null}
+					description={unmanagedStays ?? aiBindingCopy.unmanagedDescription}
 				/>
 				{providers.isLoading ? <EntityCardSkeleton align="start" titleBadge trailingBadge /> : null}
 				{shouldBlockQueryError(providers.error, providers.data) ? (
@@ -2345,12 +2494,25 @@ function AiProviderTab({
 						disabled
 						icon={<ProviderIcon provider={unresolvedProviderRef(primaryProviderChoice)} />}
 						title={`Using ${providerDisplayLabel(unresolvedProviderRef(primaryProviderChoice), list)}`}
-						description={`Saved connection details couldn't be loaded. Choose ${MANAGED_PROVIDER_LABEL} to replace it.`}
+						description={
+							runsOnSavedKey
+								? "Saved connection details couldn't be loaded."
+								: `Saved connection details couldn't be loaded. Choose ${MANAGED_PROVIDER_LABEL} to replace it.`
+						}
 					/>
 				) : null}
 				{list.map((p) => {
 					const selected = bindingMode === "configured" && primaryProviderChoice === p.provider_id;
-					const issue = providerAvailabilityIssue(p, availabilityContext);
+					const stays = keyStaysNotice({
+						runsOnSavedKey,
+						target:
+							p.auth.type === "agent_profile" || p.auth.type === "oauth_profile"
+								? "codex_oauth"
+								: "api_key",
+					});
+					const issue = stays
+						? { message: stays }
+						: providerAvailabilityIssue(p, availabilityContext);
 					const disabled = Boolean(issue) && !selected;
 					return (
 						<EntityChoiceCard
@@ -2393,7 +2555,44 @@ function AiProviderTab({
 				/>
 			)}
 
+			{savedProvider ? (
+				<div className="flex w-full max-w-md flex-col gap-1.5">
+					<Label htmlFor="agent-model">Model for this agent</Label>
+					<Input
+						id="agent-model"
+						value={typedModel}
+						maxLength={PROVIDER_MODEL_MAX_LENGTH}
+						autoComplete="off"
+						autoCapitalize="none"
+						autoCorrect="off"
+						spellCheck={false}
+						disabled={applying || updateInProgress}
+						placeholder="Model id"
+						aria-describedby="agent-model-help agent-model-sets"
+						onChange={(event) =>
+							setModelEdit({
+								choice: primaryProviderChoice,
+								base: agentModel,
+								value: event.target.value,
+							})
+						}
+					/>
+					<p id="agent-model-help" className="text-xs text-muted-foreground">
+						{!agentModel && primaryProviderChoice === currentSavedProviderId
+							? "Leave empty to keep the model it was deployed with."
+							: "Use the model id exactly as the provider names it."}
+					</p>
+					<p id="agent-model-sets" className="text-xs text-muted-foreground">
+						Saving here, or saving a new key for this provider, sets the agent to this model.
+					</p>
+					{savedUpdate?.reason ? (
+						<p className="text-xs text-destructive">{savedUpdate.reason}</p>
+					) : null}
+				</div>
+			) : null}
+
 			{bindingMode === "configured" &&
+			!savedProvider &&
 			primaryProviderChoice !== initialPrimaryChoice &&
 			list.some(
 				(provider) =>
@@ -2408,17 +2607,55 @@ function AiProviderTab({
 				</p>
 			) : null}
 
-			<div className={hostedAgentOverviewClasses.computeStatus}>
+			{notices.map((notice) => (
+				<p key={notice} className="text-sm text-muted-foreground">
+					{notice}
+				</p>
+			))}
+
+			<div className={cn(hostedAgentOverviewClasses.computeStatus, "flex-wrap")}>
 				<Button
 					disabled={
-						!dirty || !managedPrimaryModelReady || updateDeployment.isPending || updateInProgress
+						!dirty ||
+						Boolean(savedUpdate?.reason) ||
+						!managedPrimaryModelReady ||
+						updateDeployment.isPending ||
+						updateInProgress ||
+						applying
 					}
 					onClick={applyProviderSettings}
 				>
 					{updateDeployment.isPending ? <Spinner className="size-3.5" /> : null}
 					Save changes
 				</Button>
+				{offerApplyAgain ? (
+					<Button
+						variant="outline"
+						disabled={dirty || updateDeployment.isPending || updateInProgress || applying}
+						onClick={() =>
+							void savedChange.send(
+								sameProviderUpdate(currentSavedProviderId),
+								change?.newChat === true,
+							)
+						}
+					>
+						Apply again
+					</Button>
+				) : null}
 			</div>
+
+			{changeStatus ? (
+				<p
+					role="status"
+					className={cn(
+						"flex items-start gap-2 text-sm",
+						changeStatus.tone === "problem" ? "text-destructive" : "text-foreground",
+					)}
+				>
+					{changeStatus.tone === "busy" ? <Spinner className="mt-0.5 size-3.5 shrink-0" /> : null}
+					{changeStatus.text}
+				</p>
+			) : null}
 
 			<AddProviderDialog
 				open={addProviderOpen}
@@ -3686,7 +3923,7 @@ function ComputeSettingsSections({
 		setPlanChangeOpen(false);
 	}, [hostedAccess.canCreateCloudAgents, hostedAccess.isLoading]);
 	useEffect(() => {
-		// Links into this card still carry `subscription_action=start_new`; the card
+		// Older links into this card carry `subscription_action=start_new`; the card
 		// shows why a new subscription cannot start, so just drop the marker.
 		if (routeSearch.subscription_action !== "start_new") return;
 		void router.navigate({
@@ -3725,8 +3962,8 @@ function ComputeSettingsSections({
 				<ComputeSubscriptionCard
 					headingLevel={3}
 					view={computeCardView}
-					actionsId="compute-plan-controls"
-					className="w-full"
+					id={AGENT_COMPUTE_PLAN_HASH}
+					className="w-full scroll-mt-20"
 					badges={
 						hasWalletFallback ? (
 							<Badge variant="outline" className="font-normal text-muted-foreground">

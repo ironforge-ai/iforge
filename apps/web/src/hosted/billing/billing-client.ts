@@ -92,12 +92,13 @@ export type BillingClientOptions = {
 	sleep?: (delayMs: number) => Promise<void>;
 };
 
-/** Body of the fork-owned provider-key escrow route (06.4.3-07). Holds a user secret. */
-export type AiProviderKeyEscrowBody = {
-	provider_id: string;
-	api_key: string;
-	model?: string | null;
-};
+/**
+ * Body of the fork-owned provider-key escrow route (06.4.3-07), in one of its two forms: a
+ * typed key, which is a user secret, or the id of a provider whose key iforge already stores.
+ */
+export type AiProviderKeyEscrowBody =
+	| { provider_id: string; api_key: string; saved_provider_id?: never; model?: string | null }
+	| { saved_provider_id: string; provider_id?: never; api_key?: never; model?: string | null };
 
 /**
  * The escrow route refused or failed. Carries the problem `code` and HTTP status only:
@@ -271,11 +272,14 @@ function strongResourceEtag(resourceVersion: string): string {
 	return `"${resourceVersion}"`;
 }
 
+// A 409 that says what is wrong with the request, not that the deployment moved.
+const NOT_A_PRECONDITION = new Set<unknown>(["funding_revoked_after_accept", "saved_key_missing"]);
+
 function isPreconditionConflict(error: unknown): error is BillingApiError {
 	return (
 		error instanceof BillingApiError &&
 		(error.status === 409 || error.status === 412) &&
-		billingErrorDetail(error)?.code !== "funding_revoked_after_accept"
+		!NOT_A_PRECONDITION.has(billingErrorDetail(error)?.code)
 	);
 }
 
@@ -501,6 +505,27 @@ export function createBillingClient(
 		throw new PlanChangePendingError(operation.name);
 	};
 
+	/**
+	 * The finished operation of an accepted change, or null when it is still running after the
+	 * wait. A Hermes restart can take minutes, so the wait is longer than a plan change's.
+	 */
+	const waitForDeploymentOperation = async (
+		operationName: string,
+	): Promise<DeploymentOperation | null> => {
+		const operationId = operationIdFromName(operationName);
+		const limit = options.operationPollLimit === undefined ? 300 : pollLimit;
+		for (let poll = 0; poll < limit; poll += 1) {
+			try {
+				const operation = await getOperation(operationId);
+				if (operation.done) return operation;
+			} catch (error) {
+				if (!isTransientDeployRequestRead(error)) throw error;
+			}
+			await sleep(pollIntervalMs);
+		}
+		return null;
+	};
+
 	const getDeploymentByRequest = async (
 		deployRequestId: string,
 		signal?: AbortSignal,
@@ -593,19 +618,22 @@ export function createBillingClient(
 		id: string,
 		idempotencyKey: string,
 		send: (headers: MutationHeaders) => Promise<DeployResult<DeploymentOperation>>,
+		knownResourceVersion?: string,
 	): Promise<AcceptedOperation> => {
-		let deployment = await getDeployment(id);
+		const readVersion = async () => (await getDeployment(id)).resource.metadata.resourceVersion;
+		// A caller that just listed the deployment sends without reading it first.
+		let resourceVersion = knownResourceVersion ?? (await readVersion());
 		for (let attempt = 0; attempt < 2; attempt += 1) {
 			const headers: MutationHeaders = {
 				"Idempotency-Key": idempotencyKey,
-				"If-Match": strongResourceEtag(deployment.resource.metadata.resourceVersion),
+				"If-Match": strongResourceEtag(resourceVersion),
 			};
 			try {
 				return acceptDeclarativeOperation({ operation: unwrapDeploy(await send(headers)) });
 			} catch (error) {
 				if (!isPreconditionConflict(error)) throw error;
 				if (attempt === 0) {
-					deployment = await getDeployment(id);
+					resourceVersion = await readVersion();
 					continue;
 				}
 				throw new DeploymentConflictError({ cause: error });
@@ -956,12 +984,24 @@ export function createBillingClient(
 					params: { path: { deployment_id: id }, header: headers },
 				}),
 			),
-		updateDeployment: async (id: string, body: DeploymentUpdateRequest, idempotencyKey: string) =>
-			acceptDeploymentMutation(id, idempotencyKey, (headers) =>
-				api.PATCH("/v2/deployments/{deployment_id}", {
-					params: { path: { deployment_id: id }, header: headers },
-					body,
-				}),
+		waitForDeploymentOperation,
+		updateDeployment: async (
+			id: string,
+			body: DeploymentUpdateRequest,
+			idempotencyKey: string,
+			{ resourceVersion, keepalive }: { resourceVersion?: string; keepalive?: boolean } = {},
+		) =>
+			acceptDeploymentMutation(
+				id,
+				idempotencyKey,
+				(headers) =>
+					api.PATCH("/v2/deployments/{deployment_id}", {
+						params: { path: { deployment_id: id }, header: headers },
+						body,
+						// The browser finishes the request even if the page is closed.
+						keepalive,
+					}),
+				resourceVersion,
 			),
 		cancelDeploymentOperation: async (operationName: string, idempotencyKey: string) => {
 			unwrapDeploy(

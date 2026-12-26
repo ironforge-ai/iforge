@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import {
+	agentComputePlanHref,
 	agentConnectorDetailHref,
 	agentConnectorDetailLink,
 	agentMemoryDetailHref,
@@ -71,6 +72,12 @@ describe("agent routes", () => {
 		);
 		expect(agentVaultDetailHref("agent 1", "prod keys", { vaultId: "vault/1" })).toBe(
 			"/agents/agent%201/vaults/prod%20keys?vault=vault%2F1",
+		);
+	});
+
+	it("links to the compute card without opening the account's Settings dialog", () => {
+		expect(agentComputePlanHref("agent 1")).toBe(
+			"/agents/agent%201/settings#compute-plan-controls",
 		);
 	});
 

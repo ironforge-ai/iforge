@@ -75,4 +75,27 @@ describe("SubscriptionSourcePicker", () => {
 		expect(markup).not.toContain("Plan price");
 		expect(markup).not.toContain("$0 due now");
 	});
+
+	test("offers only the subscription of a plan that the next agent will use", () => {
+		const markup = renderToStaticMarkup(
+			<SubscriptionSourcePicker
+				value={{ mode: "existing", subscriptionId: "csub_reusable" }}
+				onChange={() => undefined}
+				reusableSubscriptions={[
+					{ ...reusableSubscription, subscription_id: "csub_newer" },
+					{ ...reusableSubscription, subscription_id: "csub_late", status: "past_due" },
+					reusableSubscription,
+				]}
+				isLoading={false}
+				error={null}
+				onRetry={() => undefined}
+			/>,
+		);
+
+		// The usable subscription and "New paid subscription".
+		expect(markup.match(/<button/g)).toHaveLength(2);
+		expect(markup.match(/\$0 due now/g)).toHaveLength(1);
+		expect(markup).toContain("Used after your other Basic subscription");
+		expect(markup).toContain("Payment is past due");
+	});
 });

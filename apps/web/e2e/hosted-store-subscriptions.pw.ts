@@ -200,7 +200,7 @@ test("store-funded Agent shows store billing and deletion keeps the store subscr
 	expect(errors).toEqual([]);
 });
 
-test("an ended store Agent can choose card or Wallet funding; store slots stay in the app", async ({
+test("an ended store Agent explains it cannot resubscribe; store slots stay in the app", async ({
 	page,
 }) => {
 	const errors = collectBrowserErrors(page);
@@ -215,14 +215,20 @@ test("an ended store Agent can choose card or Wallet funding; store slots stay i
 	await expect(page.locator('[data-slot="compute-subscription-card"]').first()).toContainText(
 		"Expired",
 	);
-	await controls.getByRole("button", { name: "Choose a subscription" }).click();
+	await expect(
+		page.getByText("Starting a new subscription for an existing agent isn’t available yet.", {
+			exact: true,
+		}),
+	).toBeVisible();
+	await expect(controls.getByRole("button", { name: "Choose a subscription" })).toHaveCount(0);
 
-	const sourceDialog = page.getByRole("dialog", { name: "Choose a paid subscription" });
-	await expect(sourceDialog).toBeVisible();
-	await expect(sourceDialog).toContainText("Available in the iforge app");
-	await expect(sourceDialog).toContainText("Google Play");
-	await expect(sourceDialog.getByRole("button", { name: /^Basic\b/ })).toHaveCount(0);
-	await expect(sourceDialog.getByRole("button", { name: /^Performance\b/ })).toBeEnabled();
-	await expect(sourceDialog.getByRole("button", { name: /^New paid subscription/ })).toBeEnabled();
+	// A new agent can use a free card slot or a new subscription, never the store's slot.
+	await page.goto("/deploy");
+	const wizard = page.locator("main");
+	await expect(wizard).toContainText("Available in the iforge app");
+	await expect(wizard).toContainText("Google Play");
+	await expect(wizard.getByRole("button", { name: /^Basic\b/ })).toHaveCount(0);
+	await expect(wizard.getByRole("button", { name: /^Performance\b/ })).toBeEnabled();
+	await expect(wizard.getByRole("button", { name: /^New paid subscription/ })).toBeEnabled();
 	expect(errors).toEqual([]);
 });

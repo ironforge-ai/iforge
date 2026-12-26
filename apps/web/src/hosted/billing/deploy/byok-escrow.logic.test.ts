@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
 	BYOK_PROVIDER_IDS,
 	byokAvailabilityIssue,
+	byokKeySource,
 	byokProviderId,
 	byokSubmitBlockingReason,
 	EscrowStopped,
@@ -11,6 +12,8 @@ import {
 	needsProviderKey,
 	newDeployRequestId,
 	providerKeyEscrowBody,
+	savedKeyEscrowBody,
+	typedKeyProblem,
 	withDeployRequestId,
 	withEscrowFirst,
 } from "@/hosted/billing/deploy/byok-escrow.logic";
@@ -146,6 +149,93 @@ describe("needsProviderKey", () => {
 	});
 });
 
+describe("byokKeySource: a saved key is used without asking again (D-05)", () => {
+	const source = (selected: AiProvider, hosted = true) =>
+		byokKeySource(
+			{
+				bindingMode: "configured",
+				primaryProviderChoice: selected.provider_id,
+				providers: [selected],
+			},
+			hosted,
+		);
+
+	test("is saved for a native provider whose key iforge stores", () => {
+		expect(source(provider({}))).toBe("saved");
+		expect(source(provider({ native_provider: "openrouter", type: "openrouter" }))).toBe("saved");
+		expect(
+			source(provider({ auth: { type: "api_key", source: "managed", profile: "default" } })),
+		).toBe("saved");
+	});
+
+	test("is typed for a supported provider with no key the server can read", () => {
+		expect(source(provider({ auth: { type: "api_key", source: "env", ref: "env:KEY" } }))).toBe(
+			"typed",
+		);
+		expect(source(provider({ auth: { type: "api_key", source: "vault", ref: "v/key" } }))).toBe(
+			"typed",
+		);
+		expect(source(provider({ auth: { type: "secret_ref", ref: "env:KEY" } }))).toBe("typed");
+		// The server reads the default profile only.
+		expect(
+			source(provider({ auth: { type: "api_key", source: "managed", profile: "work" } })),
+		).toBe("typed");
+	});
+
+	test("is null when no key is placed at all", () => {
+		expect(source(provider({}), false)).toBeNull();
+		expect(source(provider({ native_provider: "gemini", type: "gemini" }))).toBeNull();
+		expect(source(provider({ configuration_mode: "custom" }))).toBeNull();
+		for (const selection of [
+			{ bindingMode: "configured", primaryProviderChoice: MANAGED_AI_CHOICE },
+			{ bindingMode: "unmanaged", primaryProviderChoice: "openai-main" },
+		] as const) {
+			expect(byokKeySource({ ...selection, providers: [provider({})] }, true)).toBeNull();
+		}
+	});
+});
+
+describe("savedKeyEscrowBody", () => {
+	test("names the saved provider and the model, and holds no key", () => {
+		const body = savedKeyEscrowBody({ savedProviderId: "openai-main", model: " gpt-x " });
+		expect(body).toEqual({ saved_provider_id: "openai-main", model: "gpt-x" });
+		expect(body).not.toHaveProperty("api_key");
+		expect(body).not.toHaveProperty("provider_id");
+	});
+});
+
+describe("typedKeyProblem (HAG-05)", () => {
+	test("an OpenRouter key without its prefix is named", () => {
+		expect(typedKeyProblem("openrouter", "sk-or-12345678901234")).toBe(
+			"OpenRouter keys start with sk-or-v1-. Copy the whole key.",
+		);
+	});
+
+	test("a key with a space or an odd character is named", () => {
+		const sentence = "The key has a space or a strange character. Copy it again.";
+		expect(typedKeyProblem("openai", "sk-abc def12345")).toBe(sentence);
+		expect(typedKeyProblem("anthropic", "sk-ant-\u201cquoted1234")).toBe(sentence);
+		expect(typedKeyProblem("openrouter", "sk-or-v1-abcd\nefgh1234")).toBe(sentence);
+	});
+
+	test("a key too short to be whole is named", () => {
+		const sentence = "The key looks cut off. Copy the whole key.";
+		expect(typedKeyProblem("openrouter", "sk-or-v1-abc")).toBe(sentence);
+		expect(typedKeyProblem("openai", "sk-12")).toBe(sentence);
+		expect(typedKeyProblem("anthropic", "")).toBe(sentence);
+	});
+
+	test("a good key has none, and only OpenRouter has a prefix rule", () => {
+		expect(typedKeyProblem("openrouter", "  sk-or-v1-abcdefgh  ")).toBeNull();
+		expect(typedKeyProblem("openai", "anything-12345")).toBeNull();
+		expect(typedKeyProblem("anthropic", "anything-12345")).toBeNull();
+	});
+
+	test("never quotes the key", () => {
+		expect(typedKeyProblem("openrouter", "sk-SENTINEL-wrong-shape")).not.toContain("SENTINEL");
+	});
+});
+
 const SENTINEL = "sk-ant-SENTINEL-never-leaves-the-escrow";
 
 describe("byokAvailabilityIssue (user decision 1: unsupported providers render unavailable)", () => {
@@ -178,19 +268,39 @@ describe("key and model gating", () => {
 		expect(isProviderKeyUsable("k".repeat(513))).toBe(false);
 	});
 
-	test("the blocking reason names the missing model, then the missing key", () => {
-		const none = { needsKey: false, model: "", keyUsable: false };
+	test("the blocking reason names the missing model, then the missing typed key", () => {
+		const none = { keySource: null, model: "", keyUsable: false };
 		expect(byokSubmitBlockingReason(none)).toBeNull();
-		expect(byokSubmitBlockingReason({ needsKey: true, model: "  ", keyUsable: false })).toBe(
+		expect(byokSubmitBlockingReason({ keySource: "typed", model: "  ", keyUsable: false })).toBe(
 			"Enter a model for this agent.",
 		);
-		expect(byokSubmitBlockingReason({ needsKey: true, model: "m", keyUsable: false })).toBe(
+		expect(byokSubmitBlockingReason({ keySource: "typed", model: "m", keyUsable: false })).toBe(
 			"Enter your API key for this agent.",
 		);
-		expect(byokSubmitBlockingReason({ needsKey: true, model: "m", keyUsable: true })).toBeNull();
 		expect(
-			byokSubmitBlockingReason({ needsKey: true, model: "m".repeat(301), keyUsable: true }),
+			byokSubmitBlockingReason({ keySource: "typed", model: "m", keyUsable: true }),
+		).toBeNull();
+		expect(
+			byokSubmitBlockingReason({ keySource: "typed", model: "m".repeat(301), keyUsable: true }),
 		).toBe("Enter a model for this agent.");
+		// A key that is there but wrong is named as in its field, not as missing.
+		expect(
+			byokSubmitBlockingReason({
+				keySource: "typed",
+				model: "m",
+				keyUsable: false,
+				keyProblem: "The key looks cut off. Copy the whole key.",
+			}),
+		).toBe("The key looks cut off. Copy the whole key.");
+	});
+
+	test("a saved key asks for the model and never for a key", () => {
+		expect(byokSubmitBlockingReason({ keySource: "saved", model: "", keyUsable: false })).toBe(
+			"Enter a model for this agent.",
+		);
+		expect(
+			byokSubmitBlockingReason({ keySource: "saved", model: "m", keyUsable: false }),
+		).toBeNull();
 	});
 });
 
@@ -245,23 +355,38 @@ describe("the escrow body sends the selected model (06.4.3-08 follow-up)", () =>
 
 describe("escrowOutcome", () => {
 	test("routes the problem code to the wizard's reaction", () => {
-		expect(escrowOutcome({ code: "deploy_request_already_accepted", status: 409 })).toBe(
+		const typed = (error: unknown) => escrowOutcome(error, "typed");
+		expect(typed({ code: "deploy_request_already_accepted", status: 409 })).toBe(
 			"already_accepted",
 		);
-		expect(escrowOutcome({ code: "ai_provider_unsupported", status: 422 })).toBe("unsupported");
-		expect(escrowOutcome({ code: "invalid_deploy_request_id", status: 422 })).toBe("failed");
-		expect(escrowOutcome({ code: null, status: 502 })).toBe("failed");
-		expect(escrowOutcome(new Error("offline"))).toBe("failed");
-		expect(escrowOutcome("nope")).toBe("failed");
+		expect(typed({ code: "ai_provider_unsupported", status: 422 })).toBe("unsupported");
+		expect(typed({ code: "invalid_deploy_request_id", status: 422 })).toBe("failed");
+		// The server's own check of a typed key: paste it again.
+		expect(typed({ code: "provider_key_invalid", status: 422 })).toBe("failed");
+		expect(typed({ code: null, status: 502 })).toBe("failed");
+		expect(typed(new Error("offline"))).toBe("failed");
+		expect(typed("nope")).toBe("failed");
+	});
+
+	test("a saved key that cannot be used or read says so, never to paste it", () => {
+		const saved = (code: string | null) => escrowOutcome({ code }, "saved");
+		expect(saved("saved_key_missing")).toBe("saved_key_unusable");
+		expect(saved("provider_key_invalid")).toBe("saved_key_unusable");
+		expect(saved("saved_key_unavailable")).toBe("saved_key_unavailable");
+		expect(saved(null)).toBe("saved_key_unavailable");
+		expect(escrowOutcome(new Error("offline"), "saved")).toBe("saved_key_unavailable");
+		expect(saved("deploy_request_already_accepted")).toBe("already_accepted");
+		expect(saved("ai_provider_unsupported")).toBe("unsupported");
 	});
 });
 
 describe("withEscrowFirst", () => {
-	function spies(escrow: () => Promise<void>) {
+	function spies(escrow: () => Promise<void>, source: "saved" | "typed" = "typed") {
 		const calls: string[] = [];
 		return {
 			calls,
 			steps: {
+				source,
 				escrow: async () => {
 					calls.push("escrow");
 					await escrow();
@@ -290,6 +415,15 @@ describe("withEscrowFirst", () => {
 		const error = await withEscrowFirst(steps).catch((e: unknown) => e);
 		expect(error).toBeInstanceOf(EscrowStopped);
 		expect((error as EscrowStopped).outcome).toBe("unsupported");
+		expect(calls).toEqual(["escrow", "clear"]);
+	});
+
+	test("a refused saved key stops before anything starts", async () => {
+		const { calls, steps } = spies(async () => {
+			throw Object.assign(new Error("missing"), { code: "saved_key_missing", status: 409 });
+		}, "saved");
+		const error = await withEscrowFirst(steps).catch((e: unknown) => e);
+		expect((error as EscrowStopped).outcome).toBe("saved_key_unusable");
 		expect(calls).toEqual(["escrow", "clear"]);
 	});
 
@@ -331,6 +465,7 @@ describe("withEscrowFirst", () => {
 		const calls: string[] = [];
 		await expect(
 			withEscrowFirst({
+				source: "typed",
 				escrow: async () => {
 					calls.push("escrow");
 				},
@@ -356,6 +491,14 @@ describe("escrowFailureToast", () => {
 		expect(escrowFailureToast("failed")).toEqual({
 			title: "Couldn’t secure your API key",
 			description: "Paste it again and retry. Nothing was charged.",
+		});
+		expect(escrowFailureToast("saved_key_unusable")).toEqual({
+			title: "Your saved key can’t be used",
+			description: "Save the key again under AI Providers, then deploy. Nothing was charged.",
+		});
+		expect(escrowFailureToast("saved_key_unavailable")).toEqual({
+			title: "Couldn’t read your saved key",
+			description: "Try again in a minute. Nothing was charged.",
 		});
 	});
 });

@@ -31,6 +31,7 @@ import {
 	railHostedEnvironmentId,
 	runningMissingProjectionDeployment,
 	stubHostedApi,
+	useHttpsDeployApi,
 	userProvider,
 } from "./support/hosted-api-stub";
 
@@ -269,15 +270,15 @@ test("runtime readiness keeps launch closed across generation and credential rac
 
 test("Help opens Chatwoot live chat", async ({ page }) => {
 	await page.addInitScript(() => {
-		window.__chatwootToggleCalls = 0;
+		window.__chatwootToggles = [];
 		window.$chatwoot = {
 			hasLoaded: true,
 			darkMode: "light",
 			setColorScheme: () => {},
 			setUser: () => {},
 			reset: () => {},
-			toggle: () => {
-				window.__chatwootToggleCalls = (window.__chatwootToggleCalls ?? 0) + 1;
+			toggle: (state) => {
+				window.__chatwootToggles?.push(state);
 			},
 			toggleBubbleVisibility: () => {},
 			setConversationCustomAttributes: () => {},
@@ -293,7 +294,8 @@ test("Help opens Chatwoot live chat", async ({ page }) => {
 	const liveChat = page.getByRole("menuitem", { name: "Live chat" });
 	await expect(liveChat).toBeVisible();
 	await liveChat.click();
-	await expect.poll(() => page.evaluate(() => window.__chatwootToggleCalls)).toBe(1);
+	// The dashboard first closes a widget whose visitor is not identified; the click opens it once.
+	await expect.poll(() => page.evaluate(() => window.__chatwootToggles)).toEqual(["close", "open"]);
 });
 
 test("hosted agent overview uses the modular hierarchy", async ({ page }) => {
@@ -766,9 +768,8 @@ test("a withdrawn dashboard is explained while the agent keeps running", async (
 });
 
 for (const kind of ["native", "custom"] as const) {
-	test(`${kind} provider creation stays in context and binds without choosing a model`, async ({
-		page,
-	}) => {
+	const binding = kind === "native" ? "asks for its model" : "binds without choosing a model";
+	test(`${kind} provider creation stays in context and ${binding}`, async ({ page }) => {
 		const providerAcceptRequests: string[] = [];
 		const updateDeploymentRequests: Array<{
 			body: string;
@@ -841,13 +842,20 @@ for (const kind of ["native", "custom"] as const) {
 		await expect(page.getByText("Add, validate, or remove providers on")).toHaveCount(0);
 		await expect(page.getByTestId("managed-model-controls")).toHaveCount(0);
 		expect(updateDeploymentRequests).toEqual([]);
-		await page.locator("main").getByRole("button", { name: "Save changes" }).click();
+		const saveChanges = page.locator("main").getByRole("button", { name: "Save changes" });
+		// iforge gives a key the owner brings to the agent itself, so it has to know the model.
+		if (kind === "native") {
+			await expect(page.getByText(`Enter a model for ${providerName}.`)).toBeVisible();
+			await expect(saveChanges).toBeDisabled();
+			await page.getByLabel("Model for this agent").fill("gpt-4o-mini");
+		}
+		await saveChanges.click();
 		await expect.poll(() => updateDeploymentRequests.length).toBe(1);
 		expect(JSON.parse(updateDeploymentRequests[0]?.body ?? "{}")).toMatchObject({
 			ai_provider_auth_kind: "api_key",
 			ai_provider_id: providerId,
 			provider_ids: [providerId],
-			primary_model: null,
+			primary_model: kind === "native" ? { provider_id: providerId, model: "gpt-4o-mini" } : null,
 		});
 	});
 }
@@ -976,7 +984,9 @@ for (const runtime of ["hermes", "openclaw"] as const) {
 			config_info: { ...railHostedDeployment.config_info, runtime },
 		};
 		const credentialRequests: string[] = [];
+		const hermesSessionRequests: { path: string; ifMatch: string | null }[] = [];
 		const sessionsPage = hostedOverviewSessionsPage(3, runtime);
+		if (runtime === "hermes") await useHttpsDeployApi(page);
 		await stubHostedApi(page, {
 			deployments: [deployment],
 			cloudAgents: [{ ...railHostedCloudAgent, agent_type: runtime }],
@@ -984,24 +994,16 @@ for (const runtime of ["hermes", "openclaw"] as const) {
 			agentResourceFixtures: true,
 			sessionsPage,
 			runtimeUiRedemptionRequests: credentialRequests,
-			runtimeUiRedemptionResponses: Array.from({ length: runtime === "openclaw" ? 6 : 1 }, () => ({
+			hermesSessionRequests,
+			runtimeUiRedemptionResponses: Array.from({ length: runtime === "openclaw" ? 6 : 0 }, () => ({
 				status: 200,
 				body: {
 					runtime,
 					url: endpoint,
 					deployment_resource_version: `rv_${deployment.id}`,
-					...(runtime === "hermes"
-						? {
-								auth_mode: "oidc",
-								browser_session_url:
-									"https://api.example.test/v2/deployments/hdep_fixture/hermes-oidc/session",
-								access_revision: 1,
-							}
-						: {
-								auth_mode: "openclaw_token",
-								token: "test-token",
-								handoff_url: `${endpoint}#token=test-token`,
-							}),
+					auth_mode: "openclaw_token",
+					token: "test-token",
+					handoff_url: `${endpoint}#token=test-token`,
 				},
 			})),
 		});
@@ -1063,25 +1065,33 @@ for (const runtime of ["hermes", "openclaw"] as const) {
 		await page.getByRole("link", { name: "Chat on the web", exact: true }).click();
 		await expect(page).toHaveURL(`/agents/${railHostedEnvironmentId}/console`);
 		await expect(page.locator('[data-slot="breadcrumb-page"]').last()).toHaveText(label);
-		const target = runtime === "hermes" ? `${endpoint}chat` : `${endpoint}#token=test-token`;
+		// Hermes starts its own sign-in, which the primed browser session completes without a prompt.
+		const target =
+			runtime === "hermes"
+				? `${endpoint}auth/login?provider=self-hosted&next=%2Fchat`
+				: `${endpoint}#token=test-token`;
 		await expect(page.locator(`iframe[title="${label}"]`)).toHaveAttribute("src", target);
-		if (runtime === "hermes") {
-			const frame = await page.locator('iframe[title="Hermes Dashboard"]').elementHandle();
-			if (!frame) throw new Error("Hermes Dashboard should already be mounted.");
-			await page.getByRole("button", { name: "Access Hermes Dashboard", exact: true }).click();
-			await expect(page.getByRole("dialog").getByText("admin", { exact: true })).toBeVisible();
-			expect(await frame.evaluate((element) => element.isConnected)).toBe(true);
-			await frame.dispose();
-		}
-		expect(credentialRequests).toHaveLength(runtime === "openclaw" ? 6 : 1);
+		const frame = await page.locator(`iframe[title="${label}"]`).elementHandle();
+		if (!frame) throw new Error(`${label} should already be mounted.`);
+		// Hermes signs in with the browser session alone: started when the dashboard opens, with no password to show.
+		expect(credentialRequests).toHaveLength(runtime === "openclaw" ? 6 : 0);
+		expect(hermesSessionRequests).toEqual(
+			Array(runtime === "hermes" ? 1 : 0).fill({
+				path: `/v2/deployments/${deployment.id}/hermes-oidc/session`,
+				ifMatch: `"rv_${deployment.id}"`,
+			}),
+		);
+		await expect(page.getByRole("button", { name: /^Access / })).toHaveCount(0);
 		const popupPromise = context.waitForEvent("page");
 		await page
 			.getByRole("button", { name: `Open ${label} in new window`, exact: true })
 			.last()
 			.click();
 		const popup = await popupPromise;
-		await expect(popup).toHaveURL(target);
+		await expect(popup).toHaveURL(runtime === "hermes" ? `${endpoint}chat` : target);
 		await popup.close();
+		expect(await frame.evaluate((element) => element.isConnected)).toBe(true);
+		await frame.dispose();
 	});
 }
 

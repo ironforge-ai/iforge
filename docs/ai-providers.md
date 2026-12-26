@@ -127,6 +127,21 @@ do not. A local catalog may contain several providers, and projection helpers
 may model several target entries. Those facts do not widen a Core Hosted
 runtime binding beyond one selected provider.
 
+## API Key Shape
+
+Every route that saves a typed key (`accept`, a `PATCH` with a `credential`, and
+`auth/api-key`) refuses a mistyped one with `422` `provider_key_invalid` and
+writes nothing. For a first-party endpoint, space around the key is dropped and
+the rest must be one unbroken run of visible ASCII. An OpenRouter key must also
+start with `sk-or-v1-` and have at least 8 more characters; the prefix is
+`api_key_prefix` in
+[`native-ai-providers.json`](../packages/shared/src/native-ai-providers.json),
+which the web reads through `nativeApiKeyProblem`. A custom base URL has no
+rule, and no provider is called to check a key. `POST /v1/ai-providers` takes no
+key value.
+
+Done: `scripts/test.sh backend tests/test_ai_provider_key_shape.py` passes.
+
 ## Local Catalog Commands
 
 Add and validate an env-backed provider:

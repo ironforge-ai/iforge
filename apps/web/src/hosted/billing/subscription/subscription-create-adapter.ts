@@ -19,13 +19,14 @@ import type {
 import type { WalletDebitSummary } from "@/hosted/billing/wallet/wallet-debit-summary";
 
 export {
-	existingSubscriptionCreateSelection,
+	deployReadySubscriptions,
 	isWebSelectableSubscription,
 	resolveSubscriptionSource,
 	type SubscriptionBillingTermMonths,
 	type SubscriptionCreateSelection,
 	type SubscriptionFundingSource,
 	type SubscriptionSource,
+	settleDefaultSubscriptionSource,
 	supportedBillingTerm,
 } from "@iforge/shared/view";
 

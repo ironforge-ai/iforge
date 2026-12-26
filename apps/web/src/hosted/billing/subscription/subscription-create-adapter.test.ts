@@ -6,9 +6,11 @@ import type {
 	ReusableSubscription,
 } from "@/hosted/billing/contracts";
 import {
-	existingSubscriptionCreateSelection,
+	deployReadySubscriptions,
 	resolveSubscriptionSource,
 	type SubscriptionCreateRequestView,
+	type SubscriptionSource,
+	settleDefaultSubscriptionSource,
 	subscriptionCreateOutcome,
 	subscriptionCreateQuoteRequest,
 	subscriptionCreateQuoteView,
@@ -262,18 +264,12 @@ describe("store reusable subscriptions", () => {
 		price_cents: null,
 	};
 
-	test("are never Web checkout selections and do not block the new-subscription default", () => {
-		expect(existingSubscriptionCreateSelection(storeSubscription)).toBeNull();
-		expect(existingSubscriptionCreateSelection(cardSubscription)).toEqual({
-			planSlug: "compute_basic",
-			billingTermMonths: 1,
-			fundingSource: "stripe",
-		});
+	test("are never the default and do not block the new-subscription default", () => {
 		expect(
 			resolveSubscriptionSource({
 				includedAvailable: false,
 				reusableSubscriptions: [storeSubscription],
-				selected: { mode: "existing", subscriptionId: storeSubscription.subscription_id },
+				selected: null,
 			}),
 		).toEqual({ mode: "new" });
 		expect(
@@ -282,6 +278,103 @@ describe("store reusable subscriptions", () => {
 				reusableSubscriptions: [storeSubscription, cardSubscription],
 				selected: null,
 			}),
-		).toBeNull();
+		).toEqual({ mode: "existing", subscriptionId: "csub_card" });
+	});
+});
+
+describe("the subscription a new agent starts on", () => {
+	const basic: ReusableSubscription = {
+		subscription_id: "csub_basic",
+		plan_slug: "compute_basic",
+		billing_term_months: 1,
+		funding_source: "wallet",
+		status: "active",
+		currency: "usd",
+		price_cents: 1_000,
+		current_period_end: "2026-11-07T00:00:00Z",
+		entitled_until: "2026-11-07T00:00:00Z",
+		cancel_at_period_end: false,
+	};
+	const performance: ReusableSubscription = {
+		...basic,
+		subscription_id: "csub_performance",
+		plan_slug: "compute_performance",
+		current_period_end: "2027-03-07T00:00:00Z",
+		entitled_until: "2027-03-07T00:00:00Z",
+	};
+	const canceling = { status: "canceling", cancel_at_period_end: true } as const;
+	const resolve = (
+		reusableSubscriptions: ReusableSubscription[] | undefined,
+		selected: SubscriptionSource | null = null,
+	) => resolveSubscriptionSource({ includedAvailable: false, reusableSubscriptions, selected });
+	const existing = (subscriptionId: string): SubscriptionSource => ({
+		mode: "existing",
+		subscriptionId,
+	});
+
+	test("is the one already paid furthest into the future, whatever the list order", () => {
+		expect(resolve([basic])).toEqual(existing("csub_basic"));
+		expect(resolve([basic, performance])).toEqual(existing("csub_performance"));
+		expect(resolve([performance, basic])).toEqual(existing("csub_performance"));
+		expect(resolve([{ ...basic, status: "trialing" }])).toEqual(existing("csub_basic"));
+		// Paid equally far: Basic, the form's own default plan.
+		const tied = { ...performance, entitled_until: basic.entitled_until };
+		expect(resolve([tied, basic])).toEqual(existing("csub_basic"));
+	});
+
+	// The hosted create names a plan, not a subscription: it spends the plan's oldest free one,
+	// and the list is newest first.
+	test("is, within a plan, the one the hosted create will spend", () => {
+		const newer = {
+			...basic,
+			subscription_id: "csub_newer",
+			entitled_until: "2027-10-07T00:00:00Z",
+		};
+		expect(deployReadySubscriptions([newer, performance, basic])).toEqual([performance, basic]);
+		expect(resolve([newer, basic])).toEqual(existing("csub_basic"));
+		expect(resolve([newer, basic], existing("csub_newer"))).toBeNull();
+	});
+
+	test("is never one that is ending or past due, and neither buys a new one unasked", () => {
+		for (const problem of [
+			canceling,
+			{ status: "active", cancel_at_period_end: true } as const,
+			{ status: "past_due" } as const,
+		]) {
+			expect(resolve([{ ...performance, ...problem }, basic])).toEqual(existing("csub_basic"));
+			expect(resolve([{ ...basic, ...problem }])).toBeNull();
+		}
+		// An ending one can still be chosen; a past-due one pays for no new agent.
+		expect(resolve([{ ...basic, ...canceling }], existing("csub_basic"))).toEqual(
+			existing("csub_basic"),
+		);
+		expect(resolve([{ ...basic, status: "past_due" }], existing("csub_basic"))).toBeNull();
+	});
+
+	test("the owner's choice outlives a refetch and is never swapped for another", () => {
+		expect(resolve([performance, basic], existing("csub_basic"))).toEqual(existing("csub_basic"));
+		expect(resolve([performance, basic], { mode: "new" })).toEqual({ mode: "new" });
+		expect(resolve(undefined, existing("csub_basic"))).toEqual(existing("csub_basic"));
+		// Gone: choose again, not another subscription and not a purchase.
+		expect(resolve([performance], existing("csub_basic"))).toBeNull();
+		expect(resolve([], existing("csub_basic"))).toBeNull();
+	});
+
+	test("a default subscription already shown is not swapped by a refetch either", () => {
+		const settle = (
+			current: SubscriptionSource | null,
+			reusableSubscriptions: ReusableSubscription[] | undefined,
+		) =>
+			settleDefaultSubscriptionSource(current, {
+				includedAvailable: false,
+				reusableSubscriptions,
+			});
+		expect(settle(null, undefined)).toBeNull();
+		expect(settle(null, [basic])).toEqual(existing("csub_basic"));
+		expect(settle(existing("csub_basic"), [performance])).toEqual(existing("csub_basic"));
+		expect(settle(existing("csub_basic"), [])).toEqual(existing("csub_basic"));
+		expect(settle({ mode: "new" }, undefined)).toEqual({ mode: "new" });
+		// Only the default purchase gives way, and only to something already paid for.
+		expect(settle({ mode: "new" }, [basic])).toEqual(existing("csub_basic"));
 	});
 });

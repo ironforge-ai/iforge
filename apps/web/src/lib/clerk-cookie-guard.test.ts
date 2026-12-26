@@ -35,6 +35,16 @@ describe("duplicatedClerkCookies", () => {
 		]);
 	});
 
+	test("a suffix is base64url: it can hold a hyphen or an underscore", () => {
+		for (const suffix of ["-bC1dE2f", "aB-1cD2e", "_b_1cD2-"]) {
+			const session = `__session_${suffix}`;
+			const clientUat = `__client_uat_${suffix}`;
+			expect(
+				duplicatedClerkCookies(`${session}=a; ${session}=b; ${clientUat}=1; ${clientUat}=2`),
+			).toEqual({ hostOnly: [session], clientUat: [clientUat] });
+		}
+	});
+
 	test("different names are not duplicates", () => {
 		expect(duplicatedClerkCookies("__session=a; __session_AbC1=b")).toEqual({
 			hostOnly: [],

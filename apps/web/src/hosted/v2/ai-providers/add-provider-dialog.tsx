@@ -4,6 +4,7 @@ import { nativeAiProvider } from "@iforge/shared";
 import { providerDialogClasses as dialogStyles } from "@iforge/shared/ui";
 import { providerFieldsFormCopy as copy } from "@iforge/shared/view";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, CircleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -19,10 +20,18 @@ import {
 } from "@/components/ui/dialog";
 import { Spinner } from "@/components/ui/spinner";
 import { useDialogExitLifecycle } from "@/components/ui/use-dialog-exit-lifecycle";
+import {
+	invalidateDeploymentSnapshots,
+	projectAcceptedDeploymentTransition,
+} from "@/hosted/agents/deployment-hooks";
+import { isDeployApiConfigured, useBillingClient } from "@/hosted/billing/billing-client";
+import type { HostedDeployment } from "@/hosted/billing/contracts";
+import { useHostedDeployments } from "@/hosted/billing/hooks";
 import { newIdempotencyKey } from "@/hosted/billing/idempotency";
 import { useActionLock } from "@/hosted/billing/use-action-lock";
 import {
 	type AuthMethod,
+	apiKeyProblemText,
 	authFor,
 	connectionProviderPatch,
 	customProviderRuntimeEnv,
@@ -39,6 +48,13 @@ import {
 	usePatchProvider,
 	useUpdateConnectionProvider,
 } from "@/hosted/v2/ai-providers/ai-providers-hooks";
+import {
+	agentsUsingProvider,
+	beforeSaveNotice,
+	type KeyNotify,
+	providerIdToApply,
+	sendSavedKeyToAgents,
+} from "@/hosted/v2/ai-providers/apply-saved-key";
 import { codexProviderBody } from "@/hosted/v2/ai-providers/codex-oauth";
 import {
 	type ProviderChoice,
@@ -63,8 +79,44 @@ import {
 	type OAuthSession,
 	useProviderOAuthDeviceFlow,
 } from "@/hosted/v2/ai-providers/use-provider-oauth-device-flow";
+import { IS_HOSTED } from "@/lib/hosted";
 
 type DialogStep = "choose" | "configure";
+
+/** One toast that follows a saved key to the agents. An outcome to act on stays until closed. */
+function keyToast(): KeyNotify {
+	const id = newIdempotencyKey("ai-key-toast");
+	const stays = { id, duration: Number.POSITIVE_INFINITY, closeButton: true };
+	return {
+		loading: (title, description) => toast.loading(title, { id, description }),
+		success: (title, description) =>
+			toast.success(title, { id, description, duration: 10_000, closeButton: true }),
+		warning: (title, description) => toast.warning(title, { ...stays, description }),
+		error: (title, description) => toast.error(title, { ...stays, description }),
+	};
+}
+
+// The dialog closes at once; this goes on behind it.
+function useSendSavedKey() {
+	const client = useBillingClient();
+	const qc = useQueryClient();
+	const list = () => {
+		const listed = client.listDeployments();
+		// Read again later if it failed; nothing to report yet.
+		listed.catch(() => {});
+		return listed;
+	};
+	const send = (providerId: string, listed?: Promise<HostedDeployment[]>) => {
+		void sendSavedKeyToAgents({
+			client,
+			providerId,
+			listed,
+			notify: keyToast(),
+			onAccepted: (accepted) => projectAcceptedDeploymentTransition(qc, accepted),
+		}).finally(() => invalidateDeploymentSnapshots(qc));
+	};
+	return { list, send };
+}
 
 interface AcceptAttempt {
 	fingerprint: string;
@@ -87,6 +139,7 @@ export function AddProviderDialog({
 	const acceptProvider = useAcceptProvider();
 	const patchProvider = usePatchProvider();
 	const updateConnection = useUpdateConnectionProvider();
+	const savedKey = useSendSavedKey();
 	const oauthDeviceStart = useOAuthDeviceStart();
 	const oauthDevicePoll = useOAuthDevicePoll();
 	const pollDeviceOAuth = oauthDevicePoll.execute;
@@ -154,9 +207,23 @@ export function AddProviderDialog({
 				form.apiMode !== nativeRoute.api_mode));
 	const providerListReady = providerListAllowsSubmit(isEdit, providers.data !== undefined);
 	const savedCredentialAvailable = editing != null && editing.auth.type !== "none";
+	const keyProblem =
+		form.authMethod === "api_key"
+			? apiKeyProblemText({
+					nativeProvider: nativeConnection ? nativeRoute.id : null,
+					apiKey: form.apiKey,
+				})
+			: null;
+	const hostedAgents = IS_HOSTED && isDeployApiConfigured();
+	const deployments = useHostedDeployments({ enabled: open && Boolean(editing) && hostedAgents });
+	const keyNotice =
+		editing && form.apiKey.trim() && !keyProblem
+			? beforeSaveNotice(agentsUsingProvider(deployments.data ?? [], editing.provider_id))
+			: null;
 	const customNameProvided =
 		meta.custom !== true || selectedPreset !== null || Boolean(form.label.trim());
 	const canSubmit =
+		!keyProblem &&
 		providerListReady &&
 		(form.configurationMode !== "native" || nativeRoute !== undefined) &&
 		Boolean(providerId) &&
@@ -400,6 +467,8 @@ export function AddProviderDialog({
 					credential: { type: "api_key", value: replacementKey },
 					replace: true,
 				} satisfies AiProviderAcceptRequest;
+				// Started with the save, so the changes can go out the moment it is done.
+				const listed = hostedAgents ? savedKey.list() : undefined;
 				const result = await acceptProvider
 					.execute({
 						body,
@@ -407,7 +476,14 @@ export function AddProviderDialog({
 					})
 					.catch(() => null);
 				if (result?.status !== "ready") return;
-				toast.success("Provider updated");
+				const providerToApply = providerIdToApply({
+					replacedKey: true,
+					provider: result.provider,
+					hosted: hostedAgents,
+				});
+				// With agents to reach, what is said waits for them.
+				if (providerToApply) savedKey.send(providerToApply, listed);
+				else toast.success("Provider updated");
 
 				requestClose(false);
 				return;
@@ -594,9 +670,11 @@ export function AddProviderDialog({
 
 									updateForm(value);
 								}}
+								apiKeyProblem={keyProblem}
 								onReconnectOAuth={() => void runAction(beginReconnectOAuth)}
 								startingOAuth={oauthDeviceStart.isPending}
 							/>
+							{keyNotice ? <p className="text-sm text-muted-foreground">{keyNotice}</p> : null}
 						</div>
 					)}
 				</div>

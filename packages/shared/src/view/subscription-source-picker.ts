@@ -15,6 +15,8 @@ export const subscriptionSourceCopy = {
 	includedDescription: "Use your included Basic entitlement.",
 	included: "Included",
 	dueNow: "$0 due now",
+	pastDue: "Payment is past due",
+	usedAfter: (plan: string) => `Used after your other ${plan} subscription`,
 	newTitle: "New paid subscription",
 	newDescription: "Choose a plan, billing term, and payment source.",
 	checking: "Checking compute availability…",

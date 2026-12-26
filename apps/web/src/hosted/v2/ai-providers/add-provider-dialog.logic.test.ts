@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+	apiKeyProblemText,
 	customProviderRuntimeEnv,
 	derivedProviderFields,
 	providerFormIdentity,
@@ -11,6 +12,7 @@ import {
 	providerPresetForSavedProvider,
 	providerPresetRegion,
 } from "@/hosted/v2/ai-providers/provider-presets";
+import { ApiError, normalizeApiError } from "@/lib/api-errors";
 
 function testPreset(id: string) {
 	const preset = providerPresetById(id);
@@ -227,5 +229,41 @@ describe("native provider form defaults", () => {
 			baseUrl: "",
 			apiMode: "openai_chat",
 		});
+	});
+});
+
+describe("apiKeyProblemText (06.5.11.1-14)", () => {
+	const openrouter = (apiKey: string) =>
+		apiKeyProblemText({ nativeProvider: "openrouter", apiKey });
+	const prefix = "OpenRouter keys start with sk-or-v1-. Copy the whole key and try again.";
+	const space = "This key has a space in it. Copy the whole key and try again.";
+
+	test("refuses an OpenRouter key of the wrong shape and accepts a good one", () => {
+		expect(openrouter("abc123")).toBe(prefix);
+		expect(openrouter("sk-or-v1-abc")).toBe(
+			"This key looks cut off. Copy the whole key and try again.",
+		);
+		expect(openrouter("sk-or-v1-fake-key-0000")).toBeNull();
+		expect(openrouter("  sk-or-v1-fake-key-0000  ")).toBeNull();
+	});
+
+	test("refuses a space or a strange character in any native provider's key", () => {
+		for (const nativeProvider of ["openrouter", "openai", "anthropic"]) {
+			expect(apiKeyProblemText({ nativeProvider, apiKey: "sk-fake key-0000" })).toBe(space);
+		}
+		expect(apiKeyProblemText({ nativeProvider: "openai", apiKey: "sk-fake\u2019key-0000" })).toBe(
+			"This key has a strange character in it. Copy the whole key and try again.",
+		);
+	});
+
+	test("says nothing of a custom base url or an empty field", () => {
+		expect(apiKeyProblemText({ nativeProvider: null, apiKey: "abc 123" })).toBeNull();
+		expect(openrouter("")).toBeNull();
+		expect(openrouter("   ")).toBeNull();
+	});
+
+	test("the API's refusal of the same key reads the same", () => {
+		const detail = JSON.stringify({ detail: { code: "provider_key_invalid", message: prefix } });
+		expect(normalizeApiError(new ApiError(422, detail, "provider_key_invalid"))).toBe(prefix);
 	});
 });

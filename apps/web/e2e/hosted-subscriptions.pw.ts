@@ -544,6 +544,9 @@ test("subscription cards preserve pagination and reveal loaded history", async (
 	await expect(endedCards.getByText("Schedule", { exact: true })).toHaveCount(0);
 	await expect(endedCards.getByText(/(Aug 12, 2025|Sep 11, 2099)/)).toHaveCount(0);
 	await expect(dialog.getByText("Start a new subscription from agent settings.")).toHaveCount(1);
+	await expect(
+		linkedEndedCard.getByRole("button", { name: "Open agent settings", exact: true }),
+	).toHaveAttribute("href", `/agents/${endedEnvironmentId}/settings#compute-plan-controls`);
 	await expectCardsFit(dialog);
 
 	const accountSettingsUrl = page.url();

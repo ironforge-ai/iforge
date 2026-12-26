@@ -24,13 +24,14 @@ RETIRED_KEY = "_".join(("clawdi", "system"))
 CURRENT_KEY = "iforge_system"
 
 
-def test_marker_migration_is_the_single_head_on_top_of_the_previous_head() -> None:
+def test_marker_migration_sits_on_top_of_the_previous_head_in_one_line() -> None:
     backend_dir = Path(__file__).parents[1]
     config = Config(str(backend_dir / "alembic.ini"))
     config.set_main_option("script_location", str(backend_dir / "alembic"))
     scripts = ScriptDirectory.from_config(config)
 
-    assert scripts.get_heads() == [REVISION]
+    [head] = scripts.get_heads()
+    assert REVISION in {revision.revision for revision in scripts.iterate_revisions(head, "base")}
     assert scripts.get_revision(REVISION).down_revision == PREVIOUS_HEAD_REVISION
 
 

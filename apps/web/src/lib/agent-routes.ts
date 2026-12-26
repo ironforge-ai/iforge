@@ -225,6 +225,17 @@ export function agentSectionHref(
 	return queryString ? `${path}?${queryString}` : path;
 }
 
+/** Fragment of the compute card in an agent's Settings, which says what its plan allows. */
+export const AGENT_COMPUTE_PLAN_HASH = "compute-plan-controls";
+
+/**
+ * The compute card itself. It carries no `settings` search value: that opens the account's Settings
+ * dialog on top of the card.
+ */
+export function agentComputePlanHref(agentId: string): string {
+	return `${agentSectionHref(agentId, "settings")}#${AGENT_COMPUTE_PLAN_HASH}`;
+}
+
 export function agentTerminalWindowHref(agentId: string): string {
 	return `/terminal/${encodeURIComponent(agentId)}`;
 }

@@ -14,10 +14,7 @@ async function clearFreeDeployments(request: APIRequestContext) {
 			.map((deployment) => request.delete(`${DEPLOY_API}/v2/deployments/${deployment.id}`)),
 	);
 }
-test("deploy wizard creates one selected runtime and renders mock status transitions", async ({
-	page,
-	request,
-}) => {
+test("deploy wizard buys one selected runtime and opens its agent", async ({ page, request }) => {
 	await clearFreeDeployments(request);
 	const errors = collectBrowserErrors(page);
 	await stubCloudApi(page);
@@ -57,6 +54,20 @@ test("deploy wizard creates one selected runtime and renders mock status transit
 			body: JSON.stringify({ items: [], has_more: false, next_cursor: null }),
 		});
 	});
+	// Read by the agent page after the deploy; the mock has no such endpoint either.
+	await page.route(`${DEPLOY_API}/v2/deployments/*/workspace-skills`, async (route) => {
+		const deploymentId = new URL(route.request().url()).pathname.split("/")[3];
+		await route.fulfill({
+			status: 200,
+			contentType: "application/json",
+			body: JSON.stringify({
+				deployment_id: deploymentId,
+				deployment_resource_version: "rv-workspace-skills",
+				manifest_generation: 1,
+				items: [],
+			}),
+		});
+	});
 
 	await page.goto("/deploy");
 	await expect(page.getByRole("heading", { name: "Deploy an Agent" })).toBeVisible();
@@ -71,10 +82,13 @@ test("deploy wizard creates one selected runtime and renders mock status transit
 		"aria-pressed",
 		"false",
 	);
-	const includedBasic = page.getByRole("button", { name: /Basic plan/ });
-	await expect(includedBasic).toBeVisible();
-	await includedBasic.click();
-	await expect(includedBasic).toHaveAttribute("aria-pressed", "true");
+	// The free Basic slot is withdrawn (FREE_TIER_OFFERED), so a first agent is a paid Basic one.
+	await expect(deployWizard.getByRole("button", { name: /^Basic / })).toHaveAttribute(
+		"aria-pressed",
+		"true",
+	);
+	await expect(page.getByRole("button", { name: /Basic plan/ })).toHaveCount(0);
+	await deployWizard.getByRole("button", { name: /^Wallet balance Paid upfront/ }).click();
 
 	const models = page.getByTestId("managed-model-controls");
 	await models.getByRole("button", { name: /^GPT-5.6 Sol/ }).click();
@@ -83,21 +97,27 @@ test("deploy wizard creates one selected runtime and renders mock status transit
 		"true",
 	);
 
-	const createdResponse = page.waitForResponse(
+	const checkoutResponse = page.waitForResponse(
 		(response) =>
-			response.url() === `${DEPLOY_API}/v2/deployments` && response.request().method() === "POST",
+			response.url() === `${DEPLOY_API}/v2/subscription/checkout` &&
+			response.request().method() === "POST",
 	);
-	await page.getByTestId("deploy-action-bar").getByRole("button", { name: "Deploy" }).click();
-	const createBody = (await createdResponse).request().postDataJSON() as { runtime?: string };
-	expect(createBody.runtime).toBe("openclaw");
-	expect(createBody).toMatchObject({
-		primary_model: { provider_id: "clawdi", model: "gpt-5.6-sol" },
+	await page.getByTestId("deploy-action-bar").getByRole("button", { name: "Pay & deploy" }).click();
+	expect((await checkoutResponse).request().postDataJSON()).toMatchObject({
+		funding_source: "wallet",
+		deploy_config: {
+			runtime: "openclaw",
+			primary_model: { provider_id: "clawdi", model: "gpt-5.6-sol" },
+		},
 	});
 
 	await expect(page).toHaveURL(
 		/\/agents\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
 	);
-	await expect(page.getByText("Starting").first()).toBeVisible();
+	// The mock activates a wallet checkout at once, so its agent is already running.
+	const compute = page.locator('[data-overview-status="compute"]');
+	await expect(compute).toContainText("Running");
+	await expect(compute).toContainText("Basic plan");
 
 	await page.goto("/deploy");
 	await expect(page.getByRole("heading", { name: "Deploy an Agent" })).toBeVisible();

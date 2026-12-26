@@ -51,7 +51,7 @@ import {
 	pendingPlanScheduleCopy,
 	resolvePerformancePlan,
 } from "@/hosted/billing/subscription/subscription-utils";
-import { agentSectionHref } from "@/lib/agent-routes";
+import { agentComputePlanHref, agentSectionHref } from "@/lib/agent-routes";
 import { useProductAccess } from "@/lib/product-access";
 import { shouldBlockQueryError } from "@/lib/query-state";
 
@@ -70,10 +70,7 @@ function subscriptionStartNewHref(
 	deployment: HostedDeployment | undefined,
 ): string | null {
 	if (subscription.is_orphan || !deployment) return null;
-	return agentSectionHref(deployment.agent_id, "settings", {
-		settings: "billing-plan",
-		subscription_action: "start_new",
-	});
+	return agentComputePlanHref(deployment.agent_id);
 }
 
 function subscriptionManagement(

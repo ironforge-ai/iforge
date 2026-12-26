@@ -17,6 +17,7 @@ on:
       - "config/runtime-image.json"
       - "docker/iforge-runtime-hermes.Dockerfile"
       - "config/runtime-image-hermes.json"
+      - "docker/runtime-plugins/**"
       - ".dockerignore"
       - "packages/shared/src/api/api.generated.ts"
       - "package.json"
@@ -51,6 +52,7 @@ on:
       - "config/runtime-image.json"
       - "docker/iforge-runtime-hermes.Dockerfile"
       - "config/runtime-image-hermes.json"
+      - "docker/runtime-plugins/**"
       - ".dockerignore"
       - "packages/shared/src/api/api.generated.ts"
       - "package.json"
@@ -103,6 +105,7 @@ jobs:
               - "config/runtime-image.json"
               - "docker/iforge-runtime-hermes.Dockerfile"
               - "config/runtime-image-hermes.json"
+              - "docker/runtime-plugins/**"
               - ".dockerignore"
               - "packages/shared/src/api/api.generated.ts"
               - "package.json"
@@ -256,7 +259,7 @@ jobs:
           --tmpfs /var/lib/postgresql:rw,nosuid,nodev,noexec,size=1g
     env:
       DATABASE_URL: postgresql+asyncpg://test:test@localhost:5432/iforge_test
-      ENCRYPTION_KEY: test-encryption-key-32-chars-xxxx
+      ENCRYPTION_KEY: test-encryption-key-32-chars-xxxx # gitleaks:allow
       VAULT_ENCRYPTION_KEY: test-vault-key-32-chars-xxxxxxxx
       CLERK_PEM_PUBLIC_KEY: ""
       CORS_ORIGINS: '["http://localhost:3000"]'

@@ -204,6 +204,8 @@ print(json.dumps({
     "models": {"mode": "merge", "providers": {"openrouter": {"auth": "api-key", "apiKey": "sk-e2e-dummy", "api": "openai-completions",
                "baseUrl": sys.argv[1], "models": [{"id": "stub/canned", "name": "stub/canned"}]}}},
     "agents": {"defaults": {"model": {"primary": "openrouter/stub/canned"}}},
+    "plugins": {"load": {"paths": ["/opt/iforge-openclaw-plugin"]},
+                "entries": {"iforge": {"enabled": True, "hooks": {"allowConversationAccess": True}}}},
 }))' "http://$BRIDGE_IP:$STUB_PORT/api/v1")"
 printf '%s' "$GATEWAY_CONFIG" | docker run --rm -i --network none -v "$VOL_STATE:$STATE_DIR" "$IMAGE" \
 	node openclaw.mjs config patch --stdin >"$LOG_DIR/config-patch.log" 2>&1 || fail "gateway-config"

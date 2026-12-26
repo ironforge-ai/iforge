@@ -31,6 +31,7 @@ import {
 import type { DeploymentOperationVerb } from "@/hosted/deployment-status";
 import { resolveAgentDeployment } from "@/hosted/hosted-agent-resolution";
 import { useHostedDeploymentInventory } from "@/hosted/use-hosted-deployment-inventory";
+import { providerChangeRefusal } from "@/hosted/v2/ai-providers/apply-saved-key";
 
 const SETTLING_REFRESH_DELAYS_MS = [2_000, 10_000, 20_000, 30_000] as const;
 const ACCEPTED_OPERATION_TRANSITIONS = {
@@ -298,7 +299,7 @@ export function useUpdateDeployment() {
 		onError: (error) => {
 			if (toastDeploymentConflict(error)) return;
 			toast.error("Couldn't update agent settings", {
-				description: deploymentMutationErrorMessage(error),
+				description: providerChangeRefusal(error) ?? deploymentMutationErrorMessage(error),
 			});
 		},
 		onSettled: () => invalidateDeploymentSnapshots(qc),

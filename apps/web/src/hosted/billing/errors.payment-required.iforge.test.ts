@@ -4,6 +4,8 @@ import {
 	deploySubmissionErrorPresentation,
 	isPaymentRequiredError,
 	isRetryableError,
+	isReusableSubscriptionUnavailableError,
+	isSubscriptionProviderMismatchError,
 	normalizeBillingError,
 } from "@/hosted/billing/errors";
 import { deploymentMutationErrorMessage } from "@/hosted/deployment-failure";
@@ -81,5 +83,15 @@ describe("INT-2: 402 payment_required", () => {
 		});
 		expect(isPaymentRequiredError(balance)).toBe(false);
 		expect(normalizeBillingError(balance)).toContain("wallet balance is too low");
+	});
+
+	test("a refused create on a subscription already paid for is final", () => {
+		const mismatch = new BillingApiError(409, "", { status: 409, code: "provider_mismatch" });
+		const conflict = new BillingApiError(409, "", { status: 409, code: "something_else" });
+		expect(isSubscriptionProviderMismatchError(mismatch)).toBe(true);
+		expect(isSubscriptionProviderMismatchError(CREATE_REFUSED)).toBe(false);
+		expect(isReusableSubscriptionUnavailableError(CREATE_REFUSED)).toBe(true);
+		expect(isReusableSubscriptionUnavailableError(mismatch)).toBe(true);
+		expect(isReusableSubscriptionUnavailableError(conflict)).toBe(false);
 	});
 });

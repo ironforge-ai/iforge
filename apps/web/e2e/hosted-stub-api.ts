@@ -291,8 +291,7 @@ export function mutationDeploymentReadFixture(
 						role: "control_ui",
 						url: runtimeUiUrl,
 						auth_mode: "oidc",
-						browser_session_url:
-							"https://api.example.test/v2/deployments/hdep_fixture/hermes-oidc/session",
+						browser_session_url: hermesSessionUrl(deployment.id),
 						access_revision: 1,
 						browser_mode: "embedded_and_top_level",
 						serving_ready: true,
@@ -362,6 +361,12 @@ const emptyPage = { items: [], total: 0, page: 1, page_size: 25 };
 // Must match the API hosts configured in playwright.hosted.config.ts.
 const CLOUD_API = process.env.E2E_HOSTED_CLOUD_API_URL ?? "http://127.0.0.1:8000";
 const DEPLOY_API = process.env.E2E_HOSTED_DEPLOY_API_URL ?? "http://127.0.0.1:8001";
+/** A trusted deploy API origin: the dashboard sends its Hermes session token over HTTPS only. */
+export const HTTPS_DEPLOY_API = "https://api.example.test";
+
+function hermesSessionUrl(deploymentId: string): string {
+	return `${HTTPS_DEPLOY_API}/v2/deployments/${encodeURIComponent(deploymentId)}/hermes-oidc/session`;
+}
 
 export const basicPlan = {
 	slug: "compute_basic",

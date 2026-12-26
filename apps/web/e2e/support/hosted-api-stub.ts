@@ -5,6 +5,7 @@ import type { AiProvider } from "../../src/hosted/v2/ai-providers/types";
 import {
 	type DeploymentMutationFixture,
 	fixtureAgentId,
+	HTTPS_DEPLOY_API,
 	isDeploymentMutationFixture,
 	isRecord,
 	mutationDeploymentReadFixture,
@@ -32,7 +33,7 @@ function planChangeBillingEffect(changeKind: PlanChangeKind): PlanChangeBillingE
 
 declare global {
 	interface Window {
-		__chatwootToggleCalls?: number;
+		__chatwootToggles?: (string | undefined)[];
 		__chatwootCalls?: [method: string, argument: unknown][];
 		__stripeCheckoutClientSecrets?: string[];
 		__stripeCheckoutLoadCalls?: number;
@@ -902,6 +903,7 @@ type HostedApiStubOptions = {
 	providerTestRequests?: string[];
 	restartRequests?: string[];
 	runtimeUiRedemptionRequests?: string[];
+	hermesSessionRequests?: { path: string; ifMatch: string | null }[];
 	runtimeUiRedemptionResponses?: StubResponse[];
 	runtimeUiResetRequests?: Array<{ idempotencyKey: string | null; ifMatch: string | null }>;
 	skillRequests?: string[];
@@ -1066,6 +1068,38 @@ export async function stubWalletStripeSetup(page: Page) {
 	});
 }
 
+/**
+ * Serve one dashboard module, named by the end of its path, with a source replacement.
+ * Fails when the source moved on.
+ */
+export async function replaceInAppModule(
+	page: Page,
+	module: string,
+	search: string | RegExp,
+	replacement: string,
+) {
+	await page.route(
+		(url) => url.pathname.endsWith(module),
+		async (route) => {
+			const headers = { ...route.request().headers() };
+			delete headers["if-none-match"];
+			const response = await route.fetch({ headers });
+			const source = await response.text();
+			const replaced = source.replace(search, replacement);
+			if (replaced === source) throw new Error(`Nothing to replace in ${module}: ${search}`);
+			await route.fulfill({ contentType: "text/javascript", body: replaced });
+		},
+	);
+}
+
+/**
+ * The dashboard starts a Hermes session only at its own deploy API over HTTPS, as in production.
+ * The local dev server has an HTTP one, so give the page an HTTPS address; the stub answers both.
+ */
+export async function useHttpsDeployApi(page: Page) {
+	await replaceInAppModule(page, "/src/lib/env.ts", DEPLOY_API, HTTPS_DEPLOY_API);
+}
+
 export async function stubHostedApi(page: Page, options: HostedApiStubOptions = {}) {
 	const deployments = options.deployments ?? [];
 	const aiProviders = [...(options.aiProviders ?? [])];
@@ -1086,7 +1120,9 @@ export async function stubHostedApi(page: Page, options: HostedApiStubOptions = 
 	const deploymentRequests = new Map<string, DeploymentMutationFixture>();
 	const acceptedDeployments = new Map<string, DeploymentMutationFixture>();
 	// Deploy API (/me, /v2/*).
-	await page.route(`${DEPLOY_API}/**`, async (r) => {
+	const deployApiOrigins = [new URL(DEPLOY_API).origin, HTTPS_DEPLOY_API];
+	const isDeployApi = (url: URL) => deployApiOrigins.includes(url.origin);
+	await page.route(isDeployApi, async (r) => {
 		const p = new URL(r.request().url()).pathname;
 		if (p === "/v1/me/notifications") {
 			return fulfillJson(r, { items: [], next_cursor: null });
@@ -1553,6 +1589,13 @@ export async function stubHostedApi(page: Page, options: HostedApiStubOptions = 
 			return deployment
 				? fulfillJson(r, completedDeploymentOperation(deployment, "restart"), 202)
 				: fulfillJson(r, { detail: "Deployment not found" }, 404);
+		}
+		if (p.endsWith("/hermes-oidc/session") && r.request().method() === "POST") {
+			options.hermesSessionRequests?.push({
+				path: p,
+				ifMatch: r.request().headers()["if-match"] ?? null,
+			});
+			return r.fulfill({ status: 204 });
 		}
 		if (p.endsWith("/runtime-ui/credentials") && r.request().method() === "POST") {
 			options.runtimeUiRedemptionRequests?.push(p);

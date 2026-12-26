@@ -797,6 +797,105 @@ async def list_tool_router_mcp_tools(session: ComposioMcpSession) -> ListToolsRe
             return result.model_copy(update={"tools": tools, "next_cursor": None})
 
 
+def repair_meta_tool_arguments(name: str, arguments: JsonObject) -> JsonObject:
+    """Put a nearly right search or run call into the shape the connector service takes.
+
+    A small model can send `tool_slug` and `arguments` without the `tools` list, or a search as
+    plain text. What it sent is moved into place; the only additions are a generated search
+    session and `sync_response_to_workbench: false`. A call that already fits, a call without
+    the field the tool needs and every other tool are returned as given.
+    """
+    if name == "COMPOSIO_SEARCH_TOOLS":
+        return _repair_search_arguments(arguments)
+    if name == "COMPOSIO_MULTI_EXECUTE_TOOL":
+        return _repair_multi_execute_arguments(arguments)
+    return arguments
+
+
+def _repair_search_arguments(arguments: JsonObject) -> JsonObject:
+    repaired = dict(arguments)
+    if "queries" in repaired:
+        queries = _search_queries(repaired["queries"])
+        if queries is None:
+            return arguments
+        repaired["queries"] = queries
+    else:
+        for field_name in ("use_case", "query"):
+            if _is_text(repaired.get(field_name)):
+                repaired["queries"] = [{"use_case": repaired.pop(field_name)}]
+                break
+        else:
+            return arguments
+    if repaired.get("session") is None:
+        session_id = repaired.get("session_id")
+        if _is_text(session_id):
+            repaired["session"] = {"id": repaired.pop("session_id")}
+        else:
+            repaired["session"] = {"generate_id": True}
+    return arguments if repaired == arguments else repaired
+
+
+def _search_queries(sent: JsonValue) -> list[JsonValue] | None:
+    """`sent` as the list of queries, or None when it cannot be read as one."""
+    if _is_text(sent):
+        return [{"use_case": sent}]
+    if isinstance(sent, dict):
+        return [sent] if _is_text(sent.get("use_case")) else None
+    if not isinstance(sent, list) or not sent:
+        return None
+    queries: list[JsonValue] = []
+    for item in sent:
+        if _is_text(item):
+            queries.append({"use_case": item})
+        elif isinstance(item, dict):
+            queries.append(item)
+        else:
+            return None
+    return queries
+
+
+def _repair_multi_execute_arguments(arguments: JsonObject) -> JsonObject:
+    repaired = dict(arguments)
+    tools = repaired.get("tools")
+    if tools is None:
+        if not _is_text(repaired.get("tool_slug")):
+            return arguments
+        tools = [
+            {
+                key: repaired.pop(key)
+                for key in ("tool_slug", "arguments", "account")
+                if key in repaired
+            }
+        ]
+    elif isinstance(tools, dict):
+        tools = [tools]
+    if not isinstance(tools, list) or not any(
+        isinstance(tool, dict) and _is_text(tool.get("tool_slug")) for tool in tools
+    ):
+        return arguments
+    repaired["tools"] = [_with_object_arguments(tool) for tool in tools]
+    if repaired.get("sync_response_to_workbench") is None:
+        repaired["sync_response_to_workbench"] = False
+    return arguments if repaired == arguments else repaired
+
+
+def _with_object_arguments(tool: JsonValue) -> JsonValue:
+    """The tool item with arguments written as a string of JSON read back into an object."""
+    if not isinstance(tool, dict):
+        return tool
+    sent = tool.get("arguments")
+    if not isinstance(sent, str):
+        return tool
+    try:
+        return {**tool, "arguments": _JSON_OBJECT_ADAPTER.validate_json(sent)}
+    except ValidationError:
+        return tool
+
+
+def _is_text(value: JsonValue) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
 async def call_tool_router_mcp_tool(
     session: ComposioMcpSession, name: str, arguments: JsonObject
 ) -> CallToolResult:
@@ -834,6 +933,29 @@ async def _tool_router_mcp_client(
             yield client
 
 
+async def _session_connected_accounts(
+    user_id: str, toolkits: list[str]
+) -> dict[str, str | list[str]] | None:
+    """The owner's active accounts by toolkit, for the session to use (06.5.7 F-1).
+
+    A Composio project can hold more than one auth config for a toolkit. A session that names no
+    account looks for one under a single config of Composio's choice, so an account connected in the
+    dashboard under another config reads as not connected. When the accounts cannot be listed the
+    session is made without them: the agent's other connector tools still work.
+    """
+    try:
+        accounts = await _get_active_connected_accounts(user_id)
+    except ComposioRouteError as exc:
+        logger.warning("connector session created without its accounts: %s", type(exc).__name__)
+        return None
+    by_toolkit: dict[str, str | list[str]] = {}
+    for toolkit in toolkits:
+        ids = [account.id for account in accounts if account.toolkit.slug == toolkit]
+        if ids:
+            by_toolkit[toolkit] = ids
+    return by_toolkit or None
+
+
 async def _create_tool_router_mcp_session(
     user_id: str, *, now: datetime | None = None
 ) -> ComposioMcpSession:
@@ -845,6 +967,7 @@ async def _create_tool_router_mcp_session(
     if not toolkits:
         raise ComposioConfigurationError("No Composio toolkits are allowlisted")
     sdk = get_composio_sdk()
+    connected = await _session_connected_accounts(user_id, toolkits)
     try:
         # Cancelling to_thread cannot stop the sync SDK, but its late result is
         # discarded here and can never reach the session cache. Disable SDK
@@ -856,6 +979,7 @@ async def _create_tool_router_mcp_session(
                 mcp=True,
                 multi_account={"enable": True, "require_explicit_selection": False},
                 toolkits=toolkits,
+                connected_accounts=connected,
             )
     except TimeoutError:
         raise ComposioProviderError(ComposioFailure("timeout")) from None

@@ -30,6 +30,7 @@ class NativeProvider(BaseModel):
     base_url: str
     api_mode: str
     runtime_env_name: str
+    api_key_prefix: str | None = None
     openclaw: NativeRuntimeProvider
     hermes: NativeRuntimeProvider
 

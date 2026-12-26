@@ -6,6 +6,8 @@ export async function measureNavigation(
 	testInfo: TestInfo,
 	{ name, href, destination }: { name: string; href: string; destination: string },
 ) {
+	// A cold page can show its frame before the sidebar knows the agent's sections.
+	await expect(page.locator(`a[href="${href}"]:visible`).first()).toBeVisible();
 	const requests: string[] = [];
 	const onRequest = (request: { url(): string; resourceType(): string }) => {
 		if (["fetch", "xhr", "script"].includes(request.resourceType())) requests.push(request.url());
@@ -34,7 +36,10 @@ export async function measureNavigation(
 				let firstPaint: number | null = null;
 				function sample() {
 					const t = performance.now() - start;
-					const iframe = document.querySelector("main iframe");
+					// A runtime kept alive behind another section is hidden, not an outgoing frame.
+					const iframe = Array.from(document.querySelectorAll("main iframe")).find((frame) =>
+						frame.checkVisibility(),
+					);
 					const rect = iframe?.getBoundingClientRect();
 					frames.push({
 						t,

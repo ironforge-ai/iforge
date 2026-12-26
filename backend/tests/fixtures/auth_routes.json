@@ -2645,6 +2645,13 @@
       "app.core.database.get_session"
     ]
   ],
+  "POST /api/memories/recall": [
+    [
+      "app.core.auth.require_scope.<locals>._check[needed=[\"memories:read\"]] -> app.core.auth.get_auth -> app.core.database.get_session",
+      "app.core.auth.require_scope.<locals>._check[needed=[\"memories:read\"]] -> app.core.auth.get_auth -> fastapi.security.http.HTTPBearer",
+      "app.core.database.get_session"
+    ]
+  ],
   "POST /api/projects": [
     [
       "app.core.auth.require_user_auth_unbound -> app.core.auth.require_user_auth -> app.core.auth.get_auth -> app.core.database.get_session",
@@ -3407,11 +3414,25 @@
       "app.core.database.get_session"
     ]
   ],
+  "POST /v1/memories/recall": [
+    [
+      "app.core.auth.require_scope.<locals>._check[needed=[\"memories:read\"]] -> app.core.auth.get_auth -> app.core.database.get_session",
+      "app.core.auth.require_scope.<locals>._check[needed=[\"memories:read\"]] -> app.core.auth.get_auth -> fastapi.security.http.HTTPBearer",
+      "app.core.database.get_session"
+    ]
+  ],
   "POST /v1/platform/agents": [
     [
       "app.core.database.get_control_session",
       "app.services.platform_workload_auth._require_platform_auth.<locals>.dependency[required_scope=\"platform:agents:create\"][allow_legacy_admin=true] -> app.core.database.get_control_session",
       "app.services.platform_workload_auth._require_platform_auth.<locals>.dependency[required_scope=\"platform:agents:create\"][allow_legacy_admin=true] -> app.services.platform_workload_auth.get_platform_workload_key_resolver"
+    ]
+  ],
+  "POST /v1/platform/ai-providers/resolve-key": [
+    [
+      "app.core.database.get_control_session",
+      "app.services.platform_workload_auth._require_platform_auth.<locals>.dependency[required_scope=\"platform:ai-providers:resolve\"][allow_legacy_admin=false] -> app.core.database.get_control_session",
+      "app.services.platform_workload_auth._require_platform_auth.<locals>.dependency[required_scope=\"platform:ai-providers:resolve\"][allow_legacy_admin=false] -> app.services.platform_workload_auth.get_platform_workload_key_resolver"
     ]
   ],
   "POST /v1/platform/ai-providers/{provider_id}/credential-environment-repair": [

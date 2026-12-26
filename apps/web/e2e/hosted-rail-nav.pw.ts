@@ -18,132 +18,152 @@ import {
 	sharedLegacyCloudAgent,
 	sharedLegacyEnvironmentId,
 	stubHostedApi,
+	useHttpsDeployApi,
 } from "./support/hosted-api-stub";
 
-test("navigation timing preserves the outgoing iframe geometry", async ({
-	page,
-	context,
-}, testInfo) => {
-	await stubHostedApi(page, {
-		deployments: [
-			{
-				...mutationDeploymentReadFixture({
-					...railHostedDeployment,
-					hermes_control_ui_url: "https://runtime.example/",
-				}),
-				files_endpoint: { url: "https://files.example.test/" },
-			},
-		],
-		cloudAgents: [railHostedCloudAgent],
-		plans: [basicPlan, performancePlan],
-		agentResourceFixtures: true,
-		sessionsPage: hostedOverviewSessionsPage(3),
-	});
-	let runtimeDocuments = 0;
-	await context.route("https://runtime.example/**", (route) => {
-		if (route.request().resourceType() === "document") runtimeDocuments += 1;
-		return route.fulfill({
-			contentType: "text/html",
-			body: '<!doctype html><style>body{margin:0;background:#fafafa;color:#222;font:16px system-ui}header{background:#eceef0;padding:20px}main{padding:24px}textarea{width:80%;height:100px}</style><header>Runtime dashboard</header><main><h1>Chat</h1><textarea aria-label="Message">Retained conversation</textarea></main>',
+for (const runtime of ["hermes", "openclaw"] as const) {
+	test(`${runtime} navigation timing preserves the outgoing iframe geometry`, async ({
+		page,
+		context,
+	}, testInfo) => {
+		const dashboard = runtime === "hermes" ? "Hermes Dashboard" : "OpenClaw Control UI";
+		const runtimeUrl = "https://runtime.example/";
+		if (runtime === "hermes") await useHttpsDeployApi(page);
+		await stubHostedApi(page, {
+			deployments: [
+				{
+					...mutationDeploymentReadFixture({
+						...railHostedDeployment,
+						hermes_control_ui_url: runtimeUrl,
+						openclaw_control_ui_url: runtimeUrl,
+						config_info: { ...railHostedDeployment.config_info, runtime },
+					}),
+					files_endpoint: { url: "https://files.example.test/" },
+				},
+			],
+			cloudAgents: [{ ...railHostedCloudAgent, agent_type: runtime }],
+			plans: [basicPlan, performancePlan],
+			agentResourceFixtures: true,
+			sessionsPage: hostedOverviewSessionsPage(3, runtime),
+			runtimeUiRedemptionResponses: Array.from({ length: runtime === "openclaw" ? 20 : 0 }, () => ({
+				status: 200,
+				body: {
+					runtime,
+					url: runtimeUrl,
+					deployment_resource_version: `rv_${railHostedDeployment.id}`,
+					auth_mode: "openclaw_token",
+					token: "test-token",
+					handoff_url: `${runtimeUrl}#token=test-token`,
+				},
+			})),
 		});
-	});
-	await context.route("https://files.example.test/**", (route) =>
-		route.fulfill({
-			contentType: "text/html",
-			headers: {
-				"access-control-allow-origin": "http://127.0.0.1:3100",
-				"access-control-allow-credentials": "true",
-				"access-control-allow-headers": "authorization",
-			},
-			body: "<!doctype html><style>body{background:#fff;color:#222;font:16px system-ui}</style><h1>Workspace files</h1><p>notes.txt</p>",
-		}),
-	);
-	let slow = false;
-	let apiDelay = 300;
-	await page.route("**/*", async (route) => {
-		const request = route.request();
-		if (slow && ["script", "fetch", "xhr"].includes(request.resourceType())) {
-			await new Promise((resolve) =>
-				setTimeout(resolve, request.resourceType() === "script" ? 400 : apiDelay),
-			);
+		let runtimeDocuments = 0;
+		await context.route("https://runtime.example/**", (route) => {
+			if (route.request().resourceType() === "document") runtimeDocuments += 1;
+			return route.fulfill({
+				contentType: "text/html",
+				body: '<!doctype html><style>body{margin:0;background:#fafafa;color:#222;font:16px system-ui}header{background:#eceef0;padding:20px}main{padding:24px}textarea{width:80%;height:100px}</style><header>Runtime dashboard</header><main><h1>Chat</h1><textarea aria-label="Message">Retained conversation</textarea></main>',
+			});
+		});
+		await context.route("https://files.example.test/**", (route) =>
+			route.fulfill({
+				contentType: "text/html",
+				headers: {
+					"access-control-allow-origin": "http://127.0.0.1:3100",
+					"access-control-allow-credentials": "true",
+					"access-control-allow-headers": "authorization",
+				},
+				body: "<!doctype html><style>body{background:#fff;color:#222;font:16px system-ui}</style><h1>Workspace files</h1><p>notes.txt</p>",
+			}),
+		);
+		let slow = false;
+		let apiDelay = 300;
+		await page.route("**/*", async (route) => {
+			const request = route.request();
+			if (slow && ["script", "fetch", "xhr"].includes(request.resourceType())) {
+				await new Promise((resolve) =>
+					setTimeout(resolve, request.resourceType() === "script" ? 400 : apiDelay),
+				);
+			}
+			await route.fallback();
+		});
+		const results = [];
+		for (const [section, destination] of [
+			["", '[data-overview-section="tools"]'],
+			["sessions", '[data-slot="page-header"] h1'],
+			["channel-links", '[data-slot="page-header"] h1'],
+			["model-provider", '[data-slot="page-header"] h1'],
+			["settings", '[data-slot="page-header"] h1'],
+		] as const) {
+			for (const temperature of ["cold", "warm"] as const) {
+				slow = false;
+				if (temperature === "cold") await page.goto(`/agents/${railHostedEnvironmentId}/console`);
+				else
+					await page
+						.getByTestId("app-sidebar")
+						.getByRole("link", { name: dashboard, exact: true })
+						.click();
+				await expect(page.locator("main iframe")).toBeVisible();
+				await page.evaluate(() => document.fonts.ready);
+				slow = true;
+				results.push(
+					await measureNavigation(page, testInfo, {
+						name: `${section || "overview"}-${temperature}`,
+						href: `/agents/${railHostedEnvironmentId}${section ? `/${section}` : ""}`,
+						destination,
+					}),
+				);
+			}
 		}
-		await route.fallback();
-	});
-	const results = [];
-	for (const [section, destination] of [
-		["", '[data-overview-section="tools"]'],
-		["sessions", '[data-slot="page-header"] h1'],
-		["channel-links", '[data-slot="page-header"] h1'],
-		["model-provider", '[data-slot="page-header"] h1'],
-		["settings", '[data-slot="page-header"] h1'],
-	] as const) {
-		for (const temperature of ["cold", "warm"] as const) {
-			slow = false;
-			if (temperature === "cold") await page.goto(`/agents/${railHostedEnvironmentId}/console`);
-			else
+		// Files opens with a grant that only an OpenClaw agent can be issued.
+		for (const [section, title] of [
+			...(runtime === "openclaw" ? [["files", "Files"]] : []),
+			["console", dashboard],
+		]) {
+			if (section === "files") {
+				slow = false;
 				await page
 					.getByTestId("app-sidebar")
-					.getByRole("link", { name: "Hermes Dashboard", exact: true })
+					.getByRole("link", { name: dashboard, exact: true })
 					.click();
-			await expect(page.locator("main iframe")).toBeVisible();
-			await page.evaluate(() => document.fonts.ready);
+				await expect(page.locator("main iframe")).toBeVisible();
+			}
 			slow = true;
 			results.push(
 				await measureNavigation(page, testInfo, {
-					name: `${section || "overview"}-${temperature}`,
-					href: `/agents/${railHostedEnvironmentId}${section ? `/${section}` : ""}`,
-					destination,
+					name: `iframe-to-${section}`,
+					href: `/agents/${railHostedEnvironmentId}/${section}`,
+					destination: `main iframe[title="${title}"]`,
 				}),
 			);
 		}
-	}
-	for (const [section, title] of [
-		["files", "Files"],
-		["console", "Hermes Dashboard"],
-	] as const) {
-		if (section === "files") {
-			slow = false;
-			await page
-				.getByTestId("app-sidebar")
-				.getByRole("link", { name: "Hermes Dashboard", exact: true })
-				.click();
-			await expect(page.locator("main iframe")).toBeVisible();
-		}
-		slow = true;
+		const runtimeFrame = page.frameLocator(`iframe[title="${dashboard}"]`);
+		await runtimeFrame.getByRole("textbox", { name: "Message" }).fill("Unsaved runtime draft");
+		await runtimeFrame.locator("body").evaluate(() => history.pushState(null, "", "#retained"));
+		const documentsBeforeSettings = runtimeDocuments;
+		await page.getByRole("button", { name: /^Wallet balance/ }).click();
+		await expect(page.getByRole("dialog")).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(page.getByRole("dialog")).toBeHidden();
+		await expect(runtimeFrame.getByRole("textbox", { name: "Message" })).toHaveValue(
+			"Unsaved runtime draft",
+		);
+		expect(await runtimeFrame.locator("body").evaluate(() => location.hash)).toBe("#retained");
+		expect(runtimeDocuments).toBe(documentsBeforeSettings);
+		apiDelay = 1500;
 		results.push(
 			await measureNavigation(page, testInfo, {
-				name: `iframe-to-${section}`,
-				href: `/agents/${railHostedEnvironmentId}/${section}`,
-				destination: `main iframe[title="${title}"]`,
+				name: "overview-pending",
+				href: `/agents/${railHostedEnvironmentId}`,
+				destination: '[data-overview-section="tools"]',
 			}),
 		);
-	}
-	const runtimeFrame = page.frameLocator('iframe[title="Hermes Dashboard"]');
-	await runtimeFrame.getByRole("textbox", { name: "Message" }).fill("Unsaved runtime draft");
-	await runtimeFrame.locator("body").evaluate(() => history.pushState(null, "", "#retained"));
-	const documentsBeforeSettings = runtimeDocuments;
-	await page.getByRole("button", { name: /^Wallet balance/ }).click();
-	await expect(page.getByRole("dialog")).toBeVisible();
-	await page.keyboard.press("Escape");
-	await expect(page.getByRole("dialog")).toBeHidden();
-	await expect(runtimeFrame.getByRole("textbox", { name: "Message" })).toHaveValue(
-		"Unsaved runtime draft",
-	);
-	expect(await runtimeFrame.locator("body").evaluate(() => location.hash)).toBe("#retained");
-	expect(runtimeDocuments).toBe(documentsBeforeSettings);
-	apiDelay = 1500;
-	results.push(
-		await measureNavigation(page, testInfo, {
-			name: "overview-pending",
-			href: `/agents/${railHostedEnvironmentId}`,
-			destination: '[data-overview-section="tools"]',
-		}),
-	);
-	await testInfo.attach("navigation-summary", {
-		body: JSON.stringify(results, null, 2),
-		contentType: "application/json",
+		await testInfo.attach("navigation-summary", {
+			body: JSON.stringify(results, null, 2),
+			contentType: "application/json",
+		});
 	});
-});
+}
 
 test("agent navigation retains keyboard focus as inventory resolves", async ({ page }) => {
 	await stubHostedApi(page, {
@@ -187,6 +207,7 @@ test("agent layout does not mount the runtime before its provider is loaded", as
 		await provider;
 		await route.fallback();
 	});
+	await useHttpsDeployApi(page);
 	await stubHostedApi(page, {
 		deployments: [{ ...railHostedDeployment, hermes_control_ui_url: "https://runtime.example/" }],
 		cloudAgents: [railHostedCloudAgent],
@@ -439,7 +460,7 @@ test("Console actions remain reachable on narrow screens", async ({ page }) => {
 		"aria-selected",
 		"true",
 	);
-	await expect(dialog.getByRole("tabpanel")).toContainText("/skill.md");
+	await expect(dialog.getByRole("tabpanel")).toContainText("/get-started.md");
 	await dialog.getByRole("tab", { name: "Run commands", exact: true }).click();
 	await expect(dialog.getByRole("tabpanel")).toContainText("iforge setup");
 	await page.keyboard.press("Escape");

@@ -45,6 +45,12 @@ log = logging.getLogger(__name__)
 
 EMBEDDING_DIM = 768
 LOCAL_MODEL_NAME = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+# How long one call waits for a model that is still loading. The first load is a ~1 GB download, and
+# a proxy in front of the API gives up long before that; the load itself goes on behind the call.
+LOCAL_MODEL_READY_WAIT_SECONDS = 5.0
+# How long a failed load stands before a call starts another: FastEmbed retries inside one load for
+# about 40 seconds, so without this every call would pay for the same failure again.
+LOCAL_MODEL_RETRY_SECONDS = 300.0
 
 
 class Embedder(Protocol):
@@ -72,6 +78,10 @@ class LocalEmbedder:
 
     First call downloads the model to the fastembed cache dir. Subsequent
     calls load from disk. Runs on CPU via onnxruntime.
+
+    `embed` waits LOCAL_MODEL_READY_WAIT_SECONDS at most for the model, and not at all within
+    LOCAL_MODEL_RETRY_SECONDS of a failed load. It raises EmbeddingUpstreamError then, which the
+    memory provider answers with text search, or by saving without a vector.
     """
 
     _instance: LocalEmbedder | None = None
@@ -79,6 +89,7 @@ class LocalEmbedder:
     def __init__(self) -> None:
         self._model: TextEmbedding | None = None
         self._initialization_task: asyncio.Task[TextEmbedding] | None = None
+        self._load_failed_at: float | None = None
 
     @staticmethod
     def _load_model() -> TextEmbedding:
@@ -106,6 +117,7 @@ class LocalEmbedder:
                 name="local-embedder-initialize",
             )
             self._initialization_task = task
+            task.add_done_callback(self._load_finished)
 
         try:
             model = await asyncio.shield(task)
@@ -124,10 +136,42 @@ class LocalEmbedder:
             self._initialization_task = None
         return model
 
+    def _load_finished(self, task: asyncio.Task[TextEmbedding]) -> None:
+        """Keep the outcome of a load that no call may be waiting for any more."""
+        if self._initialization_task is task:
+            self._initialization_task = None
+        if task.cancelled():
+            return
+        error = task.exception()
+        if error is None:
+            self._model = task.result()
+            self._load_failed_at = None
+        else:
+            self._load_failed_at = time.monotonic()
+            log.warning("local embedding model did not load: %s", type(error).__name__)
+
+    async def _ready_model(self) -> TextEmbedding:
+        if self._model is not None:
+            return self._model
+        failed_at = self._load_failed_at
+        if (
+            self._initialization_task is None
+            and failed_at is not None
+            and time.monotonic() - failed_at < LOCAL_MODEL_RETRY_SECONDS
+        ):
+            raise EmbeddingUpstreamError("Local embedding model is not ready")
+        try:
+            # `initialize` shields the shared load, so running out of time here does not stop it.
+            return await asyncio.wait_for(self.initialize(), LOCAL_MODEL_READY_WAIT_SECONDS)
+        except TimeoutError as exc:
+            raise EmbeddingUpstreamError("Local embedding model is not ready") from exc
+
     async def embed(self, text: str) -> list[float]:
         try:
-            model = await self.initialize()
+            model = await self._ready_model()
         except (OSError, RuntimeError, ValueError) as exc:
+            if isinstance(exc, EmbeddingUpstreamError):
+                raise
             raise EmbeddingUpstreamError("Local embedding provider request failed") from exc
 
         def _embed_sync() -> list[float]:

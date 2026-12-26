@@ -17,9 +17,9 @@ function count(pattern: RegExp): number {
 }
 
 describe("the wizard escrows the key before every Checkout, Wallet deploy or create", () => {
-	test("each of the four starts runs through withEscrowFirst when a key is needed", () => {
+	test("each of the three starts runs through withEscrowFirst when a key is needed", () => {
 		const starts = count(/const start = \(\) =>/);
-		expect(starts).toBe(4);
+		expect(starts).toBe(3);
 		expect(count(/withEscrowFirst\(\{ \.\.\.escrowSteps\(/)).toBe(starts);
 		// The unguarded alternative is only ever the same `start()`.
 		expect(count(/needsKey\s*\?\s*withEscrowFirst/)).toBe(starts);
@@ -45,7 +45,7 @@ describe("the wizard escrows the key before every Checkout, Wallet deploy or cre
 	});
 
 	test("the deploy config names the attempt's deploy request id only when a key is needed", () => {
-		expect(count(/withDeployRequestId\(/)).toBe(4);
+		expect(count(/withDeployRequestId\(/)).toBe(3);
 		expect(wizard).toContain("const mintAttemptKey = needsKey ? () => newDeployRequestId()");
 	});
 });
@@ -82,8 +82,48 @@ describe("the key stays out of everything but the escrow request", () => {
 		expect(wizard).toContain("{needsKey ? (");
 	});
 
-	test("the key holder is cleared when the selection stops needing a key", () => {
-		expect(wizard).toMatch(/if \(!needsKey\) clearProviderKey\(\)/);
+	test("the typed key is discarded when no key is typed, or for another provider", () => {
+		expect(wizard).toMatch(
+			/useEffect\(\(\) => \{[^}]*clearProviderKey\(\);\s*\}, \[keySource, byokProviderRoutingId, clearProviderKey\]\);/,
+		);
+	});
+});
+
+describe("a saved key is not asked for again (06.5.11.1 D-05)", () => {
+	test("the key input is rendered for a typed key only", () => {
+		expect(wizard).toContain("const keySource = byokKeySource(keySelection, IS_HOSTED)");
+		expect(wizard).toMatch(
+			/\{keySource === "typed" \? \(\s*<div[^>]*>\s*<Label htmlFor="agent-provider-key">/,
+		);
+		expect(count(/id="agent-provider-key"/)).toBe(1);
+	});
+
+	test("the model field stays, and says the saved key is used", () => {
+		expect(wizard).toContain("Uses the key you saved for {primaryProviderLabel}.");
+		expect(count(/id="agent-provider-model"/)).toBe(1);
+	});
+
+	test("the escrow names the saved provider, and the typed body carries the typed key", () => {
+		const steps = wizard.slice(
+			wizard.indexOf("function escrowSteps"),
+			wizard.indexOf("async function recoverEscrowStop"),
+		);
+		expect(steps).toMatch(
+			/keySource === "saved"\s*\? savedKeyEscrowBody\(\{\s*savedProviderId: primaryProviderChoice,/,
+		);
+		expect(steps).toContain(": providerKeyEscrowBody({");
+	});
+
+	test("a stopped escrow focuses the key field only when there is one", () => {
+		expect(wizard).toContain('refocusProviderKeyRef.current = keySource === "typed";');
+	});
+});
+
+describe("a typed key of the wrong shape is refused in its field (HAG-05)", () => {
+	test("the shape sentence is tied to the input and holds the button", () => {
+		expect(wizard).toContain("typedKeyProblem(byokProviderRoutingId");
+		expect(wizard).toContain("aria-invalid={providerKeyProblem ? true : undefined}");
+		expect(wizard).toContain('"agent-provider-key-error agent-provider-key-help"');
 	});
 });
 

@@ -63,7 +63,7 @@ class PlatformWorkloadClient(Base, TimestampMixin):
             "ARRAY['platform:agents:create','platform:agents:delete',"
             "'platform:runtime-state:write','platform:provider-environment:repair','platform:keys:mint',"
             "'platform:keys:revoke','platform:runtime-observations:consume',"
-            "'platform:runtime-environments:retire']::varchar[]",
+            "'platform:runtime-environments:retire','platform:ai-providers:resolve']::varchar[]",
             name="ck_platform_workload_clients_allowed_scopes",
         ),
     )

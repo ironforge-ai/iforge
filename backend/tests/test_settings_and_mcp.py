@@ -1411,12 +1411,14 @@ async def test_create_tool_router_mcp_session_uses_canonical_sdk_off_event_loop(
             mcp: bool,
             multi_account: ToolRouterMultiAccountConfig,
             toolkits: list[str],
+            connected_accounts: dict[str, str | list[str]] | None,
         ) -> _FakeToolRouterSession:
             kwargs = {
                 "user_id": user_id,
                 "mcp": mcp,
                 "multi_account": multi_account,
                 "toolkits": toolkits,
+                "connected_accounts": connected_accounts,
             }
             calls.append({"kwargs": kwargs, "thread": threading.get_ident()})
             return _FakeToolRouterSession(
@@ -1442,6 +1444,7 @@ async def test_create_tool_router_mcp_session_uses_canonical_sdk_off_event_loop(
         "multi_account": {"enable": True, "require_explicit_selection": False},
         # 06.5.7 D-09: the shipped allowlist, sorted.
         "toolkits": ["github", "gmail", "googlecalendar", "googledrive", "notion", "slack"],
+        "connected_accounts": None,
     }
     assert calls[0]["thread"] != event_loop_thread
     assert session.url == "https://app.composio.dev/tool_router/v3/trs_test/mcp"
@@ -1486,6 +1489,7 @@ async def test_create_tool_router_mcp_session_fails_closed_on_invalid_sdk_contra
             mcp: bool,
             multi_account: ToolRouterMultiAccountConfig,
             toolkits: list[str],
+            connected_accounts: dict[str, str | list[str]] | None,
         ) -> _FakeToolRouterSession:
             assert user_id and mcp is True and toolkits
             return _FakeToolRouterSession(mcp=config)

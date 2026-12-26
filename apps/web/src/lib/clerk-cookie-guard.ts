@@ -32,8 +32,9 @@ export const SCRUB_MARKER = "iforge_cookie_scrub";
 const MAX_PATH_SEGMENTS = 12;
 const SAFE_NAME = /^[A-Za-z0-9_-]+$/;
 
-const HOST_ONLY_NAME = /^(?:__session(?:_[A-Za-z0-9]+)?|clerk_active_context)$/;
-const CLIENT_UAT_NAME = /^__client_uat(?:_[A-Za-z0-9]+)?$/;
+// Clerk's suffix is the start of a base64url digest, so `-` and `_` are part of its alphabet.
+const HOST_ONLY_NAME = /^(?:__session(?:_[A-Za-z0-9_-]+)?|clerk_active_context)$/;
+const CLIENT_UAT_NAME = /^__client_uat(?:_[A-Za-z0-9_-]+)?$/;
 
 export type DuplicatedClerkCookies = {
 	/** Duplicated host-only Clerk names: refused. */

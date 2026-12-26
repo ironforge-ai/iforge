@@ -74,6 +74,7 @@ from app.services.composio import (
     get_tool_router_mcp_session,
     get_tool_router_mcp_tools,
     get_tool_router_mcp_tools_result,
+    repair_meta_tool_arguments,
     verify_mcp_bridge_token,
 )
 from app.services.file_store import get_file_store
@@ -1250,7 +1251,8 @@ async def _tool_memory_create(
         source="mcp",
         source_environment_id=source_environment_id,
     )
-    return _tool_text(f"Memory stored ({str(result['id'])[:8]})")
+    stored = "already stored" if result.get("created") is False else "stored"
+    return _tool_text(f"Memory {stored} ({str(result['id'])[:8]})")
 
 
 async def _tool_memory_list(
@@ -1885,7 +1887,9 @@ async def _tool_connector_call(
 ) -> JsonObject:
     require_auth_scopes(auth, "connectors:invoke")
     session = await get_tool_router_mcp_session(require_clerk_id(auth))
-    response = await call_tool_router_mcp_tool(session, name, arguments)
+    response = await call_tool_router_mcp_tool(
+        session, name, repair_meta_tool_arguments(name, arguments)
+    )
     return _JSON_OBJECT_ADAPTER.validate_json(
         response.model_dump_json(by_alias=True, exclude_none=True)
     )

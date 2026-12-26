@@ -1,0 +1,16 @@
+{
+	"id": "iforge",
+	"name": "iforge",
+	"description": "Gives each turn the owner's saved iforge memories, saves an asked-for remember, and offers the connected services",
+	"activation": {
+		"onStartup": true
+	},
+	"contracts": {
+		"tools": ["iforge_find_connector_tools", "iforge_run_connector_tool"]
+	},
+	"configSchema": {
+		"type": "object",
+		"additionalProperties": false,
+		"properties": {}
+	}
+}

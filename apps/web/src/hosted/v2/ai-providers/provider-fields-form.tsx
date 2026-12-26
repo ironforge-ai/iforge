@@ -50,6 +50,7 @@ export function ProviderFieldsForm({
 	preset,
 	providerLabel,
 	apiKeyUrl,
+	apiKeyProblem,
 	onUpdate,
 	onReconnectOAuth,
 	startingOAuth,
@@ -60,6 +61,8 @@ export function ProviderFieldsForm({
 	preset: ProviderPreset | null;
 	providerLabel: string;
 	apiKeyUrl: string | null;
+	/** Why the typed key cannot be right; shown once the field was left or a key pasted. */
+	apiKeyProblem: string | null;
 	onUpdate: (value: Partial<ProviderFormState>) => void;
 	onReconnectOAuth: () => void;
 	startingOAuth: boolean;
@@ -76,6 +79,8 @@ export function ProviderFieldsForm({
 	const credentialLabel = preset?.credential_label ?? "API key";
 	const credentialName = providerCredentialName(credentialLabel);
 	const [apiKeyVisible, setApiKeyVisible] = useState(false);
+	const [apiKeyChecked, setApiKeyChecked] = useState(false);
+	const shownKeyProblem = apiKeyChecked ? apiKeyProblem : null;
 	useEffect(() => {
 		setApiKeyVisible(false);
 	}, [form.authMethod]);
@@ -164,7 +169,15 @@ export function ProviderFieldsForm({
 							id="provider-key"
 							type={apiKeyVisible ? "text" : "password"}
 							value={form.apiKey}
-							onChange={(event) => onUpdate({ apiKey: event.target.value })}
+							onChange={(event) => {
+								// A new key in an emptied field is judged when it is whole again.
+								if (!event.target.value.trim()) setApiKeyChecked(false);
+								onUpdate({ apiKey: event.target.value });
+							}}
+							onBlur={() => setApiKeyChecked(true)}
+							onPaste={() => setApiKeyChecked(true)}
+							aria-invalid={shownKeyProblem ? true : undefined}
+							aria-describedby={shownKeyProblem ? "provider-key-error" : undefined}
 							placeholder={
 								isEdit && savedCredentialAvailable ? copy.keepCredential : `Enter ${credentialName}`
 							}
@@ -184,6 +197,11 @@ export function ProviderFieldsForm({
 							</InputGroupButton>
 						</InputGroupAddon>
 					</InputGroup>
+					{shownKeyProblem ? (
+						<p id="provider-key-error" role="alert" className="text-xs text-destructive">
+							{shownKeyProblem}
+						</p>
+					) : null}
 				</div>
 			) : null}
 		</div>

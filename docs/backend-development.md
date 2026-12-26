@@ -800,6 +800,19 @@ Generic updates must preserve `platform:provider-environment:repair` exactly.
 Adding or removing it returns 409; use the dedicated verifier grant/revoke flow
 described in [AI Providers](ai-providers.md#restoring-a-corrupted-credential-environment).
 
+`platform:ai-providers:resolve` allows one thing:
+`POST /v1/platform/ai-providers/resolve-key` returns an owner's saved native
+Anthropic, OpenAI or OpenRouter API key, in plaintext, to a first-party control
+plane. No migration grants it; grant and withdraw it with the full-set `PUT`
+above. Ask for it in a token of its own: a token request that names a scope the
+client does not hold is refused whole, which would stop the client's other work
+too. Every call writes an `ai_provider.saved_key.resolve` audit row without the
+key. A release that does not know the scope refuses every token of a client that
+still holds it. To go back to such a release: withdraw the grant, run
+`alembic downgrade f6b3d1e8a4c2` with the newer image (it refuses while any
+client holds the scope), then start the older image. The `api` role upgrades to
+its own head at start and stops on a revision it does not know.
+
 Revocation takes effect at the next request authentication, without waiting for
 the token's 300-second expiry. **Every already-issued token carrying a removed
 scope is rejected**, including when it requests a route that only requires

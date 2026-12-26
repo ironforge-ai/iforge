@@ -179,11 +179,23 @@ export function isIdempotencyKeyReusedError(error: unknown): boolean {
 	return billingErrorDetail(error)?.code === "idempotency_key_reused";
 }
 
-export function isReusableSubscriptionUnavailableError(error: unknown): boolean {
+/** The subscription was bought for another hosting provider than new agents run on now. */
+export function isSubscriptionProviderMismatchError(error: unknown): boolean {
 	return (
 		error instanceof BillingApiError &&
 		error.status === 409 &&
-		billingErrorDetail(error)?.code === "reusable_subscription_unavailable"
+		billingErrorDetail(error)?.code === "provider_mismatch"
+	);
+}
+
+/** Every refusal of a create on a subscription already paid for: another try cannot help. */
+export function isReusableSubscriptionUnavailableError(error: unknown): boolean {
+	return (
+		isPaymentRequiredError(error) ||
+		isSubscriptionProviderMismatchError(error) ||
+		(error instanceof BillingApiError &&
+			error.status === 409 &&
+			billingErrorDetail(error)?.code === "reusable_subscription_unavailable")
 	);
 }
 

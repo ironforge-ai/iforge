@@ -1,7 +1,13 @@
-# Hermes sidecar image (D-07a): the upstream Hermes image at the pinned digest plus the merged iforge CLI.
+# Hermes runtime image (D-07a, 06.5.11.1 D-10): the upstream Hermes image at the pinned digest plus the
+# merged iforge CLI and the iforge memory provider. It is a tenant's runtime image (the gateway and
+# its dashboard) and the image of the sync sidecar.
 #
-# The Hermes sync sidecar runs the daemon as the container command with the iforge binary as the
+# The sync sidecar runs the daemon as the container command with the iforge binary as the
 # entrypoint; the Hermes app at /opt/hermes and its .venv are what profile discovery needs.
+#
+# The provider is root's and readable by all, among the image's bundled memory plugins: the agent's
+# user cannot rewrite it, and it is not in the agent's state volume. Hermes loads it only where the
+# config says `memory.provider: iforge`.
 #
 # The final stage starts FROM the Hermes base and only COPYs files and sets LABELs, so the base's
 # USER, WORKDIR, ENTRYPOINT, CMD and HEALTHCHECK are inherited untouched. Do not add a RUN, USER,
@@ -37,6 +43,7 @@ ARG IFORGE_CLI_VERSION
 
 COPY --from=cli-build /src/packages/cli/dist-native/linux-x64/ /opt/iforge-cli/
 COPY --from=cli-build /out/usr/local/bin/ /usr/local/bin/
+COPY --chown=root:root --chmod=u=rwX,go=rX docker/runtime-plugins/hermes/iforge/ /opt/hermes/plugins/memory/iforge/
 
 LABEL org.opencontainers.image.revision="${IFORGE_SOURCE_COMMIT}" \
 	org.opencontainers.image.base.digest="${HERMES_BASE##*@}" \

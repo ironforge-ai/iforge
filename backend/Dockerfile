@@ -9,7 +9,8 @@ ENV PATH="/app/backend/.venv/bin:/usr/local/bin:${PATH}" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
-    UV_PROJECT_ENVIRONMENT=/app/backend/.venv
+    UV_PROJECT_ENVIRONMENT=/app/backend/.venv \
+    FASTEMBED_CACHE_PATH=/home/app/.cache/fastembed
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
@@ -32,6 +33,8 @@ RUN uv sync --frozen --no-dev --no-install-project --extra mem0 --compile-byteco
 COPY --chown=app:app backend/ /app/backend/
 COPY --chown=app:app packages/shared/src/native-ai-providers.json /app/packages/shared/src/native-ai-providers.json
 
+# A new named volume takes the owner of the directory it is mounted on, so the model cache must be a
+# directory of this image that `app` owns (FASTEMBED_CACHE_PATH; the volume in config/deploy.yml).
 RUN mkdir -p /data/files /home/app/.cache/fastembed /run/iforge-embedding \
     && chmod 0770 /run/iforge-embedding \
     && chown -R app:app /data /home/app/.cache /run/iforge-embedding

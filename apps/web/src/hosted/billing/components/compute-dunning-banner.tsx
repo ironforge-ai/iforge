@@ -12,7 +12,7 @@ import { ComputeSubscriptionActionList } from "@/hosted/billing/subscription/com
 import { resolveComputeSubscriptionActions } from "@/hosted/billing/subscription/compute-subscription-actions";
 import { activePlanChangeOperationName } from "@/hosted/billing/subscription/plan-change.logic";
 import { pendingComputePlanSlug } from "@/hosted/billing/subscription/subscription-utils";
-import { agentSectionHref } from "@/lib/agent-routes";
+import { agentComputePlanHref, agentSectionHref } from "@/lib/agent-routes";
 import { useProductAccess } from "@/lib/product-access";
 import { computeDunningState } from "./compute-dunning.logic";
 
@@ -48,10 +48,7 @@ export function ComputeDunningBanner({
 	const transactionsLink = (
 		<Link to="." search={{ settings: "billing-wallet" }} hash="transactions" />
 	);
-	const startNewHref = agentSectionHref(deployment.agent_id, "settings", {
-		settings: "billing-plan",
-		subscription_action: "start_new",
-	});
+	const startNewHref = agentComputePlanHref(deployment.agent_id);
 	const checkChangeHref = agentSectionHref(deployment.agent_id, "settings", {
 		settings: "billing-plan",
 	});

@@ -37,40 +37,86 @@ export function isWebSelectableSubscription(
 	return subscription.funding_source === "stripe" || subscription.funding_source === "wallet";
 }
 
+/**
+ * The subscriptions a new agent can start on now: of each plan, only the oldest free one.
+ * The hosted create (`POST /v2/deployments`) names a plan, not a subscription, and spends the
+ * plan's oldest; the list is newest first. A past-due one pays for no new agent.
+ */
+export function deployReadySubscriptions(
+	reusableSubscriptions: readonly ReusableSubscription[],
+): ReusableSubscription[] {
+	const usable = reusableSubscriptions.filter(
+		(subscription) =>
+			isWebSelectableSubscription(subscription) && subscription.status !== "past_due",
+	);
+	return usable.filter(
+		(subscription, index) =>
+			!usable.slice(index + 1).some((older) => older.plan_slug === subscription.plan_slug),
+	);
+}
+
+/** Paid furthest into the future and not ending; Basic when two are paid equally far. */
+function preselectedSubscription(
+	reusableSubscriptions: readonly ReusableSubscription[],
+): ReusableSubscription | undefined {
+	return deployReadySubscriptions(reusableSubscriptions)
+		.filter(
+			(subscription) => subscription.status !== "canceling" && !subscription.cancel_at_period_end,
+		)
+		.sort(
+			(left, right) =>
+				Date.parse(right.entitled_until) - Date.parse(left.entitled_until) ||
+				left.plan_slug.localeCompare(right.plan_slug),
+		)[0];
+}
+
+type SubscriptionInventory = {
+	includedAvailable: boolean | undefined;
+	reusableSubscriptions: readonly ReusableSubscription[] | undefined;
+};
+
+/**
+ * Null means the owner has to choose. A purchase is the default only for an owner with nothing
+ * to reuse, and a chosen subscription that is gone is never replaced by another or by a purchase.
+ */
 export function resolveSubscriptionSource({
 	includedAvailable,
 	reusableSubscriptions,
 	selected,
-}: {
-	includedAvailable: boolean | undefined;
-	reusableSubscriptions: readonly ReusableSubscription[] | undefined;
-	selected: SubscriptionSource | null;
-}): SubscriptionSource | null {
+}: SubscriptionInventory & { selected: SubscriptionSource | null }): SubscriptionSource | null {
 	if (includedAvailable === undefined || reusableSubscriptions === undefined) return selected;
-	const selectable = reusableSubscriptions.filter(isWebSelectableSubscription);
-	if (selected?.mode === "included" && !includedAvailable) selected = null;
 	if (selected?.mode === "existing") {
-		const subscriptionId = selected.subscriptionId;
-		if (!selectable.some((subscription) => subscription.subscription_id === subscriptionId)) {
-			selected = null;
-		}
+		const { subscriptionId } = selected;
+		return deployReadySubscriptions(reusableSubscriptions).some(
+			(subscription) => subscription.subscription_id === subscriptionId,
+		)
+			? selected
+			: null;
 	}
+	if (selected?.mode === "included" && !includedAvailable) selected = null;
 	if (selected) return selected;
-	return !includedAvailable && selectable.length === 0 ? NEW_SUBSCRIPTION_SOURCE : null;
+	if (includedAvailable) return null;
+	const preselected = preselectedSubscription(reusableSubscriptions);
+	if (preselected) return { mode: "existing", subscriptionId: preselected.subscription_id };
+	return reusableSubscriptions.some(isWebSelectableSubscription) ? null : NEW_SUBSCRIPTION_SOURCE;
 }
 
-/** Null for store subscriptions, which never use the hosted checkout flow. */
-export function existingSubscriptionCreateSelection(
-	subscription: ReusableSubscription,
-): SubscriptionCreateSelection | null {
-	if (subscription.funding_source !== "stripe" && subscription.funding_source !== "wallet") {
-		return null;
+/**
+ * The default the form keeps while the owner has chosen nothing. Once it is a subscription, a
+ * refetch does not swap it. Pass undefined for an inventory that is loading or failed to load.
+ */
+export function settleDefaultSubscriptionSource(
+	current: SubscriptionSource | null,
+	inventory: SubscriptionInventory,
+): SubscriptionSource | null {
+	if (
+		current?.mode === "existing" ||
+		inventory.includedAvailable === undefined ||
+		inventory.reusableSubscriptions === undefined
+	) {
+		return current;
 	}
-	return {
-		planSlug: subscription.plan_slug,
-		billingTermMonths: subscription.billing_term_months,
-		fundingSource: subscription.funding_source,
-	};
+	return resolveSubscriptionSource({ ...inventory, selected: null });
 }
 
 /** Web's "Choose a paid subscription" dialog copy, shared with the app's sheet. */

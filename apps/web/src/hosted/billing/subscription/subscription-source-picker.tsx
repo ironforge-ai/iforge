@@ -13,6 +13,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import type { ReusableSubscription } from "@/hosted/billing/contracts";
 import { billingErrorNormalizer } from "@/hosted/billing/errors";
 import {
+	deployReadySubscriptions,
 	isWebSelectableSubscription,
 	type SubscriptionSource,
 } from "@/hosted/billing/subscription/subscription-create-adapter";
@@ -46,6 +47,7 @@ export function SubscriptionSourcePicker({
 	if (onlyNewSubscription) return null;
 
 	const paidDisabled = disabled || error != null || isLoading;
+	const deployReady = deployReadySubscriptions(reusableSubscriptions);
 	return (
 		<div data-hosted="true" className={styles.root}>
 			<div className={styles.grid}>
@@ -73,7 +75,8 @@ export function SubscriptionSourcePicker({
 						selected={
 							value?.mode === "existing" && value.subscriptionId === subscription.subscription_id
 						}
-						disabled={paidDisabled || !isWebSelectableSubscription(subscription)}
+						disabled={paidDisabled}
+						ready={deployReady.includes(subscription)}
 						onSelect={() =>
 							onChange({ mode: "existing", subscriptionId: subscription.subscription_id })
 						}
@@ -110,17 +113,27 @@ export function SubscriptionSourcePicker({
 }
 
 function ExistingSubscriptionChoice({
-	disabled,
+	disabled: formDisabled,
 	onSelect,
+	ready,
 	selected,
 	subscription,
 }: {
 	disabled: boolean;
 	onSelect: () => void;
+	/** Whether the next agent of this plan would run on it. */
+	ready: boolean;
 	selected: boolean;
 	subscription: ReusableSubscription;
 }) {
 	const view = reusableSubscriptionChoiceView(subscription);
+	const disabled = formDisabled || !ready;
+	const description =
+		ready || !isWebSelectableSubscription(subscription)
+			? view.description
+			: subscription.status === "past_due"
+				? copy.pastDue
+				: copy.usedAfter(view.title);
 	const PaymentIcon =
 		view.payment.kind === "store"
 			? Smartphone
@@ -145,7 +158,7 @@ function ExistingSubscriptionChoice({
 				</IconChip>
 			}
 			title={view.title}
-			description={view.description}
+			description={description}
 			badge={<StatusBadge status={view.status.tone}>{view.status.label}</StatusBadge>}
 			detailsPlacement="responsive"
 			details={

@@ -55,6 +55,21 @@ class PlatformMutationBody(BaseModel):
     owner: PlatformOwner
 
 
+class PlatformSavedProviderKeyRequest(PlatformMutationBody):
+    """Which of the owner's saved providers to read."""
+
+    provider_id: str = Field(pattern=r"^[a-z][a-z0-9._-]{1,62}$")
+
+
+class PlatformSavedProviderKeyResponse(BaseModel):
+    """The one response that carries a stored key; see the route for who may have it."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+    native_provider: Literal["anthropic", "openai", "openrouter"]
+    api_key: str = Field(repr=False)
+
+
 class PlatformAgentCreate(PlatformMutationBody):
     agent_id: UUID
     machine_id: str = Field(min_length=1, max_length=200)

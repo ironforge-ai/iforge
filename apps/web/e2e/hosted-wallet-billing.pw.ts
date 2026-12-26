@@ -73,7 +73,7 @@ test("wallet top-up completion refreshes an automatically paid open invoice", as
 	const pastDueAlert = page.getByRole("alert").filter({ hasText: "Wallet payment past due" });
 	await expect(pastDueAlert).toBeVisible();
 	await expect(pastDueAlert).toContainText(
-		"Stripe will keep the invoice open while funds are short",
+		"If the balance stays short, iforge stops this agent after a grace period. Your saved data is kept.",
 	);
 	// The Compute card owns the recovery action, so the banner drops its own.
 	await expect(pastDueAlert.getByRole("button")).toHaveCount(0);

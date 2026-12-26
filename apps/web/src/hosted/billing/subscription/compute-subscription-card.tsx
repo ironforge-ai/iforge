@@ -119,7 +119,7 @@ export function ComputeSubscriptionCard({
 	badges,
 	notice,
 	actions,
-	actionsId,
+	id,
 	headingLevel = 3,
 	className,
 }: {
@@ -128,7 +128,8 @@ export function ComputeSubscriptionCard({
 	badges?: ReactNode;
 	notice?: ReactNode;
 	actions?: ReactNode;
-	actionsId?: string;
+	/** Link target. On the card, not on its actions: a card without actions hides those. */
+	id?: string;
 	headingLevel?: 3 | 4;
 	className?: string;
 }) {
@@ -136,6 +137,7 @@ export function ComputeSubscriptionCard({
 
 	return (
 		<article
+			id={id}
 			data-hosted="true"
 			data-slot="compute-subscription-card"
 			data-subscription-status={view.status.label.toLowerCase().replaceAll(" ", "-")}
@@ -198,7 +200,6 @@ export function ComputeSubscriptionCard({
 				</div>
 			) : null}
 			<div
-				id={actionsId}
 				data-slot="compute-subscription-actions"
 				className={computeSubscriptionCardClasses.actions}
 			>

@@ -5,6 +5,7 @@ import {
 	expectContainedInOwnerAndViewport,
 	expectNoHorizontalOverflow,
 	missingProjectionEnvironmentId,
+	replaceInAppModule,
 	runningMissingProjectionDeployment,
 	stubHostedApi,
 } from "./support/hosted-api-stub";
@@ -46,6 +47,14 @@ for (const firstTimeViewport of [
 			binding_count: 0,
 			account: channelAccount,
 		};
+		// Cloud Agents have no channel yet (HOSTED_CHANNEL_RUNTIMES), so this page lists Telegram as
+		// it will be once its delivery works.
+		await replaceInAppModule(
+			page,
+			"/packages/shared/src/view/resource-state-copy.ts",
+			/telegram: \[\]/,
+			'telegram: ["hermes"]',
+		);
 		await stubHostedApi(page, {
 			deployments: [runningMissingProjectionDeployment],
 			channelAccounts,
@@ -263,6 +272,28 @@ for (const firstTimeViewport of [
 		).toEqual([]);
 	});
 }
+
+test("a Cloud Agent says a channel is not available yet and takes no bot token", async ({
+	page,
+}) => {
+	await stubHostedApi(page, { deployments: [runningMissingProjectionDeployment] });
+	await page.goto(`/agents/${missingProjectionEnvironmentId}/channel-links`);
+	await page
+		.locator('[data-agent-channel-section="custom"]')
+		.getByRole("button", { name: "Add channel", exact: true })
+		.click();
+	const dialog = page.getByRole("dialog", { name: "Add channel" });
+	for (const provider of ["Telegram", "Discord", "WhatsApp"]) {
+		await dialog.getByRole("button", { name: provider, exact: true }).click();
+		await expect(
+			dialog.getByText(`${provider} isn't available for Cloud Agents yet.`, { exact: true }),
+		).toBeVisible();
+		await expect(dialog.locator("input")).toHaveCount(0);
+		await expect(dialog.getByRole("button", { name: "Add custom bot", exact: true })).toHaveCount(
+			0,
+		);
+	}
+});
 
 test("channel detail links, pairs, and unlinks an Agent in place", async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });

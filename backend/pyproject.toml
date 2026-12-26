@@ -281,6 +281,7 @@ strict = [
     "app/services/ai_provider_connection.py",
     "app/services/ai_provider_connection_ownership.py",
     "app/services/ai_provider_credentials.py",
+    "app/services/ai_provider_key_shape.py",
     "app/services/ai_provider_oauth_attempt.py",
     "app/services/ai_provider_oauth_lifecycle.py",
     "app/services/ai_provider_oauth_revoke_worker.py",

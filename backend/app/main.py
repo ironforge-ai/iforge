@@ -110,6 +110,16 @@ def _validation_errors_for_log(exc: RequestValidationError) -> list[dict[str, ob
     return errors
 
 
+def _validation_errors_without_typed_values(exc: RequestValidationError) -> list[dict[str, object]]:
+    """type/loc/msg, plus the input of a refused enum word: the one input that helps the caller."""
+    errors = _validation_errors_for_log(exc)
+    for item, err in zip(errors, exc.errors(), strict=True):
+        value = err.get("input")
+        if err.get("type") == "literal_error" and isinstance(value, str):
+            item["input"] = value
+    return errors
+
+
 class HealthResponse(BaseModel):
     status: Literal["ok"]
 
@@ -354,6 +364,11 @@ async def request_validation_exception_handler(
                 content={"detail": "Invalid WhatsApp onboarding request"},
             ),
         )
+    # A typed AI key arrives on these routes, and the default 422 returns each error's raw
+    # `input`, which is the whole body when a field is missing.
+    if path.startswith(("/v1/ai-providers", "/api/ai-providers")):
+        errors = _validation_errors_without_typed_values(exc)
+        return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
     # Both bodies carry plaintext secret values; FastAPI's default 422 echoes each error's raw
     # `input`, so these paths answer with type/loc/msg only.
     if path.endswith("/runtime-state") or path.endswith("/runtime-secrets/recover"):

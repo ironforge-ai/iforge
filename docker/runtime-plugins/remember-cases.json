@@ -1,0 +1,80 @@
+[
+	{ "text": "Remember my locker is number 12", "saved": "my locker is number 12" },
+	{ "text": "Remember that my favourite colour is green", "saved": "my favourite colour is green" },
+	{ "text": "Make a note that I live in Toronto", "saved": "I live in Toronto" },
+	{ "text": "Note that my flight leaves on Friday", "saved": "my flight leaves on Friday" },
+	{ "text": "Keep in mind that I am vegetarian", "saved": "I am vegetarian" },
+	{ "text": "Don't forget that Sam's birthday is 3 May", "saved": "Sam's birthday is 3 May" },
+	{ "text": "Please remember my locker is number 12", "saved": "my locker is number 12" },
+	{
+		"text": "Please remember that my favourite colour is green",
+		"saved": "my favourite colour is green"
+	},
+	{ "text": "Please make a note that I live in Toronto", "saved": "I live in Toronto" },
+	{ "text": "Please note that my flight leaves on Friday", "saved": "my flight leaves on Friday" },
+	{ "text": "Please keep in mind that I am vegetarian", "saved": "I am vegetarian" },
+	{
+		"text": "Please don't forget that Sam's birthday is 3 May",
+		"saved": "Sam's birthday is 3 May"
+	},
+	{ "text": "Can you remember my locker is number 12", "saved": "my locker is number 12" },
+	{
+		"text": "Can you remember that my favourite colour is green",
+		"saved": "my favourite colour is green"
+	},
+	{ "text": "Can you make a note that I live in Toronto", "saved": "I live in Toronto" },
+	{ "text": "Can you note that my flight leaves on Friday", "saved": "my flight leaves on Friday" },
+	{ "text": "Can you keep in mind that I am vegetarian", "saved": "I am vegetarian" },
+	{
+		"text": "Can you don't forget that Sam's birthday is 3 May",
+		"saved": "Sam's birthday is 3 May"
+	},
+	{ "text": "Hey remember my locker is number 12", "saved": "my locker is number 12" },
+	{
+		"text": "Hey remember that my favourite colour is green",
+		"saved": "my favourite colour is green"
+	},
+	{ "text": "Hey make a note that I live in Toronto", "saved": "I live in Toronto" },
+	{ "text": "Hey note that my flight leaves on Friday", "saved": "my flight leaves on Friday" },
+	{ "text": "Hey keep in mind that I am vegetarian", "saved": "I am vegetarian" },
+	{ "text": "Hey don't forget that Sam's birthday is 3 May", "saved": "Sam's birthday is 3 May" },
+	{ "text": "My sister is called Ana, remember that", "saved": "My sister is called Ana" },
+	{ "text": "I am allergic to peanuts, remember that.", "saved": "I am allergic to peanuts" },
+	{
+		"text": "Remember that my favourite colour is green.",
+		"saved": "my favourite colour is green"
+	},
+	{ "text": "REMEMBER THAT my badge number is 17", "saved": "my badge number is 17" },
+	{ "text": "Hey, remember that my dog is called Rex", "saved": "my dog is called Rex" },
+	{ "text": "Don’t forget that the gate closes at nine", "saved": "the gate closes at nine" },
+	{ "text": "Remember cat", "saved": "cat" },
+	{
+		"text": "Remember that xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+		"saved": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+	},
+	{ "text": "Remember my name?", "saved": null },
+	{ "text": "Can you remember that I like tea?", "saved": null },
+	{ "text": "I am allergic to peanuts, remember that?", "saved": null },
+	{ "text": "What's my name?", "saved": null },
+	{ "text": "My favourite colour is green", "saved": null },
+	{ "text": "Do you remember where I live", "saved": null },
+	{ "text": "I remember that summer well", "saved": null },
+	{ "text": "Remembering that day still makes me smile", "saved": null },
+	{ "text": "Notebook: buy more paper", "saved": null },
+	{ "text": "Summarise this email: remember that the invoice is due", "saved": null },
+	{ "text": "Remember to call mum at five", "saved": null },
+	{ "text": "Please remember to water the plants", "saved": null },
+	{ "text": "Remember when we planned the trip", "saved": null },
+	{ "text": "Remember what I told you", "saved": null },
+	{ "text": "Remember how I like my coffee", "saved": null },
+	{ "text": "Remember if the door is locked", "saved": null },
+	{ "text": "Remember the time we went to Paris", "saved": null },
+	{ "text": "Note that to reset it you hold the button", "saved": null },
+	{ "text": "Remember", "saved": null },
+	{ "text": "Remember that", "saved": null },
+	{ "text": "Remember ab", "saved": null },
+	{
+		"text": "Remember that xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+		"saved": null
+	}
+]

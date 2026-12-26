@@ -11,8 +11,10 @@
 # four labels, `iforge --version` equal to packages/cli's version and to its label, the runtime layer
 # (openclaw: `node openclaw.mjs --version` equal to the base's; hermes: the runtime label equal to the
 # pin, the base's layers a strict prefix of the image's, and the Hermes app importable with its own
-# .venv Python), the base-digest label equal to the pin, and the runtime contract (User, WorkingDir,
-# Entrypoint, Cmd, Healthcheck) equal to the base's.
+# .venv Python), the base-digest label equal to the pin, the runtime contract (User, WorkingDir,
+# Entrypoint, Cmd, Healthcheck) equal to the base's, and the iforge add-on: the image's add-on
+# directory holds exactly the files of docker/runtime-plugins, byte for byte, all of it root's and
+# writable by nobody else.
 # Prints `runtime-image: ok` when all pass, else `runtime-image: failed (<check>)` and exits 1.
 set -euo pipefail
 
@@ -150,5 +152,55 @@ echo "runtime-image-base: same"
 # (6) the runtime contract is the base's.
 [ "$(contract "$image")" = "$(contract "$base")" ] || fail "contract"
 echo "runtime-image-contract: same"
+
+# (7) the add-on. `docker cp` reads it from a container that is never started, as a tar stream that
+# keeps owners and modes; nothing of it is written here.
+if [ "$runtime" = "hermes" ]; then
+	addon_source="$root/docker/runtime-plugins/hermes/iforge"
+	addon_dest=/opt/hermes/plugins/memory/iforge
+else
+	addon_source="$root/docker/runtime-plugins/openclaw"
+	addon_dest=/opt/iforge-openclaw-plugin
+fi
+addon_same() {
+	python3 -I -c '
+import pathlib, sys, tarfile
+
+source = pathlib.Path(sys.argv[1])
+want = {
+    path.relative_to(source).as_posix(): path.read_bytes()
+    for path in source.rglob("*")
+    if path.is_file() and "__pycache__" not in path.parts
+}
+have, problems = {}, []
+try:
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as stream:
+        for member in stream:
+            name = member.name.rstrip("/").partition("/")[2]
+            shown = name or "the directory"
+            if member.uid or member.gid:
+                problems.append(f"{shown} is not owned by root")
+            if member.mode & 0o022:
+                problems.append(f"{shown} is writable by others than root")
+            if member.isfile():
+                have[name] = stream.extractfile(member).read()
+            elif not member.isdir():
+                problems.append(f"{shown} is no plain file")
+except tarfile.TarError:
+    problems.append("the image has no readable add-on directory")
+if not want:
+    problems.append("this tree has no add-on files")
+problems += [f"{name} is missing" for name in sorted(want.keys() - have.keys())]
+problems += [f"{name} is not in this tree" for name in sorted(have.keys() - want.keys())]
+problems += [f"{name} differs" for name in sorted(want.keys() & have.keys()) if want[name] != have[name]]
+for problem in problems:
+    print("runtime-image-addon: " + problem, file=sys.stderr)
+sys.exit(1 if problems else 0)
+' "$addon_source"
+}
+addon_container="$(docker create "$image" 2>/dev/null </dev/null)" || fail "addon"
+trap 'docker rm -f -v "$addon_container" >/dev/null 2>&1 || true' EXIT
+docker cp "$addon_container:$addon_dest" - 2>/dev/null </dev/null | addon_same || fail "addon"
+echo "runtime-image-addon: ok"
 
 echo "runtime-image: ok"

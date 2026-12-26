@@ -3974,8 +3974,9 @@ async def extract_session_memories(
         ) from exc
 
     provider = await get_memory_provider(str(auth.user_id), db)
+    created = 0
     for m in extracted:
-        await provider.add(
+        result = await provider.add(
             user_id=str(auth.user_id),
             content=m.content,
             category=m.category,
@@ -3983,8 +3984,10 @@ async def extract_session_memories(
             tags=m.tags or None,
             source_session_id=session.id,
         )
+        # A fact that was already stored is not one of this session's new memories.
+        created += result.get("created") is not False
 
-    return SessionExtractResponse(memories_created=len(extracted))
+    return SessionExtractResponse(memories_created=created)
 
 
 # --- Owner-side export + Share-link routes ---------------------------------

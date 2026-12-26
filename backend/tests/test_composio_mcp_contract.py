@@ -265,6 +265,7 @@ async def test_tool_router_session_is_limited_to_the_allowlist(monkeypatch):
             "mcp": True,
             "multi_account": {"enable": True, "require_explicit_selection": False},
             "toolkits": ["gmail", "slack"],
+            "connected_accounts": None,
         }
     ]
 
@@ -286,3 +287,68 @@ async def test_tool_router_session_is_not_created_for_an_empty_allowlist(monkeyp
     with pytest.raises(composio.ComposioConfigurationError):
         await composio._create_tool_router_mcp_session("clerk_user_123")
     assert calls == []
+
+
+def _account(toolkit: str, account_id: str):
+    return SimpleNamespace(id=account_id, toolkit=SimpleNamespace(slug=toolkit))
+
+
+def _session_calls(monkeypatch) -> list[dict]:
+    calls: list[dict] = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(
+            mcp=SimpleNamespace(type="http", url="https://composio.test/mcp", headers={"x": "y"})
+        )
+
+    monkeypatch.setattr(composio.settings, "composio_toolkit_allowlist", "gmail,slack")
+    monkeypatch.setattr(
+        composio,
+        "get_composio_sdk",
+        lambda: SimpleNamespace(sessions=SimpleNamespace(create=create)),
+    )
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_tool_router_session_uses_the_accounts_the_dashboard_connected(monkeypatch):
+    # 06.5.7 F-1: a project can hold two auth configs for one toolkit. A session that names no
+    # account looks under one of them only, and told agents that a connected Gmail was not
+    # connected.
+    calls = _session_calls(monkeypatch)
+    asked: list[str] = []
+
+    async def active(user_id: str):
+        asked.append(user_id)
+        return [
+            _account("gmail", "ca_one"),
+            _account("gmail", "ca_two"),
+            _account("linear", "ca_not_allowed"),
+        ]
+
+    monkeypatch.setattr(composio, "_get_active_connected_accounts", active)
+
+    await composio._create_tool_router_mcp_session("clerk_user_123")
+
+    assert asked == ["clerk_user_123"]
+    assert calls[0]["connected_accounts"] == {"gmail": ["ca_one", "ca_two"]}
+    assert calls[0]["toolkits"] == ["gmail", "slack"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["none", "provider"])
+async def test_tool_router_session_without_known_accounts_is_still_created(monkeypatch, failure):
+    calls = _session_calls(monkeypatch)
+
+    async def active(user_id: str):
+        if failure == "provider":
+            raise composio.ComposioProviderError(composio.ComposioFailure("timeout"))
+        return []
+
+    monkeypatch.setattr(composio, "_get_active_connected_accounts", active)
+
+    await composio._create_tool_router_mcp_session("clerk_user_123")
+
+    assert len(calls) == 1
+    assert calls[0]["connected_accounts"] is None

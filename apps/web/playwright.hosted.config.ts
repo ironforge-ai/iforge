@@ -29,7 +29,8 @@ export default defineConfig({
 		? [["github"], ["html", { outputFolder: "playwright-report/hosted", open: "never" }]]
 		: "list",
 	outputDir: "test-results/hosted",
-	use: { baseURL, trace: "on-first-retry", screenshot: "only-on-failure" },
+	// Fixture dates are UTC midnights and the dashboard shows local dates: pin the browser and SSR.
+	use: { baseURL, timezoneId: "UTC", trace: "on-first-retry", screenshot: "only-on-failure" },
 	webServer: [
 		{
 			// Hosted stays on Vite dev so React reports hydration mismatches; production
@@ -40,6 +41,7 @@ export default defineConfig({
 			timeout: 120_000,
 			env: {
 				...process.env,
+				TZ: "UTC",
 				VITE_IFORGE_API_URL: process.env.E2E_HOSTED_CLOUD_API_URL ?? "http://127.0.0.1:8000",
 				VITE_IFORGE_HOSTED: "true",
 				VITE_IFORGE_DEPLOY_API_URL: deployApiURL,

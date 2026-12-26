@@ -2996,6 +2996,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/memories/recall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Recall Memories
+         * @description The notes a runtime adds to a turn before the model sees it.
+         */
+        post: operations["recall_memories_v1_memories_recall_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/memories/{memory_id}": {
         parameters: {
             query?: never;
@@ -3184,6 +3204,29 @@ export interface paths {
         post?: never;
         /** Platform Revoke Api Key */
         delete: operations["platform_revoke_api_key_v1_platform_auth_keys__key_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/platform/ai-providers/resolve-key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Saved Provider Key
+         * @description Give a first-party control plane one owner's saved native API key, server to server.
+         *
+         *     Every call leaves one audit row without the key. Do not add the idempotency helpers here:
+         *     they store the response body.
+         */
+        post: operations["resolve_saved_provider_key_v1_platform_ai_providers_resolve_key_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -9274,6 +9317,11 @@ export interface components {
         MemoryCreatedResponse: {
             /** Id */
             id: string;
+            /**
+             * Created
+             * @default true
+             */
+            created: boolean;
         };
         /** MemoryDeleteResponse */
         MemoryDeleteResponse: {
@@ -9282,6 +9330,43 @@ export interface components {
              * @constant
              */
             status: "deleted";
+        };
+        /** MemoryRecallItem */
+        MemoryRecallItem: {
+            /** Id */
+            id: string;
+            /** Content */
+            content: string;
+            /** Category */
+            category: string;
+        };
+        /**
+         * MemoryRecallRequest
+         * @description What a runtime sends before a turn: the user's words, in a body so no URL holds them.
+         */
+        MemoryRecallRequest: {
+            /**
+             * Query
+             * @default
+             */
+            query: string;
+            /**
+             * Limit
+             * @default 5
+             */
+            limit: number;
+            /**
+             * Pinned Limit
+             * @default 10
+             */
+            pinned_limit: number;
+        };
+        /** MemoryRecallResponse */
+        MemoryRecallResponse: {
+            /** Matches */
+            matches: components["schemas"]["MemoryRecallItem"][];
+            /** Pinned */
+            pinned: components["schemas"]["MemoryRecallItem"][];
         };
         /** MemoryResponse */
         MemoryResponse: {
@@ -9612,6 +9697,28 @@ export interface components {
             secretValues: {
                 [key: string]: string;
             };
+        };
+        /**
+         * PlatformSavedProviderKeyRequest
+         * @description Which of the owner's saved providers to read.
+         */
+        PlatformSavedProviderKeyRequest: {
+            owner: components["schemas"]["PlatformOwner"];
+            /** Provider Id */
+            provider_id: string;
+        };
+        /**
+         * PlatformSavedProviderKeyResponse
+         * @description The one response that carries a stored key; see the route for who may have it.
+         */
+        PlatformSavedProviderKeyResponse: {
+            /**
+             * Native Provider
+             * @enum {string}
+             */
+            native_provider: "anthropic" | "openai" | "openrouter";
+            /** Api Key */
+            api_key: string;
         };
         /** PluginCatalogEntryResponse */
         PluginCatalogEntryResponse: {
@@ -18080,6 +18187,39 @@ export interface operations {
             };
         };
     };
+    recall_memories_v1_memories_recall_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryRecallRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryRecallResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_memory_v1_memories__memory_id__get: {
         parameters: {
             query?: never;
@@ -18627,6 +18767,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiKeyRevokeResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_saved_provider_key_v1_platform_ai_providers_resolve_key_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Admin-Key"?: string | null;
+                Authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlatformSavedProviderKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformSavedProviderKeyResponse"];
                 };
             };
             /** @description Validation Error */

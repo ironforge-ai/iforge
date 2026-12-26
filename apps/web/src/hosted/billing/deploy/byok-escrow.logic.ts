@@ -1,3 +1,4 @@
+import { nativeApiKeyProblem } from "@iforge/shared";
 import type { AiProviderBindingDraft } from "@/hosted/v2/ai-providers/ai-provider-binding";
 import { MANAGED_AI_CHOICE } from "@/hosted/v2/ai-providers/model-binding";
 import type { AiProvider } from "@/hosted/v2/ai-providers/types";
@@ -48,19 +49,38 @@ type ByokSelection = Pick<AiProviderBindingDraft, "bindingMode" | "primaryProvid
 	providers: readonly AiProvider[];
 };
 
-/** The BYOK routing id for the provider currently selected in the wizard, if any. */
-export function selectedByokProviderId(selection: ByokSelection): string | null {
-	if (selection.bindingMode !== "configured") return null;
-	if (selection.primaryProviderChoice === MANAGED_AI_CHOICE) return null;
-	const provider = selection.providers.find(
+function selectedProvider(selection: ByokSelection): AiProvider | undefined {
+	if (selection.bindingMode !== "configured") return undefined;
+	if (selection.primaryProviderChoice === MANAGED_AI_CHOICE) return undefined;
+	return selection.providers.find(
 		(candidate) => candidate.provider_id === selection.primaryProviderChoice,
 	);
+}
+
+/** The BYOK routing id for the provider currently selected in the wizard, if any. */
+export function selectedByokProviderId(selection: ByokSelection): string | null {
+	const provider = selectedProvider(selection);
 	return provider ? byokProviderId(provider) : null;
 }
 
-/** Whether the wizard must collect and escrow a provider key for this selection. */
+/** Whether the wizard must escrow a provider key, saved or typed, for this selection. */
 export function needsProviderKey(selection: ByokSelection, hosted: boolean): boolean {
 	return hosted && selectedByokProviderId(selection) !== null;
+}
+
+/** `saved`: iforge stores the key and the server reads it. `typed`: the user pastes it. */
+export type ByokKeySource = "saved" | "typed";
+
+/** Where the key to escrow comes from, or null when this selection escrows none. */
+export function byokKeySource(selection: ByokSelection, hosted: boolean): ByokKeySource | null {
+	if (!needsProviderKey(selection, hosted)) return null;
+	const auth = selectedProvider(selection)?.auth;
+	// The server reads a managed API key of the default profile, nothing else.
+	return auth?.type === "api_key" &&
+		auth.source === "managed" &&
+		(auth.profile ?? "default") === "default"
+		? "saved"
+		: "typed";
 }
 
 export type ByokAvailabilityIssue = { kind: "delivery"; message: string };
@@ -96,19 +116,40 @@ function isProviderModelUsable(model: string): boolean {
 	return length >= 1 && length <= PROVIDER_MODEL_MAX_LENGTH;
 }
 
-/** The wizard's action-bar reason while a needed model or key is missing, else null. */
+/** Why a typed key cannot be this provider's key, in words that never quote it, else null. */
+export function typedKeyProblem(nativeId: string, key: string): string | null {
+	const problem =
+		nativeApiKeyProblem(nativeId, key) ??
+		(key.trim().length < PROVIDER_KEY_MIN_LENGTH ? "short" : null);
+	if (problem === "prefix") {
+		// OpenRouter is the only provider here whose keys share a prefix.
+		return "OpenRouter keys start with sk-or-v1-. Copy the whole key.";
+	}
+	if (problem === "whitespace") return "The key has a space or a strange character. Copy it again.";
+	if (problem === "short") return "The key looks cut off. Copy the whole key.";
+	return null;
+}
+
+/**
+ * The wizard's action-bar reason while a needed model or typed key is missing or wrong, else
+ * null. `keyProblem` is what the key field says about a key that is there.
+ */
 export function byokSubmitBlockingReason({
-	needsKey,
+	keySource,
 	model,
 	keyUsable,
+	keyProblem = null,
 }: {
-	needsKey: boolean;
+	keySource: ByokKeySource | null;
 	model: string;
 	keyUsable: boolean;
+	keyProblem?: string | null;
 }): string | null {
-	if (!needsKey) return null;
+	if (keySource === null) return null;
 	if (!isProviderModelUsable(model)) return "Enter a model for this agent.";
-	if (!keyUsable) return "Enter your API key for this agent.";
+	if (keySource === "typed" && !keyUsable) {
+		return keyProblem ?? "Enter your API key for this agent.";
+	}
 	return null;
 }
 
@@ -129,6 +170,20 @@ export function providerKeyEscrowBody({
 	return { provider_id: providerId, api_key: apiKey.trim(), model: model.trim() };
 }
 
+/**
+ * The escrow request body for a key iforge already stores: it names the saved provider, and
+ * the server reads the key. The browser never has it.
+ */
+export function savedKeyEscrowBody({
+	savedProviderId,
+	model,
+}: {
+	savedProviderId: string;
+	model: string;
+}): { saved_provider_id: string; model: string } {
+	return { saved_provider_id: savedProviderId, model: model.trim() };
+}
+
 /** Name the attempt's deploy request in the deploy config (never the key). */
 export function withDeployRequestId<T extends object>(
 	config: T,
@@ -137,7 +192,12 @@ export function withDeployRequestId<T extends object>(
 	return { ...config, deploy_request_id: deployRequestId };
 }
 
-export type EscrowOutcome = "already_accepted" | "unsupported" | "failed";
+export type EscrowOutcome =
+	| "already_accepted"
+	| "unsupported"
+	| "saved_key_unusable"
+	| "saved_key_unavailable"
+	| "failed";
 
 /**
  * The escrow refused or failed and the submit must stop. Carries the outcome only: the
@@ -150,31 +210,47 @@ export class EscrowStopped extends Error {
 	}
 }
 
-/** Map an escrow error's problem code to the wizard's reaction. Unknown means failed. */
-export function escrowOutcome(error: unknown): EscrowOutcome {
+/**
+ * Map an escrow error's problem code to the wizard's reaction. Unknown means failed; with a
+ * saved key there is nothing to paste again, so unknown means it could not be read.
+ */
+export function escrowOutcome(error: unknown, source: ByokKeySource): EscrowOutcome {
 	const code =
 		typeof error === "object" && error !== null && "code" in error
 			? (error as { code: unknown }).code
 			: null;
 	if (code === "deploy_request_already_accepted") return "already_accepted";
 	if (code === "ai_provider_unsupported") return "unsupported";
-	return "failed";
+	if (source === "typed") return "failed";
+	if (code === "saved_key_missing" || code === "provider_key_invalid") return "saved_key_unusable";
+	return "saved_key_unavailable";
 }
+
+const ESCROW_FAILURE_COPY = {
+	unsupported: {
+		title: "This provider can’t be used with your own key yet",
+		description: "Choose a different provider. Nothing was charged.",
+	},
+	saved_key_unusable: {
+		title: "Your saved key can’t be used",
+		description: "Save the key again under AI Providers, then deploy. Nothing was charged.",
+	},
+	saved_key_unavailable: {
+		title: "Couldn’t read your saved key",
+		description: "Try again in a minute. Nothing was charged.",
+	},
+	failed: {
+		title: "Couldn’t secure your API key",
+		description: "Paste it again and retry. Nothing was charged.",
+	},
+} as const;
 
 /** Fixed toast copy for a stopped escrow. Never interpolates the error or the key. */
 export function escrowFailureToast(outcome: Exclude<EscrowOutcome, "already_accepted">): {
 	title: string;
 	description: string;
 } {
-	return outcome === "unsupported"
-		? {
-				title: "This provider can’t be used with your own key yet",
-				description: "Choose a different provider. Nothing was charged.",
-			}
-		: {
-				title: "Couldn’t secure your API key",
-				description: "Paste it again and retry. Nothing was charged.",
-			};
+	return ESCROW_FAILURE_COPY[outcome];
 }
 
 /**
@@ -182,10 +258,12 @@ export function escrowFailureToast(outcome: Exclude<EscrowOutcome, "already_acce
  * create. A failed escrow never starts anything.
  */
 export async function withEscrowFirst<T>({
+	source,
 	escrow,
 	start,
 	clear,
 }: {
+	source: ByokKeySource;
 	escrow: () => Promise<void>;
 	start: () => Promise<T>;
 	clear: () => void;
@@ -193,7 +271,7 @@ export async function withEscrowFirst<T>({
 	try {
 		await escrow();
 	} catch (error) {
-		throw new EscrowStopped(escrowOutcome(error));
+		throw new EscrowStopped(escrowOutcome(error, source));
 	} finally {
 		clear();
 	}

@@ -25,6 +25,7 @@ import {
 	railHostedCloudAgent,
 	railHostedDeployment,
 	railHostedEnvironmentId,
+	replaceInAppModule,
 	stubCompletedStripeCheckout,
 	stubHostedApi,
 	stubWalletStripeSetup,
@@ -33,6 +34,8 @@ import {
 } from "./support/hosted-api-stub";
 
 test("overview billing facts and shortcuts follow subscription authority", async ({ page }) => {
+	// Twenty page loads on the dev server.
+	test.setTimeout(180_000);
 	await page.clock.setFixedTime(new Date("2026-09-07T12:00:00Z"));
 	const included = includedBasicDeployment.compute_subscription;
 	const paid = paidBasicDeployment.compute_subscription;
@@ -187,7 +190,7 @@ test("overview billing facts and shortcuts follow subscription authority", async
 		deployment.upgrade_available = scenario.name === "included" || scenario.name === "stopped";
 		for (const width of scenario.name === "payment-retry" || scenario.name === "included"
 			? [1440, 390, 320]
-			: scenario.name === "paid"
+			: scenario.name === "paid" || scenario.name === "ended"
 				? [1440, 390]
 				: [1440]) {
 			await page.setViewportSize({
@@ -230,6 +233,15 @@ test("overview billing facts and shortcuts follow subscription authority", async
 				await expect(page).toHaveURL(target);
 				if (scenario.action === "Top up") await expect(page.getByRole("dialog")).toBeVisible();
 				else await expect(page.locator("#compute-plan-controls")).toBeVisible();
+				// "Manage" has nothing to offer here but the reason, so the reason must be in view.
+				if (scenario.name === "ended") {
+					await expect(
+						page.getByText(
+							"Starting a new subscription for an existing agent isn’t available yet.",
+							{ exact: true },
+						),
+					).toBeInViewport();
+				}
 			}
 		}
 	}
@@ -459,7 +471,56 @@ test("Wallet auto-reload authorizes and replaces its dedicated card responsively
 	);
 });
 
+test("a partner link offers the ordinary card trial", async ({ page }) => {
+	const trialOfferRequests: string[] = [];
+	page.on("request", (request) => {
+		if (new URL(request.url()).pathname === "/v2/subscription/trial-offer")
+			trialOfferRequests.push(request.url());
+	});
+	await stubCompletedStripeCheckout(page);
+	await stubHostedApi(page, {
+		deployments: [includedBasicDeployment],
+		plans: [
+			{
+				...basicPlan,
+				offers: basicPlan.offers.map((offer) => ({ ...offer, card_trial_period_days: 7 })),
+			},
+		],
+		checkoutResponses: [
+			{
+				status: 200,
+				body: {
+					flow_type: "checkout_session",
+					funding_source: "stripe",
+					action_url: null,
+					checkout_url: "https://checkout.stripe.test/session",
+					client_secret: "cs_test_partner_link_trial",
+					trial_period_days: 7,
+				},
+			},
+		],
+	});
+	await page.goto("/deploy?deploy_profile=sui");
+	await page.getByRole("button", { name: /^Configure inside agent/ }).click();
+	await expect(page.getByText("7-day free trial", { exact: true }).first()).toBeVisible();
+	await expect(page.getByText("No card required", { exact: true })).toHaveCount(0);
+	await expect(page.getByText("Preinstalled plugins", { exact: true })).toHaveCount(0);
+	await page.getByRole("button", { name: "Continue", exact: true }).click();
+	const checkout = page.getByRole("dialog", { name: /Complete .* checkout/ });
+	await expect(checkout.getByText("Mock secure payment form")).toBeVisible();
+	expect(trialOfferRequests).toEqual([]);
+});
+
 test("cardless trial stays cardless during a pending Stripe update", async ({ page }) => {
+	// Only a partner channel can offer a cardless trial, and iforge keeps those unreachable
+	// (deploy-channel-gate.iforge.test.ts). The checkout code behind it is kept, so this test
+	// opens the gate for its own page.
+	await replaceInAppModule(
+		page,
+		"/src/hosted/billing/deploy/deploy-wizard.tsx",
+		/\bfalse \? resolveDeployChannel\(/,
+		"true ? resolveDeployChannel(",
+	);
 	await stubCompletedStripeCheckout(page, true);
 	await stubHostedApi(page, {
 		deployments: [includedBasicDeployment],
@@ -605,7 +666,11 @@ for (const runtime of ["openclaw", "hermes"] as const) {
 				deploymentDetailRequests: detailRequests,
 				deploymentDetailResponses: retryDetail
 					? [
-							{ status: 503, body: { detail: "Temporarily unavailable" } },
+							// The wizard retries a busy read twice by itself before it asks the owner.
+							...Array.from({ length: 3 }, () => ({
+								status: 503,
+								body: { detail: "Temporarily unavailable" },
+							})),
 							{ status: 200, body: created },
 						]
 					: [{ status: 200, body: created }],
@@ -645,7 +710,7 @@ for (const runtime of ["openclaw", "hermes"] as const) {
 				funding_source: fundingSource,
 				deploy_config: { runtime },
 			});
-			expect(detailRequests).toEqual(Array(retryDetail ? 2 : 1).fill(created.id));
+			expect(detailRequests).toEqual(Array(retryDetail ? 4 : 1).fill(created.id));
 		});
 	}
 }

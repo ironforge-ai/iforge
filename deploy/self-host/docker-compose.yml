@@ -80,7 +80,7 @@ services:
       - "${API_HOST:-127.0.0.1}:${API_PORT:-8000}:8000"
     volumes:
       - files:/data/files
-      - fastembed_cache:/tmp/fastembed_cache
+      - fastembed_model:/home/app/.cache/fastembed
     healthcheck:
       test:
         [
@@ -101,7 +101,7 @@ services:
     environment: *backend-env
     volumes:
       - files:/data/files
-      - fastembed_cache:/tmp/fastembed_cache
+      - fastembed_model:/home/app/.cache/fastembed
     command: ["python", "-m", "app.workers.channels"]
     healthcheck:
       test:
@@ -133,4 +133,4 @@ services:
 volumes:
   pg_data:
   files:
-  fastembed_cache:
+  fastembed_model:

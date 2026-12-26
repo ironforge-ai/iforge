@@ -49,7 +49,10 @@ for (const width of [1440, 320]) {
 		// deployment, so every power entry leads to Settings, which explains why.
 		for (const section of ["console", "files", "terminal", "channel-links"]) {
 			await page.goto(`/agents/${deployment.agent_id}/${section}`);
-			const start = page.getByRole("link", { name: "Subscribe to start", exact: true });
+			const start = page.getByRole("button", {
+				name: "See why it can’t start",
+				exact: true,
+			});
 			await expect(start).toBeVisible();
 			const startBox = await start.boundingBox();
 			expect(startBox).not.toBeNull();
@@ -57,7 +60,7 @@ for (const width of [1440, 320]) {
 			expect((startBox?.x ?? 0) + (startBox?.width ?? 0)).toBeLessThanOrEqual(width);
 			await start.click();
 			await expect(page).toHaveURL(new RegExp(`/agents/${deployment.agent_id}/settings`));
-			await expect(page.getByText(START_NEW_UNAVAILABLE, { exact: true })).toBeVisible();
+			await expect(page.getByText(START_NEW_UNAVAILABLE, { exact: true })).toBeInViewport();
 			await expect(page.getByRole("dialog")).toHaveCount(0);
 			expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
 				width,
@@ -88,7 +91,7 @@ test("a manually stopped paid agent still starts normally and explains a funding
 		},
 	});
 	await gotoHostedAgentSettings(page, fixtureAgentId(deployment), "Basic");
-	await expect(page.getByRole("button", { name: "Subscribe to start" })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "See why it can’t start" })).toHaveCount(0);
 	await page.getByRole("button", { name: "Start", exact: true }).click();
 	await expect(page.locator("[data-sonner-toast]")).toContainText(
 		"Open agent settings and choose a subscription",
@@ -230,7 +233,7 @@ for (const state of [
 			await expect(page.getByRole("button", { name: state.label, exact: true })).toBeVisible();
 			await expect(
 				page.getByRole("button", {
-					name: /Subscribe to start|Fix payment|Start new subscription|Keep subscription/,
+					name: /See why it can’t start|Fix payment|Start new subscription|Keep subscription/,
 				}),
 			).toHaveCount(0);
 			expect(startRequests).toEqual([]);

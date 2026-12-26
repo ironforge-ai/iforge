@@ -81,6 +81,7 @@ import {
 } from "@/hosted/billing/deploy/accepted-deployment-navigation";
 import {
 	byokAvailabilityIssue,
+	byokKeySource,
 	byokSubmitBlockingReason,
 	EscrowStopped,
 	escrowFailureToast,
@@ -90,7 +91,9 @@ import {
 	PROVIDER_KEY_MAX_LENGTH,
 	PROVIDER_MODEL_MAX_LENGTH,
 	providerKeyEscrowBody,
+	savedKeyEscrowBody,
 	selectedByokProviderId,
+	typedKeyProblem,
 	withDeployRequestId,
 	withEscrowFirst,
 } from "@/hosted/billing/deploy/byok-escrow.logic";
@@ -136,6 +139,7 @@ import {
 	deploySubmissionErrorPresentation,
 	isIdempotencyKeyReusedError,
 	isReusableSubscriptionUnavailableError,
+	isSubscriptionProviderMismatchError,
 	normalizeBillingError,
 } from "@/hosted/billing/errors";
 import { billingTermLabel, billingTermSuffix, formatCents } from "@/hosted/billing/format";
@@ -161,10 +165,10 @@ import { useSensitiveCreateSubscription } from "@/hosted/billing/sensitive-actio
 import type { CheckoutSessionClientSecret } from "@/hosted/billing/stripe-client-secret";
 import { useReusableSubscriptions } from "@/hosted/billing/subscription/reusable-subscriptions-query";
 import {
-	existingSubscriptionCreateSelection,
 	resolveSubscriptionSource,
 	type SubscriptionCreateSelection,
 	type SubscriptionSource,
+	settleDefaultSubscriptionSource,
 	supportedBillingTerm,
 } from "@/hosted/billing/subscription/subscription-create-adapter";
 import { SubscriptionSourcePicker } from "@/hosted/billing/subscription/subscription-source-picker";
@@ -476,7 +480,7 @@ export function DeployWizard() {
 	const createSubscription = useSensitiveCreateSubscription();
 	const runAction = useActionLock();
 	const walletCreateAttemptRef = useRef<IdempotencyAttempt | null>(null);
-	const includedCreateAttemptRef = useRef<IdempotencyAttempt | null>(null);
+	const directCreateAttemptRef = useRef<IdempotencyAttempt | null>(null);
 	const agentNameEditedRef = useRef(false);
 	const [runtime, setRuntime] = useState(DEFAULT_DEPLOY_RUNTIME);
 	const [agentName, setAgentName] = useState(() => runtimeDisplayName(DEFAULT_DEPLOY_RUNTIME));
@@ -490,9 +494,11 @@ export function DeployWizard() {
 	const [term, setTerm] = useState(1);
 	const [submitting, setSubmitting] = useState(false);
 	const [paymentMethod, setPaymentMethod] = useState<DeployPaymentMethod>("card");
-	const [selectedSubscriptionSource, setSubscriptionSource] = useState<SubscriptionSource | null>(
-		null,
-	);
+	const [selectedSubscriptionSource, setSelectedSubscriptionSource] =
+		useState<SubscriptionSource | null>(null);
+	const [settledDefaultSource, setSettledDefaultSource] = useState<SubscriptionSource | null>(null);
+	// After a refused assignment only the owner's own click selects a source.
+	const [ownerMustChoose, setOwnerMustChoose] = useState(false);
 	const walletTopUp = useWalletTopUpDialog(SUBSCRIPTION_WALLET_FUNDING_ERROR_COPY);
 
 	// Keep the first client render on the same deterministic fallback as SSR,
@@ -515,16 +521,26 @@ export function DeployWizard() {
 		() => (basicPlan ? selectExplicitOfferForTerm(basicPlan, term) : null),
 		[basicPlan, term],
 	);
-	const subscriptionSource = resolveSubscriptionSource({
-		selected: selectedSubscriptionSource,
+	const nextDefaultSource = settleDefaultSubscriptionSource(settledDefaultSource, {
 		includedAvailable: includedBasicAvailable,
-		reusableSubscriptions: reusableSubscriptionInventory,
+		reusableSubscriptions: reusableSubscriptions.isFetching
+			? undefined
+			: reusableSubscriptionInventory,
 	});
-	const defaultSubscriptionSource = resolveSubscriptionSource({
-		selected: null,
-		includedAvailable: includedBasicAvailable,
-		reusableSubscriptions: reusableSubscriptionInventory,
-	});
+	if (nextDefaultSource !== settledDefaultSource) setSettledDefaultSource(nextDefaultSource);
+	const currentSubscriptionSource = (selected: SubscriptionSource | null) =>
+		selected &&
+		resolveSubscriptionSource({
+			selected,
+			includedAvailable: includedBasicAvailable,
+			reusableSubscriptions: reusableSubscriptionInventory,
+		});
+	const defaultSubscriptionSource = currentSubscriptionSource(
+		ownerMustChoose ? null : nextDefaultSource,
+	);
+	const subscriptionSource = selectedSubscriptionSource
+		? currentSubscriptionSource(selectedSubscriptionSource)
+		: defaultSubscriptionSource;
 	const perfOfferSelection = useMemo(
 		() => (perfPlan ? selectOfferForTerm(perfPlan, term) : null),
 		[perfPlan, term],
@@ -646,14 +662,19 @@ export function DeployWizard() {
 	const providerKeyInputRef = useRef<HTMLInputElement | null>(null);
 	const refocusProviderKeyRef = useRef(false);
 	const [providerKeyUsable, setProviderKeyUsable] = useState(false);
-	const [providerKeyTooShort, setProviderKeyTooShort] = useState(false);
+	const [providerKeyProblem, setProviderKeyProblem] = useState<string | null>(null);
+	// The same words for the action bar, which cannot wait for the field to be left.
+	const [providerKeyReason, setProviderKeyReason] = useState<string | null>(null);
 	const keySelection = {
 		bindingMode: aiAccessMode,
 		primaryProviderChoice,
 		providers: providerList,
 	};
 	const needsKey = needsProviderKey(keySelection, IS_HOSTED);
+	// Saved: iforge holds the key and the server reads it. Typed: the user pastes it below.
+	const keySource = byokKeySource(keySelection, IS_HOSTED);
 	const byokProviderRoutingId = needsKey ? selectedByokProviderId(keySelection) : null;
+	const shapeProblem = (key: string) => typedKeyProblem(byokProviderRoutingId ?? "", key);
 	useEffect(() => {
 		// After a refused or failed escrow the field is cleared: put focus back on it once the
 		// wizard leaves its in-flight state (a disabled input cannot take focus).
@@ -665,12 +686,14 @@ export function DeployWizard() {
 		providerKeyRef.current = "";
 		if (providerKeyInputRef.current) providerKeyInputRef.current.value = "";
 		setProviderKeyUsable(false);
-		setProviderKeyTooShort(false);
+		setProviderKeyProblem(null);
+		setProviderKeyReason(null);
 	}, []);
 	useEffect(() => {
-		// The field unmounts when the selection stops needing a key: discard what was typed.
-		if (!needsKey) clearProviderKey();
-	}, [needsKey, clearProviderKey]);
+		// A typed key belongs to the field and the provider it was typed for: discard it when
+		// either changes.
+		clearProviderKey();
+	}, [keySource, byokProviderRoutingId, clearProviderKey]);
 	const managedProviderSelected =
 		aiAccessMode === "configured" && primaryProviderChoice === MANAGED_AI_CHOICE;
 	const managedModelsNeedRetry =
@@ -703,7 +726,13 @@ export function DeployWizard() {
 	const submitBlockingReason = (() => {
 		if (submitting) return null;
 		if (personaError) return personaError;
-		if (!subscriptionSource) return deployFormCopy.chooseSource;
+		if (!subscriptionSource) {
+			if (reusableSubscriptions.isFetching) return "Checking reusable subscriptions.";
+			if (blockingReusableSubscriptionsError) {
+				return "Retry loading reusable subscriptions above.";
+			}
+			return deployFormCopy.chooseSource;
+		}
 		if (subscriptionSource.mode === "included") {
 			if (includedBasicAvailable === undefined) {
 				return blockingIncludedBasicError
@@ -730,9 +759,10 @@ export function DeployWizard() {
 			return "Choose an available primary model.";
 		}
 		const byokReason = byokSubmitBlockingReason({
-			needsKey,
+			keySource,
 			model: primaryModel,
 			keyUsable: providerKeyUsable,
+			keyProblem: providerKeyReason,
 		});
 		if (byokReason) return byokReason;
 		if (subscriptionSource.mode === "new" && paidSelection && paymentMethod === "wallet") {
@@ -792,8 +822,24 @@ export function DeployWizard() {
 		}
 	}, [paymentMethod, subscriptionSource?.mode, walletDisabledReason]);
 
+	// Setting up a purchase is choosing one: a refetch must not move the owner off it.
+	function choosePurchase() {
+		setSelectedSubscriptionSource({ mode: "new" });
+	}
+
 	function setComputeTier(next: Compute) {
+		choosePurchase();
 		setCompute(next);
+	}
+
+	function chooseTerm(next: number) {
+		choosePurchase();
+		setTerm(next);
+	}
+
+	function choosePaymentMethod(next: DeployPaymentMethod) {
+		choosePurchase();
+		setPaymentMethod(next);
 	}
 
 	async function retryWalletQuote() {
@@ -887,24 +933,29 @@ export function DeployWizard() {
 		});
 	}
 
-	async function handleReusableSubscriptionUnavailable(error: unknown): Promise<boolean> {
+	async function handleReusableSubscriptionUnavailable(
+		error: unknown,
+		firstSend: boolean,
+	): Promise<boolean> {
 		if (!isReusableSubscriptionUnavailableError(error)) return false;
-		for (const [prefix, attempt] of [
-			["subscription-checkout", checkoutAttemptRef.current],
-			["subscription-wallet-deploy", walletCreateAttemptRef.current],
-		] as const) {
-			if (attempt) forgetIdempotencyAttempt(prefix, attempt.fingerprint);
-		}
-		checkoutAttemptRef.current = null;
-		walletCreateAttemptRef.current = null;
-		setSubscriptionSource(null);
+		setSelectedSubscriptionSource(null);
+		setOwnerMustChoose(true);
 		await queryClient.invalidateQueries({
 			queryKey: billingKeys.reusableSubscriptions,
 			refetchType: "none",
 		});
 		await reusableSubscriptions.refetch();
+		if (isSubscriptionProviderMismatchError(error)) {
+			toast.error("This subscription can’t start a new agent", {
+				description: "Contact support to move it, or choose another subscription.",
+			});
+			return true;
+		}
 		toast.error("Subscription no longer available", {
-			description: "Choose a current reusable subscription or start a new one.",
+			// An earlier send that was never answered may have used it for this very agent.
+			description: firstSend
+				? "Choose a current reusable subscription or start a new one."
+				: "An earlier try may have created this agent. Check your agents before you choose again.",
 		});
 		return true;
 	}
@@ -916,14 +967,20 @@ export function DeployWizard() {
 
 	function escrowSteps(deployRequestId: string) {
 		return {
+			source: keySource === "saved" ? ("saved" as const) : ("typed" as const),
 			escrow: () =>
 				billingClient.escrowAiProviderKey(
 					deployRequestId,
-					providerKeyEscrowBody({
-						providerId: byokProviderRoutingId ?? "",
-						apiKey: providerKeyRef.current,
-						model: primaryModel,
-					}),
+					keySource === "saved"
+						? savedKeyEscrowBody({
+								savedProviderId: primaryProviderChoice,
+								model: primaryModel,
+							})
+						: providerKeyEscrowBody({
+								providerId: byokProviderRoutingId ?? "",
+								apiKey: providerKeyRef.current,
+								model: primaryModel,
+							}),
 				),
 			clear: clearProviderKey,
 		};
@@ -935,9 +992,11 @@ export function DeployWizard() {
 			await acceptDeployment({ kind: "deploy_request", deployRequestId: requestId });
 			return;
 		}
-		const copy = escrowFailureToast(stopped.outcome === "unsupported" ? "unsupported" : "failed");
+		const copy = escrowFailureToast(
+			stopped.outcome === "already_accepted" ? "failed" : stopped.outcome,
+		);
 		toast.error(copy.title, { id: "deploy-submit-error", description: copy.description });
-		refocusProviderKeyRef.current = true;
+		refocusProviderKeyRef.current = keySource === "typed";
 	}
 
 	async function onDeploy() {
@@ -945,67 +1004,13 @@ export function DeployWizard() {
 		setSubmitting(true);
 		let escrowRequestId: string | null = null;
 		let forgetEscrowAttempt: (() => void) | null = null;
-		// True only while this Wallet attempt's key was minted for this send, i.e. never sent before.
-		let walletFirstSend = false;
+		// True only while this attempt's key was minted for this send, i.e. never sent before.
+		let firstSend = false;
 		try {
 			const aiFields = aiDeployFields();
 			if (!aiFields) return;
-			if (subscriptionSource.mode === "existing") {
-				if (!selectedReusableSubscription) return;
-				const selection = existingSubscriptionCreateSelection(selectedReusableSubscription);
-				if (!selection) return;
-				const subscriptionSelection = {
-					mode: "existing",
-					subscription_id: selectedReusableSubscription.subscription_id,
-				} as const;
-				const target = {
-					kind: "new_deployment",
-					deployConfig: buildDeployRequest(aiFields, selection.planSlug),
-				} as const;
-				const fingerprint = idempotencyFingerprint({
-					selection,
-					subscriptionSelection,
-					target,
-				});
-				checkoutAttemptRef.current = idempotencyAttemptFor(
-					checkoutAttemptRef.current,
-					"subscription-checkout",
-					fingerprint,
-					mintAttemptKey,
-				);
-				const attemptKey = checkoutAttemptRef.current.key;
-				escrowRequestId = attemptKey;
-				forgetEscrowAttempt = () => {
-					forgetIdempotencyAttempt("subscription-checkout", fingerprint);
-					checkoutAttemptRef.current = null;
-				};
-				const sentTarget = needsKey
-					? ({
-							kind: "new_deployment",
-							deployConfig: withDeployRequestId(target.deployConfig, attemptKey),
-						} as const)
-					: target;
-				const start = () =>
-					createSubscription.execute({
-						selection,
-						subscriptionSelection,
-						target: sentTarget,
-						uiMode: CHECKOUT_ELEMENTS_UI_MODE,
-						idempotencyKey: attemptKey,
-						quote: null,
-					});
-				const outcome = await (needsKey
-					? withEscrowFirst({ ...escrowSteps(attemptKey), start })
-					: start());
-				if (outcome.flowType !== "subscription_activation") {
-					throw new Error("Existing subscription assignment unexpectedly returned checkout.");
-				}
-				forgetIdempotencyAttempt("subscription-checkout", fingerprint);
-				checkoutAttemptRef.current = null;
-				await acceptDeployment(outcome.target);
-				return;
-			}
-			if (subscriptionSource.mode === "new" && paidSelection) {
+			if (subscriptionSource.mode === "new") {
+				if (!paidSelection) return;
 				const deployConfig = buildDeployRequest(aiFields, paidSelection.computePlanSlug);
 				const billingTermMonths = supportedBillingTerm(paidSelection.billingTermMonths);
 				if (!billingTermMonths) {
@@ -1033,7 +1038,7 @@ export function DeployWizard() {
 						"subscription-wallet-deploy",
 						fingerprint,
 						(prefix) => {
-							walletFirstSend = true;
+							firstSend = true;
 							return mintAttemptKey(prefix);
 						},
 					);
@@ -1162,27 +1167,36 @@ export function DeployWizard() {
 					"Secure checkout couldn't be opened. Review the payment method and try again.",
 				);
 			}
-			if (subscriptionSource.mode !== "included") return;
-			const deployConfig = buildDeployRequest(aiFields, COMPUTE_BASIC_SLUG);
-			const fingerprint = idempotencyFingerprint(deployConfig);
+			// Included or already paid for: a direct create, which can never charge. Checkout is not
+			// an option for reuse: the hosted service sells a new subscription there, whatever
+			// `subscription_selection` says.
+			if (subscriptionSource.mode === "existing" && !selectedReusableSubscription) return;
+			const deployConfig = buildDeployRequest(
+				aiFields,
+				selectedReusableSubscription?.plan_slug ?? COMPUTE_BASIC_SLUG,
+			);
+			const fingerprint = idempotencyFingerprint({ deployConfig, subscriptionSource });
 			const attempt = idempotencyAttemptFor(
-				includedCreateAttemptRef.current,
+				directCreateAttemptRef.current,
 				"deployment-create",
 				fingerprint,
-				mintAttemptKey,
+				(prefix) => {
+					firstSend = true;
+					return mintAttemptKey(prefix);
+				},
 			);
-			includedCreateAttemptRef.current = attempt;
+			directCreateAttemptRef.current = attempt;
 			escrowRequestId = attempt.key;
 			forgetEscrowAttempt = () => {
 				forgetIdempotencyAttempt("deployment-create", fingerprint);
-				includedCreateAttemptRef.current = null;
+				directCreateAttemptRef.current = null;
 			};
 			const sentConfig = needsKey ? withDeployRequestId(deployConfig, attempt.key) : deployConfig;
 			const start = () =>
 				billingClient.createDeployment(sentConfig, attempt.key).catch((error: unknown) => {
-					if (isIdempotencyKeyReusedError(error)) {
+					if (isIdempotencyKeyReusedError(error) || isReusableSubscriptionUnavailableError(error)) {
 						forgetIdempotencyAttempt("deployment-create", fingerprint);
-						includedCreateAttemptRef.current = null;
+						directCreateAttemptRef.current = null;
 					}
 					throw error;
 				});
@@ -1190,7 +1204,15 @@ export function DeployWizard() {
 				? withEscrowFirst({ ...escrowSteps(attempt.key), start })
 				: start());
 			forgetIdempotencyAttempt("deployment-create", fingerprint);
-			includedCreateAttemptRef.current = null;
+			directCreateAttemptRef.current = null;
+			if (subscriptionSource.mode === "existing") {
+				void queryClient.invalidateQueries({ queryKey: billingKeys.subscriptions });
+				// Read again by the next form, not under this one while it leaves.
+				void queryClient.invalidateQueries({
+					queryKey: billingKeys.reusableSubscriptions,
+					refetchType: "none",
+				});
+			}
 			await acceptDeployment({ kind: "deployment", deploymentId: created.deploymentId });
 		} catch (e) {
 			if (e instanceof EscrowStopped) {
@@ -1198,12 +1220,17 @@ export function DeployWizard() {
 				await recoverEscrowStop(e, escrowRequestId);
 				return;
 			}
-			if (await handleReusableSubscriptionUnavailable(e)) return;
+			if (
+				subscriptionSource.mode === "existing" &&
+				(await handleReusableSubscriptionUnavailable(e, firstSend))
+			) {
+				return;
+			}
 			if (subscriptionSource.mode === "new" && paymentMethod === "wallet") {
 				void subscriptionCreateQuote.refetch();
 				if (walletTopUp.handleFundingError(e)) return;
 			}
-			showDeploySubmissionError(e, { firstSend: walletFirstSend });
+			showDeploySubmissionError(e, { firstSend });
 		} finally {
 			setSubmitting(false);
 		}
@@ -1481,58 +1508,71 @@ export function DeployWizard() {
 										spellCheck={false}
 										disabled={submitting}
 										placeholder="Model id"
-										aria-describedby="agent-provider-model-help"
+										aria-describedby={
+											keySource === "saved"
+												? "agent-provider-model-help agent-provider-saved-key"
+												: "agent-provider-model-help"
+										}
 										onChange={(event) => setPrimaryModel(event.target.value)}
 									/>
 									<p id="agent-provider-model-help" className="text-xs text-muted-foreground">
 										Use the model id exactly as the provider names it.
 									</p>
-								</div>
-								<div className="flex w-full max-w-md flex-col gap-1.5">
-									<Label htmlFor="agent-provider-key">API key for this agent</Label>
-									<Input
-										id="agent-provider-key"
-										ref={providerKeyInputRef}
-										type="password"
-										autoComplete="new-password"
-										autoCapitalize="none"
-										autoCorrect="off"
-										spellCheck={false}
-										maxLength={PROVIDER_KEY_MAX_LENGTH}
-										required
-										disabled={submitting}
-										placeholder={`Paste your ${primaryProviderLabel} API key`}
-										aria-invalid={providerKeyTooShort ? true : undefined}
-										aria-describedby={
-											providerKeyTooShort
-												? "agent-provider-key-error agent-provider-key-help"
-												: "agent-provider-key-help"
-										}
-										onChange={(event) => {
-											const value = event.target.value;
-											providerKeyRef.current = value;
-											const usable = isProviderKeyUsable(value);
-											setProviderKeyUsable(usable);
-											if (usable) setProviderKeyTooShort(false);
-										}}
-										onBlur={() => {
-											const value = providerKeyRef.current.trim();
-											setProviderKeyTooShort(value.length > 0 && !isProviderKeyUsable(value));
-										}}
-									/>
-									{providerKeyTooShort ? (
-										<p
-											id="agent-provider-key-error"
-											className="text-xs text-destructive"
-											role="alert"
-										>
-											API keys are at least 8 characters.
+									{keySource === "saved" ? (
+										<p id="agent-provider-saved-key" className="text-xs text-muted-foreground">
+											Uses the key you saved for {primaryProviderLabel}.
 										</p>
 									) : null}
-									<p id="agent-provider-key-help" className="text-xs text-muted-foreground">
-										Sent once and stored encrypted for this agent’s runtime only.
-									</p>
 								</div>
+								{keySource === "typed" ? (
+									<div className="flex w-full max-w-md flex-col gap-1.5">
+										<Label htmlFor="agent-provider-key">API key for this agent</Label>
+										<Input
+											id="agent-provider-key"
+											ref={providerKeyInputRef}
+											type="password"
+											autoComplete="new-password"
+											autoCapitalize="none"
+											autoCorrect="off"
+											spellCheck={false}
+											maxLength={PROVIDER_KEY_MAX_LENGTH}
+											required
+											disabled={submitting}
+											placeholder={`Paste your ${primaryProviderLabel} API key`}
+											aria-invalid={providerKeyProblem ? true : undefined}
+											aria-describedby={
+												providerKeyProblem
+													? "agent-provider-key-error agent-provider-key-help"
+													: "agent-provider-key-help"
+											}
+											onChange={(event) => {
+												const value = event.target.value;
+												providerKeyRef.current = value;
+												const problem = shapeProblem(value);
+												setProviderKeyUsable(isProviderKeyUsable(value) && problem === null);
+												setProviderKeyReason(value.trim() ? problem : null);
+												// A sentence already shown follows the typing; a new one waits for blur.
+												setProviderKeyProblem((shown) => (shown && value.trim() ? problem : null));
+											}}
+											onBlur={() => {
+												const value = providerKeyRef.current;
+												setProviderKeyProblem(value.trim() ? shapeProblem(value) : null);
+											}}
+										/>
+										{providerKeyProblem ? (
+											<p
+												id="agent-provider-key-error"
+												className="text-xs text-destructive"
+												role="alert"
+											>
+												{providerKeyProblem}
+											</p>
+										) : null}
+										<p id="agent-provider-key-help" className="text-xs text-muted-foreground">
+											Sent once and stored encrypted for this agent’s runtime only.
+										</p>
+									</div>
+								) : null}
 							</>
 						) : null}
 					</div>
@@ -1542,7 +1582,7 @@ export function DeployWizard() {
 					<div className={deployWizardClasses.compute}>
 						<SubscriptionSourcePicker
 							value={subscriptionSource}
-							onChange={setSubscriptionSource}
+							onChange={setSelectedSubscriptionSource}
 							showIncluded={includedBasicAvailable === true}
 							reusableSubscriptions={reusableSubscriptionInventory ?? []}
 							isLoading={reusableSubscriptions.isFetching || includedBasic.isFetching}
@@ -1578,7 +1618,7 @@ export function DeployWizard() {
 								<TermSwitcher
 									offers={compute === "performance" ? perfOffers : basicOffers}
 									value={compute === "performance" ? perfBillingTermMonths : basicBillingTermMonths}
-									onChange={setTerm}
+									onChange={chooseTerm}
 								/>
 							</div>
 						) : null}
@@ -1674,7 +1714,7 @@ export function DeployWizard() {
 										<div className={ENTITY_CHOICE_GRID_CLASS}>
 											<EntityChoiceCard
 												selected={paymentMethod === "card"}
-												onClick={() => setPaymentMethod("card")}
+												onClick={() => choosePaymentMethod("card")}
 												icon={
 													<IconChip tint="bg-muted text-muted-foreground">
 														<CreditCard />
@@ -1695,7 +1735,7 @@ export function DeployWizard() {
 											<EntityChoiceCard
 												selected={paymentMethod === "wallet"}
 												onClick={
-													walletDisabledReason ? undefined : () => setPaymentMethod("wallet")
+													walletDisabledReason ? undefined : () => choosePaymentMethod("wallet")
 												}
 												icon={
 													<IconChip tint="bg-identity-6-bg text-identity-6-fg">

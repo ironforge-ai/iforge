@@ -75,6 +75,8 @@ test("Connected Agents reject Agent Plugins routes", async ({ page }) => {
 	await expect(page.locator('[data-overview-module="plugins"]')).toHaveCount(0);
 });
 
+const SAVED_CHIP = "Saved, not applied";
+
 test("Agent Plugin cards keep every status and action readable", async ({ page }) => {
 	const catalog = [
 		catalogEntry("available", { display_name: "Available Plugin" }),
@@ -146,7 +148,7 @@ test("Agent Plugin cards keep every status and action readable", async ({ page }
 
 	await page.goto(`/agents/${AGENT_ID}`);
 	await expect(page.locator('[data-overview-module="plugins"]')).toContainText(
-		"3 installed · 2 pending · 1 failed",
+		"3 installed · 2 saved, not applied · 1 failed",
 	);
 
 	await page.setViewportSize({ width: 320, height: 844 });
@@ -165,25 +167,28 @@ test("Agent Plugin cards keep every status and action readable", async ({ page }
 		},
 		{ title: "Installed Plugin", action: "Installed", disabled: true, removable: true },
 		{ title: "Update Available Plugin", action: "Update", disabled: false, removable: true },
-		{ title: "Installing Plugin", action: "Installing…", disabled: true, removable: true },
-		{
-			title: "Plugin Waiting for Agent",
-			action: "Waiting for agent",
-			disabled: true,
-			removable: true,
-		},
+		{ title: "Installing Plugin", saved: true, removable: true },
+		{ title: "Plugin Waiting for Agent", saved: true, removable: true },
 		{ title: "Failed Plugin", action: "Retry", disabled: false, removable: true },
 		{ title: "legacy-plugin", action: "Installed", disabled: true, removable: true },
 	] as const;
 	for (const state of states) {
 		const card = cardFor(state.title);
 		await expect(card).toBeVisible();
-		const primaryAction = card.getByRole("button", { name: state.action, exact: true });
-		await expect(primaryAction).toBeVisible();
-		if (state.disabled) {
-			await expect(primaryAction).toBeDisabled();
+		if ("saved" in state) {
+			// Nothing on a Cloud Agent applies a plugin yet, however long ago it was saved.
+			await expect(card.getByText(SAVED_CHIP, { exact: true })).toBeVisible();
+			await expect(
+				card.getByRole("button", { name: /^(Install|Installing…|Waiting for agent|Retry)$/ }),
+			).toHaveCount(0);
 		} else {
-			await expect(primaryAction).toBeEnabled();
+			const primaryAction = card.getByRole("button", { name: state.action, exact: true });
+			await expect(primaryAction).toBeVisible();
+			if (state.disabled) {
+				await expect(primaryAction).toBeDisabled();
+			} else {
+				await expect(primaryAction).toBeEnabled();
+			}
 		}
 		if (state.removable) {
 			await expect(
@@ -236,8 +241,13 @@ test("Agent Plugin cards keep every status and action readable", async ({ page }
 	}
 
 	await page.getByRole("button", { name: "View Plugin Waiting for Agent details" }).click();
-	await expect(page.getByRole("button", { name: "Waiting for agent", exact: true })).toBeDisabled();
-	await expect(page.getByRole("alert")).toContainText("Agent hasn't picked up this change");
+	await expect(
+		page.getByRole("heading", { name: "Plugin Waiting for Agent", exact: true }),
+	).toBeVisible();
+	await expect(page.getByText(SAVED_CHIP, { exact: true })).toBeVisible();
+	await expect(page.getByText("Agent hasn't picked up this change", { exact: true })).toHaveCount(
+		0,
+	);
 });
 
 test("Hosted Agent Plugins opens and installs from the overview", async ({ page }) => {
@@ -329,12 +339,14 @@ test("Hosted Agent Plugins opens and installs from the overview", async ({ page 
 	);
 	acceptInstall();
 	await desiredRefetched;
-	await expect(page.getByRole("button", { name: "Installing…", exact: true })).toBeDisabled();
+	await expect(page.locator("[data-sonner-toast]")).toContainText("Plugin saved");
+	await expect(page.getByText(SAVED_CHIP, { exact: true })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Installing…", exact: true })).toHaveCount(0);
 	await page.getByRole("button", { name: "View Sui Agent details" }).click();
 	await expect(page.getByRole("heading", { name: "Sui Agent", exact: true })).toBeVisible();
 	await expect(page.getByText("OpenClaw", { exact: true })).toHaveCount(0);
 	await expect(page.getByText("Hermes", { exact: true })).toHaveCount(0);
-	await expect(page.getByRole("button", { name: "Installing…", exact: true })).toBeDisabled();
+	await expect(page.getByText(SAVED_CHIP, { exact: true })).toBeVisible();
 	await expect(page.getByRole("alert")).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "Remove Sui Agent", exact: true })).toBeVisible();
 	await page.getByTestId("app-sidebar").getByRole("link", { name: "Plugins", exact: true }).click();

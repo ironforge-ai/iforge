@@ -79,6 +79,7 @@
 		"base_url": "https://openrouter.ai/api/v1",
 		"api_mode": "openai_chat",
 		"runtime_env_name": "OPENROUTER_API_KEY",
+		"api_key_prefix": "sk-or-v1-",
 		"openclaw": {
 			"provider": "openrouter",
 			"plugin": "openrouter",

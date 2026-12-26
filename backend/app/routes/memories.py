@@ -1,7 +1,7 @@
 import logging
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,9 @@ from app.schemas.memory import (
     MemoryCreate,
     MemoryCreatedResponse,
     MemoryDeleteResponse,
+    MemoryRecallItem,
+    MemoryRecallRequest,
+    MemoryRecallResponse,
     MemoryResponse,
     MemoryUpdate,
     MemoryUpdatedResponse,
@@ -29,6 +32,7 @@ from app.services.memory_provider import get_memory_provider, memory_to_dict
 from app.services.memory_recall import (
     bump_recall_counts,
     recall_counting_enabled,
+    recall_for_turn,
     recall_ids_from_hits,
 )
 from app.services.memory_types import MemoryItem
@@ -200,6 +204,29 @@ async def list_memories(
         total=total,
         page=page,
         page_size=page_size,
+    )
+
+
+@router.post("/recall")
+async def recall_memories(
+    body: MemoryRecallRequest,
+    response: Response,
+    background_tasks: BackgroundTasks,
+    auth: AuthContext = Depends(require_scope("memories:read")),
+    db: AsyncSession = Depends(get_session),
+) -> MemoryRecallResponse:
+    """The notes a runtime adds to a turn before the model sees it."""
+    response.headers["Cache-Control"] = "no-store"
+    provider = await get_memory_provider(str(auth.user_id), db)
+    matches, pinned = await recall_for_turn(
+        provider, str(auth.user_id), body.query, body.limit, body.pinned_limit
+    )
+    # Only a match is a recall: the pinned notes go with every turn and would all count.
+    if (auth.is_cli or auth.oauth_cli) and matches and recall_counting_enabled():
+        background_tasks.add_task(bump_recall_counts, auth.user_id, recall_ids_from_hits(matches))
+    return MemoryRecallResponse(
+        matches=[MemoryRecallItem.model_validate(item) for item in matches],
+        pinned=[MemoryRecallItem.model_validate(item) for item in pinned],
     )
 
 

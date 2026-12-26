@@ -88,6 +88,7 @@ from app.services.ai_provider_credentials import (
     provider_has_hosted_runtime_consumer,
     validate_prospective_bound_runtime_auth,
 )
+from app.services.ai_provider_key_shape import require_key_shape
 from app.services.ai_provider_oauth_attempt import (
     CODEX_OAUTH_PROVIDER,
     AiProviderOAuthAttemptService,
@@ -761,6 +762,11 @@ async def patch_ai_provider(
     errors = _validate_provider(merged)
     if errors:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, {"errors": errors})
+    replacement_key = (
+        require_key_shape(merged, body.credential.value.get_secret_value())
+        if body.credential is not None
+        else None
+    )
     await _validate_hosted_consumer_endpoint(
         db,
         owner_user_id=auth.user_id,
@@ -783,10 +789,10 @@ async def patch_ai_provider(
                     AuthCredentialWrite(
                         profile=str((auth_metadata or {}).get("profile") or "default"),
                         kind="api_key",
-                        plaintext=body.credential.value.get_secret_value(),
+                        plaintext=replacement_key,
                         metadata=auth_metadata,
                     )
-                    if body.credential is not None
+                    if replacement_key is not None
                     else None
                 ),
             )
@@ -895,6 +901,7 @@ async def set_ai_provider_api_key(
             proposed_runtime_env_name,
             exclude_provider_id=provider.provider_id,
         )
+    api_key = require_key_shape(provider, body.value.get_secret_value())
     metadata: dict[str, JsonValue] = {"source": "managed", "profile": profile}
     await transition_ai_provider_auth(
         db,
@@ -906,7 +913,7 @@ async def set_ai_provider_api_key(
         credential=AuthCredentialWrite(
             profile=profile,
             kind="api_key",
-            plaintext=body.value.get_secret_value(),
+            plaintext=api_key,
             metadata=_compact({"runtime_env_name": runtime_env_name}),
         ),
     )
@@ -1220,6 +1227,11 @@ async def _accept_ai_provider(
     errors = _validate_provider(provider_body)
     if errors:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, {"errors": errors})
+    api_key = (
+        require_key_shape(provider_body, body.credential.value.get_secret_value())
+        if isinstance(body.credential, AiProviderApiKeyAcceptCredential)
+        else None
+    )
 
     await lock_ai_provider_owner(db, auth.user_id)
     await _validate_hosted_consumer_endpoint(
@@ -1279,7 +1291,7 @@ async def _accept_ai_provider(
     # write. A later failure must roll this flush back, never expose a half row.
     await db.flush()
 
-    if isinstance(body.credential, AiProviderApiKeyAcceptCredential):
+    if api_key is not None:
         profile = str((auth_metadata or {}).get("profile") or "default")
         transition = await transition_ai_provider_auth(
             db,
@@ -1291,7 +1303,7 @@ async def _accept_ai_provider(
             credential=AuthCredentialWrite(
                 profile=profile,
                 kind="api_key",
-                plaintext=body.credential.value.get_secret_value(),
+                plaintext=api_key,
                 metadata=auth_metadata,
             ),
         )

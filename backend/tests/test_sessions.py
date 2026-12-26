@@ -2110,6 +2110,10 @@ async def test_extract_creates_memories_linked_to_session(
     assert r.status_code == 200, r.text
     assert r.json() == {"memories_created": 2}
 
+    # The same facts again are already stored, and the count says so.
+    again = await client.post(f"/v1/sessions/{local_id}/extract")
+    assert again.json() == {"memories_created": 0}
+
     # Verify the rows landed with the right source + linkage.
     # Project the lookup to this test's user — Memory has no FK cascade so
     # rows from other tests can outlive their user fixture.

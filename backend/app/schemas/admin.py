@@ -69,7 +69,7 @@ class AdminWorkloadClientScopesUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     expected_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    scopes: list[str] = Field(min_length=1, max_length=8)
+    scopes: list[str] = Field(min_length=1, max_length=9)
     reason: str = Field(min_length=1, max_length=200)
 
     @field_validator("scopes")

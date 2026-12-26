@@ -774,6 +774,14 @@ describe("tenant runtime image, Hermes (D-07a)", () => {
 		expect(backendCiSource.match(/- "config\/runtime-image-hermes\.json"/g)).toHaveLength(3);
 	});
 
+	// Both images hold the add-ons, so a push that changes only an add-on has to build them.
+	test("Backend CI gates the add-ons on push, pull_request and the paths filter", () => {
+		for (const gate of [backendCi.on?.push?.paths, backendCi.on?.pull_request?.paths]) {
+			expect(gate).toContain("docker/runtime-plugins/**");
+		}
+		expect(backendCiSource.match(/- "docker\/runtime-plugins\/\*\*"/g)).toHaveLength(3);
+	});
+
 	test("the image summary names the Hermes runtime image", () => {
 		expect(imageReleaseSource).toContain(
 			"Tenant runtime (Hermes): \\`${{ env.RUNTIME_HERMES_IMAGE_NAME }}:${{ steps.rev.outputs.sha }}\\`",

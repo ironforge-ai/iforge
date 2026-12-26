@@ -173,7 +173,7 @@ test("plugin convergence refreshes within two seconds of a deployment event", as
 	);
 
 	await page.goto(`/agents/${AGENT_ID}/plugins`);
-	await expect(page.getByRole("button", { name: "Installing…", exact: true })).toBeDisabled();
+	await expect(page.getByText("Saved, not applied", { exact: true })).toBeVisible();
 	eventGate.resolve();
 	await expect(page.getByRole("button", { name: "Installed", exact: true })).toBeDisabled({
 		timeout: 2_000,

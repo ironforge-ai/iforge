@@ -1142,6 +1142,79 @@ describe("declarative deployment mutations", () => {
 	});
 });
 
+describe("a change of a saved AI provider key (06.5.11.1-14)", () => {
+	it("waits until the operation is done, past a read that fails for a moment", async () => {
+		let reads = 0;
+		const client = testClient(async (request) => {
+			expect(new URL(request.url).pathname).toBe("/v2/operations/key-1");
+			reads += 1;
+			if (reads === 1) return jsonResponse({ code: "unavailable" }, 503);
+			return jsonResponse(operation({ id: "key-1", done: reads === 3 }));
+		});
+
+		await expect(client.waitForDeploymentOperation("operations/key-1")).resolves.toMatchObject({
+			done: true,
+		});
+		expect(reads).toBe(3);
+	});
+
+	it("answers null for an operation that is not done in time", async () => {
+		const client = testClient(async () => jsonResponse(operation({ id: "key-2", done: false })));
+
+		await expect(client.waitForDeploymentOperation("operations/key-2")).resolves.toBeNull();
+	});
+
+	it("sends a change with a known version at once, kept alive past the page", async () => {
+		const sent: { method: string; keepalive: boolean; headers: Headers }[] = [];
+		const client = testClient(async (request) => {
+			sent.push({
+				method: request.method,
+				keepalive: request.keepalive === true,
+				headers: new Headers(request.headers),
+			});
+			if (request.method === "GET") {
+				return jsonResponse(
+					hostedDeploymentFixture({ id: "hdep_key", resourceVersion: "rv-fresh" }),
+				);
+			}
+			return sent.length === 1
+				? jsonResponse({ code: "resource_version_mismatch" }, 412)
+				: jsonResponse(operation({ done: false, id: "key-3" }), 202);
+		});
+
+		await client.updateDeployment("hdep_key", { ai_provider_id: "openrouter" }, "intent-key", {
+			resourceVersion: "rv-listed",
+			keepalive: true,
+		});
+
+		// No read before the first send; a moved version is read and sent again.
+		expect(sent.map((item) => item.method)).toEqual(["PATCH", "GET", "PATCH"]);
+		for (const item of [sent[0], sent[2]]) {
+			expect(item?.keepalive).toBe(true);
+			expect(item?.headers.get("Idempotency-Key")).toBe("intent-key");
+			expect(item?.headers.get("Authorization")).toBe("Bearer test-token");
+		}
+		expect(sent[0]?.headers.get("If-Match")).toBe('"rv-listed"');
+		expect(sent[2]?.headers.get("If-Match")).toBe('"rv-fresh"');
+	});
+
+	it("reports a missing saved key as itself, not as a changed agent", async () => {
+		let patches = 0;
+		const client = testClient(async (request) => {
+			if (request.method === "GET") {
+				return jsonResponse(hostedDeploymentFixture({ id: "hdep_key" }));
+			}
+			patches += 1;
+			return jsonResponse({ code: "saved_key_missing", status: 409, detail: "No key." }, 409);
+		});
+
+		await expect(
+			client.updateDeployment("hdep_key", { ai_provider_id: "openrouter" }, "intent-key"),
+		).rejects.toMatchObject({ name: "BillingApiError", status: 409 });
+		expect(patches).toBe(1);
+	});
+});
+
 describe("account compute subscriptions", () => {
 	it("lists subscriptions and uses the generated subscription action endpoints", async () => {
 		const requests: Request[] = [];
@@ -1467,6 +1540,21 @@ describe("provider key escrow", () => {
 		expect(error).toMatchObject({ code: "ai_provider_unsupported", status: 422 });
 		expect(String((error as Error).message)).not.toContain(SENTINEL);
 		expect(JSON.stringify(error, Object.getOwnPropertyNames(error))).not.toContain(SENTINEL);
+	});
+
+	it("sends a saved provider's id and model, and no key", async () => {
+		const sent: unknown[] = [];
+		const client = testClient(async (request) => {
+			sent.push(JSON.parse(await request.text()));
+			return new Response(null, { status: 204 });
+		});
+
+		await client.escrowAiProviderKey("dreq_abc", {
+			saved_provider_id: "openrouter-1",
+			model: "openai/gpt-4o-mini",
+		});
+
+		expect(sent).toEqual([{ saved_provider_id: "openrouter-1", model: "openai/gpt-4o-mini" }]);
 	});
 
 	it("carries a null code for a non-problem failure and lets a network failure through", async () => {

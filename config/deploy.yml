@@ -112,7 +112,7 @@ proxy:
 deploy_timeout: 120 # api entrypoint runs alembic before listening
 
 volumes:
-  - iforge-fastembed:/tmp/fastembed_cache # fastembed default cache; persists the ~1.1GB ONNX model across deploys
+  - iforge-fastembed-model:/home/app/.cache/fastembed # FASTEMBED_CACHE_PATH in backend/Dockerfile; persists the ~1.1GB ONNX model across deploys
   - /home/phala/iforge-whatsapp/run:/run/iforge-whatsapp:ro
 
 accessories:
