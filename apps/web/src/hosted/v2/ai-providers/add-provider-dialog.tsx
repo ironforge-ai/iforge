@@ -24,9 +24,8 @@ import {
 	invalidateDeploymentSnapshots,
 	projectAcceptedDeploymentTransition,
 } from "@/hosted/agents/deployment-hooks";
-import { isDeployApiConfigured, useBillingClient } from "@/hosted/billing/billing-client";
+import { useBillingClient } from "@/hosted/billing/billing-client";
 import type { HostedDeployment } from "@/hosted/billing/contracts";
-import { useHostedDeployments } from "@/hosted/billing/hooks";
 import { newIdempotencyKey } from "@/hosted/billing/idempotency";
 import { useActionLock } from "@/hosted/billing/use-action-lock";
 import {
@@ -41,16 +40,19 @@ import {
 	providerSettingsPatch,
 } from "@/hosted/v2/ai-providers/add-provider-dialog.logic";
 import {
+	hostedAgentsAvailable,
 	useAcceptProvider,
 	useAiProviders,
+	useHostedAgents,
 	useOAuthDevicePoll,
 	useOAuthDeviceStart,
 	usePatchProvider,
 	useUpdateConnectionProvider,
 } from "@/hosted/v2/ai-providers/ai-providers-hooks";
 import {
-	agentsUsingProvider,
+	agentsOnProvider,
 	beforeSaveNotice,
+	type HostedAgents,
 	type KeyNotify,
 	providerIdToApply,
 	sendSavedKeyToAgents,
@@ -79,7 +81,6 @@ import {
 	type OAuthSession,
 	useProviderOAuthDeviceFlow,
 } from "@/hosted/v2/ai-providers/use-provider-oauth-device-flow";
-import { IS_HOSTED } from "@/lib/hosted";
 
 type DialogStep = "choose" | "configure";
 
@@ -106,11 +107,16 @@ function useSendSavedKey() {
 		listed.catch(() => {});
 		return listed;
 	};
-	const send = (providerId: string, listed?: Promise<HostedDeployment[]>) => {
+	const send = (
+		providerId: string,
+		listed: Promise<HostedDeployment[]> | undefined,
+		known: HostedAgents | null,
+	) => {
 		void sendSavedKeyToAgents({
 			client,
 			providerId,
 			listed,
+			named: known?.agents,
 			notify: keyToast(),
 			onAccepted: (accepted) => projectAcceptedDeploymentTransition(qc, accepted),
 		}).finally(() => invalidateDeploymentSnapshots(qc));
@@ -214,11 +220,13 @@ export function AddProviderDialog({
 					apiKey: form.apiKey,
 				})
 			: null;
-	const hostedAgents = IS_HOSTED && isDeployApiConfigured();
-	const deployments = useHostedDeployments({ enabled: open && Boolean(editing) && hostedAgents });
+	const hosted = hostedAgentsAvailable();
+	const hostedAgents = useHostedAgents({ enabled: open && Boolean(editing) });
 	const keyNotice =
-		editing && form.apiKey.trim() && !keyProblem
-			? beforeSaveNotice(agentsUsingProvider(deployments.data ?? [], editing.provider_id))
+		editing && hostedAgents && form.apiKey.trim() && !keyProblem
+			? beforeSaveNotice(
+					agentsOnProvider(hostedAgents.deployments, editing.provider_id, hostedAgents.agents),
+				)
 			: null;
 	const customNameProvided =
 		meta.custom !== true || selectedPreset !== null || Boolean(form.label.trim());
@@ -468,7 +476,7 @@ export function AddProviderDialog({
 					replace: true,
 				} satisfies AiProviderAcceptRequest;
 				// Started with the save, so the changes can go out the moment it is done.
-				const listed = hostedAgents ? savedKey.list() : undefined;
+				const listed = hosted ? savedKey.list() : undefined;
 				const result = await acceptProvider
 					.execute({
 						body,
@@ -479,10 +487,10 @@ export function AddProviderDialog({
 				const providerToApply = providerIdToApply({
 					replacedKey: true,
 					provider: result.provider,
-					hosted: hostedAgents,
+					hosted,
 				});
 				// With agents to reach, what is said waits for them.
-				if (providerToApply) savedKey.send(providerToApply, listed);
+				if (providerToApply) savedKey.send(providerToApply, listed, hostedAgents);
 				else toast.success("Provider updated");
 
 				requestClose(false);

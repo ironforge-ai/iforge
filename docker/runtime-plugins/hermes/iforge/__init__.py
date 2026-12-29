@@ -9,6 +9,7 @@ import json
 import logging
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -52,6 +53,9 @@ GUIDANCE = "\n".join(
 )
 # The chats a person types into on their own agent: the dashboard's and the terminal's.
 OWNER_PLATFORMS = ("tui", "cli")
+# What the add-on's requests say they come from. An edge may refuse Python's default name; this one
+# is fixed text and tells no version, host or owner.
+USER_AGENT = "iforge-hermes-addon"
 # Well inside the 8 seconds Hermes gives a prefetch, so a slow backend costs only the notes.
 REQUEST_TIMEOUT_S = 2.5
 QUERY_MAX_CHARS = 500
@@ -136,6 +140,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _kind(error: Exception) -> str:
+    """What a log line may say of a failure: the status or the class. Its message can quote a
+    note, a key or an address, so nothing else of it is read."""
+    if isinstance(error, urllib.error.HTTPError):
+        return f"http_{error.code}"
+    return "timeout" if isinstance(error, TimeoutError) else type(error).__name__
+
+
 def _send(backend: tuple[str, str], method: str, path: str, body: Any = None) -> Any:
     """The words go in a body, never a URL; the bearer goes to the configured origin and nowhere
     a redirect or a proxy would take it."""
@@ -144,7 +156,11 @@ def _send(backend: tuple[str, str], method: str, path: str, body: Any = None) ->
         origin + path,
         data=None if body is None else json.dumps(body).encode(),
         method=method,
-        headers={"Authorization": authorization, "Content-Type": "application/json"},
+        headers={
+            "Authorization": authorization,
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+        },
     )
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
     with opener.open(request, timeout=REQUEST_TIMEOUT_S) as response:
@@ -161,13 +177,11 @@ def fetch_recall(backend: tuple[str, str], query: str) -> list[Any]:
     return [*answer["matches"], *answer["pinned"]]
 
 
-def save_memory(backend: tuple[str, str], fact: str) -> bool:
-    """Saves one fact as the user's own. True only when the backend answered that it holds it."""
-    try:
-        body = {"content": fact, "category": "fact", "source": "mcp"}
-        return isinstance(_send(backend, "POST", "/v1/memories", body).get("id"), str)
-    except Exception:
-        return False
+def save_memory(backend: tuple[str, str], fact: str) -> None:
+    """Saves one fact as the user's own. Raises unless the backend answered that it holds it."""
+    body = {"content": fact, "category": "fact", "source": "mcp"}
+    if not isinstance(_send(backend, "POST", "/v1/memories", body)["id"], str):
+        raise TypeError("no memory id")
 
 
 def _holding(backend: tuple[str, str], content: str) -> str | None:
@@ -192,10 +206,10 @@ def mirror_note(backend: tuple[str, str], content: str, previous: str | None) ->
         memory_id = _holding(backend, previous) if previous else None
         if memory_id is not None:
             _send(backend, "PATCH", f"/v1/memories/{memory_id}", {"content": content})
-        elif not save_memory(backend, content):
-            logger.warning("iforge: save failed")
-    except Exception:
-        logger.warning("iforge: save failed")
+        else:
+            save_memory(backend, content)
+    except Exception as error:
+        logger.warning("iforge: save failed (%s)", _kind(error))
 
 
 def _owner_turn() -> bool:
@@ -219,15 +233,18 @@ def _owner_turn() -> bool:
         return False
 
 
-def _within(seconds: float, *calls: Callable[[], Any] | None) -> list[Any]:
-    """Each call's answer, run side by side; None for one that failed or is not back in time."""
-    answers: list[Any] = [None] * len(calls)
+def _within(seconds: float, *calls: Callable[[], Any] | None) -> list[tuple[Any, str | None]]:
+    """Each call's answer and None, run side by side; None and the kind of failure for one that
+    failed or is not back in time. A call that is None has neither."""
+    answers: list[tuple[Any, str | None]] = [
+        (None, None if call is None else "timeout") for call in calls
+    ]
 
     def run(index: int, call: Callable[[], Any]) -> None:
         try:
-            answers[index] = call()
-        except Exception:
-            pass
+            answers[index] = (call(), None)
+        except Exception as error:
+            answers[index] = (None, _kind(error))
 
     threads = [
         spawn_context_thread(run, name="iforge-turn", args=(index, call))
@@ -299,17 +316,21 @@ class IforgeMemory(MemoryProvider):
             self._asked = fact is not None
             masked = fact is not None and _MASKED.search(fact) is not None
             save = None if fact is None or masked else lambda: save_memory(backend, fact)
-            saved, items = _within(REQUEST_TIMEOUT_S, save, lambda: fetch_recall(backend, query))
-            # One fixed line at most: what Hermes logs must not quote anything.
-            if items is None:
-                logger.warning("iforge: recall skipped")
-            elif fact is not None and not saved:
-                logger.warning("iforge: save failed")
-            line = "" if fact is None else SAVED_LINE if saved else NOT_SAVED_LINE
+            (_, unsaved), (items, skipped) = _within(
+                REQUEST_TIMEOUT_S, save, lambda: fetch_recall(backend, query)
+            )
+            if masked:
+                unsaved = "masked"
+            # One line at most, fixed words and the kind: what Hermes logs must not quote anything.
+            if skipped:
+                logger.warning("iforge: recall skipped (%s)", skipped)
+            elif unsaved:
+                logger.warning("iforge: save failed (%s)", unsaved)
+            line = "" if fact is None else NOT_SAVED_LINE if unsaved else SAVED_LINE
             block = recall_block(self._unsent(items or [], session_id, fact))
             return "\n\n".join(part for part in (line, block) if part)
-        except Exception:
-            logger.warning("iforge: turn skipped")
+        except Exception as error:
+            logger.warning("iforge: turn skipped (%s)", _kind(error))
             return ""
 
     def _unsent(self, items: list[Any], session_id: str, fact: str | None) -> list[Any]:
@@ -354,8 +375,8 @@ class IforgeMemory(MemoryProvider):
             spawn_context_thread(
                 mirror_note, name="iforge-mirror", args=(backend, content, previous)
             ).start()
-        except Exception:
-            logger.warning("iforge: save failed")
+        except Exception as error:
+            logger.warning("iforge: save failed (%s)", _kind(error))
 
     def get_tool_schemas(self) -> list[dict[str, Any]]:
         return []

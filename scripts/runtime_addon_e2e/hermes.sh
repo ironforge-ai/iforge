@@ -126,7 +126,7 @@ hermes_recall_scenarios() {
 	send_turn hermes addon-e2e-down "$HERMES_QUESTION" || fail "hermes backend-down: no reply"
 	hermes_requests "$before" none || fail "hermes backend-down"
 	runtime_logs hermes >"$LOG_DIR/hermes-runtime.log"
-	grep -qF "iforge: recall skipped" "$LOG_DIR/hermes-runtime.log" ||
+	grep -qF "iforge: recall skipped (http_503)" "$LOG_DIR/hermes-runtime.log" ||
 		fail "hermes backend-down: the add-on did not give up"
 	say "hermes backend-down ok"
 }
@@ -546,7 +546,8 @@ PY
 }
 
 # Hermes itself writes each user message to its own log, with or without the add-on; what must be
-# nowhere is a recalled memory and a key, and the add-on's own lines must be its fixed words.
+# nowhere is a recalled memory and a key, and the add-on's own lines must be its fixed words with the
+# kind of failure: a status or an exception's class.
 hermes_quiet_scenario() {
 	CHECK="hermes quiet"
 	{
@@ -564,7 +565,7 @@ hermes_quiet_scenario() {
 		fi
 	done
 	if grep -E "plugins\.memory\.iforge|iforge: " "$LOG_DIR/hermes-runtime.log" |
-		grep -vE "iforge: (recall skipped|save failed|turn skipped)\$"; then
+		grep -vE "iforge: (recall skipped|save failed|turn skipped) \([A-Za-z0-9_]+\)\$"; then
 		fail "hermes quiet: a line of the add-on holds more than its fixed words"
 	fi
 	say "hermes quiet ok"

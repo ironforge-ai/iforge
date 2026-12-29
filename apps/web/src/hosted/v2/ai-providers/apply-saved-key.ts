@@ -1,4 +1,10 @@
-import { agentDisplayName } from "@iforge/shared/view";
+import {
+	type AgentIdentityInput,
+	agentDisplayName,
+	agentTypeLabel,
+	isHostedDeploymentVisible,
+	MANAGED_PROVIDER_ID,
+} from "@iforge/shared/view";
 import type { BillingClient } from "@/hosted/billing/billing-client";
 import type { DeploymentUpdateRequest, HostedDeployment } from "@/hosted/billing/contracts";
 import { byokProviderId } from "@/hosted/billing/deploy/byok-escrow.logic";
@@ -111,37 +117,104 @@ export async function sendProviderChange({
 
 export type AgentUsingProvider = {
 	id: string;
+	/** The name the owner knows it by, with what tells it apart from another of that name. */
 	name: string;
 	runtime: "openclaw" | "hermes";
 	stopped: boolean;
+	/** It uses the provider, but no change can be sent to it yet. */
+	creating: boolean;
 	/** As listed: the change is sent with it, without another read. */
 	resourceVersion: string;
 };
 
-const NOT_CHANGEABLE: ReadonlySet<string> = new Set(["creating", "deleting", "deleted"]);
+/** An agent as `GET /v1/agents` answers it: where a name the owner gave is kept. */
+type NamedAgent = AgentIdentityInput & { id: string };
 
-/** The owner's agents that run on this saved provider's key. */
+/** The owner's hosted agents, from the two lists the dashboard reads. */
+export type HostedAgents = {
+	deployments: readonly HostedDeployment[];
+	agents: readonly NamedAgent[];
+};
+
+/**
+ * What the two reads tell, or null while that is not yet known. Without the agents list the
+ * deployments' own names are used.
+ */
+export function knownHostedAgents(
+	deployments: { data: readonly HostedDeployment[] | undefined },
+	agents: { data: readonly NamedAgent[] | undefined; isPending: boolean },
+): HostedAgents | null {
+	if (!deployments.data || agents.isPending) return null;
+	return { deployments: deployments.data, agents: agents.data ?? [] };
+}
+
+function usesProvider(deployment: HostedDeployment, providerId: string): boolean {
+	const kind = runtimeAiProviderAuthKind(deployment);
+	if (kind === "managed") return providerId === MANAGED_PROVIDER_ID;
+	return (
+		(kind === "api_key" || kind === "codex_oauth") &&
+		deployment.resource.spec.runtime_configuration.providers.some(
+			(provider) => provider.provider_id === providerId,
+		)
+	);
+}
+
+/**
+ * The owner's agents that run on this provider, one that is being created included and one that
+ * is being deleted not. Two agents of one name are told apart by their runtime, and by the end
+ * of their deployment's id when that is the same too, whichever provider each is on.
+ */
+export function agentsOnProvider(
+	deployments: readonly HostedDeployment[],
+	providerId: string,
+	agents: readonly NamedAgent[] = [],
+): AgentUsingProvider[] {
+	const records = new Map(agents.map((agent) => [agent.id.toLowerCase(), agent]));
+	const all = deployments.filter(isHostedDeploymentVisible).map((deployment) => {
+		const runtime = deploymentRuntime(deployment);
+		const name = agentDisplayName(
+			records.get(deployment.agent_id.toLowerCase()) ?? {
+				default_name: deployment.resource.name,
+				agent_type: runtime,
+			},
+		);
+		return { deployment, runtime, name };
+	});
+	return all.flatMap(({ deployment, runtime, name }) => {
+		if (!usesProvider(deployment, providerId)) return [];
+		const { id, metadata } = deployment.resource;
+		const namesakes = all.filter((other) => other.name === name);
+		const twins = namesakes.filter((other) => other.runtime === runtime);
+		const type = agentTypeLabel(runtime);
+		const mark = twins.length > 1 ? `${type}, ${id.slice(-4)}` : type;
+		const status = deploymentStatusFromResource(deployment.resource.status).kind;
+		return [
+			{
+				id,
+				name: namesakes.length > 1 ? `${name} (${mark})` : name,
+				runtime,
+				stopped: status === "stopped",
+				creating: status === "creating",
+				resourceVersion: metadata.resourceVersion,
+			},
+		];
+	});
+}
+
+/** The line on a provider's card, or null while the agents are not known. */
+export function usedByLine(known: HostedAgents | null, providerId: string): string | null {
+	if (!known) return null;
+	const agents = agentsOnProvider(known.deployments, providerId, known.agents);
+	return agents.length ? `Used by ${names(agents)}.` : "No Cloud Agent uses this.";
+}
+
+/** The agents a saved provider's new key can be sent to now. */
 export function agentsUsingProvider(
 	deployments: readonly HostedDeployment[],
 	providerId: string,
+	agents?: readonly NamedAgent[],
 ): AgentUsingProvider[] {
-	return deployments.flatMap((deployment) => {
-		const status = deploymentStatusFromResource(deployment.resource.status).kind;
-		const runtime = deploymentRuntime(deployment);
-		const bound =
-			runtimeAiProviderAuthKind(deployment, runtime) === "api_key" &&
-			deployment.resource.spec.runtime_configuration.providers.some(
-				(provider) => provider.provider_id === providerId,
-			);
-		if (!bound || NOT_CHANGEABLE.has(status)) return [];
-		const name = agentDisplayName({
-			default_name: deployment.resource.name,
-			agent_type: runtime,
-		});
-		const { id, metadata } = deployment.resource;
-		const stopped = status === "stopped";
-		return [{ id, name, runtime, stopped, resourceVersion: metadata.resourceVersion }];
-	});
+	return agentsOnProvider(deployments, providerId, agents).filter((agent) => !agent.creating);
 }
 
 export type ApplySavedKeyResult = {
@@ -216,6 +289,8 @@ export type KeyNotify = Record<
 	(title: string, description?: string) => void
 >;
 
+const NO_AGENT = "No Cloud Agent uses this provider.";
+
 type Message = [title: string, description?: string];
 
 function names(agents: readonly AgentUsingProvider[]): string {
@@ -236,11 +311,21 @@ function restartSentence(agents: readonly AgentUsingProvider[]): string | undefi
 	return `${who} for a moment to use it. A reply in progress may be cut off.`;
 }
 
+// No change can be sent to an agent that is being created, and the key it started with may be the
+// one before this.
+function creatingSentence(agents: readonly AgentUsingProvider[]): string | undefined {
+	const creating = agents.filter((agent) => agent.creating);
+	if (!creating.length) return undefined;
+	const [verb, them] = creating.length === 1 ? ["is", "it"] : ["are", "each"];
+	return `${names(creating)} ${verb} still being created: open ${them} when it is ready and choose Apply again.`;
+}
+
 /** Under the key field, before it is saved: which agents get it and what that does to them. */
-export function beforeSaveNotice(agents: readonly AgentUsingProvider[]): string | null {
-	if (!agents.length) return null;
-	const restart = restartSentence(agents);
-	return `Saving sends the new key to ${names(agents)}.${restart ? ` ${restart}` : ""}`;
+export function beforeSaveNotice(agents: readonly AgentUsingProvider[]): string {
+	if (!agents.length) return NO_AGENT;
+	const reached = agents.filter((agent) => !agent.creating);
+	const sends = reached.length ? `Saving sends the new key to ${names(reached)}.` : undefined;
+	return [sends, restartSentence(reached), creatingSentence(agents)].filter(Boolean).join(" ");
 }
 
 // The browser sends the changes: until each was answered, closing the page can lose one.
@@ -251,7 +336,7 @@ function applyingMessage(agents: readonly AgentUsingProvider[], sending: boolean
 	const wait = "This can take a few minutes.";
 	if (agents.length > 1) {
 		const note = sending ? [restart, KEEP_OPEN].filter(Boolean).join(" ") : (restart ?? wait);
-		return [`Key saved. Applying it to ${agents.length} agents.`, note];
+		return [`Key saved. Applying it to ${names(agents)}.`, note];
 	}
 	return restart
 		? [`Key saved. ${restart}`, sending ? KEEP_OPEN : `Applying it now. ${wait}`]
@@ -259,11 +344,14 @@ function applyingMessage(agents: readonly AgentUsingProvider[], sending: boolean
 }
 
 function usesItFrom(agents: readonly AgentUsingProvider[]): string {
-	const [only] = agents;
-	if (agents.length === 1 && only) {
-		return `${only.name} will use it ${only.stopped ? "when you start it" : "from the next message"}.`;
-	}
-	return `All ${agents.length} agents will use it from the next message.`;
+	const running = agents.filter((agent) => !agent.stopped);
+	const stopped = agents.filter((agent) => agent.stopped);
+	return [
+		running.length ? `${names(running)} will use it from the next message.` : null,
+		stopped.length ? `${names(stopped)} will use it when you start it.` : null,
+	]
+		.filter(Boolean)
+		.join(" ");
 }
 
 function resultMessage({
@@ -276,7 +364,7 @@ function resultMessage({
 		const notes = failed.flatMap((item) =>
 			item.reason ? [`${item.agent.name}: ${item.reason}`] : [],
 		);
-		if (applied.length) notes.push(`${names(applied)} will use it from the next message.`);
+		if (applied.length) notes.push(usesItFrom(applied));
 		if (unconfirmed.length) notes.push(`Still waiting for ${names(unconfirmed)}.`);
 		return [
 			"error",
@@ -306,6 +394,7 @@ export async function sendSavedKeyToAgents({
 	providerId,
 	notify,
 	listed,
+	named,
 	onAccepted,
 }: {
 	client: ChangeClient & Pick<BillingClient, "listDeployments">;
@@ -313,14 +402,16 @@ export async function sendSavedKeyToAgents({
 	notify: KeyNotify;
 	/** A list read started before the save, so the changes go out as soon as it is done. */
 	listed?: Promise<HostedDeployment[]>;
+	/** The agents the page already has: for a missing one its deployment's name is used. */
+	named?: readonly NamedAgent[];
 	onAccepted?: Parameters<typeof sendProviderChange>[0]["onAccepted"];
 }): Promise<void> {
 	notify.loading("Key saved. Checking which agents use it…", KEEP_OPEN);
-	let agents: AgentUsingProvider[];
+	let deployments: HostedDeployment[];
 	try {
 		// Read now, not from the cache: an agent made a minute ago counts too.
 		const early = await listed?.catch(() => null);
-		agents = agentsUsingProvider(early ?? (await client.listDeployments()), providerId);
+		deployments = early ?? (await client.listDeployments());
 	} catch {
 		notify.error(
 			"Key saved, but iforge couldn’t check which agents use it.",
@@ -328,12 +419,15 @@ export async function sendSavedKeyToAgents({
 		);
 		return;
 	}
+	const agents = agentsUsingProvider(deployments, providerId, named);
+	const creating = creatingSentence(agentsOnProvider(deployments, providerId, named));
 	if (!agents.length) {
-		notify.success("Provider updated");
+		if (creating) notify.warning(`Key saved. ${creating}`);
+		else notify.success(`Key saved. ${NO_AGENT}`);
 		return;
 	}
 	notify.loading(...applyingMessage(agents, true));
-	const [kind, ...message] = resultMessage(
+	const [kind, title, note] = resultMessage(
 		await applySavedKey({
 			client,
 			agents,
@@ -342,5 +436,5 @@ export async function sendSavedKeyToAgents({
 			onAllSent: () => notify.loading(...applyingMessage(agents, false)),
 		}),
 	);
-	notify[kind](...message);
+	notify[kind](title, [note, creating].filter(Boolean).join(" ") || undefined);
 }

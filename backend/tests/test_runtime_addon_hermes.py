@@ -33,6 +33,7 @@ SAVED = (
 )
 NOT_SAVED = "iforge could not save this to the user's shared memory. Say so."
 BEARER = "Bearer iforge_fake"
+NAME = "iforge-hermes-addon"
 
 
 class Turn:
@@ -71,10 +72,13 @@ class Backend:
 
     def __init__(self) -> None:
         self.sent: list[tuple[str, str, dict, str]] = []
+        self.names: list[str] = []
         self.matches: list[dict] = []
         self.pinned: list[dict] = []
         self.answers: dict[str, tuple[int, object]] = {}
+        self.reason: str | None = None
         self.delay = 0.0
+        self.delays: dict[str, float] = {}
         self.trickle = False
         self.origin = ""
 
@@ -98,6 +102,16 @@ def backend() -> Iterator[Backend]:
         def _serve(self) -> None:
             length = int(self.headers.get("content-length") or 0)
             body = json.loads(self.rfile.read(length)) if length else {}
+            name = self.headers.get("user-agent") or ""
+            state.names.append(name)
+            # What an edge that checks for a browser's name does, before any route is looked at.
+            if name.startswith("Python-urllib"):
+                refusal = b"refused"
+                self.send_response(403)
+                self.send_header("content-length", str(len(refusal)))
+                self.end_headers()
+                self.wfile.write(refusal)
+                return
             state.sent.append(
                 (self.command, self.path, body, self.headers.get("authorization") or "")
             )
@@ -107,8 +121,8 @@ def backend() -> Iterator[Backend]:
                 status, answer = 200, {"id": "new-memory"}
             status, answer = state.answers.get(self.path, (status, answer))
             payload = json.dumps(answer).encode()
-            time.sleep(state.delay)
-            self.send_response(status)
+            time.sleep(state.delays.get(self.path, state.delay))
+            self.send_response(status, state.reason)
             if status in (301, 302, 307, 308):
                 self.send_header("location", str(answer))
             self.send_header("content-length", str(len(payload)))
@@ -200,6 +214,10 @@ def settle() -> None:
         thread.join(5)
 
 
+def logged(caplog) -> list[str]:
+    return [record.getMessage() for record in caplog.records]
+
+
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case["text"][:40])
 def test_shared_remember_cases(addon, case):
     assert addon.remembered_fact(case["text"]) == case["saved"]
@@ -222,19 +240,25 @@ def test_the_note_of_this_turns_own_fact_is_not_repeated(addon, backend):
 
 
 @pytest.mark.parametrize(
-    "status,answer",
+    "status,answer,kind",
     [
-        (400, {"detail": {"code": "memory_secret_rejected"}}),
-        (500, {"detail": "no"}),
-        (200, {"status": "no id"}),
+        (400, {"detail": {"code": "memory_secret_rejected"}}, "http_400"),
+        (500, {"detail": "no"}, "http_500"),
+        (200, {"status": "no id"}, "KeyError"),
+        (200, {"id": 12}, "TypeError"),
+        (200, ["no", "object"], "TypeError"),
     ],
 )
 def test_a_save_the_backend_did_not_confirm_is_said_not_to_have_happened(
-    addon, backend, status, answer
+    addon, backend, caplog, status, answer, kind
 ):
     backend.answers["/v1/memories"] = (status, answer)
-    said = turn(provider(addon), "Remember that my locker is number 12")
-    assert said == NOT_SAVED
+    memory = provider(addon)
+    assert turn(memory, "Remember that my locker is number 12") == NOT_SAVED
+    memory.on_turn_start(2, "ok")
+    memory.on_memory_write("add", "user", "Has a locker")
+    settle()
+    assert logged(caplog) == [f"iforge: save failed ({kind})"] * 2
 
 
 @pytest.mark.parametrize(
@@ -245,9 +269,10 @@ def test_a_save_the_backend_did_not_confirm_is_said_not_to_have_happened(
         "Remember that the password is ***",
     ],
 )
-def test_words_hermes_masked_are_not_saved_as_if_whole(addon, backend, text):
+def test_words_hermes_masked_are_not_saved_as_if_whole(addon, backend, caplog, text):
     assert turn(provider(addon), text) == NOT_SAVED
     assert backend.creates == []
+    assert logged(caplog) == ["iforge: save failed (masked)"]
 
 
 @pytest.mark.parametrize(
@@ -419,6 +444,20 @@ def test_a_long_replaced_note_is_read_whole_before_it_is_updated(addon, backend)
     ]
 
 
+def test_every_request_carries_the_add_ons_own_name(addon, backend):
+    """Recall, save, the read of a long note and the update of a replaced one."""
+    old = "Favourite films: " + "one, " * 80
+    backend.pinned = [{"id": "long", "content": old[:300]}]
+    backend.answers["/v1/memories/long"] = (200, {"id": "long", "content": old})
+    memory = provider(addon)
+    turn(memory, "Remember that I like tea")
+    memory.on_turn_start(2, "ok")
+    memory.on_memory_write("replace", "user", "None", metadata={"previous_content": old})
+    settle()
+    assert {method for method, *_ in backend.sent} == {"GET", "POST", "PATCH"}
+    assert backend.names == [NAME] * 5
+
+
 # --- only the owner's own turns ------------------------------------------------------------------
 
 
@@ -527,26 +566,88 @@ def test_after_the_history_is_cut_a_note_is_given_again(addon, backend, forget):
 
 
 @pytest.mark.parametrize("how", ["delay", "trickle"])
-def test_a_slow_backend_costs_two_and_a_half_seconds_at_most(addon, backend, how):
+def test_a_slow_backend_costs_two_and_a_half_seconds_at_most(addon, backend, caplog, how):
     setattr(backend, how, 5 if how == "delay" else True)
     started = time.monotonic()
     assert turn(provider(addon), "Remember that my bike is red") == NOT_SAVED
     assert time.monotonic() - started < 3.5
+    assert logged(caplog) == ["iforge: recall skipped (timeout)"]
+
+
+def test_a_slow_save_beside_a_quick_recall_is_a_save_out_of_time(addon, backend, caplog):
+    backend.delays["/v1/memories"] = 5
+    assert turn(provider(addon), "Remember that my bike is red") == NOT_SAVED
+    assert logged(caplog) == ["iforge: save failed (timeout)"]
+
+
+def test_a_backend_that_does_not_listen_is_named_by_the_exceptions_class(addon, backend, caplog):
+    memory = provider(addon)
+    with ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as closed:
+        port = closed.server_address[1]
+    memory._backend = (f"http://127.0.0.1:{port}", BEARER)
+    assert turn(memory, "What do I like?") == ""
+    memory.on_memory_write("add", "user", "Likes tea")
+    settle()
+    assert logged(caplog) == ["iforge: recall skipped (URLError)", "iforge: save failed (URLError)"]
+
+
+def test_a_recall_without_the_expected_field_is_named_by_the_exceptions_class(
+    addon, backend, caplog
+):
+    backend.answers["/v1/memories/recall"] = (200, {"matches": []})
+    assert turn(provider(addon), "What do I like?") == ""
+    assert logged(caplog) == ["iforge: recall skipped (KeyError)"]
+
+
+NOTE = "my bike is red"
+WORDS = f"Remember that {NOTE}"
+
+
+def quotes_nothing(caplog, backend) -> bool:
+    """No record holds a planted text, in its message or in anything it carries."""
+    planted = (NOTE, "Has a red bike", BEARER, "iforge_fake", backend.origin, "127.0.0.1")
+    return all(
+        record.exc_info is None and not any(text in repr(vars(record)) for text in planted)
+        for record in caplog.records
+    )
 
 
 def test_the_add_on_logs_fixed_words_only(addon, backend, caplog):
-    backend.answers["/v1/memories"] = (500, {"detail": "my bike is red"})
-    backend.answers["/v1/memories/recall"] = (500, {"detail": "my bike is red"})
+    """The status line, the body and the address of a refusal hold what must not be logged."""
+    told = f"{WORDS} {BEARER} {backend.origin}"
+    backend.reason = told
+    backend.answers["/v1/memories"] = (500, {"detail": told})
+    backend.answers["/v1/memories/recall"] = (403, {"detail": told})
     memory = provider(addon)
-    turn(memory, "Remember that my bike is red")
+    turn(memory, WORDS)
     memory.on_turn_start(2, "ok")
     memory.on_memory_write("add", "user", "Has a red bike")
     settle()
-    assert [record.getMessage() for record in caplog.records] == [
-        "iforge: recall skipped",
-        "iforge: save failed",
+    assert logged(caplog) == [
+        "iforge: recall skipped (http_403)",
+        "iforge: save failed (http_500)",
     ]
-    assert all(record.exc_info is None for record in caplog.records)
+    assert quotes_nothing(caplog, backend)
+
+
+def test_an_exceptions_own_words_are_not_logged(addon, backend, caplog, monkeypatch):
+    def refuse(*args: object, **kwargs: object) -> None:
+        raise RuntimeError(f"{WORDS} {BEARER} {backend.origin}")
+
+    monkeypatch.setattr(addon, "_send", refuse)
+    memory = provider(addon)
+    assert turn(memory, WORDS) == NOT_SAVED
+    memory.on_turn_start(2, "ok")
+    memory.on_memory_write("add", "user", "Has a red bike")
+    settle()
+    monkeypatch.setattr(addon, "_within", refuse)
+    assert turn(memory, WORDS) == ""
+    assert logged(caplog) == [
+        "iforge: recall skipped (RuntimeError)",
+        "iforge: save failed (RuntimeError)",
+        "iforge: turn skipped (RuntimeError)",
+    ]
+    assert quotes_nothing(caplog, backend)
 
 
 # --- the guidance --------------------------------------------------------------------------------

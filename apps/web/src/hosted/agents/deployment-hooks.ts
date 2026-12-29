@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { retireRuntimeWindows } from "@/hosted/agents/runtime-window-lifecycle";
 import {
 	type AcceptedOperation,
+	type BillingClient,
 	type DeploymentDeleteResult,
 	useBillingClient,
 } from "@/hosted/billing/billing-client";
@@ -253,16 +254,29 @@ export function useResetRuntimeUiAccess() {
 	});
 }
 
+type DeploymentDelete = { id: string; request: DeploymentDeleteRequest; resourceVersion: string };
+
+/**
+ * Send one delete. A repeat of a request that was never answered carries the same key while the
+ * page shows the same version, so one request is never two deletions. An accepted delete raises
+ * the version: a repeat after that is a new attempt, also when the first one has failed since.
+ */
+export function sendDeploymentDelete(
+	client: Pick<BillingClient, "deleteDeployment">,
+	{ id, request, resourceVersion }: DeploymentDelete,
+): Promise<DeploymentDeleteResult> {
+	return runStableDeploymentIntent(
+		"deployment-delete",
+		{ action: "delete", id, request, resourceVersion },
+		(key) => client.deleteDeployment(id, request, key, resourceVersion),
+	);
+}
+
 export function useDeleteDeployment(dismissDetail: () => Promise<void> | void) {
 	const client = useBillingClient();
 	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: (vars: { id: string; request: DeploymentDeleteRequest; resourceVersion: string }) =>
-			runStableDeploymentIntent(
-				"deployment-delete",
-				{ action: "delete", id: vars.id, request: vars.request },
-				(key) => client.deleteDeployment(vars.id, vars.request, key, vars.resourceVersion),
-			),
+		mutationFn: (vars: DeploymentDelete) => sendDeploymentDelete(client, vars),
 		onSuccess: async (accepted) => {
 			const detailDismissed = await settleAcceptedDeploymentDelete(qc, accepted, dismissDetail);
 			if (!detailDismissed) {

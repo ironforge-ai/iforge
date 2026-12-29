@@ -40,6 +40,7 @@ import { newIdempotencyKey } from "@/hosted/billing/idempotency";
 import { AddProviderDialog } from "@/hosted/v2/ai-providers/add-provider-dialog";
 import {
 	useDeleteProvider,
+	useHostedAgents,
 	usePatchProvider,
 	useProviderRemovalImpact,
 	useUserAiProviders,
@@ -49,8 +50,10 @@ import {
 	ManagedProviderCard,
 	ProviderIcon,
 	ProviderReadinessBadge,
+	ProviderUsedBy,
 } from "@/hosted/v2/ai-providers/ai-providers-ui";
-import { providerPresentation } from "@/hosted/v2/ai-providers/model-binding";
+import { usedByLine } from "@/hosted/v2/ai-providers/apply-saved-key";
+import { MANAGED_PROVIDER_ID, providerPresentation } from "@/hosted/v2/ai-providers/model-binding";
 import type { AiProvider } from "@/hosted/v2/ai-providers/types";
 import { shouldBlockQueryError } from "@/lib/query-state";
 import { cn } from "@/lib/utils";
@@ -61,6 +64,7 @@ const PROVIDER_GRID_CLASS = ENTITY_GRID_CLASS;
 
 export function AiProvidersPage() {
 	const providers = useUserAiProviders();
+	const hostedAgents = useHostedAgents();
 	const [addOpen, setAddOpen] = useState(false);
 	const [editing, setEditing] = useState<AiProvider | null>(null);
 
@@ -91,7 +95,7 @@ export function AiProvidersPage() {
 
 			<div className={aiProvidersPageClasses.section}>
 				<SectionLabel>{agentSurfaceCopy.clawdi}</SectionLabel>
-				<ManagedProviderCard />
+				<ManagedProviderCard usedBy={usedByLine(hostedAgents, MANAGED_PROVIDER_ID)} />
 			</div>
 
 			<div className={aiProvidersPageClasses.section}>
@@ -135,6 +139,7 @@ export function AiProvidersPage() {
 							<ProviderCard
 								key={provider.provider_id}
 								provider={provider}
+								usedBy={usedByLine(hostedAgents, provider.provider_id)}
 								onEdit={() => {
 									setEditing(provider);
 									setAddOpen(true);
@@ -150,7 +155,15 @@ export function AiProvidersPage() {
 	);
 }
 
-function ProviderCard({ provider, onEdit }: { provider: AiProvider; onEdit: () => void }) {
+function ProviderCard({
+	provider,
+	usedBy,
+	onEdit,
+}: {
+	provider: AiProvider;
+	usedBy: string | null;
+	onEdit: () => void;
+}) {
 	const presentation = providerPresentation(provider);
 	const upgrade = usePatchProvider();
 	const legacy =
@@ -183,6 +196,7 @@ function ProviderCard({ provider, onEdit }: { provider: AiProvider; onEdit: () =
 								: agentSurfaceCopy.finishSetupBeforeAssigningThisProviderToAnAgent,
 				]}
 			/>
+			<ProviderUsedBy line={usedBy} />
 			<div className={aiProvidersPageClasses.actions}>
 				<Button
 					variant="outline"

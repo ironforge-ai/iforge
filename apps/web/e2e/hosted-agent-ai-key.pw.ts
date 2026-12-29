@@ -44,12 +44,13 @@ const SPARE = openRouterProvider("openrouter-spare", "Spare router");
 
 type Runtime = "openclaw" | "hermes";
 
-/** One hosted agent on the saved provider MINE, with the state the test moves it through. */
+/** One hosted agent on a saved provider, MINE by default, with the state the test moves it through. */
 function agent(
 	id: string,
 	name: string,
 	runtime: Runtime,
 	authKind: "api_key" | "managed" = "api_key",
+	provider = MINE,
 ) {
 	const read = mutationDeploymentReadFixture({
 		id,
@@ -65,8 +66,8 @@ function agent(
 			runtime,
 			ai_provider_auth_kind: authKind,
 			runtime_configuration: {
-				providers: [{ provider_id: MINE.provider_id, auth_kind: "managed", models: [] }],
-				primary_model: { provider_id: MINE.provider_id, model: MODEL },
+				providers: [{ provider_id: provider.provider_id, auth_kind: "managed", models: [] }],
+				primary_model: { provider_id: provider.provider_id, model: MODEL },
 				features: [],
 			},
 		},
@@ -137,6 +138,7 @@ async function stub(
 	agents: Agent[],
 	refusal?: { status: number; code: string },
 	answer: Promise<void> = Promise.resolve(),
+	listing: { cloudAgents?: unknown[]; after?: Promise<void> } = {},
 ) {
 	const changes: Change[] = [];
 	// Reads of one deployment: a change that goes out at once needs none.
@@ -160,7 +162,10 @@ async function stub(
 		};
 	};
 
-	await stubHostedApi(page, { deployments: agents.map((item) => item.read) });
+	await stubHostedApi(page, {
+		deployments: agents.map((item) => item.read),
+		cloudAgents: listing.cloudAgents,
+	});
 	await page.route(`${CLOUD_API}/v1/ai-providers`, (route) =>
 		reply(route, { providers: [MINE, SPARE] }),
 	);
@@ -173,6 +178,7 @@ async function stub(
 	);
 	await page.route(`${DEPLOY_API}/v2/deployments`, async (route) => {
 		if (route.request().method() !== "GET") return route.fallback();
+		await listing.after;
 		await reply(route, agents.map(currentRead));
 	});
 	await page.route(`${DEPLOY_API}/v2/deployments/*`, async (route) => {
@@ -225,6 +231,63 @@ async function expectNoSidewaysScroll(page: Page) {
 	expect(overflow).toBeLessThanOrEqual(0);
 }
 
+/** The card of a saved provider, found by the button only it has. */
+const card = (page: Page, label: string) =>
+	page
+		.getByRole("button", { name: `Edit ${label}`, exact: true })
+		.locator("xpath=ancestor::div[contains(@class, 'h-full')][1]");
+
+test("each provider says which agents use it", async ({ page }, testInfo) => {
+	const errors = collectBrowserErrors(page);
+	const long = "Wolfeschlegelsteinhausenbergerdorff".padEnd(60, "x");
+	const ada = agent("hdep_ada1", "agent-1", "openclaw");
+	const hal = agent("hdep_hal1", "Hal", "hermes");
+	const other = agent("hdep_long", long, "openclaw", "api_key", SPARE);
+	const twin = agent("hdep_twin", "Hal", "openclaw", "api_key", SPARE);
+	let answer = () => {};
+	const after = new Promise<void>((resolve) => {
+		answer = resolve;
+	});
+	await stub(page, [ada, hal, other, twin], undefined, undefined, {
+		// The owner renamed one agent; the others are known by their deployment's name.
+		cloudAgents: [
+			{
+				id: ada.read.agent_id,
+				name: "agent-1",
+				default_name: "agent-1",
+				display_name: "Ada",
+				agent_type: "openclaw",
+				machine_name: "agent-1",
+				os: "linux",
+				last_seen_at: null,
+			},
+		],
+		after,
+	});
+	await page.goto("/ai-providers");
+	await expect(card(page, "My router")).toBeVisible();
+	const anyLine = page.getByText(/^(Used by |No Cloud Agent uses)/);
+	await expect(anyLine).toHaveCount(0);
+	answer();
+	await expect(card(page, "My router").getByText("Used by Ada and Hal (Hermes).")).toBeVisible();
+	await expect(
+		card(page, "Spare router").getByText(`Used by ${long} and Hal (OpenClaw).`),
+	).toBeVisible();
+	// The managed entry: every agent here has a key of its own.
+	await expect(page.getByText("No Cloud Agent uses this.")).toHaveCount(1);
+	await expect(anyLine).toHaveCount(3);
+	for (const line of await anyLine.all()) {
+		expect(await line.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+	}
+	await expectNoSidewaysScroll(page);
+	await page.screenshot({
+		path: testInfo.outputPath("providers.png"),
+		fullPage: true,
+		animations: "disabled",
+	});
+	expect(errors, errors.join(" | ")).toEqual([]);
+});
+
 test("saving a new key sends it to every agent that uses the provider", async ({
 	page,
 }, testInfo) => {
@@ -261,7 +324,7 @@ test("saving a new key sends it to every agent that uses the provider", async ({
 
 	await dialog.getByRole("button", { name: "Save settings", exact: true }).click();
 	await expect(dialog).toBeHidden();
-	await expect(page.getByText("Key saved. Applying it to 2 agents.")).toBeVisible();
+	await expect(page.getByText("Key saved. Applying it to Ada and Hal.")).toBeVisible();
 	await expect.poll(() => changes.length).toBe(2);
 	const keepOpen = page.getByText("Keep this page open until this is done.");
 	await expect(keepOpen).toBeVisible();
@@ -272,7 +335,7 @@ test("saving a new key sends it to every agent that uses the provider", async ({
 	await page.screenshot({ path: testInfo.outputPath("sending.png") });
 	answer();
 	await expect(keepOpen).toHaveCount(0);
-	await expect(page.getByText("Key saved. Applying it to 2 agents.")).toBeVisible();
+	await expect(page.getByText("Key saved. Applying it to Ada and Hal.")).toBeVisible();
 	for (const change of changes) {
 		expect(change.body).toEqual({
 			ai_provider_auth_kind: "api_key",
@@ -294,6 +357,23 @@ test("saving a new key sends it to every agent that uses the provider", async ({
 	await expect(page.getByText("Ada will use it from the next message.")).toBeVisible();
 	await expectNoSidewaysScroll(page);
 	await page.screenshot({ path: testInfo.outputPath("one-failed.png") });
+	expect(errors, errors.join(" | ")).toEqual([]);
+});
+
+test("saving a key that no agent uses says so, before and after", async ({ page }, testInfo) => {
+	const errors = collectBrowserErrors(page);
+	const { changes } = await stub(page, [agent("hdep_ada", "Ada", "openclaw", "api_key", SPARE)]);
+	await page.goto("/ai-providers");
+	await page.getByRole("button", { name: "Edit My router", exact: true }).click();
+	const dialog = page.getByRole("dialog");
+	await dialog.getByLabel("API key", { exact: true }).fill(FAKE_KEY);
+	await expect(dialog.getByText("No Cloud Agent uses this provider.")).toBeVisible();
+	await dialog.getByRole("button", { name: "Save settings", exact: true }).click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByText("Key saved. No Cloud Agent uses this provider.")).toBeVisible();
+	await expectNoSidewaysScroll(page);
+	await page.screenshot({ path: testInfo.outputPath("no-agent.png") });
+	expect(changes).toEqual([]);
 	expect(errors, errors.join(" | ")).toEqual([]);
 });
 

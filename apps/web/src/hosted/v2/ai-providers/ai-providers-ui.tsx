@@ -71,8 +71,13 @@ export function ProviderReadinessBadge({ deployable }: { deployable: boolean }) 
 	);
 }
 
+/** Which agents use a provider, on a line of its own: a name is never cut off. */
+export function ProviderUsedBy({ line }: { line: string | null }) {
+	return line ? <p className="mt-2 break-words text-sm text-muted-foreground">{line}</p> : null;
+}
+
 /** The always-on managed default, no setup. */
-export function ManagedProviderCard() {
+export function ManagedProviderCard({ usedBy }: { usedBy: string | null }) {
 	return (
 		<div data-hosted="true" data-v2="true" className={ENTITY_CARD_BASE}>
 			<EntityHeader
@@ -87,6 +92,7 @@ export function ManagedProviderCard() {
 				}
 				meta={[agentSurfaceCopy.noSetupRequired, agentSurfaceCopy.walletBilled]}
 			/>
+			<ProviderUsedBy line={usedBy} />
 		</div>
 	);
 }

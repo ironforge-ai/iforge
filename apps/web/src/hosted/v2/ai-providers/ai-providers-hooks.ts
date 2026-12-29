@@ -6,7 +6,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { isDeployApiConfigured, useBillingClient } from "@/hosted/billing/billing-client";
 import { billingQueryRetry, normalizeBillingError } from "@/hosted/billing/errors";
+import { useHostedDeployments } from "@/hosted/billing/hooks";
 import { billingKeys } from "@/hosted/billing/query-keys";
+import { type HostedAgents, knownHostedAgents } from "@/hosted/v2/ai-providers/apply-saved-key";
 import type {
 	AiProviderAcceptRequest,
 	AiProviderAcceptResponse,
@@ -16,6 +18,7 @@ import type {
 	AiProviderPatch,
 } from "@/hosted/v2/ai-providers/types";
 import { toastApiError, unwrap, useApi, useOpenApi } from "@/lib/api";
+import { IS_HOSTED } from "@/lib/hosted";
 import { useSensitiveAction } from "@/lib/use-sensitive-action";
 
 /** Typed data hooks for the AI Providers surface (cloud-api `/v1/ai-providers`). */
@@ -38,6 +41,26 @@ export function useUserAiProviders({ enabled = true }: { enabled?: boolean } = {
 			enabled,
 		},
 	);
+}
+
+/** Whether hosted agents exist in this build at all. */
+export function hostedAgentsAvailable(): boolean {
+	return IS_HOSTED && isDeployApiConfigured();
+}
+
+/**
+ * The owner's hosted agents and their names, or null while they are not known. Both lists are
+ * read under the keys the rest of the dashboard uses.
+ */
+export function useHostedAgents({
+	enabled = true,
+}: {
+	enabled?: boolean;
+} = {}): HostedAgents | null {
+	const reading = enabled && hostedAgentsAvailable();
+	const deployments = useHostedDeployments({ enabled: reading });
+	const agents = useOpenApi().useQuery("get", "/v1/agents", {}, { enabled: reading });
+	return reading ? knownHostedAgents(deployments, agents) : null;
 }
 
 export function useAcceptProvider() {

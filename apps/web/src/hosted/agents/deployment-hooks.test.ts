@@ -7,6 +7,7 @@ import type {
 	HostedDeployment,
 	HostedDeploymentStatus,
 } from "@/hosted/billing/contracts";
+import { BillingApiError, BillingNetworkError } from "@/hosted/billing/errors";
 import { billingKeys } from "@/hosted/billing/query-keys";
 import {
 	deploymentFailurePresentation,
@@ -26,6 +27,7 @@ type InvalidateDeploymentDeleteSnapshots =
 	typeof import("@/hosted/agents/deployment-hooks").invalidateDeploymentDeleteSnapshots;
 type ProjectAcceptedDeploymentTransition =
 	typeof import("@/hosted/agents/deployment-hooks").projectAcceptedDeploymentTransition;
+type SendDeploymentDelete = typeof import("@/hosted/agents/deployment-hooks").sendDeploymentDelete;
 type SettleAcceptedDeploymentDelete =
 	typeof import("@/hosted/agents/deployment-hooks").settleAcceptedDeploymentDelete;
 type ShouldShowHostedProjectionNotice =
@@ -46,6 +48,7 @@ type CanRetryInitialDeployment =
 let invalidateSnapshots: InvalidateDeploymentSnapshots | null = null;
 let invalidateDeleteSnapshots: InvalidateDeploymentDeleteSnapshots | null = null;
 let projectAcceptedTransition: ProjectAcceptedDeploymentTransition | null = null;
+let sendDelete: SendDeploymentDelete | null = null;
 let settleAcceptedDelete: SettleAcceptedDeploymentDelete | null = null;
 let shouldShowProjectionNotice: ShouldShowHostedProjectionNotice | null = null;
 let runManualDeploymentRefetch: RunManualDeploymentRefetch | null = null;
@@ -72,6 +75,7 @@ beforeAll(async () => {
 	invalidateSnapshots = module.invalidateDeploymentSnapshots;
 	invalidateDeleteSnapshots = module.invalidateDeploymentDeleteSnapshots;
 	projectAcceptedTransition = module.projectAcceptedDeploymentTransition;
+	sendDelete = module.sendDeploymentDelete;
 	settleAcceptedDelete = module.settleAcceptedDeploymentDelete;
 	const agentHomeModule = await import("@/hosted/agents/agent-home");
 	runManualDeploymentRefetch = agentHomeModule.runManualDeploymentRefetch;
@@ -778,5 +782,77 @@ describe("deployment mutation settlement", () => {
 		const [projected] = queryClient.getQueryData<HostedDeployment[]>(billingKeys.deployments) ?? [];
 		expect(projected?.resource.status).toBeNull();
 		expect(projected?.accepted_operation).toEqual(operation);
+	});
+});
+
+describe("a delete the owner repeats", () => {
+	/** The keys of the deletes sent one after another: each a version seen and what came back. */
+	async function keysOf(...deletes: { version: string; answer: "accepted" | Error }[]) {
+		if (!sendDelete) throw new Error("deployment hooks were not loaded");
+		const stored = new Map<string, string>();
+		const sessionStorage = {
+			getItem: (key: string) => stored.get(key) ?? null,
+			setItem: (key: string, value: string) => void stored.set(key, value),
+			removeItem: (key: string) => void stored.delete(key),
+		};
+		const before = Object.getOwnPropertyDescriptor(globalThis, "window");
+		Object.defineProperty(globalThis, "window", { value: { sessionStorage }, configurable: true });
+		const keys: string[] = [];
+		try {
+			for (const { version, answer } of deletes) {
+				const sent = sendDelete(
+					{
+						deleteDeployment: async (deploymentId, _request, key) => {
+							keys.push(key);
+							if (answer instanceof Error) throw answer;
+							return { deploymentId, operation: acceptedOperation("delete") };
+						},
+					},
+					{
+						id: "hdep_delete",
+						request: { subscription_choice: "cancel_subscription" },
+						resourceVersion: version,
+					},
+				);
+				await sent.catch(() => undefined);
+			}
+		} finally {
+			if (before) Object.defineProperty(globalThis, "window", before);
+			else Reflect.deleteProperty(globalThis, "window");
+		}
+		return keys;
+	}
+	const noAnswer = new BillingNetworkError("timeout");
+
+	test("is a new attempt after the first was answered, whatever the version", async () => {
+		const [first, second] = await keysOf(
+			{ version: "1", answer: "accepted" },
+			{ version: "1", answer: "accepted" },
+		);
+		expect(second).not.toBe(first);
+		const [refused, again] = await keysOf(
+			{ version: "1", answer: new BillingApiError(409, "refused", null) },
+			{ version: "1", answer: "accepted" },
+		);
+		expect(again).not.toBe(refused);
+	});
+
+	test("is a new attempt when the first was never answered and the agent changed since", async () => {
+		// The first was accepted all the same, and failed later: both raised the version.
+		const [first, second] = await keysOf(
+			{ version: "1", answer: noAnswer },
+			{ version: "3", answer: "accepted" },
+		);
+		expect(second).not.toBe(first);
+	});
+
+	test("is the same request while the page still shows the same version", async () => {
+		const [first, second, third] = await keysOf(
+			{ version: "1", answer: noAnswer },
+			{ version: "1", answer: noAnswer },
+			{ version: "1", answer: "accepted" },
+		);
+		expect(second).toBe(first);
+		expect(third).toBe(first);
 	});
 });

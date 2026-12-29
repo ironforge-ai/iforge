@@ -403,7 +403,10 @@ def handler(fakes: Fakes) -> type[BaseHTTPRequestHandler]:
             with fakes.lock:
                 delay = fakes.delays.get(route, 0.0)
                 content = str(request.get("content", ""))
-                if not self._key():
+                if (self.headers.get("user-agent") or "").startswith("Python-urllib"):
+                    # What an edge that checks for a browser's name does, before the backend.
+                    status, payload = 403, {"detail": "refused"}
+                elif not self._key():
                     status, payload = 401, {"detail": "Not authenticated"}
                 elif fakes.backend_status:
                     status, payload = fakes.backend_status, {"detail": "unavailable"}
@@ -475,8 +478,10 @@ def _call(
     path: str,
     body: object = None,
     key: str = "",
+    name: str = "addon-e2e-self-test",
 ) -> tuple[int, str, float]:
-    """One request of the self-test: status, body text and seconds taken."""
+    """One request of the self-test: status, body text and seconds taken. Without a name it goes
+    out under Python's own."""
     request = urllib.request.Request(
         origin + path,
         data=None if body is None else json.dumps(body).encode(),
@@ -485,6 +490,8 @@ def _call(
     )
     if key:
         request.add_header("authorization", f"Bearer {key}")
+    if name:
+        request.add_header("user-agent", name)
     started = time.monotonic()
     # No proxy of this machine's may stand between the self-test and its own loopback server.
     direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -594,6 +601,9 @@ def _check_services(origin: str, log_path: str) -> None:
     create = {"content": "my name is brad", "category": "fact", "source": "mcp"}
     status, _, _ = _call(origin, "POST", "/v1/memories", create)
     _expect(status == 401, "the backend wants a bearer")
+    for path in ("/v1/memories", "/v1/memories/recall"):
+        status, _, _ = _call(origin, "POST", path, create, agent_key, name="")
+        _expect(status == 403, f"{path} refuses Python's own name")
     status, text, _ = _call(origin, "POST", "/v1/memories", create, agent_key)
     first = json.loads(text)
     _expect(status == 200 and first["created"] is True, "create")

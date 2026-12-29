@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { MANAGED_PROVIDER_ID } from "@iforge/shared/view";
 import type {
 	DeploymentOperation,
 	DeploymentUpdateRequest,
@@ -8,22 +9,28 @@ import { BillingApiError, BillingNetworkError } from "@/hosted/billing/errors";
 import { hostedDeploymentFixture } from "@/hosted/hosted-deployment.test-fixture";
 import {
 	type AgentUsingProvider,
+	agentsOnProvider,
 	agentsUsingProvider,
 	applySavedKey,
 	beforeSaveNotice,
 	type KeyNotify,
+	knownHostedAgents,
 	providerIdToApply,
 	sendSavedKeyToAgents,
+	usedByLine,
 } from "@/hosted/v2/ai-providers/apply-saved-key";
 import type { AiProvider } from "@/hosted/v2/ai-providers/types";
 
 const PROVIDER_ID = "openrouter-saved";
+const MANAGED_ID = MANAGED_PROVIDER_ID;
 
 function deployment(
 	id: string,
 	options: {
+		name?: string;
+		agentId?: string;
 		providerId?: string;
-		authKind?: "api_key" | "managed";
+		authKind?: "api_key" | "codex_oauth" | "managed" | "unmanaged";
 		status?: NonNullable<Parameters<typeof hostedDeploymentFixture>[0]>["status"];
 		runtime?: "openclaw" | "hermes";
 	} = {},
@@ -31,7 +38,8 @@ function deployment(
 	const runtime = options.runtime ?? "openclaw";
 	return hostedDeploymentFixture({
 		id,
-		name: id,
+		agentId: options.agentId,
+		name: options.name ?? id,
 		runtime,
 		status: options.status === undefined ? "running" : options.status,
 		aiProviderAuthKinds: { [runtime]: options.authKind ?? "api_key" },
@@ -52,6 +60,7 @@ const agent = (
 	name,
 	runtime: "openclaw",
 	stopped: false,
+	creating: false,
 	resourceVersion: `rv_${name}`,
 	...options,
 });
@@ -115,12 +124,14 @@ const refusal = (status: number, code: string) =>
 async function send(
 	outcomes: Record<string, Outcome>,
 	deployments: HostedDeployment[],
+	more: Pick<Parameters<typeof sendSavedKeyToAgents>[0], "listed" | "named"> = {},
 ): Promise<ReturnType<typeof recorder>["shown"]> {
 	const { shown, notify } = recorder();
 	await sendSavedKeyToAgents({
 		client: fakeClient(outcomes, deployments),
 		providerId: PROVIDER_ID,
 		notify,
+		...more,
 	});
 	return shown;
 }
@@ -147,6 +158,110 @@ describe("agentsUsingProvider", () => {
 			["failed", "openclaw", false],
 			["updating", "hermes", false],
 		]);
+	});
+});
+
+describe("agentsOnProvider", () => {
+	const names = (
+		deployments: HostedDeployment[],
+		providerId = PROVIDER_ID,
+		agents?: Parameters<typeof agentsOnProvider>[2],
+	) => agentsOnProvider(deployments, providerId, agents).map((item) => item.name);
+
+	test("lists an agent that is being created and none that is being deleted", () => {
+		const leaving = deployment("leaving");
+		leaving.accepted_operation = {
+			name: "operations/delete",
+			done: false,
+			metadata: { verb: "delete" },
+		} as unknown as HostedDeployment["accepted_operation"];
+		expect(
+			names([
+				deployment("running"),
+				deployment("creating", { status: "creating" }),
+				deployment("deleting", { status: "deleting" }),
+				deployment("deleted", { status: "deleted" }),
+				leaving,
+			]),
+		).toEqual(["running", "creating"]);
+	});
+
+	test("an agent on managed AI is at the managed entry only, one set up inside at none", () => {
+		const deployments = [
+			deployment("managed", { authKind: "managed" }),
+			deployment("own-key"),
+			deployment("chatgpt", { authKind: "codex_oauth", providerId: "chatgpt" }),
+			deployment("inside", { authKind: "unmanaged" }),
+		];
+		expect(names(deployments)).toEqual(["own-key"]);
+		expect(names(deployments, MANAGED_ID)).toEqual(["managed"]);
+		expect(names(deployments, "chatgpt")).toEqual(["chatgpt"]);
+	});
+
+	test("the name the owner gave wins over the deployment's, whatever the id's case", () => {
+		const id = "AAAAAAAA-1111-4111-8111-111111111111";
+		const deployments = [deployment("d1", { agentId: id }), deployment("d2")];
+		const agents = [{ id: id.toLowerCase(), display_name: "Ada", agent_type: "openclaw" }];
+		expect(names(deployments, PROVIDER_ID, agents)).toEqual(["Ada", "d2"]);
+	});
+
+	test("agents with one name are told apart, also when they are on different entries", () => {
+		const ada = deployment("hdep_aaaa1111", { name: "Ada" });
+		const other = deployment("hdep_bbbb2222", {
+			name: "Ada",
+			runtime: "hermes",
+			providerId: "openrouter-other",
+		});
+		expect(names([ada])).toEqual(["Ada"]);
+		expect(names([ada, other])).toEqual(["Ada (OpenClaw)"]);
+		expect(names([ada, other], "openrouter-other")).toEqual(["Ada (Hermes)"]);
+		const twin = deployment("hdep_cccc3333", { name: "Ada" });
+		expect(names([ada, other, twin, deployment("Hal")])).toEqual([
+			"Ada (OpenClaw, 1111)",
+			"Ada (OpenClaw, 3333)",
+			"Hal",
+		]);
+		// One that is being deleted takes no name from the others.
+		expect(names([ada, deployment("gone", { name: "Ada", status: "deleting" })])).toEqual(["Ada"]);
+	});
+});
+
+describe("the line on a provider's card", () => {
+	test("names the agents, or says that no Cloud Agent uses it", () => {
+		const deployments = [deployment("Ada"), deployment("Hal", { runtime: "hermes" })];
+		const known = { deployments, agents: [] };
+		expect(usedByLine(known, PROVIDER_ID)).toBe("Used by Ada and Hal.");
+		expect(usedByLine(known, "openai")).toBe("No Cloud Agent uses this.");
+		expect(usedByLine({ deployments: [], agents: [] }, PROVIDER_ID)).toBe(
+			"No Cloud Agent uses this.",
+		);
+	});
+
+	test("says nothing while the agents are not known", () => {
+		expect(usedByLine(null, PROVIDER_ID)).toBeNull();
+	});
+});
+
+describe("what is known of the owner's agents", () => {
+	const deployments = [deployment("d1")];
+	const agents = [{ id: "a", display_name: "Ada" }];
+	const settled = { data: agents, isPending: false };
+
+	test("nothing until both lists were answered, and nothing without the deployments", () => {
+		expect(knownHostedAgents({ data: undefined }, settled)).toBeNull();
+		expect(
+			knownHostedAgents({ data: deployments }, { data: undefined, isPending: true }),
+		).toBeNull();
+	});
+
+	test("the deployments' own names when only the agents failed to load", () => {
+		expect(knownHostedAgents({ data: deployments }, settled)).toEqual({ deployments, agents });
+		expect(knownHostedAgents({ data: deployments }, { data: undefined, isPending: false })).toEqual(
+			{
+				deployments,
+				agents: [],
+			},
+		);
 	});
 });
 
@@ -277,22 +392,71 @@ describe("providerIdToApply", () => {
 
 describe("what is said before a new key is saved", () => {
 	test("names the agents that get it, and the Hermes restart", () => {
-		expect(beforeSaveNotice([])).toBeNull();
 		expect(beforeSaveNotice([agent("Ada")])).toBe("Saving sends the new key to Ada.");
 		expect(beforeSaveNotice([agent("Ada"), agent("Hal", { runtime: "hermes" })])).toBe(
 			"Saving sends the new key to Ada and Hal. Hal restarts for a moment to use it. A reply in progress may be cut off.",
 		);
 	});
+
+	test("says that no agent uses the provider, and that one being created does", () => {
+		expect(beforeSaveNotice([])).toBe("No Cloud Agent uses this provider.");
+		expect(beforeSaveNotice([agent("Ada"), agent("Max", { creating: true })])).toBe(
+			"Saving sends the new key to Ada. Max is still being created: open it when it is ready and choose Apply again.",
+		);
+	});
 });
 
 describe("what the owner is told", () => {
-	test("no agent uses the provider: only that the provider was updated", async () => {
+	test("no agent uses the provider: that the key is saved and that none does", async () => {
 		const shown = await send({}, [deployment("other", { providerId: "openai" })]);
 		expect(shown.at(-1)).toEqual({
 			kind: "success",
-			title: "Provider updated",
+			title: "Key saved. No Cloud Agent uses this provider.",
 			description: undefined,
 		});
+	});
+
+	test("an agent that is being created is named, and never counted as none", async () => {
+		const max = deployment("Max", { status: "creating" });
+		const sentence = "Max is still being created: open it when it is ready and choose Apply again.";
+		expect((await send({}, [max])).at(-1)).toEqual({
+			kind: "warning",
+			title: `Key saved. ${sentence}`,
+			description: undefined,
+		});
+		expect((await send({}, [deployment("Ada"), max])).at(-1)).toEqual({
+			kind: "success",
+			title: "Key saved. Ada will use it from the next message.",
+			description: sentence,
+		});
+	});
+
+	test("two agents are both named, before and after", async () => {
+		const shown = await send({}, [deployment("Ada"), deployment("Hal")]);
+		expect(shown.slice(1).map((item) => item.title)).toEqual([
+			"Key saved. Applying it to Ada and Hal.",
+			"Key saved. Applying it to Ada and Hal.",
+			"Key saved. Ada and Hal will use it from the next message.",
+		]);
+	});
+
+	test("a stopped one among several is said to use it once it is started", async () => {
+		const shown = await send({}, [deployment("Ada"), deployment("Hal", { status: "stopped" })]);
+		expect(shown.at(-1)?.title).toBe(
+			"Key saved. Ada will use it from the next message. Hal will use it when you start it.",
+		);
+	});
+
+	test("the owner's own names are used, also with a list read before the save", async () => {
+		const deployments = [
+			deployment("d1", { agentId: "a1" }),
+			deployment("hdep_2222", { agentId: "a2", name: "Ada", runtime: "hermes" }),
+		];
+		const named = [{ id: "a1", display_name: "Ada", agent_type: "openclaw" }];
+		const title = "Key saved. Ada (OpenClaw) and Ada (Hermes) will use it from the next message.";
+		expect((await send({}, deployments, { named })).at(-1)?.title).toBe(title);
+		const listed = Promise.resolve(deployments);
+		expect((await send({}, [], { named, listed })).at(-1)?.title).toBe(title);
 	});
 
 	test("one OpenClaw agent: being applied first, and success only once it has the key", async () => {
@@ -337,12 +501,14 @@ describe("what the owner is told", () => {
 		]);
 		const restart =
 			"Hermes agents restart for a moment to use it. A reply in progress may be cut off.";
-		const title = "Key saved. Applying it to 3 agents.";
+		const title = "Key saved. Applying it to Ada, Hal and Max.";
 		expect(shown.slice(1, 3)).toEqual([
 			{ kind: "loading", title, description: `${restart} ${KEEP_OPEN}` },
 			{ kind: "loading", title, description: restart },
 		]);
-		expect(shown.at(-1)?.title).toBe("Key saved. All 3 agents will use it from the next message.");
+		expect(shown.at(-1)?.title).toBe(
+			"Key saved. Ada, Hal and Max will use it from the next message.",
+		);
 	});
 
 	test("some fail: the ones that still have the old key are named", async () => {

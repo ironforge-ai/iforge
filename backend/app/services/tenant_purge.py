@@ -35,8 +35,6 @@ pointing at them.
 
 from __future__ import annotations
 
-import importlib
-import pkgutil
 from typing import Any, cast
 
 import httpx
@@ -46,25 +44,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.config import settings
+from app.models import register_all_models
 from app.models.base import Base
 from app.models.tenant_purge import TenantPurge
 from app.services.file_store import FileStore
 from app.services.user_prov import get_user_provisioning_provider
 
-
-def _register_all_models() -> None:
-    """Import every model module so Base.metadata is fully populated.
-
-    The sweep and the D-17 completeness guard both need the complete
-    table inventory, independent of which modules the app has imported.
-    """
-    import app.models as models_package
-
-    for module in pkgutil.iter_modules(models_package.__path__):
-        importlib.import_module(f"app.models.{module.name}")
-
-
-_register_all_models()
+# The sweep and the D-17 completeness guard both need the complete table
+# inventory, independent of which modules the app has imported.
+register_all_models()
 
 _DEPLOY_API_TIMEOUT_SECONDS = 10.0
 
