@@ -15,6 +15,21 @@ database migration, CI, and implementation details.
 - CLI/npm releases use `iforge-cli-vX.Y.Z`. Older releases published under the
   previous name use `clawdi-cli-vX.Y.Z`.
 
+## iforge CLI v0.15.0
+
+Package: `@iforge/cli@0.15.0`
+
+### Added
+
+- `iforge deploy --compute power`: a third compute tier, Power.
+
+### Changed
+
+- The compute tiers are named Sandbox, Builder and Power.
+  `--compute` takes `sandbox`, `builder` or `power`. The words
+  `basic` and `performance` are no longer accepted: use
+  `sandbox` and `builder`. The error names the new word.
+
 ## iforge CLI v0.14.0
 
 Package: `@iforge/cli@0.14.0`
