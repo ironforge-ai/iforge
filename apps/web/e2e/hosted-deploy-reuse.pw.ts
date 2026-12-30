@@ -6,6 +6,7 @@ import {
 	fixtureAgentId,
 	paidBasicDeployment,
 	performancePlan,
+	powerPlan,
 	stubHostedApi,
 } from "./hosted-stub-api";
 
@@ -73,8 +74,9 @@ async function openForm(
 	await stubHostedApi(page, {
 		checkoutRequests: checkouts,
 		deployments: [created],
-		plans: [basicPlan, performancePlan],
-		subscriptionQuoteResponses: [walletQuote],
+		plans: [basicPlan, performancePlan, powerPlan],
+		// The one on the screen, and the one read again when the owner pays.
+		subscriptionQuoteResponses: [walletQuote, walletQuote],
 	});
 	await page.route(`${DEPLOY_API}/v2/subscriptions/reusable?*`, async (route) => {
 		await inventory.hold;
@@ -99,9 +101,9 @@ async function openForm(
 }
 
 const bar = (page: Page) => page.getByTestId("deploy-action-bar");
-const basicCard = (page: Page) => page.getByRole("button", { name: /^Basic .*Plan price/ });
-const performanceCard = (page: Page) =>
-	page.getByRole("button", { name: /^Performance .*Plan price/ });
+const basicCard = (page: Page) => page.getByRole("button", { name: /^Sandbox .*Plan price/ });
+const performanceCard = (page: Page) => page.getByRole("button", { name: /^Builder .*Plan price/ });
+const tierIsFixed = (page: Page) => page.getByText(/^An agent stays on the tier you choose here\./);
 const newCard = (page: Page) => page.getByRole("button", { name: /New paid subscription/ });
 
 async function expectPicked(card: ReturnType<typeof basicCard>, value: "true" | "false") {
@@ -134,6 +136,8 @@ for (const viewport of [
 			await expectPicked(newCard(page), "false");
 			await expect(page.getByTestId("deploy-amount")).toHaveText("$0 due now");
 			await expect(page.getByText("Payment method", { exact: true })).toHaveCount(0);
+			// Nothing is chosen here: the subscription already has its tier.
+			await expect(tierIsFixed(page)).toHaveCount(0);
 			await screenshot(page, testInfo, `reuse-${viewport.width}.png`);
 
 			await bar(page).getByRole("button", { name: "Deploy", exact: true }).click();
@@ -173,7 +177,7 @@ test("the plan of the chosen subscription is the plan deployed", async ({ page }
 	const { creates, checkouts } = await openForm(page, { items: [paidPerformance, paidBasic] });
 	// Paid furthest into the future.
 	await expectPicked(performanceCard(page), "true");
-	await expect(page.getByTestId("deploy-configuration-summary")).toContainText("Performance plan");
+	await expect(page.getByTestId("deploy-configuration-summary")).toContainText("Builder plan");
 	await bar(page).getByRole("button", { name: "Deploy", exact: true }).click();
 	await expect.poll(() => creates.length).toBe(1);
 	expect(creates[0]).toMatchObject({ compute_plan_slug: "compute_performance" });
@@ -206,6 +210,7 @@ test("the subscription the owner picks is used, and a refetch leaves it picked",
 test("a new subscription is bought only when the owner picks it", async ({ page }) => {
 	const { creates, checkouts } = await openForm(page, { items: [paidBasic] });
 	await newCard(page).click();
+	await expect(tierIsFixed(page)).toBeVisible();
 	await page.getByRole("button", { name: /^Wallet balance Paid upfront/ }).click();
 	await bar(page).getByRole("button", { name: "Pay & deploy" }).click();
 	await expect.poll(() => checkouts.length).toBe(1);

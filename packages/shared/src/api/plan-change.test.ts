@@ -91,6 +91,7 @@ describe("plan-change operation reading (Web's strict contract)", () => {
 				changeKind: "immediate_upgrade",
 				billingEffect: "immediate_proration",
 				fundingSource: "wallet",
+				keepsPlan: false,
 			},
 		});
 		expect(
@@ -101,7 +102,7 @@ describe("plan-change operation reading (Web's strict contract)", () => {
 					targetPlanSlug: "compute_basic",
 				}),
 			),
-		).toMatchObject({ kind: "settled", result: { kind: "scheduled" } });
+		).toMatchObject({ kind: "settled", result: { kind: "scheduled", keepsPlan: true } });
 	});
 
 	test("a failed terminal state keeps hosted's problem and the change context", () => {

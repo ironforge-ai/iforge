@@ -25,8 +25,8 @@ use them. When a PR and this document disagree, fix one of them.
    copy — uses sentence case. Common object nouns (agent, project, vault,
    skill, workspace, wallet, library, session, memory, key, channel, connector)
    are lowercase inside sentences. Capitalize only product names and defined
-   terms: iforge, iforge AI, Cloud Agent, Connected Agent, the plan names Basic
-   and Performance, and third-party names. ALL-CAPS is reserved for tiny
+   terms: iforge, iforge AI, Cloud Agent, Connected Agent, the plan names Sandbox,
+   Builder and Power, and third-party names. ALL-CAPS is reserved for tiny
    `text-2xs tracking-wider` meta labels.
 6. **No pills on containers.** Radius band is 6–14px (`rounded-sm` … `rounded-xl`).
    `rounded-full` is allowed only for avatars, status dots, and tiny count badges.
@@ -233,6 +233,11 @@ multi-hue colors; never use them for controls or status.
   import those recipes. When the shadcn CLI regenerates or updates a component, move its class
   strings and variants back into `packages/shared/src/ui/<file>.ts` and keep the import; see
   `apps/mobile/UI-PARITY.md`.
+- 2026-12-29 — User-facing plan names are Sandbox, Builder and Power; plan ids and Stripe ids
+  are unchanged. Replaces the plan names of the 2026-10-06 copy casing line. Accepted with them:
+  three plan cards of one height on the plans page, despite the ban on three-equal-card feature
+  rows below, and identity colours on the three tier choice cards, despite their being object
+  identity only.
 
 ## Banned (CI-greppable)
 

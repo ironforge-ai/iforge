@@ -1,3 +1,4 @@
+import type { ComputePlanSlug } from "@/hosted/billing/contracts";
 import type { SubscriptionSource } from "@/hosted/billing/subscription/subscription-create-adapter";
 import type { HostedRuntime } from "@/hosted/runtimes";
 import type { AiProviderBindingDraft } from "@/hosted/v2/ai-providers/ai-provider-binding";
@@ -5,7 +6,7 @@ import type { AiProviderBindingDraft } from "@/hosted/v2/ai-providers/ai-provide
 export type DeployWizardDirtyState = {
 	runtime: HostedRuntime;
 	agentName: string;
-	compute: "basic" | "performance";
+	compute: ComputePlanSlug;
 	language: string;
 	timezone: string;
 	term: number;

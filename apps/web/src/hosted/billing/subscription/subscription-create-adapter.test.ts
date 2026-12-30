@@ -10,6 +10,7 @@ import {
 	resolveSubscriptionSource,
 	type SubscriptionCreateRequestView,
 	type SubscriptionSource,
+	sameWalletCharge,
 	settleDefaultSubscriptionSource,
 	subscriptionCreateOutcome,
 	subscriptionCreateQuoteRequest,
@@ -56,6 +57,35 @@ function createRequest(
 }
 
 describe("subscription creation adapter", () => {
+	test("a wallet charge is the same while plan, term and amount are, whatever the balance does", () => {
+		const { selection } = createRequest();
+		const view = (overrides: Partial<ComputeSubscriptionQuoteResponse> = {}) =>
+			subscriptionCreateQuoteView(selection, { ...walletQuote, ...overrides });
+		const shown = view();
+		expect(
+			sameWalletCharge(
+				shown,
+				view({
+					expires_at: "2026-07-16T00:09:00Z",
+					debit_amount_usd: "180.00",
+					balance_before_usd: "190",
+					balance_after_usd: "10",
+				}),
+			),
+		).toBe(true);
+		expect(
+			sameWalletCharge(shown, view({ term_price_cents: 19_000, debit_amount_usd: "190" })),
+		).toBe(false);
+		expect(sameWalletCharge(null, view())).toBe(false);
+		// The owner chose another tier while the fresh quote was on its way.
+		expect(
+			sameWalletCharge(shown, {
+				...view(),
+				selection: { ...selection, planSlug: "compute_basic" },
+			}),
+		).toBe(false);
+	});
+
 	test("selects the sole new-subscription source only after inventory resolves", () => {
 		expect(
 			resolveSubscriptionSource({

@@ -11,8 +11,8 @@ import {
 } from "./store-management";
 
 export const subscriptionSourceCopy = {
-	includedTitle: "Basic plan",
-	includedDescription: "Use your included Basic entitlement.",
+	includedTitle: "Sandbox plan",
+	includedDescription: "Use your included Sandbox entitlement.",
 	included: "Included",
 	dueNow: "$0 due now",
 	pastDue: "Payment is past due",
@@ -32,6 +32,11 @@ export const deployFormCopy = {
 	choosePlan: "Choose an available compute plan.",
 	billingTerm: "Billing term",
 	paymentMethod: "Payment method",
+	/** Static: a client is not told which host an agent is on, and new ones cannot change size. */
+	tierIsFixed:
+		"An agent stays on the tier you choose here. To change tier later, delete the agent and deploy a new one.",
+	/** Said beside the tier cards when the chosen tier has left the catalog. */
+	tierWithdrawn: (tier: string) => `${tier} is no longer available. Choose another plan.`,
 	cardTitle: "Card subscription",
 	cardDescription: "Recurring subscription via Stripe. Manage or cancel anytime.",
 	trialTitle: "Free trial",
@@ -49,6 +54,13 @@ export const deployFormCopy = {
 	walletTopUpRequired: "Top up your wallet to continue.",
 } as const;
 
+/** For a catalog that answers and sells no tier. A failed load has its own error. */
+export const noComputePlansCopy = {
+	title: "No compute plans are available right now",
+	description: "Reload the plans, or try again in a few minutes.",
+	reload: "Reload plans",
+} as const;
+
 export function deployConfigurationSummary(runtime: string, ai: string, compute: string): string {
 	return [runtime, ai, `${compute} plan`].filter(Boolean).join(" · ");
 }
@@ -60,7 +72,7 @@ export function deployComputeResourceLabels(vcpu: number, ramGb: number, diskGb:
 type ReusableSubscription = DeployComponents["schemas"]["V2ComputeReusableSubscriptionItem"];
 
 export type ReusableSubscriptionChoiceView = {
-	title: "Basic" | "Performance";
+	title: string;
 	description: string;
 	status: ComputeSubscriptionCardView["status"];
 	payment: { kind: "store" | "wallet" | "card"; label: string };

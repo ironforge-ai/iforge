@@ -1,10 +1,9 @@
 import { computeSubscriptionRecoveryPresentation, type DeploymentRead } from "../api";
 import {
-	COMPUTE_BASIC_SLUG,
-	COMPUTE_PERFORMANCE_SLUG,
 	computeFundingSource,
 	computeSubscriptionLifecycle,
 	computeTierLabel,
+	isComputePlanSlug,
 } from "./compute-subscriptions";
 import { formatMemoryMib, formatShortDate } from "./format";
 import { storeSubscriptionDate, storeSubscriptionStatus } from "./store-management";
@@ -75,10 +74,9 @@ export function activePlanChangeOperationName(
 }
 export function overviewComputeState(deployment: DeploymentRead, now = Date.now()) {
 	const planSlug = deployment.current_plan_slug;
-	const planLabel =
-		planSlug === COMPUTE_BASIC_SLUG || planSlug === COMPUTE_PERFORMANCE_SLUG
-			? `${computeTierLabel(planSlug)} plan`
-			: "Plan unavailable";
+	const planLabel = isComputePlanSlug(planSlug)
+		? `${computeTierLabel(planSlug)} plan`
+		: "Plan unavailable";
 	const subscription = deployment.commercial_display?.compute_subscription;
 	if (!subscription)
 		return {

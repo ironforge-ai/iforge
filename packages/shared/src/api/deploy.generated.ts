@@ -2197,7 +2197,7 @@ export interface components {
              * Plan Slug
              * @enum {string}
              */
-            plan_slug: "compute_basic" | "compute_performance";
+            plan_slug: "compute_basic" | "compute_performance" | "compute_power";
             /**
              * Billing Term Months
              * @default 1
@@ -2258,7 +2258,7 @@ export interface components {
              * Target Plan Slug
              * @enum {string}
              */
-            target_plan_slug: "compute_basic" | "compute_performance";
+            target_plan_slug: "compute_basic" | "compute_performance" | "compute_power";
             /**
              * Target Billing Term Months
              * @enum {integer}
@@ -2365,7 +2365,7 @@ export interface components {
              * Plan Slug
              * @enum {string}
              */
-            plan_slug: "compute_basic" | "compute_performance";
+            plan_slug: "compute_basic" | "compute_performance" | "compute_power";
             /**
              * Billing Term Months
              * @enum {integer}
@@ -2521,7 +2521,7 @@ export interface components {
              * Plan Slug
              * @enum {string}
              */
-            plan_slug: "compute_basic" | "compute_performance";
+            plan_slug: "compute_basic" | "compute_performance" | "compute_power";
             /**
              * Billing Term Months
              * @default 1
@@ -2542,7 +2542,7 @@ export interface components {
              * Plan Slug
              * @enum {string}
              */
-            plan_slug: "compute_basic" | "compute_performance";
+            plan_slug: "compute_basic" | "compute_performance" | "compute_power";
             /**
              * Billing Term Months
              * @enum {integer}
@@ -2580,7 +2580,7 @@ export interface components {
              * Plan Slug
              * @enum {string}
              */
-            plan_slug: "compute_basic" | "compute_performance";
+            plan_slug: "compute_basic" | "compute_performance" | "compute_power";
             /**
              * Billing Term Months
              * @enum {integer}
@@ -2850,7 +2850,7 @@ export interface components {
              * Compute Plan Slug
              * @enum {string}
              */
-            compute_plan_slug: "compute_basic" | "compute_performance";
+            compute_plan_slug: "compute_basic" | "compute_performance" | "compute_power";
             /** Compute Source */
             compute_source?: "store" | null;
             /** Plugin Bundle */

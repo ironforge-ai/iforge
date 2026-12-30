@@ -12,7 +12,7 @@ export function transactionDocumentAction(transaction: WalletTransaction) {
 }
 
 import { formatUsdExact } from "./billing-format";
-import { computeTierLabel } from "./compute-subscriptions";
+import { computeTierLabel, isComputePlanSlug } from "./compute-subscriptions";
 
 const KIND_LABELS: Record<string, string> = {
 	topup: "Top-up",
@@ -70,10 +70,7 @@ export function transactionComputeDetails(transaction: WalletTransaction): strin
 	if (!transaction.kind.startsWith("compute_")) return [];
 	const context = transaction.context;
 	if (!context) return ["Compute", "—"];
-	const tier =
-		context.plan === "compute_basic" || context.plan === "compute_performance"
-			? computeTierLabel(context.plan)
-			: null;
+	const tier = isComputePlanSlug(context.plan) ? computeTierLabel(context.plan) : null;
 	const period =
 		context.period_start || context.period_end
 			? `${formatShortDate(context.period_start)} – ${formatShortDate(context.period_end)}`

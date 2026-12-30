@@ -12,6 +12,9 @@ import {
 	mutationDeploymentReadFixture,
 	paidBasicDeployment,
 	performancePlan,
+	planChangeQuoteResponse,
+	planChangeResponse,
+	powerPlan,
 	sharedLegacyCloudAgent,
 	stubHostedApi,
 	terminalFallbackDeployment,
@@ -432,7 +435,7 @@ test("subscription cards preserve pagination and reveal loaded history", async (
 	const orphanPastDueCard = currentCards.nth(4);
 	const cancelingCard = currentCards.nth(5);
 	await expect(activeCard.getByRole("button", { name: "Cancel subscription" })).toBeVisible();
-	await expect(activeCard.locator("h4")).toHaveText("Performance plan");
+	await expect(activeCard.locator("h4")).toHaveText("Builder plan");
 	await expect(activeCard.getByText("Used by", { exact: true })).toBeVisible();
 	await expect(activeCard.locator('[data-slot="compute-subscription-identity"] a')).toBeVisible();
 	await expect(activeCard.locator("span[title]")).toHaveAttribute("title", longAgentName);
@@ -442,7 +445,7 @@ test("subscription cards preserve pagination and reveal loaded history", async (
 	);
 	await expect(activeCard.getByText("Card", { exact: true })).toBeVisible();
 	await expect(activeCard.getByText("$190.00/yr", { exact: true })).toBeVisible();
-	await expect(includedCard.locator("h4")).toHaveText("Basic plan");
+	await expect(includedCard.locator("h4")).toHaveText("Sandbox plan");
 	await expect(includedCard.getByText("Free", { exact: true })).toBeVisible();
 	await expect(includedCard.getByText("Included agent", { exact: true })).toBeVisible();
 	const includedUpgrade = includedCard.getByRole("button", { name: "Upgrade", exact: true });
@@ -502,7 +505,7 @@ test("subscription cards preserve pagination and reveal loaded history", async (
 	await expect(
 		upgradeDialog.getByRole("group", { name: "Subscription management mode" }),
 	).toHaveCount(0);
-	await expect(upgradeDialog.getByLabel("Compute plan")).toHaveText(/Performance/);
+	await expect(upgradeDialog.getByLabel("Compute plan")).toHaveText(/Builder/);
 	await expect(upgradeDialog.getByLabel("Payment source")).toBeVisible();
 	await upgradeDialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(upgradeDialog).toBeHidden();
@@ -562,16 +565,16 @@ test("subscription cards preserve pagination and reveal loaded history", async (
 		fullManagementDialog.getByRole("button", { name: "Plan & billing", exact: true }),
 	).toHaveAttribute("aria-pressed", "true");
 	await expect(fullManagementDialog.getByLabel("Payment source")).toHaveCount(0);
-	await expect(fullManagementDialog.getByLabel("Compute plan")).toHaveText(/Performance/);
+	await expect(fullManagementDialog.getByLabel("Compute plan")).toHaveText(/Builder/);
 	await fullManagementDialog.getByLabel("Compute plan").click();
-	await page.getByRole("option", { name: "Basic", exact: true }).click();
-	await expect(fullManagementDialog.getByLabel("Compute plan")).toHaveText(/Basic/);
+	await page.getByRole("option", { name: "Sandbox", exact: true }).click();
+	await expect(fullManagementDialog.getByLabel("Compute plan")).toHaveText(/Sandbox/);
 	await fullManagementDialog.getByRole("button", { name: "Payment source", exact: true }).click();
 	await expect(fullManagementDialog.getByLabel("Compute plan")).toHaveCount(0);
 	await expect(fullManagementDialog.getByText("Current plan", { exact: true })).toBeVisible();
 	await expect(fullManagementDialog.getByLabel("Payment source")).toBeVisible();
 	await fullManagementDialog.getByRole("button", { name: "Plan & billing", exact: true }).click();
-	await expect(fullManagementDialog.getByLabel("Compute plan")).toHaveText(/Performance/);
+	await expect(fullManagementDialog.getByLabel("Compute plan")).toHaveText(/Builder/);
 	await expect(fullManagementDialog.getByLabel("Payment source")).toHaveCount(0);
 	await fullManagementDialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(fullManagementDialog).toBeHidden();
@@ -722,19 +725,19 @@ test("agent settings uses compact canonical subscription management", async ({ p
 		],
 	});
 
-	await gotoHostedAgentSettings(page, paidEnvironmentId, "Basic");
+	await gotoHostedAgentSettings(page, paidEnvironmentId, "Sandbox");
 	await gotoSubscriptionAction(page, "start_new");
 	await expect(page.getByRole("dialog", { name: "Choose a paid subscription" })).toHaveCount(0);
 	await expect.poll(() => new URL(page.url()).searchParams.has("subscription_action")).toBe(false);
 	const activeCard = page
 		.locator('[data-slot="compute-subscription-card"]')
-		.filter({ hasText: "Basic plan" });
+		.filter({ hasText: "Sandbox plan" });
 	await expect(activeCard).toBeVisible();
 	await expect(activeCard.getByText("Active", { exact: true })).toHaveAttribute(
 		"data-status",
 		"success",
 	);
-	await expect(activeCard.locator("h3")).toHaveText("Basic plan");
+	await expect(activeCard.locator("h3")).toHaveText("Sandbox plan");
 	await expect(activeCard.getByText("Paid research agent", { exact: true })).toHaveCount(0);
 	const agentManage = activeCard.getByRole("button", { name: "Manage", exact: true });
 	await expect(agentManage).toBeVisible();
@@ -749,10 +752,10 @@ test("agent settings uses compact canonical subscription management", async ({ p
 	await expect(activeCard.getByRole("button", { name: "Manage", exact: true })).toBeVisible();
 	await expect(activeCard.getByRole("button", { name: "Cancel subscription" })).toBeVisible();
 
-	await gotoHostedAgentSettings(page, fixtureAgentId(cancelPendingBasicDeployment), "Basic");
+	await gotoHostedAgentSettings(page, fixtureAgentId(cancelPendingBasicDeployment), "Sandbox");
 	const cancelingCard = page
 		.locator('[data-slot="compute-subscription-card"]')
-		.filter({ hasText: "Basic plan" });
+		.filter({ hasText: "Sandbox plan" });
 	await expect(cancelingCard.getByText("Canceling", { exact: true })).toHaveAttribute(
 		"data-status",
 		"warning",
@@ -761,10 +764,10 @@ test("agent settings uses compact canonical subscription management", async ({ p
 	await expect(cancelingCard.getByRole("button", { name: "Keep subscription" })).toBeEnabled();
 	await expectCardsFit(page.locator("body"));
 
-	await gotoHostedAgentSettings(page, fixtureAgentId(cardPastDueDeployment), "Basic");
+	await gotoHostedAgentSettings(page, fixtureAgentId(cardPastDueDeployment), "Sandbox");
 	const pastDueCard = page
 		.locator('[data-slot="compute-subscription-card"]')
-		.filter({ hasText: "Basic plan" });
+		.filter({ hasText: "Sandbox plan" });
 	await expect(pastDueCard.getByText("Past due", { exact: true })).toHaveAttribute(
 		"data-status",
 		"destructive",
@@ -789,11 +792,11 @@ test("agent settings uses compact canonical subscription management", async ({ p
 	await gotoHostedAgentSettings(
 		page,
 		fixtureAgentId({ ...paidBasicDeployment, id: "hdep_scheduled_downgrade" }),
-		"Performance",
+		"Builder",
 	);
 	const scheduledDowngradeCard = page
 		.locator('[data-slot="compute-subscription-card"]')
-		.filter({ hasText: "Performance plan" });
+		.filter({ hasText: "Builder plan" });
 	const cancelScheduledAgent = scheduledDowngradeCard.getByRole("button", {
 		name: "Cancel scheduled change",
 	});
@@ -810,11 +813,11 @@ test("agent settings uses compact canonical subscription management", async ({ p
 	await gotoHostedAgentSettings(
 		page,
 		fixtureAgentId({ ...paidBasicDeployment, id: "hdep_card_action_required" }),
-		"Basic",
+		"Sandbox",
 	);
 	const actionRequiredCard = page
 		.locator('[data-slot="compute-subscription-card"]')
-		.filter({ hasText: "Basic plan" });
+		.filter({ hasText: "Sandbox plan" });
 	await expect(
 		actionRequiredCard.getByText("Payment action required", { exact: true }),
 	).toHaveAttribute("data-status", "warning");
@@ -846,11 +849,11 @@ test("agent settings uses compact canonical subscription management", async ({ p
 	await gotoHostedAgentSettings(
 		page,
 		fixtureAgentId({ ...paidBasicDeployment, id: "hdep_plan_change_pending" }),
-		"Basic",
+		"Sandbox",
 	);
 	const pendingChangeCard = page
 		.locator('[data-slot="compute-subscription-card"]')
-		.filter({ hasText: "Basic plan" });
+		.filter({ hasText: "Sandbox plan" });
 	const cardCheckChange = pendingChangeCard.getByRole("button", {
 		name: "Check subscription change status",
 	});
@@ -863,13 +866,13 @@ test("agent settings uses compact canonical subscription management", async ({ p
 	await page.keyboard.press("Escape");
 	await expectCardsFit(page.locator("body"));
 
-	await gotoHostedAgentSettings(page, fixtureAgentId(terminalFallbackDeployment), "Basic");
+	await gotoHostedAgentSettings(page, fixtureAgentId(terminalFallbackDeployment), "Sandbox");
 	await gotoSubscriptionAction(page, "start_new");
 	await expect.poll(() => new URL(page.url()).searchParams.has("subscription_action")).toBe(false);
 	await expect(page.getByRole("dialog")).toHaveCount(0);
 	const fallbackCard = page
 		.locator('[data-slot="compute-subscription-card"]')
-		.filter({ hasText: "Basic plan" });
+		.filter({ hasText: "Sandbox plan" });
 	await expect(fallbackCard.getByText("Active", { exact: true })).toHaveAttribute(
 		"data-status",
 		"success",
@@ -884,10 +887,10 @@ test("agent settings uses compact canonical subscription management", async ({ p
 	await expect(fallbackCard.getByRole("button", { name: "Choose a subscription" })).toHaveCount(0);
 
 	await page.setViewportSize({ width: 1440, height: 900 });
-	await gotoHostedAgentSettings(page, fixtureAgentId(includedBasicDeployment), "Basic");
+	await gotoHostedAgentSettings(page, fixtureAgentId(includedBasicDeployment), "Sandbox");
 	const includedCard = page
 		.locator('[data-slot="compute-subscription-card"]')
-		.filter({ hasText: "Basic plan" });
+		.filter({ hasText: "Sandbox plan" });
 	await expect(includedCard.getByText("Active", { exact: true })).toHaveAttribute(
 		"data-status",
 		"success",
@@ -900,7 +903,7 @@ test("agent settings uses compact canonical subscription management", async ({ p
 	await agentUpgrade.click();
 	const agentUpgradeDialog = page.getByRole("dialog", { name: "Change compute subscription" });
 	await expect(agentUpgradeDialog).toBeVisible();
-	await expect(agentUpgradeDialog.getByLabel("Compute plan")).toHaveText(/Performance/);
+	await expect(agentUpgradeDialog.getByLabel("Compute plan")).toHaveText(/Builder/);
 	await agentUpgradeDialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(agentUpgradeDialog).toBeHidden();
 	await expectCardsFit(page.locator("body"));
@@ -909,10 +912,10 @@ test("agent settings uses compact canonical subscription management", async ({ p
 	await expectCardsFit(page.locator("body"));
 	await expectNoHorizontalOverflow(page);
 
-	await gotoHostedAgentSettings(page, fixtureAgentId(ineligibleIncludedDeployment), "Basic");
+	await gotoHostedAgentSettings(page, fixtureAgentId(ineligibleIncludedDeployment), "Sandbox");
 	const unavailableCard = page
 		.locator('[data-slot="compute-subscription-card"]')
-		.filter({ hasText: "Basic plan" });
+		.filter({ hasText: "Sandbox plan" });
 	const unavailableUpgrade = unavailableCard.getByRole("button", {
 		name: "Upgrade",
 		exact: true,
@@ -947,7 +950,7 @@ test("terminal fallback never posts an upgrade checkout for an existing agent", 
 		{ width: 320, height: 568 },
 	]) {
 		await page.setViewportSize(viewport);
-		await gotoHostedAgentSettings(page, fixtureAgentId(terminalFallbackDeployment), "Basic");
+		await gotoHostedAgentSettings(page, fixtureAgentId(terminalFallbackDeployment), "Sandbox");
 		const controls = page.locator("#compute-plan-controls");
 		await expect(
 			page.getByText("Starting a new subscription for an existing agent isn’t available yet.", {
@@ -960,4 +963,310 @@ test("terminal fallback never posts an upgrade checkout for an existing agent", 
 	}
 	expect(checkoutRequests).toEqual([]);
 	expect(errors, `terminal fallback: ${errors.join(" | ")}`).toEqual([]);
+});
+
+// iforge (08.2 D-06): billing refuses a tier change the agent's host cannot make, before money
+// moves. Every amount here is made up.
+test("a refused tier change says why, and the billing term can still be changed", async ({
+	page,
+}, testInfo) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const errors = collectBrowserErrors(page);
+	const planQuoteRequests: string[] = [];
+	await stubHostedApi(page, {
+		deployments: [paidBasicDeployment],
+		plans: [basicPlan, performancePlan, powerPlan],
+		planQuoteRequests,
+		planQuoteResponses: [
+			{
+				status: 409,
+				body: {
+					detail: {
+						code: "resize_unavailable_on_host",
+						message: "This agent's host cannot change plan.",
+					},
+				},
+			},
+			planChangeQuoteResponse({
+				operationId: "op_term_change",
+				subscriptionId: 42,
+				fundingSource: "stripe",
+				currentPlanSlug: "compute_basic",
+				targetPlanSlug: "compute_basic",
+				currentBillingTermMonths: 12,
+				targetBillingTermMonths: 1,
+				changeKind: "immediate_upgrade",
+				effectiveAt: "2026-07-16T00:00:00Z",
+				amountCents: 500,
+				amountUsd: null,
+			}),
+		],
+	});
+
+	await gotoHostedAgentSettings(page, fixtureAgentId(paidBasicDeployment), "Sandbox");
+	await page
+		.locator('[data-slot="compute-subscription-card"]')
+		.getByRole("button", { name: "Manage", exact: true })
+		.click();
+	const dialog = page.getByRole("dialog", { name: "Manage compute subscription" });
+	const tierIsFixed = dialog.getByText(
+		"An agent can't move to another tier. You can change the billing term here.",
+		{ exact: true },
+	);
+	await expect(tierIsFixed).toBeVisible();
+	await dialog.getByRole("button", { name: "Payment source", exact: true }).click();
+	await expect(tierIsFixed).toHaveCount(0);
+	await dialog.getByRole("button", { name: "Plan & billing", exact: true }).click();
+
+	// A host that can resize exists, so the other tiers stay selectable.
+	const computePlan = dialog.getByLabel("Compute plan");
+	await computePlan.click();
+	await expect(page.getByRole("option")).toHaveText(["Sandbox", "Builder", "Power"]);
+	await page.getByRole("option", { name: "Power", exact: true }).click();
+	await dialog.getByRole("button", { name: "Review change" }).click();
+	const refusal = page
+		.locator("[data-sonner-toast]")
+		.filter({ hasText: "Couldn’t quote subscription change" });
+	await expect(refusal).toContainText(
+		"An agent can't move to another tier. Delete it and deploy a new one on the tier you want.",
+	);
+	await expectNoHorizontalOverflow(page);
+	await page.screenshot({
+		path: testInfo.outputPath("refused-tier-change.png"),
+		animations: "disabled",
+	});
+
+	await computePlan.click();
+	await page.getByRole("option", { name: "Sandbox", exact: true }).click();
+	await dialog.getByRole("tab", { name: /^Monthly/ }).click();
+	await dialog.getByRole("button", { name: "Review change" }).click();
+	await expect(page.getByRole("dialog", { name: "Change billing term" })).toBeVisible();
+	expect(planQuoteRequests.map((body) => JSON.parse(body))).toEqual([
+		{
+			deployment_id: paidBasicDeployment.id,
+			target_plan_slug: "compute_power",
+			target_billing_term_months: 12,
+			funding_source: "stripe",
+		},
+		{
+			deployment_id: paidBasicDeployment.id,
+			target_plan_slug: "compute_basic",
+			target_billing_term_months: 1,
+			funding_source: "stripe",
+		},
+	]);
+	// The browser logs the refused request itself.
+	const unexpected = errors.filter((message) => !message.includes("status of 409"));
+	expect(unexpected, `refused tier change: ${unexpected.join(" | ")}`).toEqual([]);
+});
+
+// iforge (08.2): an owner on Power sees the plan and its price, and manages it. The deployment
+// carries no recorded price, so the price shown is the catalog's. Every amount here is made up.
+const powerAgentDeployment = {
+	...paidBasicDeployment,
+	id: "hdep_power",
+	name: "Research agent",
+	config_info: { ...paidBasicDeployment.config_info, compute_plan_slug: "compute_power" },
+	compute_subscription: { ...paidBasicDeployment.compute_subscription, price_cents: null },
+};
+
+test("an agent on Power is managed from its own page and from the subscription list", async ({
+	page,
+}, testInfo) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const errors = collectBrowserErrors(page);
+	const planQuoteRequests: string[] = [];
+	const quote = planChangeQuoteResponse({
+		operationId: "op_power_term",
+		subscriptionId: 42,
+		fundingSource: "stripe",
+		currentPlanSlug: "compute_performance",
+		targetPlanSlug: "compute_performance",
+		currentBillingTermMonths: 12,
+		targetBillingTermMonths: 1,
+		changeKind: "immediate_upgrade",
+		effectiveAt: "2026-07-16T00:00:00Z",
+		amountCents: 500,
+		amountUsd: null,
+	});
+	await stubHostedApi(page, {
+		deployments: [powerAgentDeployment],
+		plans: [basicPlan, performancePlan, powerPlan],
+		planQuoteRequests,
+		planQuoteResponses: [
+			{ ...quote, current_plan_slug: "compute_power", target_plan_slug: "compute_power" },
+		],
+		subscriptionPages: {
+			initial: {
+				items: [
+					subscription("power", "active", { plan_slug: "compute_power", price_cents: 27_840 }),
+				],
+				has_more: false,
+				next_cursor: null,
+			},
+		},
+	});
+
+	await gotoHostedAgentSettings(page, fixtureAgentId(powerAgentDeployment), "Power");
+	const card = page.locator('[data-slot="compute-subscription-card"]');
+	await expect(card.locator("h3")).toHaveText("Power plan");
+	await expect(card.getByText("$278.40/yr", { exact: true })).toBeVisible();
+
+	await card.getByRole("button", { name: "Cancel subscription" }).click();
+	const cancel = page.getByRole("alertdialog", { name: "Cancel Power subscription?" });
+	await expect(cancel).toBeVisible();
+	await cancel.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(cancel).toBeHidden();
+
+	await card.getByRole("button", { name: "Manage", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "Manage compute subscription" });
+	await expect(dialog.getByLabel("Compute plan")).toHaveText(/Power/);
+	await dialog.getByLabel("Compute plan").click();
+	await expect(page.getByRole("option")).toHaveText(["Sandbox", "Builder", "Power"]);
+	await page.getByRole("option", { name: "Power", exact: true }).click();
+	await expect(dialog.getByRole("button", { name: "Review change" })).toBeDisabled();
+	await dialog.getByRole("tab", { name: /^Monthly/ }).click();
+	await expect(dialog.getByText("Listed recurring price $29.00/month")).toBeVisible();
+	await page.screenshot({
+		path: testInfo.outputPath("power-plan-change.png"),
+		animations: "disabled",
+	});
+	await dialog.getByRole("button", { name: "Review change" }).click();
+	const confirm = page.getByRole("dialog", { name: "Change billing term" });
+	await expect(confirm.getByText("Power · Monthly", { exact: true })).toBeVisible();
+	expect(planQuoteRequests.map((body) => JSON.parse(body))).toEqual([
+		{
+			deployment_id: powerAgentDeployment.id,
+			target_plan_slug: "compute_power",
+			target_billing_term_months: 1,
+			funding_source: "stripe",
+		},
+	]);
+	await confirm.getByRole("button", { name: "Back" }).click();
+
+	const settings = await openSubscriptions(page);
+	const row = settings.locator('[data-slot="compute-subscription-card"]');
+	await expect(row.locator("h4")).toHaveText("Power plan");
+	await expect(row.getByRole("button", { name: "Manage", exact: true })).toBeVisible();
+
+	expect(errors, `power agent: ${errors.join(" | ")}`).toEqual([]);
+});
+
+test("a year in place of a month is no downgrade, and says what is charged and when", async ({
+	page,
+}, testInfo) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const errors = collectBrowserErrors(page);
+	const effectiveAt = "2026-08-15T00:00:00Z";
+	const change = {
+		operationId: "op_annual",
+		subscriptionId: 42,
+		fundingSource: "wallet",
+		currentPlanSlug: "compute_basic",
+		targetPlanSlug: "compute_basic",
+		targetBillingTermMonths: 12,
+		effectiveAt,
+	} as const;
+	await stubHostedApi(page, {
+		deployments: [walletActiveDeployment],
+		planQuoteResponses: [
+			planChangeQuoteResponse({
+				...change,
+				currentBillingTermMonths: 1,
+				changeKind: "scheduled_downgrade",
+				amountCents: 0,
+				amountUsd: "0.00",
+			}),
+		],
+		planChangeResponses: [planChangeResponse({ ...change, status: "scheduled" })],
+	});
+	// The price moves after the page has read it: the confirmation shows the one the quote holds.
+	let annualCents = 8_640;
+	await page.route("**/v2/subscription/plans", (route) =>
+		route.fulfill({
+			contentType: "application/json",
+			body: JSON.stringify([
+				{
+					...basicPlan,
+					offers: basicPlan.offers.map((offer) =>
+						offer.billing_term_months === 12 ? { ...offer, price_cents: annualCents } : offer,
+					),
+				},
+			]),
+		}),
+	);
+
+	await gotoHostedAgentSettings(page, fixtureAgentId(walletActiveDeployment), "Sandbox");
+	await page
+		.locator('[data-slot="compute-subscription-card"]')
+		.getByRole("button", { name: "Manage", exact: true })
+		.click();
+	const dialog = page.getByRole("dialog", { name: "Manage compute subscription" });
+	// The plan an owner has keeps its own price, which the catalog may no longer sell at.
+	await expect(dialog.getByText(/^Listed recurring price/)).toHaveCount(0);
+	await dialog.getByRole("tab", { name: /^Annual/ }).click();
+	await expect(dialog.getByText("Listed recurring price $86.40/year")).toBeVisible();
+	annualCents = 9_100;
+	await dialog.getByRole("button", { name: "Review change" }).click();
+
+	const confirm = page.getByRole("dialog", { name: "Change billing term" });
+	await expect(confirm.getByText("Sandbox · Annual", { exact: true })).toBeVisible();
+	await expect(
+		confirm.getByText("Your plan stays the same. From Aug 15, 2026 you pay $91.00 a year.", {
+			exact: true,
+		}),
+	).toBeVisible();
+	await expect(confirm.getByText("No charge today", { exact: true })).toBeVisible();
+	await expect(
+		confirm.getByText("$91.00 is charged on Aug 15, 2026, when your current term ends.", {
+			exact: true,
+		}),
+	).toBeVisible();
+	await expect(confirm).not.toContainText(/downgrade/i);
+	await page.screenshot({
+		path: testInfo.outputPath("annual-term.png"),
+		animations: "disabled",
+	});
+	await confirm.getByRole("button", { name: "Change billing term", exact: true }).click();
+	await expect(
+		page.locator("[data-sonner-toast]").filter({ hasText: "Billing term change scheduled" }),
+	).toContainText("Your current term runs until Aug 15, 2026.");
+	expect(errors, `annual term: ${errors.join(" | ")}`).toEqual([]);
+});
+
+test("a scheduled term change is shown as a new term, not as another plan", async ({ page }) => {
+	const deployment = {
+		...walletActiveDeployment,
+		compute_subscription: {
+			...walletActiveDeployment.compute_subscription,
+			pending_plan_slug: "compute_basic",
+		},
+	};
+	await stubHostedApi(page, { deployments: [deployment], plans: [basicPlan] });
+	await gotoHostedAgentSettings(page, fixtureAgentId(deployment), "Sandbox");
+	const card = page.locator('[data-slot="compute-subscription-card"]');
+	await expect(card.getByText("New billing term starts on Aug 15, 2026.")).toBeVisible();
+	await expect(card).not.toContainText("Sandbox scheduled");
+});
+
+test("an agent on a plan nobody knows reads Compute and shows no catalog price", async ({
+	page,
+}) => {
+	const errors = collectBrowserErrors(page);
+	const unknownPlanDeployment = {
+		...powerAgentDeployment,
+		config_info: { ...powerAgentDeployment.config_info, compute_plan_slug: "compute_mystery" },
+	};
+	await stubHostedApi(page, {
+		deployments: [unknownPlanDeployment],
+		plans: [basicPlan, performancePlan, powerPlan],
+	});
+
+	await page.goto(`/agents/${fixtureAgentId(unknownPlanDeployment)}/settings`);
+	const card = page.locator('[data-slot="compute-subscription-card"]');
+	await expect(card.locator("h3")).toHaveText("Compute plan");
+	await page.waitForLoadState("networkidle");
+	await expect(card).not.toContainText("$");
+	await expect(card.getByRole("button", { name: "Manage", exact: true })).toHaveCount(0);
+	expect(errors, `unknown plan: ${errors.join(" | ")}`).toEqual([]);
 });

@@ -165,7 +165,7 @@ includes `deployment_id`, `operation_name` (null for converged absence), and
 `"disconnected"` result. A renewing paid subscription requires
 `--cancel-subscription` or `--keep-subscription`; interactive selection defaults
 to cancel, and non-interactive removal requires `--yes` plus a subscription choice.
-Included Basic defaults to cancel; other non-renewing subscriptions default to
+Included Sandbox defaults to cancel; other non-renewing subscriptions default to
 keep, matching the dashboard.
 
 Plugin install reads the catalog; omitting `<plugin-name>` prompts for a choice
@@ -697,19 +697,19 @@ Deploy Wizard:
 ```bash
 iforge deploy
 iforge deploy --runtime hermes --provider managed --model <id> \
-  --compute basic --request-id <uuid> --yes --json
+  --compute sandbox --request-id <uuid> --yes --json
 # Native saved provider (credentials only):
 iforge deploy --provider <native-provider-id> \
-  --compute basic --request-id <uuid> --yes --json
+  --compute sandbox --request-id <uuid> --yes --json
 # Custom saved provider:
 iforge deploy --provider <custom-provider-id> --model <id> \
-  --compute basic --request-id <uuid> --yes --json
-iforge deploy --compute performance --term 12 --payment wallet \
+  --compute sandbox --request-id <uuid> --yes --json
+iforge deploy --compute power --term 12 --payment wallet \
   --request-id <uuid> --yes --json
-iforge deploy --compute performance --payment card --request-id <uuid> --yes --json
+iforge deploy --compute builder --payment card --request-id <uuid> --yes --json
 ```
 
-Included Basic deploys create directly. Wallet deploys require an exact quote
+Included Sandbox deploys create directly. Wallet deploys require an exact quote
 and explicit confirmation. Card deploys open Hosted Checkout and reuse the
 stable request ID for recovery; the CLI never accepts provider/card secrets in
 flags. Every non-interactive deploy requires `--yes` and a caller-supplied

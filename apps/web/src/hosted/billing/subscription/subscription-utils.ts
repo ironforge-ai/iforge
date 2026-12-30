@@ -20,9 +20,8 @@ export {
 	pendingPlanScheduleCopy,
 	planOffers,
 	type ResolvedBillingOffer,
-	resolveBasicPlan,
-	resolvePerformancePlan,
-	selectExplicitOfferForTerm,
+	resolvePlan,
 	selectOfferForTerm,
+	tierOffers,
 } from "@iforge/shared/view";
-export { COMPUTE_BASIC_SLUG, COMPUTE_PERFORMANCE_SLUG } from "@/hosted/billing/contracts";
+export { COMPUTE_BASIC_SLUG } from "@/hosted/billing/contracts";

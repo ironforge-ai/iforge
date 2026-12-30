@@ -3,7 +3,7 @@ export const planComparisonClasses = {
 	featureIcon: "mt-0.5 size-4 shrink-0 text-success",
 	price: "text-3xl font-semibold tracking-normal tabular-nums",
 	unit: "text-xs text-muted-foreground tabular-nums",
-	grid: "grid gap-3 lg:grid-cols-2",
+	grid: "grid gap-3 lg:auto-cols-fr lg:grid-flow-col",
 	skeletonCard: "h-72 w-full rounded-lg",
 	skeletonTitle: "w-56",
 	header: "gap-2",

@@ -188,7 +188,11 @@ function BillingView() {
 									/>
 								</SettingsSection>
 							) : (
-								<PlanComparison plans={plans.data ?? []} />
+								<PlanComparison
+									plans={plans.data ?? []}
+									reloading={plans.isFetching}
+									onReload={() => void plans.refetch()}
+								/>
 							)
 						) : null}
 						{creditsNotice ? (

@@ -4,11 +4,16 @@ import { planComparisonClasses } from "@iforge/shared/ui";
 import {
 	BILLING_ERROR_TITLES,
 	billingCopy,
+	COMPUTE_TIER_SLUGS,
+	COMPUTE_TIERS,
 	computePlanComparisonView,
+	noComputePlansCopy,
 	planCapacityLabel,
+	tierSubscriptionLabel,
 } from "@iforge/shared/view";
-import { Check, Cpu, Zap } from "lucide-react";
+import { Check } from "lucide-react";
 import { ApiErrorPanel } from "@/components/api-error-panel";
+import { EmptyState } from "@/components/empty-state";
 import { SettingsSection } from "@/components/settings-section";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,6 +25,7 @@ import {
 	CardTitle,
 } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { COMPUTE_TIER_ICONS } from "@/hosted/billing/components/compute-tier-icons";
 import { TermSwitcher } from "@/hosted/billing/components/term-switcher";
 import type { BillingOffer, ComputePlanSlug } from "@/hosted/billing/contracts";
 import {
@@ -30,6 +36,9 @@ import { billingErrorNormalizer } from "@/hosted/billing/errors";
 import { usePlans } from "@/hosted/billing/hooks";
 import { planChooseLabel } from "@/hosted/billing/subscription/plan-checkout.logic";
 import { shouldBlockQueryError } from "@/lib/query-state";
+
+/** The one card with emphasis. */
+const FEATURED_TIER: ComputePlanSlug = "compute_performance";
 
 function FeatureRow({ children }: { children: React.ReactNode }) {
 	return (
@@ -60,9 +69,9 @@ function PlanPrice({
 }
 
 /**
- * Basic and Performance are the two comparable compute plans. Managed AI is
- * wallet-funded usage, so it belongs in Wallet and Usage instead of a third,
- * semantically mismatched pricing card.
+ * One card for each compute tier the catalog sells. Managed AI is wallet-funded
+ * usage, so it belongs in Wallet and Usage instead of another, semantically
+ * mismatched pricing card.
  *
  * iforge (06.3 L6): with `onChoosePlan` each card gains a full-width
  * "Choose {plan}" CTA that opens the plan-only checkout for that card's plan and
@@ -93,8 +102,9 @@ export function PlanComparison({
 				description={billingCopy.plansDescription}
 			>
 				<div className={planComparisonClasses.grid}>
-					<Skeleton className={planComparisonClasses.skeletonCard} />
-					<Skeleton className={planComparisonClasses.skeletonCard} />
+					{COMPUTE_TIER_SLUGS.map((slug) => (
+						<Skeleton key={slug} className={planComparisonClasses.skeletonCard} />
+					))}
 				</div>
 			</SettingsSection>
 		);
@@ -117,17 +127,12 @@ export function PlanComparison({
 		);
 	}
 
-	const {
-		basic,
-		performance,
-		commonOffers,
-		selectedTerm,
-		basicOffer,
-		performanceOffer,
-		basicPrice,
-		performancePrice,
-		sharedPricingUnavailable,
-	} = computePlanComparisonView(plansQuery.data ?? [], term);
+	const { tiers, commonOffers, selectedTerm, sharedPricingUnavailable } = computePlanComparisonView(
+		plansQuery.data ?? [],
+		term,
+	);
+	// The catalog answered and sells no tier: said as such, not as a failed load.
+	const catalogEmpty = plansQuery.data !== undefined && tiers.length === 0;
 
 	return (
 		<SettingsSection
@@ -153,98 +158,86 @@ export function PlanComparison({
 					: billingCopy.plansDescription
 			}
 		>
-			<div>
+			{catalogEmpty ? (
+				<EmptyState
+					variant="inset"
+					title={noComputePlansCopy.title}
+					description={noComputePlansCopy.description}
+					action={
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={plansQuery.isFetching}
+							onClick={() => void plansQuery.refetch()}
+						>
+							{noComputePlansCopy.reload}
+						</Button>
+					}
+				/>
+			) : (
 				<div className={planComparisonClasses.grid}>
-					{/* Basic */}
-					<Card size="sm">
-						<CardHeader className={planComparisonClasses.header}>
-							<CardTitle className={planComparisonClasses.title}>
-								<Cpu className={planComparisonClasses.icon} aria-hidden /> {billingCopy.basic}
-							</CardTitle>
-							<CardDescription>{billingCopy.basicDescription}</CardDescription>
-							<div className={planComparisonClasses.priceBlock}>
-								<p className={planComparisonClasses.description}>{billingCopy.basicSubscription}</p>
-								{basicPrice && basicOffer ? (
-									<PlanPrice offer={basicOffer} presentation={basicPrice} />
-								) : (
-									<p className={planComparisonClasses.subheading}>
-										{billingCopy.pricingUnavailable}
-									</p>
-								)}
-							</div>
-						</CardHeader>
-						<CardContent className={planComparisonClasses.stretch}>
-							<ul className={planComparisonClasses.features}>
-								{basic ? <FeatureRow>{planCapacityLabel(basic)}</FeatureRow> : null}
-								<FeatureRow>{billingCopy.confidentialCompute}</FeatureRow>
-								<FeatureRow>{billingCopy.byok}</FeatureRow>
-							</ul>
-						</CardContent>
-						{/* iforge (06.3 L6): Choose Basic */}
-						{onChoosePlan ? (
-							<CardFooter>
-								<Button
-									className="w-full"
-									variant={locked ? "default" : "outline"}
-									disabled={!basicOffer || choosePlanDisabled}
-									onClick={() => {
-										if (basicOffer) onChoosePlan("compute_basic", basicOffer.billing_term_months);
-									}}
-								>
-									{planChooseLabel("compute_basic")}
-								</Button>
-							</CardFooter>
-						) : null}
-					</Card>
-
-					{/* Performance */}
-					<Card size="sm" className={planComparisonClasses.featuredCard}>
-						<CardHeader className={planComparisonClasses.header}>
-							<CardTitle className={planComparisonClasses.title}>
-								<Zap className={planComparisonClasses.featuredIcon} aria-hidden />{" "}
-								{billingCopy.performance}
-							</CardTitle>
-							<CardDescription>{billingCopy.performanceDescription}</CardDescription>
-							<div className={planComparisonClasses.priceBlock}>
-								<p className={planComparisonClasses.description}>
-									{billingCopy.performanceSubscription}
-								</p>
-								{performancePrice && performanceOffer ? (
-									<PlanPrice offer={performanceOffer} presentation={performancePrice} />
-								) : (
-									<p className={planComparisonClasses.subheading}>
-										{billingCopy.pricingUnavailable}
-									</p>
-								)}
-							</div>
-						</CardHeader>
-						<CardContent className={planComparisonClasses.stretch}>
-							<ul className={planComparisonClasses.features}>
-								{performance ? <FeatureRow>{planCapacityLabel(performance)}</FeatureRow> : null}
-								<FeatureRow>{billingCopy.confidentialCompute}</FeatureRow>
-								<FeatureRow>{billingCopy.byok}</FeatureRow>
-							</ul>
-						</CardContent>
-						{/* iforge (06.3 L6): Choose Performance */}
-						{onChoosePlan ? (
-							<CardFooter>
-								<Button
-									className="w-full"
-									variant={locked ? "default" : "outline"}
-									disabled={!performanceOffer || choosePlanDisabled}
-									onClick={() => {
-										if (performanceOffer) {
-											onChoosePlan("compute_performance", performanceOffer.billing_term_months);
-										}
-									}}
-								>
-									{planChooseLabel("compute_performance")}
-								</Button>
-							</CardFooter>
-						) : null}
-					</Card>
+					{tiers.map(({ slug, plan, offer, price }) => {
+						const TierIcon = COMPUTE_TIER_ICONS[slug];
+						const featured = slug === FEATURED_TIER;
+						return (
+							<Card
+								key={slug}
+								size="sm"
+								data-testid={`plan-card-${slug}`}
+								className={featured ? planComparisonClasses.featuredCard : undefined}
+							>
+								<CardHeader className={planComparisonClasses.header}>
+									<CardTitle className={planComparisonClasses.title}>
+										<TierIcon
+											className={
+												featured ? planComparisonClasses.featuredIcon : planComparisonClasses.icon
+											}
+											aria-hidden
+										/>{" "}
+										{COMPUTE_TIERS[slug].label}
+									</CardTitle>
+									<CardDescription>{COMPUTE_TIERS[slug].description}</CardDescription>
+									<div className={planComparisonClasses.priceBlock}>
+										<p className={planComparisonClasses.description}>
+											{tierSubscriptionLabel(slug)}
+										</p>
+										{price && offer ? (
+											<PlanPrice offer={offer} presentation={price} />
+										) : (
+											<p className={planComparisonClasses.subheading}>
+												{billingCopy.pricingUnavailable}
+											</p>
+										)}
+									</div>
+								</CardHeader>
+								<CardContent className={planComparisonClasses.stretch}>
+									<ul className={planComparisonClasses.features}>
+										<FeatureRow>{planCapacityLabel(plan)}</FeatureRow>
+										<FeatureRow>{billingCopy.chooseRuntime}</FeatureRow>
+										<FeatureRow>{billingCopy.byok}</FeatureRow>
+									</ul>
+								</CardContent>
+								{/* iforge (06.3 L6): Choose {tier} */}
+								{onChoosePlan ? (
+									<CardFooter>
+										<Button
+											className="w-full"
+											variant={locked ? "default" : "outline"}
+											disabled={!offer || choosePlanDisabled}
+											onClick={() => {
+												if (offer) onChoosePlan(slug, offer.billing_term_months);
+											}}
+										>
+											{planChooseLabel(slug)}
+										</Button>
+									</CardFooter>
+								) : null}
+							</Card>
+						);
+					})}
 				</div>
-			</div>
+			)}
 		</SettingsSection>
 	);
 }

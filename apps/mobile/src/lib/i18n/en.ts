@@ -91,7 +91,7 @@ const storeComputeEn = {
 	subscribeDescription: "Choose a plan next. {store} bills this Agent's compute.",
 	subscribeDeploy: "Subscribe and deploy",
 	upgrade: "Upgrade with {store}",
-	upgradeDescription: "Move this Agent from Included Basic to a plan billed by {store}.",
+	upgradeDescription: "Move this Agent from Included Sandbox to a plan billed by {store}.",
 	purchasing: "Confirming subscription…",
 	waitingForApproval:
 		"Waiting for approval. Your Agent is created only after the purchase is approved. Check its status here.",

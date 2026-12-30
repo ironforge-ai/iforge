@@ -422,6 +422,33 @@ export const performancePlan = {
 	],
 };
 
+export const powerPlan = {
+	slug: "compute_power",
+	name: "Compute Power",
+	price_cents: 2_900,
+	points_per_usd: 100,
+	signup_grant_credits: 500,
+	subscription_grant_credits: 500,
+	vcpu: 8,
+	ram_gb: 16,
+	disk_size: 120,
+	instance_type: null,
+	offers: [
+		{
+			billing_term_months: 1,
+			price_cents: 2_900,
+			effective_monthly_price_cents: 2_900,
+			discount_percent: 0,
+		},
+		{
+			billing_term_months: 12,
+			price_cents: 27_840,
+			effective_monthly_price_cents: 2_320,
+			discount_percent: 20,
+		},
+	],
+};
+
 export const includedBasicDeployment = {
 	id: "hdep_included",
 	user_id: "usr_browser",
@@ -1418,7 +1445,7 @@ export function collectBrowserErrors(page: Page): string[] {
 export async function gotoHostedAgentSettings(
 	page: Page,
 	agentId: string,
-	tier: "Basic" | "Performance",
+	tier: string,
 	search = "",
 ) {
 	for (let attempt = 0; attempt < 2; attempt += 1) {

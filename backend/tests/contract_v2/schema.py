@@ -16,7 +16,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 CONTRACT_DOCUMENT_PATH = Path(__file__).resolve().parent / "v2-contract-openapi.json"
-CONTRACT_DOCUMENT_SHA256 = "da6d0c955a005f3c87b7f1fe008714b22cd342c29e13108d9a66e63daca2de82"
+CONTRACT_DOCUMENT_SHA256 = "61183f4e47582094b9471e82ba000a839cf029177ed4fb742beff94fe72fe2c0"
 
 
 @cache

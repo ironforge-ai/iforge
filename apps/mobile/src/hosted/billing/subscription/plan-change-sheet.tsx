@@ -1,7 +1,6 @@
 import {
 	ApiClientError,
 	type ComputePlanChangeQuoteResponse,
-	type ComputePlanChangeResult,
 	HOSTED_WALLET_FUNDING_ERROR_COPY,
 	hostedWalletFundingErrorKind,
 	type PlanChangeOutcome,
@@ -22,9 +21,11 @@ import {
 	isFundingSourceOnlySelection,
 	isFundingSourceSwitchQuote,
 	isSamePlanChangeSelection,
+	isScheduledTermChange,
 	isValidFundingSourceSwitchQuote,
 	isValidPaidPlanChangeQuote,
 	isWalletToCardSwitchSelection,
+	offeredTiers,
 	type PlanChangeManagementMode,
 	type PlanChangeSelection,
 	type PlanChangeTarget,
@@ -32,7 +33,12 @@ import {
 	planChangeManagementModes,
 	planChangeNeedsOffer,
 	planChangeNeedsWalletBalance,
+	planChangeQuoteDescription,
+	planChangeResultNotice,
+	planChangeScheduledDescription,
 	planChangeTargetFingerprint,
+	quotedTermPriceCents,
+	resolvePlan,
 	selectPlanChangeFundingSource,
 	selectPlanChangeOffer,
 	shouldResetUnacceptedPlanChangeQuote,
@@ -65,7 +71,6 @@ import {
 	FundingField,
 	offersForPlan,
 	PlanField,
-	planForSlug,
 	TermField,
 } from "@/hosted/billing/subscription/subscription-sheet-controls";
 import { WalletTopUpAction } from "@/hosted/billing/wallet/balance-card";
@@ -92,21 +97,6 @@ const PLAN_CHANGE_READS = [
 
 function isPaymentMethodRequired(error: unknown): boolean {
 	return error instanceof ApiClientError && error.code === "payment_method_required";
-}
-
-/** Web's notice for a settled plan change. */
-export function planChangeResultNotice(result: ComputePlanChangeResult): Notice {
-	if (result.kind === "scheduled")
-		return {
-			title: copy.downgradeScheduledTitle,
-			description: copy.downgradeScheduledDescription(formatShortDate(result.effectiveAt)),
-		};
-	if (result.changeKind === "funding_source_switch")
-		return {
-			title: copy.paymentMethodUpdatedTitle,
-			description: copy.paymentMethodUpdatedDescription(result.fundingSource),
-		};
-	return { title: copy.planChangedTitle, description: copy.planChangedDescription };
 }
 
 /** `/agents/[id]/plan`: Web's plan-change controller and dialog for an Agent's subscription. */
@@ -190,16 +180,16 @@ function PlanChangeSheet({
 	const [acceptedOperationName, setAcceptedOperationName] = useState<string | null>(null);
 	const [ignoredOperationNames, setIgnoredOperationNames] = useState<readonly string[]>([]);
 	const [quote, setQuote] = useState<ComputePlanChangeQuoteResponse | null>(null);
+	/** What the quoted term change charges when the current term ends. */
+	const [termPriceCents, setTermPriceCents] = useState<number | null>(null);
 	const [paymentMethodRequired, setPaymentMethodRequired] = useState(false);
 	const [walletFundingRefused, setWalletFundingRefused] = useState(false);
 	const [message, setMessage] = useState<Notice | null>(null);
 	const pendingOperationName =
 		acceptedOperationName ??
 		visiblePlanChangeOperationName(target.projectedOperationName, ignoredOperationNames);
-	const hasUsablePlans = plans.some(
-		(plan) =>
-			offersForPlan(plan, "compute_basic").length > 0 ||
-			offersForPlan(plan, "compute_performance").length > 0,
+	const hasUsablePlans = offeredTiers(plans).some(
+		(slug) => offersForPlan(resolvePlan(plans, slug)).length > 0,
 	);
 	const modes = planChangeManagementModes({
 		allowCombinedChange: target.allowCombinedChange,
@@ -238,10 +228,7 @@ function PlanChangeSheet({
 		hasQuote: quote !== null,
 		paymentMethodRequired,
 	});
-	const offers = offersForPlan(
-		planForSlug(plans, selection.target_plan_slug),
-		selection.target_plan_slug,
-	);
+	const offers = offersForPlan(resolvePlan(plans, selection.target_plan_slug));
 	const selectedOffer = offers.find(
 		(offer) => offer.billing_term_months === selection.target_billing_term_months,
 	);
@@ -252,9 +239,12 @@ function PlanChangeSheet({
 		target.currentBillingTermMonths,
 		target.currentFundingSource,
 	);
-	const offerReady =
-		!planChangeNeedsOffer(selection, target.currentPlanSlug, target.currentBillingTermMonths) ||
-		selectedOffer !== undefined;
+	const changesOffer = planChangeNeedsOffer(
+		selection,
+		target.currentPlanSlug,
+		target.currentBillingTermMonths,
+	);
+	const offerReady = !changesOffer || selectedOffer !== undefined;
 	const walletReady =
 		!planChangeNeedsWalletBalance(
 			selection,
@@ -418,10 +408,13 @@ function PlanChangeSheet({
 			}
 			if (pendingOperationName === null && !(await recheckAccess(owns))) return;
 			let next: ComputePlanChangeQuoteResponse;
+			let nextTermPriceCents: number | null = null;
 			try {
 				next = await read((s) =>
 					compute.quotePlanChange({ deployment_id: deploymentId, ...selection }, s),
 				);
+				if (isScheduledTermChange(next))
+					nextTermPriceCents = quotedTermPriceCents(await read((s) => compute.listPlans(s)), next);
 			} catch (error) {
 				if (!current(owns)) return;
 				if (
@@ -447,14 +440,15 @@ function PlanChangeSheet({
 			}
 			if (!current(owns)) return;
 			if (
-				target.isPaidCompute &&
-				!isValidPaidPlanChangeQuote(
-					next,
-					selection,
-					target.currentPlanSlug,
-					target.currentBillingTermMonths,
-					target.currentFundingSource,
-				)
+				(isScheduledTermChange(next) && nextTermPriceCents === null) ||
+				(target.isPaidCompute &&
+					!isValidPaidPlanChangeQuote(
+						next,
+						selection,
+						target.currentPlanSlug,
+						target.currentBillingTermMonths,
+						target.currentFundingSource,
+					))
 			) {
 				setQuote(null);
 				setAcceptedOperationName(null);
@@ -468,6 +462,7 @@ function PlanChangeSheet({
 			setAcceptedOperationName(null);
 			setPaymentMethodRequired(false);
 			setWalletFundingRefused(false);
+			setTermPriceCents(nextTermPriceCents);
 			setQuote(next);
 		});
 	/** Accepts the quote with `Idempotency-Key = operation_id`; a repeat replays it. */
@@ -571,11 +566,7 @@ function PlanChangeSheet({
 			: step === "payment_method_required"
 				? copy.cardRequiredStepDescription
 				: step === "quote" && quote
-					? fundingSourceSwitch
-						? copy.fundingSwitchQuoteDescription(quoteFundingSource)
-						: quote.change_kind === "immediate_upgrade"
-							? copy.upgradeQuoteDescription
-							: copy.downgradeQuoteDescription(formatShortDate(quote.effective_at))
+					? planChangeQuoteDescription(quote, quoteFundingSource, termPriceCents)
 					: paymentSourceMode
 						? copy.paymentSourceModeDescription
 						: target.allowCombinedChange && cardAllowed
@@ -621,13 +612,8 @@ function PlanChangeSheet({
 									{fundingSourceSwitch ? copy.subscription : copy.newSubscription}
 								</Text>
 								<Text className="font-medium">
-									{computeTierLabel(
-										quote.target_plan_slug === "compute_basic" ||
-											quote.target_plan_slug === "compute_performance"
-											? quote.target_plan_slug
-											: null,
-									)}{" "}
-									· {billingTermLabel(quote.target_billing_term_months)}
+									{computeTierLabel(quote.target_plan_slug)} ·{" "}
+									{billingTermLabel(quote.target_billing_term_months)}
 								</Text>
 							</AppView>
 							{fundingSourceSwitch ? (
@@ -685,7 +671,7 @@ function PlanChangeSheet({
 						) : null}
 						{quote.change_kind === "scheduled_downgrade" ? (
 							<Alert icon={CalendarClock} title={copy.noChargeTodayTitle}>
-								{copy.noChargeTodayDescription}
+								{planChangeScheduledDescription(quote, termPriceCents)}
 							</Alert>
 						) : null}
 						{walletInsufficient || walletFundingRefused ? (
@@ -777,13 +763,15 @@ function PlanChangeSheet({
 							</AppView>
 						) : (
 							<AppView className="gap-4">
+								<Text className="text-xs text-muted-foreground">{copy.tierIsFixed}</Text>
 								<PlanField
 									label={copy.computePlan}
 									value={selection.target_plan_slug}
+									current={target.currentPlanSlug}
 									plans={plans}
 									disabled={action.busy}
 									onChange={(next) => {
-										const nextOffers = offersForPlan(planForSlug(plans, next), next);
+										const nextOffers = offersForPlan(resolvePlan(plans, next));
 										const keepsTerm = nextOffers.some(
 											(offer) => offer.billing_term_months === selection.target_billing_term_months,
 										);
@@ -845,7 +833,7 @@ function PlanChangeSheet({
 								{copy.loadingWalletBalance}
 							</Text>
 						) : null}
-						{selectedOffer && !paymentSourceMode ? (
+						{selectedOffer && !paymentSourceMode && changesOffer ? (
 							<Text className="text-sm text-muted-foreground">
 								{copy.listedPrice(
 									formatCents(selectedOffer.price_cents),

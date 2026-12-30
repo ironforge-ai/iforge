@@ -2,37 +2,48 @@ import type { DeployComponents } from "@iforge/shared/api";
 import { planComparisonClasses as styles } from "@iforge/shared/ui";
 import {
 	billingTermLabel,
+	COMPUTE_PERFORMANCE_SLUG,
+	COMPUTE_TIERS,
 	cardTrialPricePresentation,
 	computePlanComparisonView,
 	planCapacityLabel,
+	tierSubscriptionLabel,
 } from "@iforge/shared/view";
 import Check from "lucide-react-native/icons/check";
-import Cpu from "lucide-react-native/icons/cpu";
-import Zap from "lucide-react-native/icons/zap";
 import { useState } from "react";
 import { SettingsSection } from "@/components/settings/settings-panel-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Icon } from "@/components/ui/icon";
 import { AppView } from "@/components/ui/view";
 import { WebText, WebView, webView } from "@/components/ui/web-layout";
+import { COMPUTE_TIER_ICONS } from "@/hosted/billing/compute-tier-icons";
+import { ComputeCatalogGate } from "@/hosted/billing/deploy/compute-catalog-gate";
 import { useI18n } from "@/lib/i18n";
 import { NativeSegments } from "@/platform/navigation/segmented-control";
 import { useStoreSurfaces } from "@/platform/store/store-provider";
 
 type Plan = DeployComponents["schemas"]["V2PlanResponse"];
-export function PlanComparison({ plans }: { plans: Plan[] }) {
+
+/** The one card with emphasis, as on the web. */
+const FEATURED_TIER = COMPUTE_PERFORMANCE_SLUG;
+
+/** One card for each compute tier the catalog sells. */
+export function PlanComparison({
+	plans,
+	reloading,
+	onReload,
+}: {
+	plans: Plan[];
+	reloading: boolean;
+	onReload: () => void;
+}) {
 	const t = useI18n();
 	const [term, setTerm] = useState(1);
 	const { cardBilling } = useStoreSurfaces();
 	const {
-		basic,
-		performance,
+		tiers,
 		commonOffers: common,
 		selectedTerm: selected,
-		basicOffer,
-		performanceOffer,
-		basicPrice,
-		performancePrice,
 		sharedPricingUnavailable,
 	} = computePlanComparisonView(plans, term);
 
@@ -63,88 +74,68 @@ export function PlanComparison({ plans }: { plans: Plan[] }) {
 				) : null
 			}
 		>
-			<WebView recipe={styles.grid}>
-				{(
-					[
-						{ plan: basic, kind: "basic", icon: Cpu },
-						{ plan: performance, kind: "performance", icon: Zap },
-					] as const
-				).map(({ plan, kind, icon }) => {
-					const offer = kind === "basic" ? basicOffer : performanceOffer;
-					const price = kind === "basic" ? basicPrice : performancePrice;
-					// Card trials have no store purchase equivalent.
-					const trial =
-						price && offer && cardBilling
-							? cardTrialPricePresentation(price.primary, offer.card_trial_period_days)
-							: null;
-					return (
-						<Card
-							key={kind}
-							size="sm"
-							className={kind === "performance" ? webView(styles.featuredCard) : undefined}
-						>
-							<CardHeader className={webView(styles.header)}>
-								<WebView recipe={styles.title} className="flex-row">
-									<Icon
-										as={icon}
-										className={kind === "basic" ? styles.icon : styles.featuredIcon}
-									/>
-									<CardTitle>
-										{t(kind === "basic" ? "billingParity.basic" : "billingParity.performance")}
-									</CardTitle>
-								</WebView>
-								<CardDescription>
-									{t(
-										kind === "basic"
-											? "billingParity.basicDescription"
-											: "billingParity.performanceDescription",
-									)}
-								</CardDescription>
-								<WebView recipe={styles.priceBlock}>
-									<WebText recipe={styles.description}>
-										{t(
-											kind === "basic"
-												? "billingParity.basicSubscription"
-												: "billingParity.performanceSubscription",
-										)}
-									</WebText>
-									<WebText recipe={price ? styles.price : styles.subheading}>
-										{price?.primary ?? t("billingParity.pricingUnavailable")}
-									</WebText>
-									{price ? (
-										<>
-											<WebText recipe={styles.unit}>{trial?.label ?? price.secondary}</WebText>
-											{trial && offer && offer.billing_term_months > 1 ? (
-												<WebText recipe={styles.unit}>{price.secondary}</WebText>
-											) : null}
-										</>
-									) : null}
-								</WebView>
-							</CardHeader>
-							<CardContent>
-								<WebView recipe={styles.features}>
-									{plan ? (
+			<ComputeCatalogGate plans={plans} reloading={reloading} onReload={onReload}>
+				<WebView recipe={styles.grid}>
+					{tiers.map(({ slug, plan, offer, price }) => {
+						const featured = slug === FEATURED_TIER;
+						// Card trials have no store purchase equivalent.
+						const trial =
+							price && offer && cardBilling
+								? cardTrialPricePresentation(price.primary, offer.card_trial_period_days)
+								: null;
+						return (
+							<Card
+								key={slug}
+								size="sm"
+								className={featured ? webView(styles.featuredCard) : undefined}
+							>
+								<CardHeader className={webView(styles.header)}>
+									<WebView recipe={styles.title} className="flex-row">
+										<Icon
+											as={COMPUTE_TIER_ICONS[slug]}
+											className={featured ? styles.featuredIcon : styles.icon}
+										/>
+										<CardTitle>{COMPUTE_TIERS[slug].label}</CardTitle>
+									</WebView>
+									<CardDescription>{COMPUTE_TIERS[slug].description}</CardDescription>
+									<WebView recipe={styles.priceBlock}>
+										<WebText recipe={styles.description}>{tierSubscriptionLabel(slug)}</WebText>
+										<WebText recipe={price ? styles.price : styles.subheading}>
+											{price?.primary ?? t("billingParity.pricingUnavailable")}
+										</WebText>
+										{price ? (
+											<>
+												<WebText recipe={styles.unit}>{trial?.label ?? price.secondary}</WebText>
+												{trial && offer && offer.billing_term_months > 1 ? (
+													<WebText recipe={styles.unit}>{price.secondary}</WebText>
+												) : null}
+											</>
+										) : null}
+									</WebView>
+								</CardHeader>
+								<CardContent>
+									<WebView recipe={styles.features}>
 										<WebView recipe={styles.feature} className="flex-row">
 											<Icon as={Check} className={styles.featureIcon} />
 											<WebText recipe={styles.feature}>{planCapacityLabel(plan)}</WebText>
 										</WebView>
-									) : null}
-									{(["billingParity.confidentialCompute", "billingParity.byok"] as const).map(
-										(copy) => (
-											<WebView key={copy} recipe={styles.feature} className="flex-row">
-												<Icon as={Check} className={styles.featureIcon} />
-												<WebText recipe={styles.feature} className="flex-1">
-													{t(copy)}
-												</WebText>
-											</WebView>
-										),
-									)}
-								</WebView>
-							</CardContent>
-						</Card>
-					);
-				})}
-			</WebView>
+										{(["billingParity.chooseRuntime", "billingParity.byok"] as const).map(
+											(copy) => (
+												<WebView key={copy} recipe={styles.feature} className="flex-row">
+													<Icon as={Check} className={styles.featureIcon} />
+													<WebText recipe={styles.feature} className="flex-1">
+														{t(copy)}
+													</WebText>
+												</WebView>
+											),
+										)}
+									</WebView>
+								</CardContent>
+							</Card>
+						);
+					})}
+				</WebView>
+			</ComputeCatalogGate>
 		</SettingsSection>
 	);
 }

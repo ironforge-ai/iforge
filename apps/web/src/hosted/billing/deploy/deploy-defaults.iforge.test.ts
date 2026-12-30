@@ -51,6 +51,6 @@ describe("withdrawn free Basic slot (FREE_TIER_OFFERED)", () => {
 			"export function useIncludedBasicAvailability({ enabled = true }: { enabled?: boolean } = {})",
 		);
 		expect(wizardSource).toContain("includedBasic.data.available_slots > 0");
-		expect(wizardSource).toContain('title="Couldn\'t check included Basic availability"');
+		expect(wizardSource).toContain('title="Couldn\'t check included Sandbox availability"');
 	});
 });

@@ -9,6 +9,7 @@ import {
 	computeSubscriptionIdentity,
 	computeSubscriptionRecoveryNotice,
 	formatShortDate,
+	INCLUDED_PLAN_UPGRADE_SLUG,
 	computeSubscriptionListCopy as listCopy,
 	reusableInventoryState,
 	sortLoadedSubscriptions,
@@ -49,7 +50,7 @@ import {
 	isHistoricalAccountSubscription,
 	pendingComputePlanSlug,
 	pendingPlanScheduleCopy,
-	resolvePerformancePlan,
+	resolvePlan,
 } from "@/hosted/billing/subscription/subscription-utils";
 import { agentComputePlanHref, agentSectionHref } from "@/lib/agent-routes";
 import { useProductAccess } from "@/lib/product-access";
@@ -176,6 +177,7 @@ export function SubscriptionRow({
 	const pendingPlanCopy = pendingPlanSlug
 		? pendingPlanScheduleCopy(
 				pendingPlanSlug,
+				subscription.plan_slug,
 				subscription.current_period_end,
 				formatShortDate(subscription.current_period_end),
 			)
@@ -362,7 +364,7 @@ export function SubscriptionsSection({ agentTiles }: { agentTiles: readonly Agen
 	const managementOptions = {
 		canCreateCloudAgents: hostedAccess.canCreateCloudAgents,
 		plansLoading: plans.isLoading,
-		performancePlanAvailable: Boolean(resolvePerformancePlan(plans.data)),
+		performancePlanAvailable: Boolean(resolvePlan(plans.data, INCLUDED_PLAN_UPGRADE_SLUG)),
 	};
 	const selectedDeployment = selectedSubscription?.deployment_id
 		? deploymentsById.get(selectedSubscription.deployment_id.toLowerCase())

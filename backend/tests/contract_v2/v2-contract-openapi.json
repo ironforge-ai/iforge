@@ -6398,7 +6398,8 @@
             "type": "string",
             "enum": [
               "compute_basic",
-              "compute_performance"
+              "compute_performance",
+              "compute_power"
             ],
             "title": "Plan Slug"
           },
@@ -6618,7 +6619,8 @@
             "type": "string",
             "enum": [
               "compute_basic",
-              "compute_performance"
+              "compute_performance",
+              "compute_power"
             ],
             "title": "Target Plan Slug"
           },
@@ -6850,7 +6852,8 @@
             "type": "string",
             "enum": [
               "compute_basic",
-              "compute_performance"
+              "compute_performance",
+              "compute_power"
             ],
             "title": "Plan Slug"
           },
@@ -7397,7 +7400,8 @@
             "type": "string",
             "enum": [
               "compute_basic",
-              "compute_performance"
+              "compute_performance",
+              "compute_power"
             ],
             "title": "Plan Slug"
           },
@@ -7433,7 +7437,8 @@
             "type": "string",
             "enum": [
               "compute_basic",
-              "compute_performance"
+              "compute_performance",
+              "compute_power"
             ],
             "title": "Plan Slug"
           },
@@ -7542,7 +7547,8 @@
             "type": "string",
             "enum": [
               "compute_basic",
-              "compute_performance"
+              "compute_performance",
+              "compute_power"
             ],
             "title": "Plan Slug"
           },
@@ -8394,7 +8400,8 @@
             "type": "string",
             "enum": [
               "compute_basic",
-              "compute_performance"
+              "compute_performance",
+              "compute_power"
             ],
             "title": "Compute Plan Slug"
           },

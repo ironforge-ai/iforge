@@ -86,7 +86,7 @@ test("overview loads resources and retains memory data after a failed refetch", 
 			await page.goto(`/agents/${railHostedEnvironmentId}`);
 			await expect(page.getByTestId("overview-status-card-skeleton")).toBeVisible();
 			releaseInventory();
-			await expect(page.locator("[data-overview-compute-plan]")).toHaveText("Performance plan");
+			await expect(page.locator("[data-overview-compute-plan]")).toHaveText("Builder plan");
 			await expect(
 				page.locator('[data-overview-module="plugins"] [data-slot="skeleton"]'),
 			).toBeVisible();
@@ -430,7 +430,7 @@ test("hosted agent overview uses the modular hierarchy", async ({ page }) => {
 	await expect(page.getByRole("button", { name: "Chat on the web", exact: true })).toBeDisabled();
 	const compute = page.locator('[data-overview-status="compute"]');
 	await expect(compute).toContainText("Running");
-	await expect(compute).toContainText("Basic plan");
+	await expect(compute).toContainText("Sandbox plan");
 	await expect(compute.getByRole("link", { name: "Compute", exact: true })).toHaveAttribute(
 		"href",
 		/\/settings/,
@@ -1042,7 +1042,7 @@ for (const runtime of ["hermes", "openclaw"] as const) {
 			await expect(entry.locator('[data-overview-status="compute"]')).toBeVisible();
 			const compute = entry.locator('[data-overview-status="compute"]');
 			await expect(compute.getByRole("button", { name: "Upgrade", exact: true })).toBeVisible();
-			await expect(compute.locator('[data-slot="card-content"]')).toContainText("Basic plan");
+			await expect(compute.locator('[data-slot="card-content"]')).toContainText("Sandbox plan");
 			await expect(compute.locator("a a, a button, button a")).toHaveCount(0);
 			const sessionGrid = page.getByTestId("overview-session-grid");
 			await expect(sessionGrid.getByRole("article")).toHaveCount(sessionCount);
@@ -1110,7 +1110,7 @@ test("accepted detail delete dismisses immediately while teardown finishes in th
 		deleteRequests,
 		deploymentListRequests,
 	});
-	await gotoHostedAgentSettings(page, fixtureAgentId(includedBasicDeployment), "Basic");
+	await gotoHostedAgentSettings(page, fixtureAgentId(includedBasicDeployment), "Sandbox");
 	const historyLengthBeforeDelete = await page.evaluate(() => window.history.length);
 	await page.evaluate(() => {
 		document.documentElement.dataset.deleteNotFoundFlash = "false";
@@ -1164,7 +1164,7 @@ test("hosted locale settings submit canonical deployment PATCH", async ({ page }
 		plans: [basicPlan],
 		updateDeploymentRequests,
 	});
-	await gotoHostedAgentSettings(page, fixtureAgentId(railHostedDeployment), "Basic");
+	await gotoHostedAgentSettings(page, fixtureAgentId(railHostedDeployment), "Sandbox");
 
 	const displayName = page.getByRole("textbox", { name: "Agent name" });
 	await displayName.fill("Unsaved Cloud name");
@@ -1239,7 +1239,7 @@ test("env-keyed failed overview is action-free while Settings keeps management",
 	await expect(sidebarStatus).toContainText("Temporarily unavailable");
 	await expect(sidebarStatus.getByText("Failed", { exact: true })).toHaveCount(0);
 	await expect(main.getByRole("alert")).toHaveCount(0);
-	await expect(main.getByText("Basic plan", { exact: true })).toBeVisible();
+	await expect(main.getByText("Sandbox plan", { exact: true })).toBeVisible();
 	for (const action of ["Retry startup", "Retry restart", "Start", "Restart", "Delete"])
 		await expect(compute.getByRole("button", { name: action, exact: true })).toHaveCount(0);
 	await expect(compute.getByRole("button")).toHaveCount(0);

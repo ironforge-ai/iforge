@@ -1,5 +1,6 @@
 "use client";
 
+import { billingCopy } from "@iforge/shared/view";
 import { useQueryClient } from "@tanstack/react-query";
 import { CreditCard, TriangleAlert, WalletCards } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -21,6 +22,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useBillingClient } from "@/hosted/billing/billing-client";
 import {
 	CHECKOUT_ELEMENTS_UI_MODE,
+	type CheckoutOffer,
 	checkoutRedirectUrl,
 	checkoutSessionClientSecret,
 	checkoutUiModeForPublishableKey,
@@ -59,20 +61,21 @@ import {
 	planStripeSubmitLabel,
 } from "@/hosted/billing/subscription/plan-checkout.logic";
 import {
+	type SubscriptionCreateQuoteView,
 	type SubscriptionCreateRequestView,
 	type SubscriptionCreateSelection,
 	type SubscriptionFundingSource,
+	sameWalletCharge,
 	subscriptionCreateRequest,
 	supportedBillingTerm,
 } from "@/hosted/billing/subscription/subscription-create-adapter";
 import {
 	computeTierLabel,
-	explicitPlanOffers,
-	planOffers,
-	resolveBasicPlan,
-	resolvePerformancePlan,
+	resolvePlan,
+	tierOffers,
 } from "@/hosted/billing/subscription/subscription-utils";
 import { useActionLock } from "@/hosted/billing/use-action-lock";
+import { useStillOpen } from "@/hosted/billing/use-still-open";
 import { TopUpDialog } from "@/hosted/billing/wallet/top-up-dialog";
 import { walletDebitShortfallUsd } from "@/hosted/billing/wallet/wallet-debit-summary";
 import {
@@ -108,17 +111,6 @@ const IDEMPOTENCY_SCOPE = "subscription-plan-only";
 const NEW_SUBSCRIPTION: SubscriptionSelection = { mode: "new" };
 const PLAN_ONLY_TARGET = { kind: "plan_only" } as const;
 
-function planForSlug(plans: Plan[], planSlug: ComputePlanSlug): Plan | undefined {
-	return planSlug === "compute_performance"
-		? resolvePerformancePlan(plans)
-		: resolveBasicPlan(plans);
-}
-
-function offersForPlan(plan: Plan | undefined, planSlug: ComputePlanSlug) {
-	if (!plan) return [];
-	return planSlug === "compute_basic" ? explicitPlanOffers(plan) : planOffers(plan);
-}
-
 /**
  * Sensitive (step-up capable) plan-only checkout. Mirrors
  * `useSensitiveCreateSubscription` but maps the result with
@@ -148,6 +140,7 @@ type StripeStep = {
 	clientSecret: NonNullable<ReturnType<typeof checkoutSessionClientSecret>>;
 	planSlug: ComputePlanSlug;
 	description: string;
+	offer: CheckoutOffer;
 	fingerprint: string;
 };
 
@@ -172,12 +165,14 @@ export function PlanCheckoutDialog({
 	const checkoutAction = usePlanCheckoutAction();
 	const runAction = useActionLock();
 	const attemptRef = useRef<IdempotencyAttempt | null>(null);
+	const walletSentRef = useRef<{ key: string; quote: SubscriptionCreateQuoteView } | null>(null);
+	const queryClient = useQueryClient();
 	const [billingTermMonths, setBillingTermMonths] = useState(initialBillingTermMonths);
 	const [fundingSource, setFundingSource] = useState<SubscriptionFundingSource>("stripe");
 	const [stripeStep, setStripeStep] = useState<StripeStep | null>(null);
 	const walletTopUp = useWalletTopUpDialog(SUBSCRIPTION_WALLET_FUNDING_ERROR_COPY);
-	const selectedPlan = useMemo(() => planForSlug(plans, planSlug), [planSlug, plans]);
-	const offers = useMemo(() => offersForPlan(selectedPlan, planSlug), [planSlug, selectedPlan]);
+	const selectedPlan = useMemo(() => resolvePlan(plans, planSlug), [planSlug, plans]);
+	const offers = useMemo(() => (selectedPlan ? tierOffers(selectedPlan) : []), [selectedPlan]);
 	const selectedOffer =
 		offers.find((offer) => offer.billing_term_months === billingTermMonths) ?? null;
 	const selectedPrice = selectedOffer ? computePricePresentation(selectedOffer, offers) : null;
@@ -197,16 +192,24 @@ export function PlanCheckoutDialog({
 	const blockingQuoteError = shouldBlockQueryError(quote.error, quote.data) ? quote.error : null;
 	const walletShortfallUsd = walletDebitShortfallUsd(walletDebit);
 	const walletInsufficient = walletShortfallUsd !== null;
-	const isPending = checkoutAction.isPending;
+	// All of `submit`, not the request alone: nothing may be closed or changed while it is prepared.
+	const [submitting, setSubmitting] = useState(false);
+	const stillOpen = useStillOpen(open);
 	const submitLabel = planCheckoutSubmitLabel({
 		fundingSource,
 		walletDebitAmountUsd: walletDebit?.debitAmountUsd ?? null,
 	});
 	const title = planCheckoutTitle(planSlug);
 
+	// Set once for each opening: a refetched catalog must not move the owner to another term or
+	// payment source.
+	const preparedRef = useRef(false);
 	useEffect(() => {
-		if (!open) return;
-		const initialOffers = offersForPlan(planForSlug(plans, planSlug), planSlug);
+		if (!open) preparedRef.current = false;
+		if (!open || preparedRef.current) return;
+		preparedRef.current = true;
+		const plan = resolvePlan(plans, planSlug);
+		const initialOffers = plan ? tierOffers(plan) : [];
 		const nextTerm =
 			initialOffers.find((offer) => offer.billing_term_months === initialBillingTermMonths)
 				?.billing_term_months ??
@@ -228,33 +231,65 @@ export function PlanCheckoutDialog({
 		attemptRef.current = null;
 	}
 
+	/** The catalog on screen is older than what the service charges: read it again and say so. */
+	function showPriceChanged() {
+		void queryClient.invalidateQueries({ queryKey: billingKeys.plans });
+		toast.error(billingCopy.priceChangedTitle, {
+			description: billingCopy.priceChangedDescription,
+		});
+	}
+
 	async function submit() {
 		if (
 			!hostedAccess.canCreateCloudAgents ||
 			!selection ||
+			!selectedOffer ||
 			!selectedPrice ||
-			isPending ||
+			submitting ||
 			(fundingSource === "wallet" && (!walletDebit || walletInsufficient))
 		) {
 			return;
 		}
+		setSubmitting(true);
 		const uiMode = checkoutUiModeForPublishableKey(env.VITE_STRIPE_PUBLISHABLE_KEY);
 		const fingerprint = idempotencyFingerprint({
 			selection,
 			subscriptionSelection: NEW_SUBSCRIPTION,
 			target: PLAN_ONLY_TARGET,
+			// The service replays a key's first session, which bills the price of its day. So the price
+			// is part of a card attempt. Not of a wallet's: there a new key could debit twice.
+			...(fundingSource === "stripe" ? { priceCents: selectedOffer.price_cents } : {}),
 		});
 		try {
 			if (!(await hostedAccess.recheckCanCreateCloudAgents())) {
 				onOpenChange(false);
 				return;
 			}
+			let sentQuote: SubscriptionCreateQuoteView | null = null;
+			if (fundingSource === "wallet") {
+				const shown = quote.data ?? null;
+				const { data: fresh, error } = await quote.refetch();
+				if (error || !fresh) throw error ?? new Error("Couldn't refresh wallet quote.");
+				if (!sameWalletCharge(shown, fresh)) {
+					showPriceChanged();
+					return;
+				}
+				if (walletDebitShortfallUsd(fresh.walletDebit) !== null) return;
+				sentQuote = fresh;
+			}
+			if (!stillOpen()) return;
 			attemptRef.current = idempotencyAttemptFor(
 				attemptRef.current,
 				IDEMPOTENCY_SCOPE,
 				fingerprint,
 				newIdempotencyKey,
 			);
+			if (sentQuote) {
+				// The service takes a repeat for the same payment only while its body is the same too.
+				if (walletSentRef.current?.key !== attemptRef.current.key)
+					walletSentRef.current = { key: attemptRef.current.key, quote: sentQuote };
+				sentQuote = walletSentRef.current.quote;
+			}
 			const execute = (attempt: IdempotencyAttempt) =>
 				checkoutAction.execute({
 					selection,
@@ -262,7 +297,7 @@ export function PlanCheckoutDialog({
 					target: PLAN_ONLY_TARGET,
 					uiMode,
 					idempotencyKey: attempt.key,
-					quote: fundingSource === "wallet" ? (quote.data ?? null) : null,
+					quote: sentQuote,
 				});
 			const outcome = await execute(attemptRef.current).catch((error: unknown) => {
 				if (
@@ -298,6 +333,10 @@ export function PlanCheckoutDialog({
 						billingTermMonths: selection.billingTermMonths,
 						primaryPrice: selectedPrice.primary,
 					}),
+					offer: {
+						priceCents: selectedOffer.price_cents,
+						billingTermMonths: selection.billingTermMonths,
+					},
 					fingerprint,
 				});
 				return;
@@ -323,6 +362,8 @@ export function PlanCheckoutDialog({
 			toast.error("Couldn’t start subscription", {
 				description: normalizeBillingError(error),
 			});
+		} finally {
+			setSubmitting(false);
 		}
 	}
 
@@ -330,7 +371,7 @@ export function PlanCheckoutDialog({
 		!hostedAccess.canCreateCloudAgents ||
 		!selection ||
 		!selectedPrice ||
-		isPending ||
+		submitting ||
 		(fundingSource === "wallet" &&
 			(!walletDebit || blockingQuoteError !== null || walletInsufficient));
 
@@ -339,13 +380,13 @@ export function PlanCheckoutDialog({
 			<Dialog
 				open={open}
 				onOpenChange={(nextOpen) => {
-					if (!isPending && !walletTopUp.dialogProps.open) onOpenChange(nextOpen);
+					if (!submitting && !walletTopUp.dialogProps.open) onOpenChange(nextOpen);
 				}}
 			>
 				<DialogContent
 					data-hosted="true"
 					className="max-h-[calc(100dvh-2rem)] min-w-0 overflow-x-hidden overflow-y-auto sm:max-w-lg [&>*]:min-w-0"
-					showCloseButton={!isPending}
+					showCloseButton={!submitting}
 				>
 					<DialogHeader>
 						<DialogTitle>{title}</DialogTitle>
@@ -375,7 +416,7 @@ export function PlanCheckoutDialog({
 									variant="outline"
 									className="grid w-full grid-cols-2"
 									aria-labelledby="plan-checkout-funding-label"
-									disabled={isPending}
+									disabled={submitting}
 								>
 									<ToggleGroupItem value="stripe">
 										<CreditCard data-icon="inline-start" /> Card
@@ -439,7 +480,7 @@ export function PlanCheckoutDialog({
 													type="button"
 													size="sm"
 													variant="outline"
-													disabled={!wallet.data || isPending}
+													disabled={!wallet.data || submitting}
 													onClick={() => walletTopUp.show(walletShortfallUsd)}
 												>
 													<WalletCards data-icon="inline-start" /> Top up Wallet
@@ -455,7 +496,7 @@ export function PlanCheckoutDialog({
 							<Button
 								type="button"
 								variant="ghost"
-								disabled={isPending}
+								disabled={submitting}
 								onClick={() => onOpenChange(false)}
 							>
 								{PLAN_CHECKOUT_BACK_LABEL}
@@ -465,7 +506,7 @@ export function PlanCheckoutDialog({
 								disabled={submitDisabled}
 								onClick={() => void runAction(submit).catch(() => undefined)}
 							>
-								{isPending ? (
+								{submitting ? (
 									<Spinner data-icon="inline-start" />
 								) : fundingSource === "wallet" ? (
 									<WalletCards data-icon="inline-start" />
@@ -491,6 +532,7 @@ export function PlanCheckoutDialog({
 				clientSecret={stripeStep?.clientSecret ?? null}
 				title={stripeStep ? planCheckoutTitle(stripeStep.planSlug) : title}
 				description={stripeStep?.description ?? ""}
+				offer={stripeStep?.offer ?? null}
 				summary={null}
 				submitLabel={planStripeSubmitLabel(stripeStep?.planSlug ?? planSlug)}
 				onComplete={() => {
@@ -505,6 +547,11 @@ export function PlanCheckoutDialog({
 						description:
 							"This secure checkout can no longer be used. Start a new checkout to try again.",
 					});
+				}}
+				onPriceChanged={() => {
+					if (stripeStep) forgetAttempt(stripeStep.fingerprint);
+					setStripeStep(null);
+					showPriceChanged();
 				}}
 			/>
 		</>

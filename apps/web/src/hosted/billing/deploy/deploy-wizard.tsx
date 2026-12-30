@@ -4,16 +4,24 @@ import { validateHostedDeployPersona } from "@iforge/shared/api";
 import { deployWizardClasses } from "@iforge/shared/ui";
 import {
 	agentSurfaceCopy,
+	billingCopy,
+	COMPUTE_TIERS,
+	computeTierLabel,
 	DEPLOY_CHANNEL_COPY,
 	deployComputeResourceLabels,
 	deployConfigurationSummary,
 	deployFormCopy,
+	INCLUDED_PLAN_UPGRADE_SLUG,
+	noComputePlansCopy,
+	offeredTiers,
 	resolveDeployChannel,
+	resolvePlan,
+	tierOffers,
+	withdrawnTier,
 } from "@iforge/shared/view";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import {
-	Cpu,
 	CreditCard,
 	Package,
 	RefreshCw,
@@ -21,11 +29,11 @@ import {
 	Settings2,
 	TriangleAlert,
 	WalletCards,
-	Zap,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { type ApiErrorNormalizer, ApiErrorPanel } from "@/components/api-error-panel";
+import { EmptyState } from "@/components/empty-state";
 import {
 	ENTITY_CHOICE_GRID_CLASS,
 	EntityAddCard,
@@ -58,8 +66,10 @@ import {
 	type CheckoutReturnNavigationTarget,
 	useCheckoutReturnHandler,
 } from "@/hosted/billing/checkout-return";
+import { COMPUTE_TIER_ICONS } from "@/hosted/billing/components/compute-tier-icons";
 import {
 	CHECKOUT_ELEMENTS_UI_MODE,
+	type CheckoutOffer,
 	checkoutRedirectUrl,
 	checkoutSessionClientSecret,
 	checkoutUiModeForPublishableKey,
@@ -166,23 +176,20 @@ import type { CheckoutSessionClientSecret } from "@/hosted/billing/stripe-client
 import { useReusableSubscriptions } from "@/hosted/billing/subscription/reusable-subscriptions-query";
 import {
 	resolveSubscriptionSource,
+	type SubscriptionCreateQuoteView,
 	type SubscriptionCreateSelection,
 	type SubscriptionSource,
+	sameWalletCharge,
 	settleDefaultSubscriptionSource,
 	supportedBillingTerm,
 } from "@/hosted/billing/subscription/subscription-create-adapter";
 import { SubscriptionSourcePicker } from "@/hosted/billing/subscription/subscription-source-picker";
 import {
 	COMPUTE_BASIC_SLUG,
-	COMPUTE_PERFORMANCE_SLUG,
-	explicitPlanOffers,
-	planOffers,
-	resolveBasicPlan,
-	resolvePerformancePlan,
-	selectExplicitOfferForTerm,
 	selectOfferForTerm,
 } from "@/hosted/billing/subscription/subscription-utils";
 import { useActionLock } from "@/hosted/billing/use-action-lock";
+import { useStillOpen } from "@/hosted/billing/use-still-open";
 import { TopUpDialog } from "@/hosted/billing/wallet/top-up-dialog";
 import { walletDebitShortfallUsd } from "@/hosted/billing/wallet/wallet-debit-summary";
 import {
@@ -220,14 +227,14 @@ import { IS_HOSTED } from "@/lib/hosted";
 import { shouldBlockQueryError } from "@/lib/query-state";
 import { cn } from "@/lib/utils";
 
-type Compute = "basic" | "performance";
 type DeployPaymentMethod = "card" | "wallet";
 type NativeDeployCheckout = {
 	cardlessTrial: boolean;
 	clientSecret: CheckoutSessionClientSecret;
+	offer: CheckoutOffer;
 	requestKey: string;
 	summary: StripeCheckoutSummary;
-	tierLabel: "Basic" | "Performance";
+	tierLabel: string;
 };
 type AcceptedDeploymentRecovery = {
 	replace: boolean;
@@ -238,7 +245,7 @@ type PaidDeploySelection = {
 	computePlanSlug: ComputePlanSlug;
 	offer: BillingOffer;
 	plan: Plan;
-	tierLabel: "Basic" | "Performance";
+	tierLabel: string;
 };
 const DEPLOY_PAGE_CLASS = cn(CENTERED_PAGE_WIDTH_CLASS.page, "flex flex-col gap-6 px-4 lg:px-6");
 
@@ -249,18 +256,18 @@ const aiProviderErrorNormalizer: ApiErrorNormalizer = {
 
 function computeCheckoutSummary({
 	offer,
+	planSlug,
 	termMonths,
-	tierLabel,
 	trialDays,
 }: {
 	offer: BillingOffer;
+	planSlug: ComputePlanSlug;
 	termMonths: number;
-	tierLabel: "Basic" | "Performance";
 	trialDays: number | null;
 }): StripeCheckoutSummary {
 	const effectiveMonthly = formatCents(offer.effective_monthly_price_cents);
-	const agentLabel =
-		tierLabel === "Basic" ? "additional Cloud Agent on Basic" : "Cloud Agent on Performance";
+	const tierLabel = COMPUTE_TIERS[planSlug].label;
+	const agentLabel = `Cloud Agent on ${tierLabel}`;
 	return {
 		detail:
 			termMonths === 1
@@ -479,12 +486,15 @@ export function DeployWizard() {
 				: undefined;
 	const createSubscription = useSensitiveCreateSubscription();
 	const runAction = useActionLock();
+	const stillOpen = useStillOpen();
 	const walletCreateAttemptRef = useRef<IdempotencyAttempt | null>(null);
+	const walletSentRef = useRef<{ key: string; quote: SubscriptionCreateQuoteView } | null>(null);
 	const directCreateAttemptRef = useRef<IdempotencyAttempt | null>(null);
 	const agentNameEditedRef = useRef(false);
 	const [runtime, setRuntime] = useState(DEFAULT_DEPLOY_RUNTIME);
 	const [agentName, setAgentName] = useState(() => runtimeDisplayName(DEFAULT_DEPLOY_RUNTIME));
-	const [compute, setCompute] = useState<Compute>("basic");
+	// The tier the owner picked; until then the form shows the first one the catalog sells.
+	const [chosenTier, setChosenTier] = useState<ComputePlanSlug | null>(null);
 	const [language, setLanguage] = useState("");
 	const [timezone, setTimezone] = useState("");
 	const [personaDefaults, setPersonaDefaults] = useState({ language: "", timezone: "" });
@@ -515,12 +525,19 @@ export function DeployWizard() {
 		return mergeTimezoneOptions(timezoneOptions, timezone ? [timezone] : []);
 	}, [timezone, timezoneOptions]);
 
-	const basicPlan = resolveBasicPlan(plans.data);
-	const perfPlan = resolvePerformancePlan(plans.data);
-	const basicOfferSelection = useMemo(
-		() => (basicPlan ? selectExplicitOfferForTerm(basicPlan, term) : null),
-		[basicPlan, term],
-	);
+	const tierChoices = offeredTiers(plans.data).flatMap((slug) => {
+		const plan = resolvePlan(plans.data, slug);
+		if (!plan) return [];
+		const offers = tierOffers(plan);
+		const selection = offers.length ? selectOfferForTerm(plan, term) : null;
+		return [{ slug, plan, offers, selection }];
+	});
+	const defaultChoice = tierChoices[0];
+	const defaultTier = defaultChoice?.slug ?? COMPUTE_BASIC_SLUG;
+	// Only an owner who has not chosen gets the first tier sold. A chosen one is never replaced.
+	const compute = chosenTier ?? defaultTier;
+	const chosenChoice = tierChoices.find((choice) => choice.slug === compute);
+	const goneTier = withdrawnTier(plans.data, chosenTier);
 	const nextDefaultSource = settleDefaultSubscriptionSource(settledDefaultSource, {
 		includedAvailable: includedBasicAvailable,
 		reusableSubscriptions: reusableSubscriptions.isFetching
@@ -541,44 +558,16 @@ export function DeployWizard() {
 	const subscriptionSource = selectedSubscriptionSource
 		? currentSubscriptionSource(selectedSubscriptionSource)
 		: defaultSubscriptionSource;
-	const perfOfferSelection = useMemo(
-		() => (perfPlan ? selectOfferForTerm(perfPlan, term) : null),
-		[perfPlan, term],
-	);
-	const perfOffer = perfOfferSelection?.offer ?? null;
-	const basicOffer = basicOfferSelection?.offer ?? null;
-	const basicBillingTermMonths = basicOfferSelection?.billingTermMonths ?? term;
-	const perfBillingTermMonths = perfOfferSelection?.billingTermMonths ?? term;
-	const basicOffers = basicPlan ? explicitPlanOffers(basicPlan) : [];
-	const perfOffers = perfPlan ? planOffers(perfPlan) : [];
-	const basicPricePresentation = basicOffer
-		? computePricePresentation(basicOffer, basicOffers)
-		: null;
-	const perfPricePresentation = perfOffer ? computePricePresentation(perfOffer, perfOffers) : null;
 	const paidSelection: PaidDeploySelection | null =
-		subscriptionSource?.mode === "new" &&
-		compute === "performance" &&
-		perfPlan &&
-		perfOfferSelection
+		subscriptionSource?.mode === "new" && chosenChoice?.selection
 			? {
-					billingTermMonths: perfOfferSelection.billingTermMonths,
-					computePlanSlug: COMPUTE_PERFORMANCE_SLUG,
-					offer: perfOfferSelection.offer,
-					plan: perfPlan,
-					tierLabel: agentSurfaceCopy.performance,
+					billingTermMonths: chosenChoice.selection.billingTermMonths,
+					computePlanSlug: chosenChoice.slug,
+					offer: chosenChoice.selection.offer,
+					plan: chosenChoice.plan,
+					tierLabel: COMPUTE_TIERS[chosenChoice.slug].label,
 				}
-			: subscriptionSource?.mode === "new" &&
-					compute === "basic" &&
-					basicPlan &&
-					basicOfferSelection
-				? {
-						billingTermMonths: basicOfferSelection.billingTermMonths,
-						computePlanSlug: COMPUTE_BASIC_SLUG,
-						offer: basicOfferSelection.offer,
-						plan: basicPlan,
-						tierLabel: "Basic",
-					}
-				: null;
+			: null;
 	const selectedCardTrial = paidSelection
 		? cardTrialPricePresentation(
 				`${formatCents(paidSelection.offer.price_cents)}${billingTermSuffix(paidSelection.billingTermMonths)}`,
@@ -702,10 +691,7 @@ export function DeployWizard() {
 		(Boolean(managedModelCatalog.error) || managedModelCatalogResolved);
 	const managedModelsLoading =
 		managedProviderSelected && managedModels.length === 0 && !managedModelsNeedRetry;
-	const computePlanReady =
-		compute === "performance"
-			? !!perfPlan && !!perfOfferSelection
-			: !!basicPlan && !!basicOfferSelection;
+	const computePlanReady = !!chosenChoice?.selection;
 	const trimmedAgentName = agentName.trim();
 	const nameLimitReached = agentName.length >= DEPLOY_AGENT_NAME_MAX_LENGTH;
 	const showNameCount = agentName.length >= DEPLOY_AGENT_NAME_MAX_LENGTH - 10;
@@ -736,10 +722,10 @@ export function DeployWizard() {
 		if (subscriptionSource.mode === "included") {
 			if (includedBasicAvailable === undefined) {
 				return blockingIncludedBasicError
-					? "Retry the included Basic availability check above."
-					: "Checking included Basic availability.";
+					? "Retry the included Sandbox availability check above."
+					: "Checking included Sandbox availability.";
 			}
-			if (!includedBasicAvailable) return "Included Basic is unavailable.";
+			if (!includedBasicAvailable) return "Included Sandbox is unavailable.";
 		} else {
 			if (reusableSubscriptions.isFetching) return "Checking reusable subscriptions.";
 			if (blockingReusableSubscriptionsError || reusableSubscriptionInventory === undefined) {
@@ -796,25 +782,11 @@ export function DeployWizard() {
 		);
 	}
 
+	const chosenTermMonths = chosenChoice?.selection?.billingTermMonths;
 	useEffect(() => {
-		if (
-			subscriptionSource?.mode !== "new" ||
-			compute !== "performance" ||
-			!plansResolved ||
-			perfPlan
-		) {
-			return;
-		}
-		setCompute("basic");
-	}, [compute, perfPlan, plansResolved, subscriptionSource?.mode]);
-
-	useEffect(() => {
-		const selectedOffer = compute === "performance" ? perfOfferSelection : basicOfferSelection;
-		if (!selectedOffer || term === selectedOffer.billingTermMonths) {
-			return;
-		}
-		setTerm(selectedOffer.billingTermMonths);
-	}, [basicOfferSelection, compute, perfOfferSelection, term]);
+		if (chosenTermMonths === undefined || term === chosenTermMonths) return;
+		setTerm(chosenTermMonths);
+	}, [chosenTermMonths, term]);
 
 	useEffect(() => {
 		if (subscriptionSource?.mode === "new" && paymentMethod === "wallet" && walletDisabledReason) {
@@ -827,9 +799,9 @@ export function DeployWizard() {
 		setSelectedSubscriptionSource({ mode: "new" });
 	}
 
-	function setComputeTier(next: Compute) {
+	function setComputeTier(next: ComputePlanSlug) {
 		choosePurchase();
-		setCompute(next);
+		setChosenTier(next);
 	}
 
 	function chooseTerm(next: number) {
@@ -933,6 +905,34 @@ export function DeployWizard() {
 		});
 	}
 
+	/** The catalog on screen is older than what the service charges: read it again and say so. */
+	function showPriceChanged() {
+		void queryClient.invalidateQueries({ queryKey: billingKeys.plans });
+		toast.error(billingCopy.priceChangedTitle, {
+			description: billingCopy.priceChangedDescription,
+		});
+	}
+
+	function handleCheckoutPriceChanged(requestKey: string) {
+		setCheckoutSession(null);
+		clearCheckoutAttempt(requestKey);
+		showPriceChanged();
+	}
+
+	/** The wallet's quote as it is now, or null when it is not what the owner was shown. */
+	async function confirmedWalletQuote(): Promise<SubscriptionCreateQuoteView | null> {
+		const { data: fresh, error } = await subscriptionCreateQuote.refetch();
+		if (error || !fresh) {
+			toast.error("Couldn't refresh wallet quote", { description: normalizeBillingError(error) });
+			return null;
+		}
+		if (!sameWalletCharge(lastSuccessfulSubscriptionQuote, fresh)) {
+			showPriceChanged();
+			return null;
+		}
+		return walletDebitShortfallUsd(fresh.walletDebit) === null ? fresh : null;
+	}
+
 	async function handleReusableSubscriptionUnavailable(
 		error: unknown,
 		firstSend: boolean,
@@ -1028,6 +1028,8 @@ export function DeployWizard() {
 				const cardCheckoutUiMode = checkoutUiModeForPublishableKey(env.VITE_STRIPE_PUBLISHABLE_KEY);
 				const target = { kind: "new_deployment", deployConfig } as const;
 				if (paymentMethod === "wallet") {
+					const confirmedQuote = await confirmedWalletQuote();
+					if (!confirmedQuote || !stillOpen()) return;
 					const fingerprint = idempotencyFingerprint({
 						selection,
 						subscriptionSelection,
@@ -1043,6 +1045,10 @@ export function DeployWizard() {
 						},
 					);
 					walletCreateAttemptRef.current = attempt;
+					// The service takes a repeat for the same payment only while its body is the same too.
+					if (walletSentRef.current?.key !== attempt.key)
+						walletSentRef.current = { key: attempt.key, quote: confirmedQuote };
+					const sentQuote = walletSentRef.current.quote;
 					escrowRequestId = attempt.key;
 					forgetEscrowAttempt = () => {
 						forgetIdempotencyAttempt("subscription-wallet-deploy", fingerprint);
@@ -1062,7 +1068,7 @@ export function DeployWizard() {
 								target: sentTarget,
 								uiMode: CHECKOUT_ELEMENTS_UI_MODE,
 								idempotencyKey: attempt.key,
-								quote: lastSuccessfulSubscriptionQuote,
+								quote: sentQuote,
 							})
 							.catch((error: unknown) => {
 								if (isIdempotencyKeyReusedError(error)) {
@@ -1084,10 +1090,13 @@ export function DeployWizard() {
 					await acceptDeployment(outcome.target);
 					return;
 				}
+				// The service replays a key's first session, which bills the price of its day. So the price
+				// is part of a card attempt. Not of a wallet's: there a new key could debit twice.
 				const checkoutFingerprint = idempotencyFingerprint({
 					selection,
 					subscriptionSelection,
 					target,
+					priceCents: paidSelection.offer.price_cents,
 				});
 				checkoutAttemptRef.current = idempotencyAttemptFor(
 					checkoutAttemptRef.current,
@@ -1115,7 +1124,7 @@ export function DeployWizard() {
 						target: sentTarget,
 						uiMode: cardCheckoutUiMode,
 						idempotencyKey: attempt.key,
-						quote: lastSuccessfulSubscriptionQuote,
+						quote: null,
 					});
 				const start = () =>
 					execute(firstAttempt).catch((error: unknown) => {
@@ -1151,11 +1160,15 @@ export function DeployWizard() {
 						cardlessTrial:
 							Boolean(result.trial_period_days) && trialOffer.data?.cardless_trial === true,
 						clientSecret,
+						offer: {
+							priceCents: paidSelection.offer.price_cents,
+							billingTermMonths: paidSelection.billingTermMonths,
+						},
 						requestKey: checkoutAttemptRef.current.key,
 						summary: computeCheckoutSummary({
 							offer: paidSelection.offer,
+							planSlug: paidSelection.computePlanSlug,
 							termMonths: paidSelection.billingTermMonths,
-							tierLabel: paidSelection.tierLabel,
 							trialDays: result.trial_period_days ?? null,
 						}),
 						tierLabel: paidSelection.tierLabel,
@@ -1225,6 +1238,10 @@ export function DeployWizard() {
 				(await handleReusableSubscriptionUnavailable(e, firstSend))
 			) {
 				return;
+			}
+			if (subscriptionSource.mode === "new") {
+				// The refusal may be about a catalog older than the service's.
+				void queryClient.invalidateQueries({ queryKey: billingKeys.plans });
 			}
 			if (subscriptionSource.mode === "new" && paymentMethod === "wallet") {
 				void subscriptionCreateQuote.refetch();
@@ -1297,36 +1314,30 @@ export function DeployWizard() {
 		paymentMethod === "wallet" &&
 		(walletQuoteState !== "ready" || walletInsufficient);
 	const visibleSubmitBlockingReason = amountExplainsBlocking ? null : submitBlockingReason;
-	const selectedComputeLabel = selectedReusableSubscription
-		? selectedReusableSubscription.plan_slug === COMPUTE_PERFORMANCE_SLUG
-			? agentSurfaceCopy.performance
-			: "Basic"
-		: subscriptionSource?.mode === "included"
-			? "Basic"
-			: compute === "performance"
-				? agentSurfaceCopy.performance
-				: "Basic";
+	const selectedComputeLabel = computeTierLabel(
+		selectedReusableSubscription
+			? selectedReusableSubscription.plan_slug
+			: subscriptionSource?.mode === "included"
+				? COMPUTE_BASIC_SLUG
+				: compute,
+	);
 	const summaryLine = deployConfigurationSummary(runtimeSummary, aiSummary, selectedComputeLabel);
 
-	const plansLoadError =
-		(shouldBlockQueryError(plans.error, plans.data) ? plans.error : null) ??
-		(plansResolved && !basicPlan && !perfPlan
-			? new Error("The billing service returned no compute plans. Try loading plans again.")
-			: null);
+	const plansLoadError = shouldBlockQueryError(plans.error, plans.data) ? plans.error : null;
+	// The catalog answered and sells no tier: said as such, not as a failed load.
+	const catalogEmpty = !plansLoadError && plansResolved && tierChoices.length === 0;
 
 	const defaultPrimaryModel =
 		DEFAULT_DEPLOY_PRIMARY_MODEL ||
 		firstModelForProvider(DEFAULT_DEPLOY_PRIMARY_PROVIDER_CHOICE, providerList, managedModels);
-	const defaultBillingTerm = basicPlan
-		? (selectExplicitOfferForTerm(basicPlan, 1)?.billingTermMonths ?? 1)
+	const defaultBillingTerm = defaultChoice?.offers.length
+		? selectOfferForTerm(defaultChoice.plan, 1).billingTermMonths
 		: 1;
-	const effectiveBillingTerm =
-		(compute === "performance" ? perfOfferSelection : basicOfferSelection)?.billingTermMonths ??
-		term;
+	const effectiveBillingTerm = chosenTermMonths ?? term;
 	const deployBaseline: DeployWizardDirtyState = {
 		runtime: DEFAULT_DEPLOY_RUNTIME,
 		agentName: runtimeDisplayName(DEFAULT_DEPLOY_RUNTIME),
-		compute: "basic",
+		compute: defaultTier,
 		language: personaDefaults.language,
 		timezone: personaDefaults.timezone,
 		term: defaultBillingTerm,
@@ -1595,7 +1606,7 @@ export function DeployWizard() {
 								normalizer={billingErrorNormalizer}
 								error={blockingIncludedBasicError}
 								onRetry={() => void includedBasic.refetch()}
-								title="Couldn't check included Basic availability"
+								title="Couldn't check included Sandbox availability"
 							/>
 						) : null}
 						{subscriptionSource?.mode === "new" && plansLoadError ? (
@@ -1610,102 +1621,81 @@ export function DeployWizard() {
 								<Spinner className={deployWizardClasses.actionIcon} /> Loading compute plans…
 							</p>
 						) : null}
-						{subscriptionSource?.mode === "new" &&
-						paidSelection &&
-						(compute === "performance" ? perfOffers : basicOffers).length > 1 ? (
+						{paidSelection && chosenChoice && chosenChoice.offers.length > 1 ? (
 							<div className={deployWizardClasses.billingTerm}>
 								<span className={deployWizardClasses.fieldLabel}>{deployFormCopy.billingTerm}</span>
 								<TermSwitcher
-									offers={compute === "performance" ? perfOffers : basicOffers}
-									value={compute === "performance" ? perfBillingTermMonths : basicBillingTermMonths}
+									offers={chosenChoice.offers}
+									value={paidSelection.billingTermMonths}
 									onChange={chooseTerm}
 								/>
 							</div>
 						) : null}
-						{subscriptionSource?.mode === "new" && !plansLoadError && !plans.isLoading ? (
+						{subscriptionSource?.mode === "new" && catalogEmpty ? (
+							<EmptyState
+								variant="inset"
+								title={noComputePlansCopy.title}
+								description={noComputePlansCopy.description}
+								action={
+									<Button
+										type="button"
+										variant="outline"
+										size="sm"
+										disabled={plans.isFetching}
+										onClick={() => void plans.refetch()}
+									>
+										{noComputePlansCopy.reload}
+									</Button>
+								}
+							/>
+						) : null}
+						{subscriptionSource?.mode === "new" &&
+						!plansLoadError &&
+						!plans.isLoading &&
+						!catalogEmpty ? (
 							<>
-								<div className={ENTITY_CHOICE_GRID_CLASS}>
-									<EntityChoiceCard
-										selected={compute === "basic"}
-										onClick={
-											basicPlan && basicOfferSelection ? () => setComputeTier("basic") : undefined
-										}
-										icon={
-											<IconChip size="sm" tint="bg-identity-3-bg text-identity-3-fg">
-												<Cpu />
-											</IconChip>
-										}
-										title="Basic"
-										description={
-											basicPlan ? (
-												<ComputeResources
-													testId="basic-ram-resource"
-													vcpu={basicPlan.vcpu}
-													ramGb={basicPlan.ram_gb}
-													diskGb={basicPlan.disk_size}
-												/>
-											) : (
-												<span className={deployWizardClasses.specs}>Basic plan unavailable</span>
-											)
-										}
-										detailsPlacement="trailing"
-										details={
-											basicPricePresentation ? (
-												<ComputePriceBlock
-													testId="basic-compute-price"
-													presentation={basicPricePresentation}
-												/>
-											) : null
-										}
-										badge={
-											basicPricePresentation ? null : <Badge>{agentSurfaceCopy.unavailable}</Badge>
-										}
-										disabled={!basicPlan || !basicOfferSelection}
-										className={deployWizardClasses.computeChoice}
-									/>
-									<EntityChoiceCard
-										selected={compute === "performance"}
-										onClick={
-											perfPlan && perfOfferSelection
-												? () => setComputeTier("performance")
-												: undefined
-										}
-										icon={
-											<IconChip size="sm" tint={deployWizardClasses.performanceTint}>
-												<Zap />
-											</IconChip>
-										}
-										title={agentSurfaceCopy.performance}
-										description={
-											perfPlan ? (
-												<ComputeResources
-													testId="performance-ram-resource"
-													vcpu={perfPlan.vcpu}
-													ramGb={perfPlan.ram_gb}
-													diskGb={perfPlan.disk_size}
-												/>
-											) : (
-												<span className={deployWizardClasses.specs}>
-													Performance plan unavailable
-												</span>
-											)
-										}
-										detailsPlacement="trailing"
-										details={
-											perfPricePresentation ? (
-												<ComputePriceBlock
-													testId="performance-compute-price"
-													presentation={perfPricePresentation}
-												/>
-											) : null
-										}
-										badge={
-											perfPricePresentation ? null : <Badge>{agentSurfaceCopy.unavailable}</Badge>
-										}
-										disabled={!perfPlan || !perfOfferSelection}
-										className={deployWizardClasses.computeChoice}
-									/>
+								<div className={deployWizardClasses.computeTierGrid}>
+									{tierChoices.map(({ slug, plan, offers, selection }) => {
+										const TierIcon = COMPUTE_TIER_ICONS[slug];
+										const price = selection
+											? computePricePresentation(selection.offer, offers)
+											: null;
+										return (
+											<EntityChoiceCard
+												key={slug}
+												selected={compute === slug}
+												onClick={() => setComputeTier(slug)}
+												icon={
+													<IconChip size="sm" tint={COMPUTE_TIERS[slug].tint}>
+														<TierIcon />
+													</IconChip>
+												}
+												title={COMPUTE_TIERS[slug].label}
+												description={
+													<ComputeResources
+														testId={`compute-${slug}-resource`}
+														vcpu={plan.vcpu}
+														ramGb={plan.ram_gb}
+														diskGb={plan.disk_size}
+													/>
+												}
+												detailsPlacement="trailing"
+												details={
+													price ? (
+														<ComputePriceBlock
+															testId={`compute-${slug}-price`}
+															presentation={price}
+														/>
+													) : null
+												}
+												badge={price ? null : <Badge>{agentSurfaceCopy.unavailable}</Badge>}
+												disabled={!selection}
+												className={deployWizardClasses.computeChoice}
+											/>
+										);
+									})}
 								</div>
+								<p className={deployWizardClasses.tierIsFixed}>{deployFormCopy.tierIsFixed}</p>
 								{paidSelection ? (
 									<div className={deployWizardClasses.paymentMethods}>
 										<div className={deployWizardClasses.fieldTitle}>
@@ -1749,20 +1739,19 @@ export function DeployWizard() {
 										</div>
 									</div>
 								) : null}
-								{compute === "basic" && basicPlan && !basicOfferSelection ? (
+								{goneTier ? (
 									<p className={deployWizardClasses.error} role="alert">
-										Paid Basic checkout isn’t available. Retry plans or choose Performance.
+										{deployFormCopy.tierWithdrawn(COMPUTE_TIERS[goneTier].label)}
+									</p>
+								) : null}
+								{chosenChoice && !chosenChoice.selection ? (
+									<p className={deployWizardClasses.error} role="alert">
+										{compute === COMPUTE_BASIC_SLUG
+											? `Paid ${COMPUTE_TIERS[compute].label} checkout isn’t available. Retry plans or choose ${COMPUTE_TIERS[INCLUDED_PLAN_UPGRADE_SLUG].label}.`
+											: `${COMPUTE_TIERS[compute].label} pricing isn’t available. Retry plans before deploying.`}
 									</p>
 								) : null}
 							</>
-						) : null}
-						{subscriptionSource?.mode === "new" &&
-						compute === "performance" &&
-						perfPlan &&
-						!perfOfferSelection ? (
-							<p className={deployWizardClasses.error} role="alert">
-								Performance pricing isn’t available. Retry plans before deploying.
-							</p>
 						) : null}
 					</div>
 				</SettingsSection>
@@ -1993,6 +1982,7 @@ export function DeployWizard() {
 						? "Review your free trial. No card required."
 						: "Enter payment details without leaving this page. Redirect-based payment methods return here after confirmation."
 				}
+				offer={checkoutSession?.offer ?? null}
 				summary={checkoutSession?.summary ?? null}
 				onComplete={() => {
 					if (checkoutSession) {
@@ -2001,6 +1991,9 @@ export function DeployWizard() {
 				}}
 				onExpired={() => {
 					if (checkoutSession) handleCheckoutExpired(checkoutSession.requestKey);
+				}}
+				onPriceChanged={() => {
+					if (checkoutSession) handleCheckoutPriceChanged(checkoutSession.requestKey);
 				}}
 			/>
 		</div>

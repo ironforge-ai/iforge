@@ -18,7 +18,7 @@ const HYDRATION_ERROR = /Hydration failed|Minified React error #418/;
 // hydration past the expect timeout and hides the race (0/20 detected at 4x).
 for (const { label, path, ready } of [
 	{ label: "overview", path: "", ready: "Compute" },
-	{ label: "settings", path: "/settings", ready: "Basic plan" },
+	{ label: "settings", path: "/settings", ready: "Sandbox plan" },
 ]) {
 	test(`hosted agent ${label} cold load hydrates without a mismatch`, async ({ page }) => {
 		const errors = collectBrowserErrors(page);

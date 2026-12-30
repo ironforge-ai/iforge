@@ -1,5 +1,6 @@
 "use client";
 
+import { billingCopy } from "@iforge/shared/view";
 import {
 	CheckoutElementsProvider,
 	ExpressCheckoutElement,
@@ -39,6 +40,8 @@ import type { CheckoutSessionClientSecret } from "@/hosted/billing/stripe-client
 import { useCurrentUser } from "@/lib/auth-client"; // iforge (06.3 UAT)
 import { env } from "@/lib/env";
 import {
+	type CheckoutOffer,
+	checkoutBillsOffer,
 	checkoutEmailToApply, // iforge (06.3 UAT)
 	checkoutEmailToSubmit, // iforge (06.3 WR-04)
 	completedCheckoutPaymentStatus,
@@ -61,6 +64,10 @@ type StripeCheckoutDialogProps = {
 	onComplete: (paymentStatus: StripeCheckoutPaymentStatus) => void;
 	onExpired: () => void;
 	onOpenChange: (open: boolean) => void;
+	/** The session bills another price than `offer`: it was closed before it could be paid. */
+	onPriceChanged?: () => void;
+	/** The offer the owner chose. Without one, as for a top-up, the session's price is not checked. */
+	offer?: CheckoutOffer | null;
 	open: boolean;
 	summary: StripeCheckoutSummary | null;
 	title: string;
@@ -72,7 +79,7 @@ type StripeCheckoutDialogProps = {
 type DialogState = "loading" | "ready" | "error";
 type RetainedCheckout = Pick<
 	StripeCheckoutDialogProps,
-	"cardlessTrial" | "clientSecret" | "description" | "summary" | "title"
+	"cardlessTrial" | "clientSecret" | "description" | "offer" | "summary" | "title"
 >;
 
 function CheckoutSummaryPanel({ summary }: { summary: StripeCheckoutSummary | null }) {
@@ -146,17 +153,21 @@ export function CheckoutEmailField({
 
 function CheckoutElementForm({
 	cardlessTrial,
+	offer,
 	submitLabel,
 	onComplete,
 	onExpired,
 	onLoadError,
+	onPriceChanged,
 	onSubmittingChange,
 }: {
 	cardlessTrial?: boolean;
+	offer: CheckoutOffer | null;
 	submitLabel: string;
 	onComplete: (paymentStatus: StripeCheckoutPaymentStatus) => void;
 	onExpired: () => void;
 	onLoadError: (message: string) => void;
+	onPriceChanged: () => void;
 	onSubmittingChange: (submitting: boolean) => void;
 }) {
 	const checkoutState = useCheckoutElements();
@@ -167,6 +178,7 @@ function CheckoutElementForm({
 	const settledRef = useRef(false);
 	const loadErrorMessage = checkoutState.type === "error" ? checkoutState.error.message : null;
 	const checkout = checkoutState.type === "success" ? checkoutState.checkout : null;
+	const priceChanged = checkout !== null && offer !== null && !checkoutBillsOffer(checkout, offer);
 	const settleOnce = useCallback(
 		(status: StripeCheckoutStatus): boolean => {
 			if (settledRef.current) return true;
@@ -198,8 +210,10 @@ function CheckoutElementForm({
 	}, [loadErrorMessage, onLoadError]);
 
 	useEffect(() => {
-		if (checkout) settleOnce(checkout.status);
-	}, [checkout, settleOnce]);
+		if (!checkout || settleOnce(checkout.status) || !priceChanged) return;
+		settledRef.current = true;
+		onPriceChanged();
+	}, [checkout, onPriceChanged, priceChanged, settleOnce]);
 
 	// iforge (06.3 UAT): a session created without customer_email keeps canConfirm false until
 	// its own email is set (Link's optional email does not count), so Subscribe never enabled.
@@ -233,7 +247,8 @@ function CheckoutElementForm({
 			.finally(() => setApplyingEmail(false));
 	}, [checkout, accountEmail]);
 
-	if (checkoutState.type === "loading") {
+	// A session at another price is on its way out and never shows anything to pay with.
+	if (checkoutState.type === "loading" || priceChanged) {
 		return (
 			<div
 				data-hosted="true"
@@ -371,6 +386,15 @@ function CheckoutElementForm({
 					Stripe responds.
 				</p>
 			) : null}
+			{offer ? (
+				<p
+					data-testid="checkout-due-now"
+					className="flex items-center justify-between gap-3 text-sm"
+				>
+					<span className="text-muted-foreground">{billingCopy.dueNow}</span>
+					<span className="font-medium tabular-nums">{readyCheckout.total.total.amount}</span>
+				</p>
+			) : null}
 			<div className="flex justify-end">
 				<Button
 					type="button"
@@ -401,6 +425,8 @@ export function StripeCheckoutDialog({
 	onComplete,
 	onExpired,
 	onOpenChange,
+	onPriceChanged,
+	offer = null,
 	open,
 	summary,
 	title,
@@ -416,13 +442,14 @@ export function StripeCheckoutDialog({
 		cardlessTrial,
 		clientSecret,
 		description,
+		offer,
 		summary,
 		title,
 	} satisfies RetainedCheckout;
 	const exit = useDialogExitLifecycle<RetainedCheckout>({
 		open,
 		value: checkout,
-		emptyValue: { clientSecret: null, description: "", summary: null, title: "" },
+		emptyValue: { clientSecret: null, description: "", offer: null, summary: null, title: "" },
 	});
 	const appearance = useStripeAppearance(open);
 
@@ -440,6 +467,11 @@ export function StripeCheckoutDialog({
 		exit.beginClose();
 		onExpired();
 	}, [exit.beginClose, onExpired]);
+
+	const leaveChangedPrice = useCallback(() => {
+		exit.beginClose();
+		onPriceChanged?.();
+	}, [exit.beginClose, onPriceChanged]);
 
 	const handleProviderLoadError = useCallback(() => {
 		setState("error");
@@ -484,6 +516,8 @@ export function StripeCheckoutDialog({
 		if (!renderedClientSecret) return null;
 		return {
 			clientSecret: renderedClientSecret,
+			// Prices are in dollars, and the check of the offer refuses any other currency.
+			adaptivePricing: { allowed: false },
 			elementsOptions: {
 				appearance,
 				loader: "auto",
@@ -533,10 +567,12 @@ export function StripeCheckoutDialog({
 					>
 						<CheckoutElementForm
 							cardlessTrial={renderedCheckout.cardlessTrial}
+							offer={renderedCheckout.offer ?? null}
 							submitLabel={submitLabel}
 							onComplete={completeCheckout}
 							onExpired={expireCheckout}
 							onLoadError={handleProviderLoadError}
+							onPriceChanged={leaveChangedPrice}
 							onSubmittingChange={(submitting) => {
 								setCheckoutSubmitting(submitting);
 								onSubmittingChange?.(submitting);

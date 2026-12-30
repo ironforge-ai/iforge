@@ -21,6 +21,12 @@ export const BILLING_ERROR_CODE_COPY: Readonly<Record<string, string>> = {
 		"We couldn't confirm your previous checkout. Contact support before starting another payment.",
 	checkout_target_reserved:
 		"A checkout is already open for this agent. Continue with the same subscription choice.",
+	// iforge (08.2 D-06): the host cannot change tier; billing refuses before money moves.
+	resize_unavailable_on_host:
+		"An agent can't move to another tier. Delete it and deploy a new one on the tier you want.",
+	// iforge (08.2 D-05): a wallet subscription at an earlier price cannot switch to a card.
+	plan_price_changed:
+		"This plan's price has changed since you subscribed, so it can't be moved to a card. It stays on your wallet at the price you have.",
 };
 
 /** Error panel titles on the Wallet and Compute pages. */

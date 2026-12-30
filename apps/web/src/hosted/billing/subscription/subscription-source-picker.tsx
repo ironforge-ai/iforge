@@ -1,15 +1,18 @@
 import { subscriptionSourcePickerClasses as styles } from "@iforge/shared/ui";
 import {
+	COMPUTE_TIERS,
 	subscriptionSourceCopy as copy,
+	isComputePlanSlug,
 	reusableSubscriptionChoiceView,
 } from "@iforge/shared/view";
-import { Cpu, CreditCard, Plus, Smartphone, WalletCards, Zap } from "lucide-react";
+import { Cpu, CreditCard, Plus, Smartphone, WalletCards } from "lucide-react";
 import { ApiErrorPanel } from "@/components/api-error-panel";
 import { EntityChoiceCard } from "@/components/entity-card";
 import { IconChip } from "@/components/icon-chip";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { COMPUTE_TIER_ICONS } from "@/hosted/billing/components/compute-tier-icons";
 import type { ReusableSubscription } from "@/hosted/billing/contracts";
 import { billingErrorNormalizer } from "@/hosted/billing/errors";
 import {
@@ -127,6 +130,9 @@ function ExistingSubscriptionChoice({
 	subscription: ReusableSubscription;
 }) {
 	const view = reusableSubscriptionChoiceView(subscription);
+	// A slug the table does not know gets no tier's glyph or tint.
+	const tier = isComputePlanSlug(subscription.plan_slug) ? subscription.plan_slug : null;
+	const TierIcon = tier ? COMPUTE_TIER_ICONS[tier] : Cpu;
 	const disabled = formDisabled || !ready;
 	const description =
 		ready || !isWebSelectableSubscription(subscription)
@@ -148,13 +154,9 @@ function ExistingSubscriptionChoice({
 			icon={
 				<IconChip
 					size="sm"
-					tint={
-						subscription.plan_slug === "compute_performance"
-							? "bg-identity-8-bg text-identity-8-fg"
-							: "bg-identity-3-bg text-identity-3-fg"
-					}
+					tint={tier ? COMPUTE_TIERS[tier].tint : "bg-muted text-muted-foreground"}
 				>
-					{subscription.plan_slug === "compute_performance" ? <Zap /> : <Cpu />}
+					<TierIcon />
 				</IconChip>
 			}
 			title={view.title}

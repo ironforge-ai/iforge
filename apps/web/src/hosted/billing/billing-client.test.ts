@@ -1318,6 +1318,7 @@ describe("compute plan changes", () => {
 			changeKind: "immediate_upgrade",
 			billingEffect: "immediate_proration",
 			fundingSource: "wallet",
+			keepsPlan: false,
 		});
 		expect(acceptedOperations).toEqual(["operations/plan-change-1"]);
 		expect(requests.map((request) => request.method)).toEqual(["POST", "GET", "GET"]);
@@ -1367,6 +1368,7 @@ describe("compute plan changes", () => {
 			changeKind: "immediate_upgrade",
 			billingEffect: "immediate_proration",
 			fundingSource: "wallet",
+			keepsPlan: false,
 		});
 		expect(requests.map((request) => request.method)).toEqual(["GET"]);
 	});
@@ -1423,6 +1425,7 @@ describe("compute plan changes", () => {
 			changeKind: "funding_source_switch",
 			billingEffect: "future_renewals",
 			fundingSource: "stripe",
+			keepsPlan: true,
 		});
 
 		const failed = planChangeOperation("failed", {

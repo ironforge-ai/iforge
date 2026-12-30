@@ -1,4 +1,4 @@
-import type { StripeCheckoutStatus } from "@stripe/stripe-js";
+import type { StripeCheckoutSession, StripeCheckoutStatus } from "@stripe/stripe-js";
 import type { CheckoutOperationResult } from "@/hosted/billing/billing-client";
 import { isCardPaymentsConfigured } from "@/hosted/billing/card-payments-config"; // iforge (06.3 WR-04)
 
@@ -16,6 +16,29 @@ export function completedCheckoutPaymentStatus(
 	status: StripeCheckoutStatus,
 ): StripeCheckoutPaymentStatus | null {
 	return status.type === "complete" ? status.paymentStatus : null;
+}
+
+/** The offer a checkout was started for, as the owner read it. */
+export type CheckoutOffer = { priceCents: number; billingTermMonths: number };
+
+const INTERVAL_MONTHS: Record<string, number | undefined> = { month: 1, year: 12 };
+
+/**
+ * Whether the session bills the offer the owner read. The catalog on screen can be older than the
+ * session, and a replayed session older than the catalog; the session alone decides the charge.
+ */
+export function checkoutBillsOffer(
+	session: Pick<StripeCheckoutSession, "currency" | "lineItems">,
+	offer: CheckoutOffer,
+): boolean {
+	const [item, ...others] = session.lineItems;
+	if (!item?.recurring || item.quantity !== 1 || others.length > 0) return false;
+	const months = (INTERVAL_MONTHS[item.recurring.interval] ?? 0) * item.recurring.intervalCount;
+	return (
+		session.currency.toLowerCase() === "usd" &&
+		item.unitAmount.minorUnitsAmount === offer.priceCents &&
+		months === offer.billingTermMonths
+	);
 }
 
 export function checkoutUiModeForPublishableKey(

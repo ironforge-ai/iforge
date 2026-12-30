@@ -35,6 +35,7 @@ declare global {
 	interface Window {
 		__chatwootToggles?: (string | undefined)[];
 		__chatwootCalls?: [method: string, argument: unknown][];
+		__stripeAdaptivePricing?: { allowed?: boolean };
 		__stripeCheckoutClientSecrets?: string[];
 		__stripeCheckoutLoadCalls?: number;
 		__stripeConfirmCalls?: number;
@@ -341,6 +342,31 @@ export const performancePlan = {
 	],
 };
 
+export const powerPlan = {
+	slug: "compute_power",
+	name: "Compute Power",
+	price_cents: 4_000,
+	signup_grant_usd: "5",
+	vcpu: 8,
+	ram_gb: 16,
+	disk_size: 80,
+	instance_type: "tdx.xlarge",
+	offers: [
+		{
+			billing_term_months: 1,
+			price_cents: 4_000,
+			effective_monthly_price_cents: 4_000,
+			discount_percent: 0,
+		},
+		{
+			billing_term_months: 12,
+			price_cents: 40_000,
+			effective_monthly_price_cents: 3_333,
+			discount_percent: 17,
+		},
+	],
+};
+
 export const includedBasicDeployment: DeploymentMutationFixture = {
 	id: "hdep_included",
 	user_id: "usr_browser",
@@ -529,7 +555,7 @@ export const terminalFallbackDeployment: DeploymentMutationFixture = {
 	},
 };
 
-function walletSubscriptionQuote({
+export function walletSubscriptionQuote({
 	planSlug,
 	billingTermMonths,
 	termPriceCents,
@@ -537,7 +563,7 @@ function walletSubscriptionQuote({
 	balanceBeforeUsd,
 	balanceAfterUsd,
 }: {
-	planSlug: "compute_basic" | "compute_performance";
+	planSlug: string;
 	billingTermMonths: 1 | 12;
 	termPriceCents: number;
 	debitAmountUsd: string;
@@ -941,72 +967,98 @@ export async function fulfillJson(route: Route, body: unknown, status = 200) {
 	await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
 }
 
-export async function stubCompletedStripeCheckout(page: Page, cardlessTrial = false) {
-	await page.addInitScript((cardlessTrial) => {
-		const mockStripe = Object.assign(
-			() => {
-				const session = {
-					canConfirm: !cardlessTrial,
-					recurring: cardlessTrial ? { trial: { trialPeriodDays: 7 } } : null,
-					status: { type: "open" },
-					total: {
-						total: cardlessTrial
-							? { amount: "$0.00", minorUnitsAmount: 0 }
-							: { amount: "$5.00", minorUnitsAmount: 500 },
-					},
-				};
-				const actions = {
-					getSession: () => session,
-					confirm: async () => ({
-						type: "success",
-						session: { status: { type: "complete", paymentStatus: "paid" } },
-					}),
-				};
-				return {
-					elements: () => ({}),
-					createToken: async () => ({}),
-					createPaymentMethod: async () => ({}),
-					confirmCardPayment: async () => ({}),
-					_registerWrapper: () => undefined,
-					initCheckoutElementsSdk: () => ({
-						loadActions: async () => ({ type: "success", actions }),
-						on: (event: string, listener: (value: typeof session) => void) => {
-							if (cardlessTrial && event === "change") {
-								window.addEventListener(
-									"stripe-checkout-ready",
-									() => {
-										session.canConfirm = true;
-										listener({ ...session });
-									},
-									{ once: true },
-								);
-							}
-						},
-						changeAppearance: () => undefined,
-						loadFonts: () => undefined,
-						createExpressCheckoutElement: () => ({
-							mount: () => undefined,
-							on: () => undefined,
-							off: () => undefined,
-							update: () => undefined,
-							destroy: () => undefined,
+/**
+ * Stripe's side of the card dialog. A session bills `monthlyCents[clientSecret]` a month, else
+ * what `basicPlan` costs.
+ */
+export async function stubCompletedStripeCheckout(
+	page: Page,
+	cardlessTrial = false,
+	monthlyCents: Record<string, number> = {},
+) {
+	await page.addInitScript(
+		({ cardlessTrial, monthlyCents, defaultCents }) => {
+			const mockStripe = Object.assign(
+				() => {
+					const money = (cents: number) => ({
+						amount: `$${(cents / 100).toFixed(2)}`,
+						minorUnitsAmount: cents,
+					});
+					const recurring = { interval: "month", intervalCount: 1 };
+					const session = {
+						canConfirm: !cardlessTrial,
+						currency: "usd",
+						lineItems: [{ quantity: 1, recurring, unitAmount: money(defaultCents) }],
+						recurring: { ...recurring, trial: cardlessTrial ? { trialPeriodDays: 7 } : null },
+						status: { type: "open" },
+						total: { total: money(cardlessTrial ? 0 : defaultCents) },
+					};
+					const actions = {
+						getSession: () => session,
+						confirm: async () => ({
+							type: "success",
+							session: { status: { type: "complete", paymentStatus: "paid" } },
 						}),
-						createPaymentElement: () => ({
-							mount: (node: HTMLElement) => {
-								node.textContent = "Mock secure payment form";
+					};
+					return {
+						elements: () => ({}),
+						createToken: async () => ({}),
+						createPaymentMethod: async () => ({}),
+						confirmCardPayment: async () => ({}),
+						_registerWrapper: () => undefined,
+						initCheckoutElementsSdk: ({
+							clientSecret,
+							adaptivePricing,
+						}: {
+							clientSecret: string;
+							adaptivePricing?: { allowed?: boolean };
+						}) => ({
+							loadActions: async () => {
+								window.__stripeAdaptivePricing = adaptivePricing;
+								const cents = monthlyCents[clientSecret] ?? defaultCents;
+								session.lineItems = [{ quantity: 1, recurring, unitAmount: money(cents) }];
+								session.total = { total: money(cardlessTrial ? 0 : cents) };
+								return { type: "success", actions };
 							},
-							on: () => undefined,
-							off: () => undefined,
-							update: () => undefined,
-							destroy: () => undefined,
+							on: (event: string, listener: (value: typeof session) => void) => {
+								if (cardlessTrial && event === "change") {
+									window.addEventListener(
+										"stripe-checkout-ready",
+										() => {
+											session.canConfirm = true;
+											listener({ ...session });
+										},
+										{ once: true },
+									);
+								}
+							},
+							changeAppearance: () => undefined,
+							loadFonts: () => undefined,
+							createExpressCheckoutElement: () => ({
+								mount: () => undefined,
+								on: () => undefined,
+								off: () => undefined,
+								update: () => undefined,
+								destroy: () => undefined,
+							}),
+							createPaymentElement: () => ({
+								mount: (node: HTMLElement) => {
+									node.textContent = "Mock secure payment form";
+								},
+								on: () => undefined,
+								off: () => undefined,
+								update: () => undefined,
+								destroy: () => undefined,
+							}),
 						}),
-					}),
-				};
-			},
-			{ version: "endive" },
-		);
-		Object.defineProperty(window, "Stripe", { configurable: true, value: mockStripe });
-	}, cardlessTrial);
+					};
+				},
+				{ version: "endive" },
+			);
+			Object.defineProperty(window, "Stripe", { configurable: true, value: mockStripe });
+		},
+		{ cardlessTrial, monthlyCents, defaultCents: basicPlan.price_cents },
+	);
 }
 
 export async function stubWalletStripeSetup(page: Page) {
@@ -1424,13 +1476,14 @@ export async function stubHostedApi(page: Page, options: HostedApiStubOptions = 
 			const requestBody = r.request().postData() ?? "";
 			options.subscriptionQuoteRequests?.push(requestBody);
 			const request = JSON.parse(requestBody) as {
-				plan_slug?: "compute_basic" | "compute_performance";
+				plan_slug?: string;
 				billing_term_months?: 1 | 12;
 			};
-			const planSlug =
-				request.plan_slug === "compute_performance" ? "compute_performance" : "compute_basic";
+			const plan =
+				[basicPlan, performancePlan, powerPlan].find(({ slug }) => slug === request.plan_slug) ??
+				basicPlan;
+			const planSlug = plan.slug;
 			const billingTermMonths = request.billing_term_months === 12 ? 12 : 1;
-			const plan = planSlug === "compute_performance" ? performancePlan : basicPlan;
 			const offer = plan.offers.find(
 				(candidate) => candidate.billing_term_months === billingTermMonths,
 			);
@@ -2266,7 +2319,7 @@ export async function _expectControlsDoNotOverlap(controls: Locator[], label: st
 export async function gotoHostedAgentSettings(
 	page: Page,
 	agentId: string,
-	tier: "Basic" | "Performance",
+	tier: string,
 	search = "",
 ) {
 	for (let attempt = 0; attempt < 2; attempt += 1) {

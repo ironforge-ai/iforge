@@ -75,7 +75,7 @@ describe("store management presentation", () => {
 				fallbackStatus: fallback,
 			});
 			expect(view.status.label).toBe(label);
-			expect(view.plan).toBe("Performance plan");
+			expect(view.plan).toBe("Builder plan");
 			expect(view.commercialFacts.map(({ value }) => value)).toEqual([
 				"Annual",
 				"App Store",
@@ -92,6 +92,21 @@ describe("store management presentation", () => {
 			}).commercialFacts[2]?.value,
 		).toBe(`Ends ${renewsAt}`);
 		expect(storeSubscriptionStatus(null, fallback)).toBe(fallback);
+	});
+
+	test.each([
+		["compute_basic", "Sandbox plan"],
+		["compute_performance", "Builder plan"],
+		["compute_power", "Power plan"],
+		["compute_unknown", "Compute plan"],
+	])("names the plan of a %s subscription card", (planSlug, plan) => {
+		const view = storeSubscriptionCardView({
+			planSlug,
+			billingTermMonths: 1,
+			management: appStoreManagement,
+			fallbackStatus: { label: "Active", tone: "success" },
+		});
+		expect(view.plan).toBe(plan);
 	});
 
 	test("names the billing store in Web notices and never links Test Store", () => {

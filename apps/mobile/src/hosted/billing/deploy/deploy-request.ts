@@ -26,6 +26,7 @@ import {
 	validateHostedDeployPersona,
 } from "@iforge/shared/api";
 import {
+	COMPUTE_TIER_SLUGS,
 	DEPLOY_SESSION_EXPIRED_RECOVERY,
 	type DeploySubmissionFailure,
 	deploySubmissionErrorCopy,
@@ -765,6 +766,18 @@ export function serverAllowsEntitledCreation(
 						availability.available_slots > 0) ||
 						options.reusable?.some((subscription) => subscription.plan_slug === plan.slug)))),
 	);
+}
+
+/** The quote a new subscription opens on: the draft's tier, else the first tier sold. */
+export function newSubscriptionSelection(
+	options: readonly HostedDeploySubscriptionSelection[],
+	planSlug: HostedDeployComputePlanSlug,
+): HostedDeploySubscriptionSelection | null {
+	const slug = [planSlug, ...COMPUTE_TIER_SLUGS].find((tier) =>
+		options.some((option) => option.planSlug === tier),
+	);
+	const own = options.filter((option) => option.planSlug === slug);
+	return own.find((option) => option.billingTermMonths === 1) ?? own[0] ?? null;
 }
 
 export function offeredQuoteSelections(

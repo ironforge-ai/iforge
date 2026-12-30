@@ -1,10 +1,12 @@
 import type {
 	ComputePlanChangeQuoteRequest,
 	ComputePlanChangeQuoteResponse,
+	ComputePlanChangeResult,
 } from "../api/plan-change";
-import { subtractDecimals } from "./billing-format";
+import { formatCents, subtractDecimals } from "./billing-format";
 import type { PlanChangeTarget } from "./compute-plan-availability";
-import { COMPUTE_BASIC_SLUG, COMPUTE_PERFORMANCE_SLUG } from "./compute-subscriptions";
+import { isComputePlanSlug, resolvePlan, tierOffers } from "./compute-subscriptions";
+import { formatShortDate } from "./format";
 
 type ComputePlanSlug = PlanChangeTarget["currentPlanSlug"];
 
@@ -73,9 +75,7 @@ export function defaultPlanChangeSelection(
 	currentPlanSlug: ComputePlanSlug,
 	currentBillingTermMonths: ComputePlanChangeQuoteRequest["target_billing_term_months"],
 	fundingSource: PlanChangeSelection["funding_source"],
-	initialPlanSlug: ComputePlanSlug = currentPlanSlug === COMPUTE_PERFORMANCE_SLUG
-		? COMPUTE_BASIC_SLUG
-		: COMPUTE_PERFORMANCE_SLUG,
+	initialPlanSlug: ComputePlanSlug = currentPlanSlug,
 ): PlanChangeSelection {
 	return {
 		target_plan_slug: initialPlanSlug,
@@ -285,9 +285,52 @@ export function planChangeDialogStep({
 	return "selection";
 }
 
-type QuoteKind = "funding_source_switch" | "immediate_upgrade" | "scheduled_downgrade";
+type QuotedChange = Pick<
+	ComputePlanChangeQuoteResponse,
+	"change_kind" | "current_plan_slug" | "target_plan_slug"
+>;
+type QuoteKind =
+	| "funding_source_switch"
+	| "immediate_upgrade"
+	| "scheduled_downgrade"
+	| "term_change";
 
-function quoteKind(quote: Pick<ComputePlanChangeQuoteResponse, "change_kind"> | null): QuoteKind {
+/**
+ * The same plan on another billing term. Billing names every change by its price a month alone, so
+ * a year of the same plan arrives as a `scheduled_downgrade`.
+ */
+function isTermChange(quote: QuotedChange): boolean {
+	return (
+		quote.change_kind !== "funding_source_switch" &&
+		quote.current_plan_slug === quote.target_plan_slug
+	);
+}
+
+/** A term change that charges nothing now and the new term's price when the current one ends. */
+export function isScheduledTermChange(quote: QuotedChange): boolean {
+	return isTermChange(quote) && quote.change_kind === "scheduled_downgrade";
+}
+
+/**
+ * What a scheduled term change will charge. The quote holds that price but does not name it, so
+ * read `plans` anew with the quote: billing takes both from the same price list.
+ */
+export function quotedTermPriceCents(
+	plans: Parameters<typeof resolvePlan>[0],
+	quote: ComputePlanChangeQuoteResponse,
+): number | null {
+	const slug = quote.target_plan_slug;
+	const plan = isComputePlanSlug(slug) ? resolvePlan(plans, slug) : undefined;
+	const offer = plan
+		? tierOffers(plan).find(
+				(candidate) => candidate.billing_term_months === quote.target_billing_term_months,
+			)
+		: undefined;
+	return offer?.price_cents ?? null;
+}
+
+function quoteKind(quote: QuotedChange | null): QuoteKind {
+	if (quote && isTermChange(quote)) return "term_change";
 	return quote?.change_kind === "funding_source_switch"
 		? "funding_source_switch"
 		: quote?.change_kind === "immediate_upgrade"
@@ -316,6 +359,9 @@ export const planChangeCopy = {
 	downgradeScheduledTitle: "Downgrade scheduled",
 	downgradeScheduledDescription: (date: string) =>
 		`Your current plan remains active until ${date}.`,
+	termChangeScheduledTitle: "Billing term change scheduled",
+	termChangeScheduledDescription: (date: string) => `Your current term runs until ${date}.`,
+	termChangedTitle: "Billing term changed",
 	paymentMethodUpdatedTitle: "Payment method updated",
 	paymentMethodUpdatedDescription: (fundingSource: PlanChangeSelection["funding_source"]) =>
 		fundingSource === "wallet"
@@ -351,23 +397,26 @@ export const planChangeCopy = {
 		`Your plan, billing term, price, and renewal date stay the same. This change does not ${
 			fundingSource === "wallet" ? "debit your wallet" : "charge your card"
 		} today.`,
-	quoteTitle: (quote: Pick<ComputePlanChangeQuoteResponse, "change_kind"> | null) =>
+	quoteTitle: (quote: QuotedChange | null) =>
 		({
 			funding_source_switch: "Confirm payment source change",
 			immediate_upgrade: "Confirm immediate upgrade",
 			scheduled_downgrade: "Schedule downgrade",
+			term_change: "Change billing term",
 		})[quoteKind(quote)],
-	confirmLabel: (quote: Pick<ComputePlanChangeQuoteResponse, "change_kind"> | null) =>
+	confirmLabel: (quote: QuotedChange | null) =>
 		({
 			funding_source_switch: "Update payment source",
 			immediate_upgrade: "Confirm upgrade",
 			scheduled_downgrade: "Schedule downgrade",
+			term_change: "Change billing term",
 		})[quoteKind(quote)],
-	busyLabel: (quote: Pick<ComputePlanChangeQuoteResponse, "change_kind"> | null) =>
+	busyLabel: (quote: QuotedChange | null) =>
 		({
 			funding_source_switch: "Updating payment source…",
 			immediate_upgrade: "Confirming plan change…",
 			scheduled_downgrade: "Scheduling downgrade…",
+			term_change: "Changing billing term…",
 		})[quoteKind(quote)],
 	pendingTitle: "Check subscription change status",
 	pendingDescription:
@@ -383,12 +432,20 @@ export const planChangeCopy = {
 	upgradeQuoteDescription:
 		"The quoted proration is charged now. The new plan applies after payment is confirmed.",
 	downgradeQuoteDescription: (date: string) => `The current plan remains active until ${date}.`,
+	termNowQuoteDescription:
+		"Your plan stays the same. The quoted amount is charged now, and the new term starts once the payment is confirmed.",
+	termLaterQuoteDescription: (date: string, price: string, billingTermMonths: number) =>
+		`Your plan stays the same. From ${date} you pay ${price} a ${billingTermMonths === 1 ? "month" : "year"}.`,
+	termLaterChargeDescription: (date: string, price: string) =>
+		`${price} is charged on ${date}, when your current term ends.`,
 	paymentSourceModeDescription:
 		"Choose a new payment source. Your plan and billing term stay the same; eligibility is verified before the change is applied.",
 	combinedSelectionDescription:
 		"Choose a compute plan, billing term, and payment source, then review the exact price and timing.",
 	planSelectionDescription:
 		"Choose a compute plan and billing term. Your payment source stays the same.",
+	// iforge (08.2 D-06): said beside the tier select, which stays for hosts that can resize.
+	tierIsFixed: "An agent can't move to another tier. You can change the billing term here.",
 	checkStatus: "Check status",
 	checkingStatus: "Checking status…",
 	noChargeTodayTitle: "No charge today",
@@ -412,3 +469,64 @@ export const planChangeCopy = {
 		`Listed recurring price ${price}${billingTermMonths === 1 ? "/month" : "/year"}`,
 	reviewChange: "Review change",
 } as const;
+
+/** The sentence under the title of a quoted change. */
+export function planChangeQuoteDescription(
+	quote: ComputePlanChangeQuoteResponse,
+	fundingSource: PlanChangeSelection["funding_source"],
+	termPriceCents: number | null,
+): string {
+	const date = formatShortDate(quote.effective_at);
+	if (isFundingSourceSwitchQuote(quote))
+		return planChangeCopy.fundingSwitchQuoteDescription(fundingSource);
+	if (quote.change_kind === "immediate_upgrade")
+		return isTermChange(quote)
+			? planChangeCopy.termNowQuoteDescription
+			: planChangeCopy.upgradeQuoteDescription;
+	return isScheduledTermChange(quote) && termPriceCents !== null
+		? planChangeCopy.termLaterQuoteDescription(
+				date,
+				formatCents(termPriceCents),
+				quote.target_billing_term_months,
+			)
+		: planChangeCopy.downgradeQuoteDescription(date);
+}
+
+/** Under "No charge today": what a change held for the period end does then. */
+export function planChangeScheduledDescription(
+	quote: ComputePlanChangeQuoteResponse,
+	termPriceCents: number | null,
+): string {
+	if (!isScheduledTermChange(quote)) return planChangeCopy.noChargeTodayDescription;
+	const date = formatShortDate(quote.effective_at);
+	return termPriceCents === null
+		? planChangeCopy.termChangeScheduledDescription(date)
+		: planChangeCopy.termLaterChargeDescription(date, formatCents(termPriceCents));
+}
+
+/** What a client says once a change was accepted and settled. */
+export function planChangeResultNotice(result: ComputePlanChangeResult): {
+	title: string;
+	description: string;
+} {
+	const date = formatShortDate(result.effectiveAt);
+	if (result.kind === "scheduled")
+		return result.keepsPlan
+			? {
+					title: planChangeCopy.termChangeScheduledTitle,
+					description: planChangeCopy.termChangeScheduledDescription(date),
+				}
+			: {
+					title: planChangeCopy.downgradeScheduledTitle,
+					description: planChangeCopy.downgradeScheduledDescription(date),
+				};
+	if (result.changeKind === "funding_source_switch")
+		return {
+			title: planChangeCopy.paymentMethodUpdatedTitle,
+			description: planChangeCopy.paymentMethodUpdatedDescription(result.fundingSource),
+		};
+	return {
+		title: result.keepsPlan ? planChangeCopy.termChangedTitle : planChangeCopy.planChangedTitle,
+		description: planChangeCopy.planChangedDescription,
+	};
+}

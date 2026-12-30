@@ -66,14 +66,38 @@ describe("transaction presentation", () => {
 			deployment_id: "hdep_test",
 		};
 		expect(transactionComputeDetails(transaction({ kind: "compute_charge", context }))).toEqual([
-			"Performance · Research",
+			"Builder · Research",
 			PERIOD,
 		]);
 		expect(
 			transactionComputeDetails(
 				transaction({ kind: "compute_charge", context: { ...context, agent_name: null } }),
 			),
-		).toEqual(["Performance · Deleted agent", PERIOD]);
+		).toEqual(["Builder · Deleted agent", PERIOD]);
+	});
+
+	test.each([
+		["compute_basic", "Sandbox"],
+		["compute_performance", "Builder"],
+		["compute_power", "Power"],
+		["compute_unknown", "Compute"],
+	])("names the tier of a %s charge as %s", (plan, label) => {
+		const context = {
+			plan,
+			period_start: PERIOD_START,
+			period_end: PERIOD_END,
+			agent_name: "Research",
+			deployment_id: "hdep_test",
+		};
+		expect(transactionComputeDetails(transaction({ kind: "compute_charge", context }))).toEqual([
+			`${label} · Research`,
+			PERIOD,
+		]);
+		expect(
+			transactionComputeDetails(
+				transaction({ kind: "compute_charge", context: { ...context, deployment_id: null } }),
+			),
+		).toEqual([label === "Compute" ? "Compute" : `${label} compute`, PERIOD]);
 	});
 
 	test("never claims a deleted agent when no agent was recorded on the charge", () => {
@@ -86,7 +110,7 @@ describe("transaction presentation", () => {
 		};
 		expect(
 			transactionComputeDetails(transaction({ kind: "compute_charge", context: unassigned })),
-		).toEqual(["Basic compute", PERIOD]);
+		).toEqual(["Sandbox compute", PERIOD]);
 		expect(
 			transactionComputeDetails(
 				transaction({
@@ -94,7 +118,7 @@ describe("transaction presentation", () => {
 					context: { ...unassigned, plan: "compute_performance", agent_name: "Research" },
 				}),
 			),
-		).toEqual(["Performance compute", PERIOD]);
+		).toEqual(["Builder compute", PERIOD]);
 		expect(
 			transactionComputeDetails(
 				transaction({ kind: "compute_charge", context: { ...unassigned, plan: "legacy" } }),

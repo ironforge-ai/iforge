@@ -13,7 +13,7 @@ import { runtimeDisplayName } from "@/hosted/runtimes";
 const baseline: DeployWizardDirtyState = {
 	runtime: DEFAULT_DEPLOY_RUNTIME,
 	agentName: runtimeDisplayName(DEFAULT_DEPLOY_RUNTIME),
-	compute: "basic",
+	compute: "compute_basic",
 	language: "en",
 	timezone: "America/Los_Angeles",
 	term: 1,
@@ -47,6 +47,9 @@ describe("deploy wizard dirty state", () => {
 
 		expect(deployWizardDraftIsDirty({ ...baseline, preinstallBundle: false }, baseline)).toBe(true);
 		expect(deployWizardDraftIsDirty(edited, baseline)).toBe(true);
+		expect(deployWizardDraftIsDirty({ ...baseline, compute: "compute_power" }, baseline)).toBe(
+			true,
+		);
 		expect(deployWizardDraftIsDirty(edited, baseline, true)).toBe(false);
 	});
 });

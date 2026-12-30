@@ -2,7 +2,8 @@
 
 import {
 	planChangeCopy as copy,
-	formatShortDate,
+	isScheduledTermChange,
+	planChangeResultNotice,
 	planChangeTargetFingerprint,
 } from "@iforge/shared/view";
 import { useEffect, useState } from "react";
@@ -30,6 +31,7 @@ import {
 	visiblePlanChangeOperationName,
 } from "@/hosted/billing/subscription/plan-change.logic";
 import { PlanChangeDialog } from "@/hosted/billing/subscription/plan-change-dialog";
+import { useStillOpen } from "@/hosted/billing/use-still-open";
 import { TopUpDialog } from "@/hosted/billing/wallet/top-up-dialog";
 import {
 	useWalletTopUpDialog,
@@ -77,10 +79,16 @@ function PlanChangeControllerState({
 }) {
 	const hostedAccess = useProductAccess();
 	const quotePlanChange = useQuotePlanChange();
+	// All of a quote or a confirmation, with the access check before its request.
+	const [quoting, setQuoting] = useState(false);
+	const [confirming, setConfirming] = useState(false);
+	const stillOpen = useStillOpen(open);
 	const billingPortal = useSensitiveBillingPortal();
 	const [acceptedOperationName, setAcceptedOperationName] = useState<string | null>(null);
 	const [ignoredOperationNames, setIgnoredOperationNames] = useState<readonly string[]>([]);
 	const [quote, setQuote] = useState<ComputePlanChangeQuoteResponse | null>(null);
+	/** What the quoted term change charges when the current term ends. */
+	const [termPriceCents, setTermPriceCents] = useState<number | null>(null);
 	const [paymentMethodRequired, setPaymentMethodRequired] = useState(false);
 	const walletTopUp = useWalletTopUpDialog(PLAN_CHANGE_WALLET_FUNDING_ERROR_COPY);
 	const deploymentId = target.deploymentId.trim();
@@ -169,24 +177,28 @@ function PlanChangeControllerState({
 			});
 			return;
 		}
+		setQuoting(true);
 		try {
 			if (pendingOperationName === null && !(await hostedAccess.recheckCanCreateCloudAgents())) {
 				onOpenChange(false);
 				return;
 			}
-			const nextQuote = await quotePlanChange.mutateAsync({
-				deployment_id: deploymentId,
-				...selection,
-			});
+			const { quote: nextQuote, termPriceCents: nextTermPriceCents } =
+				await quotePlanChange.mutateAsync({
+					deployment_id: deploymentId,
+					...selection,
+				});
+			if (!stillOpen()) return;
 			if (
-				target.isPaidCompute &&
-				!isValidPaidPlanChangeQuote(
-					nextQuote,
-					selection,
-					target.currentPlanSlug,
-					target.currentBillingTermMonths,
-					target.currentFundingSource,
-				)
+				(isScheduledTermChange(nextQuote) && nextTermPriceCents === null) ||
+				(target.isPaidCompute &&
+					!isValidPaidPlanChangeQuote(
+						nextQuote,
+						selection,
+						target.currentPlanSlug,
+						target.currentBillingTermMonths,
+						target.currentFundingSource,
+					))
 			) {
 				setQuote(null);
 				setAcceptedOperationName(null);
@@ -198,6 +210,7 @@ function PlanChangeControllerState({
 			}
 			setAcceptedOperationName(null);
 			setPaymentMethodRequired(false);
+			setTermPriceCents(nextTermPriceCents);
 			setQuote(nextQuote);
 		} catch (error) {
 			if (
@@ -218,23 +231,14 @@ function PlanChangeControllerState({
 			toast.error(copy.quoteFailed, {
 				description: normalizeBillingError(error),
 			});
+		} finally {
+			setQuoting(false);
 		}
 	}
 
 	function showResult(result: ComputePlanChangeResult) {
-		if (result.kind === "scheduled") {
-			toast.success(copy.downgradeScheduledTitle, {
-				description: copy.downgradeScheduledDescription(formatShortDate(result.effectiveAt)),
-			});
-		} else if (result.changeKind === "funding_source_switch") {
-			toast.success(copy.paymentMethodUpdatedTitle, {
-				description: copy.paymentMethodUpdatedDescription(result.fundingSource),
-			});
-		} else {
-			toast.success(copy.planChangedTitle, {
-				description: copy.planChangedDescription,
-			});
-		}
+		const { title, description } = planChangeResultNotice(result);
+		toast.success(title, { description });
 		setAcceptedOperationName(null);
 		ignoreOperation(result.operationName);
 		setQuote(null);
@@ -280,14 +284,18 @@ function PlanChangeControllerState({
 
 	async function confirm(operationId: string) {
 		if (!quote) return;
+		setConfirming(true);
 		try {
 			if (!(await hostedAccess.recheckCanCreateCloudAgents())) {
 				onOpenChange(false);
 				return;
 			}
+			if (!stillOpen()) return;
 			showResult(await changePlan.mutateAsync({ operation_id: operationId }));
 		} catch (error) {
 			handleError(error);
+		} finally {
+			setConfirming(false);
 		}
 	}
 
@@ -316,9 +324,10 @@ function PlanChangeControllerState({
 				allowCombinedChange={target.allowCombinedChange}
 				paymentSourceOnly={target.paymentSourceOnly}
 				quote={quote}
+				termPriceCents={termPriceCents}
 				walletBalanceUsd={wallet.data?.balance_usd ?? null}
-				isQuoting={quotePlanChange.isPending}
-				isConfirming={changePlan.isPending || checkPlanChange.isPending}
+				isQuoting={quoting}
+				isConfirming={confirming || checkPlanChange.isPending}
 				hasAcceptedChange={pendingOperationName !== null}
 				onQuote={(selection) => void requestQuote(selection)}
 				onConfirm={(operationId) => void confirm(operationId)}

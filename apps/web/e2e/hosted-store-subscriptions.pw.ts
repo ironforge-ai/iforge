@@ -179,7 +179,7 @@ test("store-funded Agent shows store billing and deletion keeps the store subscr
 		deleteRequests.push(route.request().postDataJSON());
 		await route.fulfill({ json: { deployment_id: storeFundedDeployment.id, status: "absent" } });
 	});
-	await gotoHostedAgentSettings(page, fixtureAgentId(storeFundedDeployment), "Performance");
+	await gotoHostedAgentSettings(page, fixtureAgentId(storeFundedDeployment), "Builder");
 
 	const computeCard = page.locator('[data-slot="compute-subscription-card"]').first();
 	await expect(computeCard).toContainText("App Store");
@@ -210,7 +210,7 @@ test("an ended store Agent explains it cannot resubscribe; store slots stay in t
 		plans: [basicPlan, performancePlan],
 		reusableSubscriptionPages: storeReusableSubscriptionPages,
 	});
-	await gotoHostedAgentSettings(page, fixtureAgentId(storeEndedDeployment), "Performance");
+	await gotoHostedAgentSettings(page, fixtureAgentId(storeEndedDeployment), "Builder");
 	const controls = page.locator("#compute-plan-controls");
 	await expect(page.locator('[data-slot="compute-subscription-card"]').first()).toContainText(
 		"Expired",
@@ -227,8 +227,8 @@ test("an ended store Agent explains it cannot resubscribe; store slots stay in t
 	const wizard = page.locator("main");
 	await expect(wizard).toContainText("Available in the iforge app");
 	await expect(wizard).toContainText("Google Play");
-	await expect(wizard.getByRole("button", { name: /^Basic\b/ })).toHaveCount(0);
-	await expect(wizard.getByRole("button", { name: /^Performance\b/ })).toBeEnabled();
+	await expect(wizard.getByRole("button", { name: /^Sandbox\b/ })).toHaveCount(0);
+	await expect(wizard.getByRole("button", { name: /^Builder\b/ })).toBeEnabled();
 	await expect(wizard.getByRole("button", { name: /^New paid subscription/ })).toBeEnabled();
 	expect(errors).toEqual([]);
 });

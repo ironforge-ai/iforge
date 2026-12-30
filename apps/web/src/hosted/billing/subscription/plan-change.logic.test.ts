@@ -118,17 +118,15 @@ describe("plan change selection", () => {
 		funding_source: "wallet",
 	} as const;
 
-	test("defaults to the other compute tier while preserving the term", () => {
-		expect(defaultPlanChangeSelection("compute_basic", 12, "wallet")).toEqual({
-			target_plan_slug: "compute_performance",
-			target_billing_term_months: 12,
-			funding_source: "wallet",
-		});
-		expect(defaultPlanChangeSelection("compute_performance", 1, "stripe")).toEqual({
-			target_plan_slug: "compute_basic",
-			target_billing_term_months: 1,
-			funding_source: "stripe",
-		});
+	// iforge (08.2 D-06): with three tiers there is no "other" one to suggest.
+	test("keeps the current plan and term without a given target", () => {
+		for (const slug of ["compute_basic", "compute_performance", "compute_power"] as const) {
+			expect(defaultPlanChangeSelection(slug, 12, "wallet")).toEqual({
+				target_plan_slug: slug,
+				target_billing_term_months: 12,
+				funding_source: "wallet",
+			});
+		}
 	});
 
 	test("can start a paid-subscription change on the current plan", () => {
@@ -448,11 +446,11 @@ describe("performanceUpgradeUnavailableReason", () => {
 
 	test("distinguishes each upgrade block from a pending upgrade", () => {
 		expect(performanceUpgradeUnavailableReason({ ...available, isIncludedBasic: false })).toBe(
-			"Only Basic agents without a separate subscription can upgrade here. Use this agent's subscription controls instead.",
+			"Only Sandbox agents without a separate subscription can upgrade here. Use this agent's subscription controls instead.",
 		);
 		expect(
 			performanceUpgradeUnavailableReason({ ...available, performancePlanAvailable: false }),
-		).toBe("The Performance plan is unavailable right now. Try again later.");
+		).toBe("The Builder plan is unavailable right now. Try again later.");
 		expect(
 			performanceUpgradeUnavailableReason({
 				...available,
@@ -464,13 +462,13 @@ describe("performanceUpgradeUnavailableReason", () => {
 				...available,
 				pendingPlanSlug: "compute_performance",
 			}),
-		).toBe("An upgrade to Performance is already scheduled.");
+		).toBe("An upgrade to Builder is already scheduled.");
 	});
 
 	test("gives every server ineligibility reason its matching next step", () => {
 		const cases = [
-			["deployment_deleted", "This agent was deleted. Create a new agent to use Performance."],
-			["compute_basic_required", "Only agents on the Basic plan can upgrade to Performance."],
+			["deployment_deleted", "This agent was deleted. Create a new agent to use Builder."],
+			["compute_basic_required", "Only agents on the Sandbox plan can upgrade to Builder."],
 			[
 				"compute_subscription_unavailable",
 				"Couldn't load this agent's subscription details. Check again in a moment.",
@@ -497,7 +495,7 @@ describe("performanceUpgradeUnavailableReason", () => {
 			],
 			[
 				"upgrade_already_in_progress",
-				"An upgrade to Performance is already in progress. Wait for it to finish.",
+				"An upgrade to Builder is already in progress. Wait for it to finish.",
 			],
 		] as const;
 

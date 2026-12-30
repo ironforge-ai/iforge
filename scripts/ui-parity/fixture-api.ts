@@ -1830,7 +1830,7 @@ const hostedProfile = {
 const computePlans = [
 	{
 		slug: "compute_basic",
-		name: "Basic",
+		name: "Sandbox",
 		price_cents: 1000,
 		vcpu: 1,
 		ram_gb: 2,
@@ -1853,7 +1853,7 @@ const computePlans = [
 	},
 	{
 		slug: "compute_performance",
-		name: "Performance",
+		name: "Builder",
 		price_cents: 2500,
 		vcpu: 2,
 		ram_gb: 4,
@@ -1874,7 +1874,38 @@ const computePlans = [
 			},
 		],
 	},
+	{
+		slug: "compute_power",
+		name: "Power",
+		price_cents: 4000,
+		vcpu: 4,
+		ram_gb: 8,
+		disk_size: 80,
+		signup_grant_usd: "5.00",
+		offers: [
+			{
+				billing_term_months: 1,
+				price_cents: 4000,
+				effective_monthly_price_cents: 4000,
+				discount_percent: 0,
+			},
+			{
+				billing_term_months: 12,
+				price_cents: 38400,
+				effective_monthly_price_cents: 3200,
+				discount_percent: 20,
+			},
+		],
+	},
 ] satisfies DeployGetOk<"/v2/subscription/plans">;
+
+type PlanSlug = DeploySchemas["V2HostedDeployRequest"]["compute_plan_slug"];
+const planSlugs = ["compute_basic", "compute_performance", "compute_power"] as const;
+
+/** The named plan, or the first where a request or a row names none of the three. */
+function planSlugOr(value: unknown): PlanSlug {
+	return planSlugs.find((slug) => slug === value) ?? "compute_basic";
+}
 
 function hostedDeployment(
 	id: string,
@@ -2505,7 +2536,7 @@ let accountNotifications: DeploySchemas["AccountNotificationResponse"][] = [
 		kind: "billing.payment_failed",
 		title: "Payment failed for Payment overdue",
 		description:
-			"We couldn't renew this Agent's Performance subscription. Top up your Wallet to restart it.",
+			"We couldn't renew this Agent's Builder subscription. Top up your Wallet to restart it.",
 		category: "Billing",
 		severity: "destructive",
 		action_label: "Top up Wallet",
@@ -2541,7 +2572,7 @@ let accountNotifications: DeploySchemas["AccountNotificationResponse"][] = [
 		id: "a7700000-0001-4000-8000-000000000001",
 		kind: "billing.subscription_canceled",
 		title: "Subscription canceled",
-		description: "Your Basic subscription for Staging ended at the close of the billing period.",
+		description: "Your Sandbox subscription for Staging ended at the close of the billing period.",
 		category: "Billing",
 		severity: "info",
 		created_at: ago(9 * DAY),
@@ -2746,14 +2777,10 @@ on("POST", "/v2/subscription/quote", async ({ request }) => {
 	}
 	if (typeof body !== "object" || body === null)
 		return new Reply(400, { detail: "Invalid quote request" });
-	const planSlug: unknown = Reflect.get(body, "plan_slug");
+	const planSlug = planSlugs.find((slug) => slug === Reflect.get(body, "plan_slug"));
 	const term: unknown = Reflect.get(body, "billing_term_months");
 	const funding: unknown = Reflect.get(body, "funding_source");
-	if (
-		(planSlug !== "compute_basic" && planSlug !== "compute_performance") ||
-		(term !== 1 && term !== 12) ||
-		(funding !== "stripe" && funding !== "wallet")
-	)
+	if (!planSlug || (term !== 1 && term !== 12) || (funding !== "stripe" && funding !== "wallet"))
 		return new Reply(400, { detail: "Invalid quote request" });
 	const offer = computePlans
 		.find((plan) => plan.slug === planSlug)
@@ -2812,10 +2839,9 @@ on("POST", "/v2/subscription/checkout", async ({ request }) => {
 		return new Reply(409, { detail: { code: "deploy_request_id_mismatch" } });
 	const planSlug = body.plan_slug;
 	const term = body.billing_term_months;
-	const offer = computePlans
-		.find((plan) => plan.slug === planSlug)
-		?.offers.find((item) => item.billing_term_months === term);
-	if (!offer || Reflect.get(config, "compute_plan_slug") !== planSlug)
+	const plan = computePlans.find((item) => item.slug === planSlug);
+	const offer = plan?.offers.find((item) => item.billing_term_months === term);
+	if (!plan || !offer || Reflect.get(config, "compute_plan_slug") !== planSlug)
 		return new Reply(400, { detail: "Plan offer unavailable" });
 	const debit = offer.price_cents / 100;
 	const balance = Number(wallet.balance_usd);
@@ -2847,9 +2873,12 @@ on("POST", "/v2/subscription/checkout", async ({ request }) => {
 	const status = deployment.resource.status;
 	if (!status) throw new Error("Missing fixture deployment status");
 	status.summary_state = "starting";
-	deployment.current_plan_slug = planSlug === "compute_performance" ? planSlug : "compute_basic";
-	if (planSlug === "compute_basic")
-		deployment.resource.spec.resources = { vcpu: 1, memory_mib: 2048, disk_gib: 20 };
+	deployment.current_plan_slug = planSlugOr(planSlug);
+	deployment.resource.spec.resources = {
+		vcpu: plan.vcpu,
+		memory_mib: plan.ram_gb * 1024,
+		disk_gib: plan.disk_size,
+	};
 	deployment.resource.metadata.createdAt = new Date().toISOString();
 	deployments.push(deployment);
 	const operation = {
@@ -2917,7 +2946,7 @@ on("POST", "/v2/subscription/checkout", async ({ request }) => {
 function applySubscription(
 	deployment: DeploySchemas["V2HostedDeploymentReadResponse"],
 	subscription: {
-		planSlug: "compute_basic" | "compute_performance";
+		planSlug: PlanSlug;
 		billingTermMonths: 1 | 12;
 		fundingSource: "stripe" | "wallet";
 		priceCents: number;
@@ -3055,8 +3084,7 @@ function upgradeCheckout(body: Record<string, unknown>, key: string) {
 			"wallet_quote_expired",
 			"The wallet quote expired; request a fresh quote",
 		);
-	const planSlug =
-		body.plan_slug === "compute_performance" ? "compute_performance" : "compute_basic";
+	const planSlug = planSlugOr(body.plan_slug);
 	const term = body.billing_term_months === 12 ? 12 : 1;
 	const offer = computePlans
 		.find((plan) => plan.slug === planSlug)
@@ -3122,8 +3150,7 @@ on("POST", "/v2/subscription/plan/quote", async ({ request }) => {
 	const currentPlan = deployment.current_plan_slug ?? "compute_basic";
 	const currentTerm = subscription.billing_term_months === 12 ? 12 : 1;
 	const currentFunding = subscription.funding_source === "wallet" ? "wallet" : "stripe";
-	const targetPlan =
-		body.target_plan_slug === "compute_performance" ? "compute_performance" : "compute_basic";
+	const targetPlan = planSlugOr(body.target_plan_slug);
 	const targetTerm = body.target_billing_term_months === 12 ? 12 : 1;
 	const funding = body.funding_source === "stripe" ? "stripe" : "wallet";
 	const targetPrice = offerPrice(targetPlan, targetTerm);
@@ -3199,10 +3226,7 @@ function readPlanChangeOperation(name: string) {
 			if (quote.amount_usd)
 				wallet.balance_usd = (Number(wallet.balance_usd) - Number(quote.amount_usd)).toFixed(2);
 			applySubscription(deployment, {
-				planSlug:
-					quote.target_plan_slug === "compute_performance"
-						? "compute_performance"
-						: "compute_basic",
+				planSlug: planSlugOr(quote.target_plan_slug),
 				billingTermMonths: targetTerm,
 				fundingSource: quote.funding_source === "stripe" ? "stripe" : "wallet",
 				priceCents: offerPrice(quote.target_plan_slug, targetTerm) ?? 0,

@@ -2,18 +2,14 @@ import type { DeploymentRead } from "@iforge/shared/api";
 import {
 	agentSettingsCopy,
 	appComputeActions,
-	COMPUTE_BASIC_SLUG,
-	COMPUTE_PERFORMANCE_SLUG,
 	computeSubscriptionCancelTitle,
 	computeSubscriptionCardView,
 	computeTierLabel,
 	formatShortDate,
 	pendingPlanScheduleCopy,
-	resolveBasicPlan,
-	resolvePerformancePlan,
-	selectExplicitOfferForTerm,
-	selectOfferForTerm,
+	resolvePlan,
 	storeSubscriptionCardView,
+	tierOffers,
 } from "@iforge/shared/view";
 import { SettingsSection } from "@/components/settings-section";
 import { Badge } from "@/components/ui/badge";
@@ -40,23 +36,14 @@ export function ComputePlanSection({ deployment }: { deployment: DeploymentRead 
 	const model = useComputePlanModel(deployment);
 	const { planSlug, subscription, fundingSource, billingTerm, recovery, lifecycle } = model;
 	const rawPlanSlug = deployment.current_plan_slug;
-	const paidPlan =
-		planSlug === COMPUTE_BASIC_SLUG
-			? resolveBasicPlan(model.plans.data)
-			: planSlug === COMPUTE_PERFORMANCE_SLUG
-				? resolvePerformancePlan(model.plans.data)
-				: undefined;
+	const paidPlan = planSlug ? resolvePlan(model.plans.data, planSlug) : undefined;
 	const offer = paidPlan
-		? planSlug === COMPUTE_BASIC_SLUG
-			? selectExplicitOfferForTerm(paidPlan, billingTerm)
-			: selectOfferForTerm(paidPlan, billingTerm)
-		: null;
+		? tierOffers(paidPlan).find((item) => item.billing_term_months === billingTerm)
+		: undefined;
 	const priceCents =
 		typeof subscription?.price_cents === "number"
 			? subscription.price_cents
-			: offer?.billingTermMonths === billingTerm
-				? (offer.offer?.price_cents ?? null)
-				: null;
+			: (offer?.price_cents ?? null);
 	const endsAt = subscription?.cancel_at ?? subscription?.current_period_end ?? null;
 	const periodLabel = formatShortDate(endsAt);
 	const store = fundingSource === "store";
@@ -85,7 +72,12 @@ export function ComputePlanSection({ deployment }: { deployment: DeploymentRead 
 				scheduleFallback: recovery.schedule?.fallback ?? undefined,
 			});
 	const pendingPlanCopy = model.pendingPlanSlug
-		? pendingPlanScheduleCopy(model.pendingPlanSlug, subscription?.current_period_end, periodLabel)
+		? pendingPlanScheduleCopy(
+				model.pendingPlanSlug,
+				planSlug,
+				subscription?.current_period_end,
+				periodLabel,
+			)
 		: null;
 	const actions = appComputeActions(
 		!surfaces.cardBilling,

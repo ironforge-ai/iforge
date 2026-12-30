@@ -1,14 +1,11 @@
 import type { DeployComponents } from "@iforge/shared/api";
 import {
 	billingTermLabel,
-	COMPUTE_BASIC_SLUG,
-	COMPUTE_PERFORMANCE_SLUG,
-	computeTierLabel,
-	explicitPlanOffers,
-	planOffers,
-	resolveBasicPlan,
-	resolvePerformancePlan,
+	COMPUTE_TIER_SLUGS,
+	COMPUTE_TIERS,
+	resolvePlan,
 	subscriptionCreateCopy,
+	tierOffers,
 } from "@iforge/shared/view";
 import { ChoiceSelect } from "@/components/dashboard/controls";
 import { Label } from "@/components/ui/input";
@@ -17,41 +14,33 @@ import { NativeSegments } from "@/platform/navigation/segmented-control";
 
 type Plan = DeployComponents["schemas"]["V2PlanResponse"];
 type BillingOffer = DeployComponents["schemas"]["V2BillingOfferResponse"];
-export type ComputePlanSlug = typeof COMPUTE_BASIC_SLUG | typeof COMPUTE_PERFORMANCE_SLUG;
+export type ComputePlanSlug =
+	DeployComponents["schemas"]["V2HostedDeployRequest"]["compute_plan_slug"];
 export type FundingSource = "stripe" | "wallet";
 
-export function planForSlug(plans: Plan[] | undefined, planSlug: ComputePlanSlug) {
-	return planSlug === COMPUTE_PERFORMANCE_SLUG
-		? resolvePerformancePlan(plans)
-		: resolveBasicPlan(plans);
+export function offersForPlan(plan: Plan | undefined): BillingOffer[] {
+	return plan ? tierOffers(plan) : [];
 }
 
-/** Web lists Basic's explicit offers only and Performance's derived ones too. */
-export function offersForPlan(plan: Plan | undefined, planSlug: ComputePlanSlug): BillingOffer[] {
-	if (!plan) return [];
-	return planSlug === COMPUTE_BASIC_SLUG ? explicitPlanOffers(plan) : planOffers(plan);
-}
-
-/** Web's Compute plan Select. */
+/** Web's Compute plan Select: the tiers the catalog sells, and always the current one. */
 export function PlanField({
 	label,
 	value,
+	current,
 	plans,
 	onChange,
 	disabled,
-	requirePlan = false,
 }: {
 	label: string;
 	value: ComputePlanSlug;
+	current: ComputePlanSlug;
 	plans: Plan[] | undefined;
 	onChange: (planSlug: ComputePlanSlug) => void;
 	disabled?: boolean;
-	/** Only offer plans the catalog lists, like Web's create dialog. */
-	requirePlan?: boolean;
 }) {
-	const options = ([COMPUTE_BASIC_SLUG, COMPUTE_PERFORMANCE_SLUG] as const)
-		.filter((slug) => !requirePlan || planForSlug(plans, slug))
-		.map((slug) => ({ value: slug, label: computeTierLabel(slug) }));
+	const options = COMPUTE_TIER_SLUGS.filter(
+		(slug) => slug === current || resolvePlan(plans, slug),
+	).map((slug) => ({ value: slug, label: COMPUTE_TIERS[slug].label }));
 	return (
 		<AppView className="gap-1.5">
 			<Label>{label}</Label>

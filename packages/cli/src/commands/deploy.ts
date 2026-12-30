@@ -33,6 +33,13 @@ import {
 	selectHostedDeployOfferForTerm,
 	validateAndBuildHostedDeployRequest,
 } from "@iforge/shared/api";
+import {
+	COMPUTE_BASIC_SLUG,
+	COMPUTE_TIER_SLUGS,
+	computeTierLabel,
+	offeredTiers,
+	resolvePlan,
+} from "@iforge/shared/view";
 import chalk from "chalk";
 import { openInBrowser } from "../lib/browser";
 import { ClerkOAuthError } from "../lib/clerk-oauth";
@@ -71,6 +78,17 @@ export type DeployCommandDependencies = {
 	writeStdout?: (value: string) => void;
 	writeStderr?: (value: string) => void;
 };
+
+/** What a user types for `--compute`: each tier's label in lower case. */
+const COMPUTE_WORDS = new Map<string, HostedDeployComputePlanSlug>(
+	COMPUTE_TIER_SLUGS.map((slug) => [computeTierLabel(slug).toLowerCase(), slug]),
+);
+
+/** Words `--compute` took before the tiers had their present names. */
+const OLD_COMPUTE_WORDS = new Map<string, HostedDeployComputePlanSlug>([
+	["basic", "compute_basic"],
+	["performance", "compute_performance"],
+]);
 
 type DeployAiMode = "managed" | "saved" | "unmanaged";
 type DeployPaymentMethod = "wallet" | "card";
@@ -141,14 +159,18 @@ export function parseDeployCommandOptions(options: DeployCommandOptions): Parsed
 
 	let computePlanSlug: HostedDeployComputePlanSlug | undefined;
 	if (options.compute) {
-		const aliases: Record<string, string> = {
-			basic: "compute_basic",
-			performance: "compute_performance",
-		};
 		const normalized = options.compute.trim().toLowerCase();
-		const value = aliases[normalized] ?? normalized;
+		const value = COMPUTE_WORDS.get(normalized) ?? normalized;
 		if (!isHostedDeployComputePlan(value)) {
-			throw new DeployInputError("invalid_compute", "--compute must be basic or performance.");
+			const words = [...COMPUTE_WORDS.keys()];
+			const renamed = OLD_COMPUTE_WORDS.get(normalized);
+			const hint = renamed
+				? ` "${normalized}" is now "${computeTierLabel(renamed).toLowerCase()}".`
+				: "";
+			throw new DeployInputError(
+				"invalid_compute",
+				`--compute must be ${words.slice(0, -1).join(", ")} or ${words.at(-1)}.${hint}`,
+			);
 		}
 		computePlanSlug = value;
 	}
@@ -400,10 +422,6 @@ function savedProviderDefaultModel(provider: HostedSavedAiProvider): string | nu
 	return explicitDefault.length === 1 ? (explicitDefault[0]?.id ?? null) : null;
 }
 
-function planLabel(planSlug: HostedDeployComputePlanSlug): string {
-	return planSlug === "compute_performance" ? "Performance" : "Basic";
-}
-
 function publicProjectedDetail(value: string): string | null {
 	const normalized = Array.from(value, (character) => {
 		const code = character.charCodeAt(0);
@@ -631,7 +649,7 @@ export async function runDeployFlow(
 	let existingBasicCreateRequest = false;
 	if (
 		parsed.requestId &&
-		(parsed.computePlanSlug ?? DEFAULT_HOSTED_DEPLOY_COMPUTE_PLAN) === "compute_basic"
+		(parsed.computePlanSlug ?? DEFAULT_HOSTED_DEPLOY_COMPUTE_PLAN) === COMPUTE_BASIC_SLUG
 	) {
 		try {
 			await dependencies.client.getDeploymentRequest(requestId);
@@ -816,36 +834,33 @@ export async function runDeployFlow(
 	}
 
 	let term = parsed.billingTermMonths ?? DEFAULT_HOSTED_DEPLOY_BILLING_TERM;
-	const basicPlan = plans.find((plan) => plan.slug === "compute_basic");
-	const performancePlan = plans.find((plan) => plan.slug === "compute_performance");
-	let basicSelection = resolveHostedDeployIncludedBasicSelection({
-		basicPlan,
-		billingTermMonths: term,
-		includedSlotAvailable:
-			existingBasicCreateRequest || includedBasicAvailability.available_slots > 0,
-	});
-	let performanceSelection = performancePlan
-		? selectHostedDeployOfferForTerm(performancePlan, term)
-		: null;
+	// The included slot is Sandbox's alone; every other tier is paid.
+	const selectBasic = () =>
+		resolveHostedDeployIncludedBasicSelection({
+			basicPlan: resolvePlan(plans, COMPUTE_BASIC_SLUG),
+			billingTermMonths: term,
+			includedSlotAvailable:
+				existingBasicCreateRequest || includedBasicAvailability.available_slots > 0,
+		});
+	let basicSelection = selectBasic();
+	const selectPaid = (slug: HostedDeployComputePlanSlug) => {
+		if (slug === COMPUTE_BASIC_SLUG) {
+			return basicSelection.mode === "checkout" ? basicSelection : null;
+		}
+		const plan = resolvePlan(plans, slug);
+		return plan ? selectHostedDeployOfferForTerm(plan, term) : null;
+	};
 	const computeOptions: PromptOption[] = [];
-	if (basicSelection.mode === "included") {
+	for (const slug of offeredTiers(plans)) {
+		const plan = resolvePlan(plans, slug);
+		const included = slug === COMPUTE_BASIC_SLUG && basicSelection.mode === "included";
+		const paid = paidCheckoutSupported ? selectPaid(slug) : null;
+		const price = included ? "included" : paid && formatCents(paid.offer.price_cents);
+		if (!plan || !price) continue;
 		computeOptions.push({
-			value: "compute_basic",
-			label: "Basic",
-			hint: `${basicSelection.plan.vcpu} vCPU · ${basicSelection.plan.ram_gb} GB RAM · included`,
-		});
-	} else if (basicSelection.mode === "checkout" && paidCheckoutSupported) {
-		computeOptions.push({
-			value: "compute_basic",
-			label: "Basic",
-			hint: `${basicSelection.plan.vcpu} vCPU · ${basicSelection.plan.ram_gb} GB RAM · ${formatCents(basicSelection.offer.price_cents)}`,
-		});
-	}
-	if (performancePlan && performanceSelection && paidCheckoutSupported) {
-		computeOptions.push({
-			value: "compute_performance",
-			label: "Performance",
-			hint: `${performancePlan.vcpu} vCPU · ${performancePlan.ram_gb} GB RAM · ${formatCents(performanceSelection.offer.price_cents)}`,
+			value: slug,
+			label: computeTierLabel(slug),
+			hint: `${plan.vcpu} vCPU · ${plan.ram_gb} GB RAM · ${price}`,
 		});
 	}
 	if (computeOptions.length === 0) {
@@ -870,18 +885,19 @@ export async function runDeployFlow(
 	if (!computeOptions.some((option) => option.value === computePlanSlug)) {
 		const reason = !paidCheckoutSupported
 			? HOSTED_CLI_PAID_CHECKOUT_UNAVAILABLE
-			: computePlanSlug === "compute_basic" && basicSelection.mode === "unavailable"
-				? `Basic compute is unavailable (${basicSelection.reason.replace(/_/g, " ")}).`
-				: `${planLabel(computePlanSlug)} compute is unavailable.`;
+			: computePlanSlug === COMPUTE_BASIC_SLUG && basicSelection.mode === "unavailable"
+				? `${computeTierLabel(computePlanSlug)} compute is unavailable (${basicSelection.reason.replace(/_/g, " ")}).`
+				: `${computeTierLabel(computePlanSlug)} compute is unavailable.`;
 		throw new DeployInputError(
 			paidCheckoutSupported ? "compute_unavailable" : "paid_checkout_unavailable",
 			reason,
 		);
 	}
 
-	const includedBasic = computePlanSlug === "compute_basic" && basicSelection.mode === "included";
+	const includedBasic =
+		computePlanSlug === COMPUTE_BASIC_SLUG && basicSelection.mode === "included";
 	if (interactive && !includedBasic && parsed.billingTermMonths === undefined) {
-		const selectedPlan = computePlanSlug === "compute_basic" ? basicPlan : performancePlan;
+		const selectedPlan = resolvePlan(plans, computePlanSlug);
 		const termOptions = (
 			selectedPlan?.offers?.length
 				? selectedPlan.offers
@@ -909,22 +925,9 @@ export async function runDeployFlow(
 			throw new Error("Invalid billing term selection.");
 		}
 		term = selectedTerm;
-		basicSelection = resolveHostedDeployIncludedBasicSelection({
-			basicPlan,
-			billingTermMonths: term,
-			includedSlotAvailable:
-				existingBasicCreateRequest || includedBasicAvailability.available_slots > 0,
-		});
-		performanceSelection = performancePlan
-			? selectHostedDeployOfferForTerm(performancePlan, term)
-			: null;
+		basicSelection = selectBasic();
 	}
-	const paidSelection =
-		computePlanSlug === "compute_performance"
-			? performanceSelection
-			: basicSelection.mode === "checkout"
-				? basicSelection
-				: null;
+	const paidSelection = selectPaid(computePlanSlug);
 	if (!includedBasic && !paidSelection) {
 		throw new Error("The selected compute plan has no purchasable offer.");
 	}
@@ -1085,7 +1088,7 @@ export async function runDeployFlow(
 					? `${selectedSavedProvider ? savedProviderLabel(selectedSavedProvider) : providerId}${model ? ` · ${model}` : " · choose models inside agent"}`
 					: "Configure inside agent"
 		}`,
-		`Plan: ${planLabel(computePlanSlug)}${includedBasic ? " · included" : ` · ${paidSelection?.billingTermMonths} month term`}`,
+		`Plan: ${computeTierLabel(computePlanSlug)}${includedBasic ? " · included" : ` · ${paidSelection?.billingTermMonths} month term`}`,
 		`Agent: ${agentName.trim()} · ${language || "default language"} · ${timezone.trim() || "default timezone"}`,
 		...(walletQuote && walletDebitUsd && walletBalanceAfterUsd
 			? [

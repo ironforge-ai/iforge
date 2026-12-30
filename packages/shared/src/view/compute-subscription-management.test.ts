@@ -3,6 +3,7 @@ import {
 	type ComputeSubscriptionEntitlement,
 	computeSubscriptionManagement,
 } from "./compute-subscription-management";
+import { COMPUTE_TIER_SLUGS } from "./compute-subscriptions";
 import { hostedDeploymentFixture } from "./hosted-deployment.test-fixture";
 
 function entitlement(
@@ -133,6 +134,25 @@ describe("computeSubscriptionManagement", () => {
 				computeSubscriptionManagement({ entitlement: entitlement(overrides), ...available }),
 			).toEqual({ action: "hidden", target: null, unavailableReason: null });
 		}
+	});
+
+	// iforge (08.2): an owner on any tier manages the subscription.
+	test.each(COMPUTE_TIER_SLUGS)("offers the manage action of a paid %s row", (planSlug) => {
+		expect(
+			computeSubscriptionManagement({ entitlement: entitlement({ planSlug }), ...available }),
+		).toMatchObject({
+			action: "enabled",
+			target: { currentPlanSlug: planSlug, initialPlanSlug: planSlug, isPaidCompute: true },
+		});
+	});
+
+	test("offers nothing for a slug nobody knows", () => {
+		expect(
+			computeSubscriptionManagement({
+				entitlement: entitlement({ planSlug: "compute_mystery" }),
+				...available,
+			}),
+		).toEqual({ action: "hidden", target: null, unavailableReason: null });
 	});
 
 	test("hides plan management for store-billed rows", () => {

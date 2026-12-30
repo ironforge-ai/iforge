@@ -1,10 +1,9 @@
-import type { DeployComponents, DeploymentRead } from "../api";
+import type { DeploymentRead } from "../api";
 
 type HostedDeployment = DeploymentRead;
 type HostedComputeSubscription = NonNullable<
 	NonNullable<DeploymentRead["commercial_display"]>["compute_subscription"]
 >;
-type ComputePlanSlug = DeployComponents["schemas"]["V2HostedDeployRequest"]["compute_plan_slug"];
 
 import {
 	type PlanChangeTarget,
@@ -13,9 +12,9 @@ import {
 	planChangeTargetUnavailableReason,
 } from "./compute-plan-availability";
 import {
-	COMPUTE_BASIC_SLUG,
-	COMPUTE_PERFORMANCE_SLUG,
 	computeFundingSource,
+	INCLUDED_PLAN_UPGRADE_SLUG,
+	isComputePlanSlug,
 } from "./compute-subscriptions";
 import { deploymentStatusFromResource, isRunningStatus } from "./deployment-status";
 
@@ -42,10 +41,6 @@ export type ComputeSubscriptionManagementResult =
 
 const UPGRADE_DETAILS_UNAVAILABLE_REASON =
 	"Upgrade availability will appear after this agent's plan details finish syncing.";
-
-function isComputePlanSlug(value: string | null | undefined): value is ComputePlanSlug {
-	return value === COMPUTE_BASIC_SLUG || value === COMPUTE_PERFORMANCE_SLUG;
-}
 
 function isPaymentSourceOnlyManagement(
 	entitlement: ComputeSubscriptionEntitlement,
@@ -121,7 +116,7 @@ export function computeSubscriptionManagement({
 	const target: PlanChangeTarget = {
 		deploymentId,
 		currentPlanSlug: planSlug,
-		initialPlanSlug: includedBasic ? COMPUTE_PERFORMANCE_SLUG : planSlug,
+		initialPlanSlug: includedBasic ? INCLUDED_PLAN_UPGRADE_SLUG : planSlug,
 		currentBillingTermMonths: planChangeBillingTerm(entitlement.billingTermMonths),
 		currentFundingSource: fundingSource === "wallet" ? "wallet" : "stripe",
 		status:

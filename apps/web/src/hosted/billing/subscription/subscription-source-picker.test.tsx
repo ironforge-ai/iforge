@@ -76,6 +76,56 @@ describe("SubscriptionSourcePicker", () => {
 		expect(markup).not.toContain("$0 due now");
 	});
 
+	test.each([
+		["compute_basic", "Sandbox"],
+		["compute_performance", "Builder"],
+		["compute_power", "Power"],
+	] as const)("titles a reusable %s subscription %s", (planSlug, title) => {
+		const markup = renderToStaticMarkup(
+			<SubscriptionSourcePicker
+				value={null}
+				onChange={() => undefined}
+				reusableSubscriptions={[{ ...reusableSubscription, plan_slug: planSlug }]}
+				isLoading={false}
+				error={null}
+				onRetry={() => undefined}
+			/>,
+		);
+
+		expect(markup).toContain(`>${title}<`);
+	});
+
+	const choice = (planSlug: ReusableSubscription["plan_slug"]) =>
+		renderToStaticMarkup(
+			<SubscriptionSourcePicker
+				value={null}
+				onChange={() => undefined}
+				reusableSubscriptions={[{ ...reusableSubscription, plan_slug: planSlug }]}
+				isLoading={false}
+				error={null}
+				onRetry={() => undefined}
+			/>,
+		);
+
+	test.each([
+		["compute_basic", "bg-identity-3-bg", "lucide-cpu"],
+		["compute_performance", "bg-identity-8-bg", "lucide-zap"],
+		["compute_power", "bg-identity-5-bg", "lucide-rocket"],
+	] as const)("draws a reusable %s subscription with its tier's glyph and tint", (...tier) => {
+		const [planSlug, tint, glyph] = tier;
+		const markup = choice(planSlug);
+
+		expect(markup).toContain(tint);
+		expect(markup).toContain(glyph);
+	});
+
+	test("gives a slug nobody knows no tier's name or tint", () => {
+		const markup = choice("compute_mystery" as ReusableSubscription["plan_slug"]);
+
+		expect(markup).toContain(">Compute<");
+		expect(markup).not.toContain("identity-");
+	});
+
 	test("offers only the subscription of a plan that the next agent will use", () => {
 		const markup = renderToStaticMarkup(
 			<SubscriptionSourcePicker
@@ -95,7 +145,7 @@ describe("SubscriptionSourcePicker", () => {
 		// The usable subscription and "New paid subscription".
 		expect(markup.match(/<button/g)).toHaveLength(2);
 		expect(markup.match(/\$0 due now/g)).toHaveLength(1);
-		expect(markup).toContain("Used after your other Basic subscription");
+		expect(markup).toContain("Used after your other Sandbox subscription");
 		expect(markup).toContain("Payment is past due");
 	});
 });

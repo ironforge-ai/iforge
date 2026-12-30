@@ -36,8 +36,9 @@ bun scripts/ui-parity/fixture-api.ts --port 9000 --host 127.0.0.1
   `/v2/*`), typed against `packages/shared/src/api/deploy.generated.ts`.
   Use the same origin for both API URLs; no separate compute port is needed.
   Hosted fixtures include the original two running deployments, four additional
-  deployment states, Included Basic and paid Performance subscriptions, a Wallet
-  balance/transactions, AI usage, plans and managed models.
+  deployment states, Included Sandbox and paid Builder subscriptions, a Wallet
+  balance/transactions, AI usage, the Sandbox, Builder and Power plans (made-up
+  amounts) and managed models.
   Runtime infrastructure and live event streams are deliberately absent.
 - During parallel verification, keep the shared `:8787` server untouched and
   start your copy with `--port 8791`. Stop only the server you started.
@@ -79,7 +80,7 @@ Additional CLI flags:
 | `--whatsapp-state` | `ready` | State returned by new/retried/repaired sessions: `generating`, `ready`, `scanned`, `connected`, `expired`, `canceled`, or `error`. |
 | `--account-state` | `active` | `suspended` answers every authenticated request with the `account_suspended` problem: 401 on cloud paths, 403 on hosted paths (`/v2/*` except `/v2/runtime/*`, `/v1/me`, `/v1/agent-environments`, `/v1/me/notifications*`), as the two APIs do. Exercises the full-screen suspended state on Web and mobile. |
 | `--reusable-subscriptions` | `none` | `mixed` lists unassigned card, Wallet and store subscriptions in the deploy wizard's Compute section. |
-| `--included-basic` | `available` | `none` reports no free Included Basic slot, so the deploy wizard offers only paid compute. |
+| `--included-basic` | `available` | `none` reports no free Included Sandbox slot, so the deploy wizard offers only paid compute. |
 | `--subscription-actions` | `false` | `true` adds hosted's per-row `actions` (cancel or resume) to paid subscriptions and answers `POST /v2/subscription/{cancel,resume}`. |
 | `--wallet-balance` | `default` | `low` starts the Wallet at $1.50, below the low-balance threshold, for the low-balance banner and warning. |
 | `--subscription-history` | `false` | `true` adds an ended Wallet subscription of a deleted Agent (`csub_ParityEnded`), so Compute shows Show history (1). |
@@ -125,7 +126,7 @@ Additional hosted rows:
 
 | Deployment | Agent ID | Subscription / state |
 | --- | --- | --- |
-| `hdep_ParityStopped` | `4e2e5000-0005-4c00-8000-000000000005` | `csub_ParityStopped`; stopped, active paid Performance |
+| `hdep_ParityStopped` | `4e2e5000-0005-4c00-8000-000000000005` | `csub_ParityStopped`; stopped, active paid Builder |
 | `hdep_ParityFailed` | `4e2e5000-0006-4c00-8000-000000000006` | `csub_ParityFailed`; failed with RuntimeStartFailed condition, cancellation scheduled at period end |
 | `hdep_ParityStarting` | `4e2e5000-0007-4c00-8000-000000000007` | `csub_ParityStarting`; starting, operation still pending |
 | `hdep_ParityDunning` | `4e2e5000-0008-4c00-8000-000000000008` | `csub_ParityDunning`; stopped, past_due, wallet top-up recovery |

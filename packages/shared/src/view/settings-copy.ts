@@ -1,3 +1,5 @@
+import { COMPUTE_TIERS } from "./compute-subscriptions";
+
 /** Product copy from Web settings, reused by the native translation catalog. */
 export const settingsCopy = {
 	title: "Settings",
@@ -44,6 +46,11 @@ export function transactionsCountLabel(count: number): string {
 	return `Showing ${count} ${count === 1 ? "transaction" : "transactions"}`;
 }
 
+/** The line above a plan's price, e.g. "Power subscription". */
+export function tierSubscriptionLabel(slug: keyof typeof COMPUTE_TIERS): string {
+	return `${COMPUTE_TIERS[slug].label} subscription`;
+}
+
 export const billingCopy = {
 	usedBy: "Used by",
 	edit: "Edit",
@@ -52,20 +59,17 @@ export const billingCopy = {
 	autoReloadThreshold: "When balance is below (USD)",
 	autoReloadAmount: "Amount to add (USD)",
 	autoReloadMonthlyLimit: "Monthly limit (USD)",
-	sharedPricingUnavailable:
-		"A shared Basic and Performance billing term is not currently available.",
+	sharedPricingUnavailable: "These plans have no billing term in common right now.",
 	topUp: "Top up",
 	plans: "Plans",
 	plansDescription: "Compare Cloud Agent plans.",
-	plansTermLabel: "Billing term for Basic and Performance",
-	basic: "Basic",
-	performance: "Performance",
-	basicDescription: "Balanced capacity for everyday workloads.",
-	performanceDescription: "Higher capacity for production workloads.",
-	basicSubscription: "Basic subscription",
-	performanceSubscription: "Performance subscription",
+	plansTermLabel: "Billing term",
 	pricingUnavailable: "Pricing unavailable",
-	confidentialCompute: "Managed confidential compute · choose OpenClaw or Hermes",
+	/** A checkout or a wallet debit would take another amount than the one on the screen. */
+	priceChangedTitle: "The price has changed",
+	priceChangedDescription: "Review the current price, then try again.",
+	dueNow: "Due now",
+	chooseRuntime: "Choose OpenClaw or Hermes",
 	byok: "Bring your own API key (BYOK) · pay your provider directly",
 	upTo: "Up to",
 	storage: "storage",

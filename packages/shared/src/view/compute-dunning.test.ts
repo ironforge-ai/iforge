@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { DeployComponents, DeploymentRead } from "../api";
 
-type ComputePlanSlug = DeployComponents["schemas"]["V2HostedDeployRequest"]["compute_plan_slug"];
 type HostedComputeSubscription = NonNullable<
 	NonNullable<DeploymentRead["commercial_display"]>["compute_subscription"]
 >;
@@ -26,11 +25,11 @@ function deployment({
 	status = "running",
 }: {
 	computeSubscription?: HostedComputeSubscription | null;
-	currentPlanSlug?: ComputePlanSlug;
+	currentPlanSlug?: string;
 	factKind?: HostedFundingFact["fact_kind"];
 	fundingSource?: NonNullable<HostedFundingFact["funding_source"]>;
 	reason?: NonNullable<HostedFundingFact["reason"]>;
-	priorPlanSlug?: ComputePlanSlug;
+	priorPlanSlug?: string;
 	status?: HostedDeploymentStatus["summary_state"] | null;
 } = {}) {
 	return hostedDeploymentFixture({
@@ -126,7 +125,7 @@ describe("computeDunningState", () => {
 			recoveryTarget: { kind: "top_up", action: "top_up" },
 		});
 		expect(state?.description).toBe(
-			"Top up your Wallet to keep your Performance plan running. Billing updates automatically after the top-up completes. If the balance stays short, iforge stops this agent after a grace period. Your saved data is kept.",
+			"Top up your Wallet to keep your Builder plan running. Billing updates automatically after the top-up completes. If the balance stays short, iforge stops this agent after a grace period. Your saved data is kept.",
 		);
 		expect(state?.description).toContain("grace period");
 		expect(state?.description).not.toMatch(/retry/i);
@@ -183,8 +182,39 @@ describe("computeDunningState", () => {
 				currentPlanSlug: "compute_performance",
 			}),
 		);
-		expect(state?.description).toContain("keep your Basic plan active");
+		expect(state?.description).toContain("keep your Sandbox plan active");
 		expect(state?.recoveryPlanSlug).toBe("compute_basic");
+	});
+
+	test.each([
+		["compute_basic", "your Sandbox plan"],
+		["compute_performance", "your Builder plan"],
+		["compute_power", "your Power plan"],
+		["compute_unknown", "your paid plan"],
+	])("names the past-due plan of a %s agent", (currentPlanSlug, computeName) => {
+		const state = computeDunningState(
+			deployment({
+				computeSubscription: subscription({
+					status: "past_due",
+					funding_source: "wallet",
+					payment_state: "past_due",
+					recovery_action: "top_up",
+				}),
+				currentPlanSlug,
+			}),
+		);
+		expect(state?.description).toStartWith(`Top up your Wallet to keep ${computeName} running.`);
+	});
+
+	test("names a fallen-back Power plan, and no plan for a slug nobody knows", () => {
+		const fallback = (priorPlanSlug: string) =>
+			computeDunningState(deployment({ factKind: "funding_revoked", priorPlanSlug }));
+
+		expect(fallback("compute_power")).toMatchObject({
+			fallbackPlanLabel: "Power plan",
+			recoveryPlanSlug: "compute_power",
+		});
+		expect(fallback("compute_unknown")).toBeNull();
 	});
 
 	test("presents backend-finalized recovery on both payment rails", () => {
@@ -223,12 +253,12 @@ describe("computeDunningState", () => {
 			fundingSource: "wallet",
 			recoveryTarget: { kind: "start_new", action: "start_new" },
 			fallbackOccurredAt: "2026-07-18T12:00:00Z",
-			fallbackPlanLabel: "Performance plan",
+			fallbackPlanLabel: "Builder plan",
 			fallbackReason: "payment_failure",
 			recoveryPlanSlug: "compute_performance",
 		});
 		expect(running?.fallbackOccurredAt).not.toBe("2026-07-18T12:05:00Z");
-		expect(running?.description).toContain("now using included Basic");
+		expect(running?.description).toContain("now using included Sandbox");
 
 		const stopped = computeDunningState(
 			deployment({
@@ -237,7 +267,7 @@ describe("computeDunningState", () => {
 				status: "stopped",
 			}),
 		);
-		expect(stopped?.description).toContain("You can start it on included Basic");
+		expect(stopped?.description).toContain("You can start it on included Sandbox");
 
 		const unavailable = computeDunningState(
 			deployment({
@@ -247,7 +277,7 @@ describe("computeDunningState", () => {
 			}),
 		);
 		expect(unavailable?.description).toContain("current status is unavailable");
-		expect(unavailable?.description).not.toContain("is now using included Basic");
+		expect(unavailable?.description).not.toContain("is now using included Sandbox");
 	});
 
 	test("recovers revoked funding even without a subscription, but not an active replacement", () => {
@@ -310,19 +340,19 @@ describe("computeDunningState", () => {
 	});
 
 	test("writes factual, reason-specific fallback sentences", () => {
-		expect(fallbackReasonSentence("payment_failure", "Performance plan", "Jul 18")).toBe(
-			"This agent fell back from the Performance plan because payment failed on Jul 18.",
+		expect(fallbackReasonSentence("payment_failure", "Builder plan", "Jul 18")).toBe(
+			"This agent fell back from the Builder plan because payment failed on Jul 18.",
 		);
-		expect(fallbackReasonSentence("canceled", "Performance plan", "Jul 18")).toContain(
+		expect(fallbackReasonSentence("canceled", "Builder plan", "Jul 18")).toContain(
 			"you canceled the subscription",
 		);
-		expect(fallbackReasonSentence("refunded", "Performance plan", "Jul 18")).toContain(
+		expect(fallbackReasonSentence("refunded", "Builder plan", "Jul 18")).toContain(
 			"Review Transactions",
 		);
-		expect(fallbackReasonSentence("disputed", "Performance plan", "Jul 18")).toContain(
+		expect(fallbackReasonSentence("disputed", "Builder plan", "Jul 18")).toContain(
 			"contact support",
 		);
-		expect(fallbackReasonSentence("admin_forced", "Performance plan", "Jul 18")).toContain(
+		expect(fallbackReasonSentence("admin_forced", "Builder plan", "Jul 18")).toContain(
 			"an administrator changed its funding",
 		);
 	});

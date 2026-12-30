@@ -7,7 +7,6 @@ import type {
 type Schemas = DeployComponents["schemas"];
 
 export const COMPUTE_BASIC_SLUG = "compute_basic" as const;
-export const COMPUTE_PERFORMANCE_SLUG = "compute_performance" as const;
 
 export type AiProviderAuthKind = NonNullable<
 	Schemas["V2HostedDeployRequest"]["ai_provider_auth_kind"]

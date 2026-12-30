@@ -21,6 +21,7 @@ import {
 	creationAttemptControls,
 	deploySubmissionFailure,
 	isDefinitiveAdmissionRejection,
+	newSubscriptionSelection,
 	offeredQuoteSelections,
 	parseCreationAttempt,
 	releaseWalletRequest,
@@ -92,6 +93,70 @@ describe("durable creation boundary", () => {
 			{ planSlug: "compute_basic", billingTermMonths: 1, fundingSource: "stripe" },
 			{ planSlug: "compute_performance", billingTermMonths: 12, fundingSource: "stripe" },
 		]);
+	});
+	test("Power is quoted for each of its terms, and an unknown plan for none", () => {
+		const offers = [1, 12].map((term) => ({
+			billing_term_months: term,
+			price_cents: 5700 * term,
+			effective_monthly_price_cents: 5700,
+			discount_percent: 0,
+		}));
+		const power: HostedDeployPlan = { ...basic, slug: "compute_power", offers };
+		expect(
+			offeredQuoteSelections([
+				{ ...basic, slug: "compute_unknown" } as unknown as HostedDeployPlan,
+				power,
+			]),
+		).toEqual([
+			{ planSlug: "compute_power", billingTermMonths: 1, fundingSource: "stripe" },
+			{ planSlug: "compute_power", billingTermMonths: 12, fundingSource: "stripe" },
+		]);
+	});
+	test("a new subscription opens on the draft's tier, else on the first tier sold", () => {
+		const option = (
+			planSlug: "compute_basic" | "compute_performance" | "compute_power",
+			billingTermMonths: 1 | 12,
+		) => ({ planSlug, billingTermMonths, fundingSource: "wallet" as const });
+		// Catalog order, which is not the table's order.
+		const options = [
+			option("compute_power", 12),
+			option("compute_performance", 12),
+			option("compute_performance", 1),
+		];
+		expect(newSubscriptionSelection(options, "compute_power")).toEqual(options[0]);
+		expect(newSubscriptionSelection(options, "compute_performance")).toEqual(options[2]);
+		expect(newSubscriptionSelection(options, "compute_basic")).toEqual(options[2]);
+		expect(newSubscriptionSelection([], "compute_basic")).toBeNull();
+	});
+	test("a saved Power request is read back, and one with an unknown plan is dropped", () => {
+		const draft: HostedDeployWizardDraft = {
+			runtime: "hermes",
+			computePlanSlug: "compute_power",
+			agentName: "A",
+			language: "",
+			timezone: "",
+			ai: { mode: "unmanaged" },
+		};
+		const built = validateAndBuildHostedDeployRequest(draft);
+		if (!built.ok) throw new Error("Invalid Power fixture");
+		const id = "8e244ab3-3333-4333-8333-333333333333";
+		const saved: CreationAttempt = {
+			version: 1,
+			submission: "prepared",
+			id,
+			draft,
+			request: { ...built.request, deploy_request_id: id },
+		};
+		expect(parseCreationAttempt(JSON.stringify(saved))).toEqual(saved);
+		expect(
+			parseCreationAttempt(
+				JSON.stringify({
+					...saved,
+					draft: { ...draft, computePlanSlug: "compute_unknown" },
+					request: { ...saved.request, compute_plan_slug: "compute_unknown" },
+				}),
+			),
+		).toBeNull();
 	});
 	test("same-key recovery does not depend on capacity consumed by the original admission", () => {
 		expect(

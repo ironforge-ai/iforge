@@ -3,45 +3,40 @@ import { computePricePresentation } from "./compute-price";
 import {
 	commonExplicitBillingOffers,
 	explicitPlanOffers,
-	resolveBasicPlan,
-	resolvePerformancePlan,
+	offeredTiers,
+	resolvePlan,
 } from "./compute-subscriptions";
 
 type Plan = DeployComponents["schemas"]["V2PlanResponse"];
+
 /** Web's comparable plans and shared billing term, independent of fetching or purchase actions. */
 export function computePlanComparisonView(plans: Plan[], term: number) {
-	const basic = resolveBasicPlan(plans),
-		performance = resolvePerformancePlan(plans);
-	const basicOffers = basic ? explicitPlanOffers(basic) : [];
-	const performanceOffers = performance ? explicitPlanOffers(performance) : [];
+	const sold = offeredTiers(plans).flatMap((slug) => {
+		const plan = resolvePlan(plans, slug);
+		return plan ? [{ slug, plan, offers: explicitPlanOffers(plan) }] : [];
+	});
+	// A tier sold alone has no other to share a term with: its own terms are the choice.
+	const [only, ...others] = sold;
 	const commonOffers =
-		basic && performance ? commonExplicitBillingOffers([basic, performance]) : [];
+		only && others.length === 0
+			? [...only.offers].sort((a, b) => a.billing_term_months - b.billing_term_months)
+			: commonExplicitBillingOffers(sold.map((tier) => tier.plan));
 	const selectedTerm =
 		commonOffers.find((offer) => offer.billing_term_months === term)?.billing_term_months ??
 		commonOffers[0]?.billing_term_months ??
 		null;
-	const basicOffer =
-		selectedTerm === null
-			? null
-			: (basicOffers.find((offer) => offer.billing_term_months === selectedTerm) ?? null);
-	const performanceOffer =
-		selectedTerm === null
-			? null
-			: (performanceOffers.find((offer) => offer.billing_term_months === selectedTerm) ?? null);
+	const tiers = sold.map((tier) => {
+		const offer =
+			selectedTerm === null
+				? null
+				: (tier.offers.find((candidate) => candidate.billing_term_months === selectedTerm) ?? null);
+		return { ...tier, offer, price: offer ? computePricePresentation(offer, tier.offers) : null };
+	});
 	return {
-		basic,
-		performance,
-		basicOffers,
-		performanceOffers,
+		tiers,
 		commonOffers,
 		selectedTerm,
-		basicOffer,
-		performanceOffer,
-		basicPrice: basicOffer ? computePricePresentation(basicOffer, basicOffers) : null,
-		performancePrice: performanceOffer
-			? computePricePresentation(performanceOffer, performanceOffers)
-			: null,
-		sharedPricingUnavailable: basic !== undefined && performance !== undefined && !selectedTerm,
+		sharedPricingUnavailable: tiers.length > 1 && selectedTerm === null,
 	};
 }
 

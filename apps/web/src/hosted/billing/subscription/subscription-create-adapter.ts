@@ -89,6 +89,25 @@ export function subscriptionCreateQuoteView(
 	};
 }
 
+/** Whether `fresh` takes from the wallet what the owner was shown. The balance is not a charge. */
+export function sameWalletCharge(
+	shown: SubscriptionCreateQuoteView | null,
+	fresh: SubscriptionCreateQuoteView,
+): boolean {
+	const debit = shown?.walletDebit?.debitAmountUsd;
+	const freshDebit = fresh.walletDebit?.debitAmountUsd;
+	return (
+		shown !== null &&
+		debit !== undefined &&
+		freshDebit !== undefined &&
+		Number(debit) === Number(freshDebit) &&
+		shown.termPriceCents === fresh.termPriceCents &&
+		shown.currency === fresh.currency &&
+		shown.selection.planSlug === fresh.selection.planSlug &&
+		shown.selection.billingTermMonths === fresh.selection.billingTermMonths
+	);
+}
+
 // iforge (06.3 D-04): exhaustive target mapping so a plan_only checkout reaches the
 // shared builder as plan_only (no deploy config, no upgrade target).
 function hostedCheckoutTarget(target: SubscriptionCreateTarget): HostedDeployCheckoutTarget {

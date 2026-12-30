@@ -39,7 +39,7 @@ const view = (subscription: HostedComputeSubscription | null) =>
 describe("overview Compute presentation", () => {
 	test("distinguishes included access from a paid subscription without inventing charges", () => {
 		expect(view(included)).toMatchObject({
-			planLabel: "Basic plan",
+			planLabel: "Sandbox plan",
 			subscription: { label: null, value: "Included with your plan" },
 			date: null,
 			action: { kind: "upgrade", label: "Upgrade" },
@@ -57,6 +57,16 @@ describe("overview Compute presentation", () => {
 				now,
 			).planLabel,
 		).toBe("Plan unavailable");
+	});
+
+	test.each([
+		["compute_basic", "Sandbox plan"],
+		["compute_performance", "Builder plan"],
+		["compute_power", "Power plan"],
+		["compute_unknown", "Plan unavailable"],
+	])("names the plan of an agent on %s", (currentPlanSlug, planLabel) => {
+		const deployment = hostedDeploymentFixture({ currentPlanSlug });
+		expect(overviewComputePresentation(deployment, available, now).planLabel).toBe(planLabel);
 	});
 
 	test.each([

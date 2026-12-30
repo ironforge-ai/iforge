@@ -13,7 +13,9 @@ import {
 	computeSubscriptionRecoveryTarget,
 } from "../api/compute-recovery";
 import {
+	COMPUTE_BASIC_SLUG,
 	computeTierLabel,
+	isComputePlanSlug,
 	isIncludedBasicSubscription,
 	pendingComputePlanSlug,
 } from "./compute-subscriptions";
@@ -66,7 +68,7 @@ function recoveryPlanSlugFor(
 	const planSlug = subscription
 		? (pendingComputePlanSlug(subscription) ?? deployment.current_plan_slug)
 		: deployment.commercial_display?.latest_funding_fact?.prior_plan_slug;
-	return planSlug === "compute_basic" || planSlug === "compute_performance" ? planSlug : null;
+	return isComputePlanSlug(planSlug) ? planSlug : null;
 }
 
 function detachedFallbackState(deployment: DunningDeployment): ComputeDunningState | null {
@@ -86,6 +88,7 @@ function detachedFallbackState(deployment: DunningDeployment): ComputeDunningSta
 		deployment.current_plan_slug,
 		deployment.commercial_display?.compute_subscription,
 	);
+	const includedLabel = computeTierLabel(COMPUTE_BASIC_SLUG);
 	const presentation = (() => {
 		switch (fallback.reason) {
 			case "payment_failure":
@@ -130,10 +133,10 @@ function detachedFallbackState(deployment: DunningDeployment): ComputeDunningSta
 			? "The agent’s current status is unavailable. Check again in a moment. Your saved data is kept."
 			: stopped
 				? includedBasic
-					? "This agent is stopped. You can start it on included Basic or choose a paid subscription. Your saved data is kept."
+					? `This agent is stopped. You can start it on included ${includedLabel} or choose a paid subscription. Your saved data is kept.`
 					: "This agent is stopped. Choose a subscription to start it. Your saved data is kept."
 				: includedBasic
-					? "This agent is now using included Basic. Start a new subscription to restore paid compute."
+					? `This agent is now using included ${includedLabel}. Start a new subscription to restore paid compute.`
 					: "This subscription ended. Choose a subscription to use this agent again. Your saved data is kept.",
 		fallbackOccurredAt: fallback.occurred_at,
 		fallbackPlanLabel,

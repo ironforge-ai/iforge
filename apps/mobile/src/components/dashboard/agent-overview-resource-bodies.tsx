@@ -26,6 +26,7 @@ import {
 	deploymentRuntimeStatusPresentation,
 	fetchAgentProjectSkills,
 	fetchAgentProjectVaults,
+	INCLUDED_PLAN_UPGRADE_SLUG,
 	MANAGED_PROVIDER_ID,
 	modelBindingDisplayName,
 	modelOptionsForProvider,
@@ -33,6 +34,7 @@ import {
 	primaryModelProviderId,
 	RESOURCE_TINT_CLASSES,
 	relativeTime,
+	resolvePlan,
 } from "@iforge/shared/view";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
@@ -202,8 +204,9 @@ export function AgentOverview({
 		? overviewComputePresentation(deployment, {
 				canCreateCloudAgents: hostedCatalog.data?.capabilities.can_use_v2 ?? false,
 				plansLoading: hostedCatalog.isPending,
-				performancePlanAvailable:
-					hostedCatalog.data?.plans.some((p) => p.slug === "compute_performance") ?? false,
+				performancePlanAvailable: Boolean(
+					resolvePlan(hostedCatalog.data?.plans, INCLUDED_PLAN_UPGRADE_SLUG),
+				),
 			})
 		: null;
 	const computeStatus = deployment

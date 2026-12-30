@@ -292,6 +292,19 @@ def test_mock_keeps_the_legacy_profile_path_working() -> None:
         assert legacy.json()["settings"] == contract.json()["settings"]
 
 
+def test_mock_sells_three_tiers_in_order_under_their_names() -> None:
+    with TestClient(mock_deploy_api.app) as client:
+        plans = client.get("/v2/subscription/plans").json()
+
+        assert [(plan["slug"], plan["name"]) for plan in plans] == [
+            ("compute_basic", "Sandbox"),
+            ("compute_performance", "Builder"),
+            ("compute_power", "Power"),
+        ]
+        power = plans[-1]
+        assert (power["vcpu"], power["ram_gb"], power["disk_size"]) == (8, 16, 120)
+
+
 def test_mock_quote_agrees_with_the_plan_offers_it_already_advertised() -> None:
     """The quote must not contradict the price the plan picker already showed.
 

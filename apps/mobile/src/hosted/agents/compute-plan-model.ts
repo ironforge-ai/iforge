@@ -1,18 +1,18 @@
 import { computeSubscriptionRecoveryPresentation, type DeploymentRead } from "@iforge/shared/api";
 import {
-	COMPUTE_BASIC_SLUG,
-	COMPUTE_PERFORMANCE_SLUG,
 	type ComputeSubscriptionManagementResult,
 	computeDunningState,
 	computeFundingSource,
 	computeSubscriptionLifecycle,
 	computeSubscriptionManagement,
 	detachedStoreRecoveryTarget,
+	INCLUDED_PLAN_UPGRADE_SLUG,
+	isComputePlanSlug,
+	offeredTiers,
 	pendingComputePlanSlug,
 	planChangeBillingTerm,
-	resolveBasicPlan,
 	resolveComputeSubscriptionActions,
-	resolvePerformancePlan,
+	resolvePlan,
 	resolveSubscriptionCreatePlanSlug,
 	START_NEW_FOR_EXISTING_AGENT_UNAVAILABLE,
 } from "@iforge/shared/view";
@@ -58,18 +58,13 @@ export function useComputePlanModel(deployment: DeploymentRead | undefined) {
 	const capabilities = useProductCapabilities();
 	const canCreateCloudAgents = capabilities.data?.can_use_v2 === true;
 	const rawPlanSlug = deployment?.current_plan_slug;
-	const planSlug: typeof COMPUTE_BASIC_SLUG | typeof COMPUTE_PERFORMANCE_SLUG | undefined =
-		rawPlanSlug === COMPUTE_BASIC_SLUG || rawPlanSlug === COMPUTE_PERFORMANCE_SLUG
-			? rawPlanSlug
-			: undefined;
+	const planSlug = isComputePlanSlug(rawPlanSlug) ? rawPlanSlug : undefined;
 	const subscription = deployment?.commercial_display?.compute_subscription;
 	const fundingSource = computeFundingSource(planSlug, subscription);
 	const dunning = deployment ? computeDunningState(deployment) : null;
 	const terminalRecovery = dunning?.recoveryTarget?.kind === "start_new" ? dunning : null;
 	const pendingPlanSlug = pendingComputePlanSlug(subscription);
 	const billingTerm = planChangeBillingTerm(subscription?.billing_term_months ?? 1);
-	const basicPlan = resolveBasicPlan(plans.data);
-	const performancePlan = resolvePerformancePlan(plans.data);
 	const lifecycle = subscription ? computeSubscriptionLifecycle(subscription) : null;
 	const recovery = computeSubscriptionRecoveryPresentation(
 		subscription,
@@ -100,7 +95,7 @@ export function useComputePlanModel(deployment: DeploymentRead | undefined) {
 					deployment,
 					canCreateCloudAgents,
 					plansLoading: plans.isPending,
-					performancePlanAvailable: Boolean(performancePlan),
+					performancePlanAvailable: Boolean(resolvePlan(plans.data, INCLUDED_PLAN_UPGRADE_SLUG)),
 				})
 			: { action: "hidden", target: null, unavailableReason: null };
 	const hasPendingChange =
@@ -148,7 +143,7 @@ export function useComputePlanModel(deployment: DeploymentRead | undefined) {
 		createUnavailableMessage,
 		subscriptionCreatePlanSlug: resolveSubscriptionCreatePlanSlug(
 			terminalRecovery?.recoveryPlanSlug ?? pendingPlanSlug ?? planSlug,
-			{ basicAvailable: Boolean(basicPlan), performanceAvailable: Boolean(performancePlan) },
+			new Set(offeredTiers(plans.data)),
 		),
 		actions,
 	};

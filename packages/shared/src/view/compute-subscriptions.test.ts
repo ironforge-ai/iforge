@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { DeployComponents, DeploymentRead } from "../api";
+import {
+	deployFormCopy,
+	noComputePlansCopy,
+	subscriptionSourceCopy,
+} from "./subscription-source-picker";
 
 type BillingOffer = DeployComponents["schemas"]["V2BillingOfferResponse"];
 type Plan = DeployComponents["schemas"]["V2PlanResponse"];
@@ -10,6 +15,9 @@ type HostedComputeSubscription = NonNullable<
 import {
 	COMPUTE_BASIC_SLUG,
 	COMPUTE_PERFORMANCE_SLUG,
+	COMPUTE_POWER_SLUG,
+	COMPUTE_TIER_SLUGS,
+	COMPUTE_TIERS,
 	commonExplicitBillingOffers,
 	computeFundingMode,
 	computeFundingSource,
@@ -20,15 +28,19 @@ import {
 	computeSubscriptionsRecoveryRefetchInterval,
 	computeTierLabel,
 	isBasicCompute,
+	isComputePlanSlug,
 	isComputeSubscriptionRenewing,
 	isHistoricalAccountSubscription,
 	isIncludedBasicSubscription,
+	offeredTiers,
 	pendingComputePlanSlug,
 	pendingPlanScheduleCopy,
-	resolveBasicPlan,
-	resolvePerformancePlan,
+	resolvePlan,
+	resolveSubscriptionCreatePlanSlug,
 	selectExplicitOfferForTerm,
 	selectOfferForTerm,
+	tierOffers,
+	withdrawnTier,
 } from "./compute-subscriptions";
 
 function offer(term: number, priceCents: number): BillingOffer {
@@ -75,34 +87,120 @@ function includedSubscription(): HostedComputeSubscription {
 	};
 }
 
+describe("the deploy form's words", () => {
+	test("say that a tier is for good", () => {
+		expect(deployFormCopy.tierIsFixed).toBe(
+			"An agent stays on the tier you choose here. To change tier later, delete the agent and deploy a new one.",
+		);
+	});
+
+	test("hold no old tier name, the free slot's included", () => {
+		const words = JSON.stringify([deployFormCopy, subscriptionSourceCopy, noComputePlansCopy]);
+		expect(words).not.toMatch(/\b(Basic|Performance)\b/);
+		expect(subscriptionSourceCopy.includedTitle).toBe("Sandbox plan");
+	});
+});
+
 describe("compute plan resolvers", () => {
-	test("resolvePerformancePlan selects only the canonical slug", () => {
+	test("resolvePlan selects only the canonical slug", () => {
 		const otherPaid = plan({ slug: "legacy_paid", price_cents: 1900 });
 		const canonical = plan({ slug: COMPUTE_PERFORMANCE_SLUG, price_cents: 0 });
 
-		expect(resolvePerformancePlan([otherPaid, canonical])).toBe(canonical);
+		expect(resolvePlan([otherPaid, canonical], COMPUTE_PERFORMANCE_SLUG)).toBe(canonical);
 	});
 
-	test("resolvePerformancePlan does not infer Performance from a positive price", () => {
+	test("resolvePlan does not infer a tier from a positive price", () => {
 		const basic = plan({ slug: COMPUTE_BASIC_SLUG, price_cents: 900 });
 		const paid = plan({ slug: "paid", price_cents: 1900 });
 
-		expect(resolvePerformancePlan([basic, paid])).toBeUndefined();
+		expect(resolvePlan([basic, paid], COMPUTE_PERFORMANCE_SLUG)).toBeUndefined();
 	});
 
-	test("resolveBasicPlan only resolves the canonical Basic plan", () => {
-		const otherPaid = plan({ slug: "legacy_paid", price_cents: 900 });
-		const basic = plan({ slug: COMPUTE_BASIC_SLUG, price_cents: 1_100 });
+	test("resolvePlan selects the plan of the slug", () => {
+		const basic = plan({ slug: COMPUTE_BASIC_SLUG, price_cents: 900 });
+		const power = plan({ slug: COMPUTE_POWER_SLUG, price_cents: 2900 });
 
-		expect(resolveBasicPlan([otherPaid, basic])).toBe(basic);
-		expect(resolveBasicPlan([otherPaid])).toBeUndefined();
+		expect(resolvePlan([basic, power], COMPUTE_POWER_SLUG)).toBe(power);
+		expect(resolvePlan([basic], COMPUTE_POWER_SLUG)).toBeUndefined();
+		expect(resolvePlan(undefined, COMPUTE_BASIC_SLUG)).toBeUndefined();
+	});
+
+	test("offeredTiers follows the table, not the order of the answer", () => {
+		const basic = plan({ slug: COMPUTE_BASIC_SLUG, price_cents: 900 });
+		const performance = plan({ slug: COMPUTE_PERFORMANCE_SLUG, price_cents: 1900 });
+		const power = plan({ slug: COMPUTE_POWER_SLUG, price_cents: 2900 });
+		const unknown = plan({ slug: "compute_unknown", price_cents: 100 });
+
+		expect(offeredTiers([power, unknown, basic, performance])).toEqual([
+			COMPUTE_BASIC_SLUG,
+			COMPUTE_PERFORMANCE_SLUG,
+			COMPUTE_POWER_SLUG,
+		]);
+		expect(offeredTiers([performance, basic])).toEqual([
+			COMPUTE_BASIC_SLUG,
+			COMPUTE_PERFORMANCE_SLUG,
+		]);
+		expect(offeredTiers(undefined)).toEqual([]);
+	});
+
+	test("tierOffers derives a monthly offer for every tier but Sandbox", () => {
+		const monthly = (priceCents: number) => [
+			{
+				billing_term_months: 1,
+				price_cents: priceCents,
+				effective_monthly_price_cents: priceCents,
+				discount_percent: 0,
+			},
+		];
+
+		expect(tierOffers(plan({ slug: COMPUTE_BASIC_SLUG, price_cents: 900 }))).toEqual([]);
+		expect(tierOffers(plan({ slug: COMPUTE_PERFORMANCE_SLUG, price_cents: 1900 }))).toEqual(
+			monthly(1900),
+		);
+		expect(tierOffers(plan({ slug: COMPUTE_POWER_SLUG, price_cents: 2900 }))).toEqual(
+			monthly(2900),
+		);
+		// A plan the table does not know sells only what the answer lists.
+		expect(tierOffers(plan({ slug: "compute_unknown", price_cents: 100 }))).toEqual([]);
+		const annual = offer(12, 9600);
+		expect(
+			tierOffers(plan({ slug: COMPUTE_POWER_SLUG, price_cents: 2900, offers: [annual] })),
+		).toEqual([annual]);
 	});
 });
 
 describe("compute tier naming", () => {
-	test("presents the low tier as Basic", () => {
-		expect(computeTierLabel(COMPUTE_BASIC_SLUG)).toBe("Basic");
-		expect(computeTierLabel(COMPUTE_PERFORMANCE_SLUG)).toBe("Performance");
+	test("names Sandbox, Builder and Power in this order", () => {
+		expect(COMPUTE_TIER_SLUGS).toEqual([
+			COMPUTE_BASIC_SLUG,
+			COMPUTE_PERFORMANCE_SLUG,
+			COMPUTE_POWER_SLUG,
+		]);
+		expect(COMPUTE_TIER_SLUGS.map((slug) => COMPUTE_TIERS[slug].label)).toEqual([
+			"Sandbox",
+			"Builder",
+			"Power",
+		]);
+		expect(COMPUTE_TIER_SLUGS.map((slug) => computeTierLabel(slug))).toEqual([
+			"Sandbox",
+			"Builder",
+			"Power",
+		]);
+	});
+
+	test("never names a tier for a slug nobody knows", () => {
+		for (const slug of [null, undefined, "compute_unknown", "toString"]) {
+			expect(computeTierLabel(slug)).toBe("Compute");
+		}
+	});
+
+	test("accepts exactly the three plan slugs", () => {
+		for (const slug of [COMPUTE_BASIC_SLUG, COMPUTE_PERFORMANCE_SLUG, COMPUTE_POWER_SLUG]) {
+			expect(isComputePlanSlug(slug)).toBe(true);
+		}
+		for (const slug of ["compute_unknown", "toString", null, undefined]) {
+			expect(isComputePlanSlug(slug)).toBe(false);
+		}
 	});
 
 	test("recognizes the Basic slug without inferring its funding source", () => {
@@ -149,6 +247,13 @@ describe("compute funding", () => {
 		expect(computeSubscriptionId(withMetadata)).toBe(42);
 		expect(pendingComputePlanSlug(withMetadata)).toBe(COMPUTE_BASIC_SLUG);
 		expect(computeSubscriptionId(subscription())).toBeNull();
+	});
+
+	test("sees a pending change to Power, and none to a slug nobody knows", () => {
+		expect(pendingComputePlanSlug({ pending_plan_slug: COMPUTE_POWER_SLUG })).toBe(
+			COMPUTE_POWER_SLUG,
+		);
+		expect(pendingComputePlanSlug({ pending_plan_slug: "compute_unknown" })).toBeNull();
 	});
 });
 
@@ -444,11 +549,20 @@ describe("compute subscription lifecycle presentation", () => {
 	});
 
 	test("describes the server-projected schedule without local renewal state", () => {
-		expect(pendingPlanScheduleCopy("compute_basic", "2026-07-01T00:00:00Z", "Jul 1, 2026")).toBe(
-			"Basic scheduled for Jul 1, 2026.",
+		const schedule = (current: string, at: string | null) =>
+			pendingPlanScheduleCopy("compute_basic", current, at, "Jul 1, 2026");
+		expect(schedule("compute_performance", "2026-07-01T00:00:00Z")).toBe(
+			"Sandbox scheduled for Jul 1, 2026.",
 		);
-		expect(pendingPlanScheduleCopy("compute_basic", "2026-08-01T00:00:00Z", "Aug 1, 2026")).toBe(
-			"Basic scheduled for Aug 1, 2026.",
+		expect(schedule("compute_performance", null)).toBe(
+			"Sandbox scheduled for the next billing date.",
+		);
+		// The same plan on another term: billing marks it with the plan the owner already has.
+		expect(schedule("compute_basic", "2026-07-01T00:00:00Z")).toBe(
+			"New billing term starts on Jul 1, 2026.",
+		);
+		expect(schedule("compute_basic", null)).toBe(
+			"New billing term starts on the next billing date.",
 		);
 	});
 });
@@ -470,4 +584,62 @@ test("subscription lists poll pending commands and payments until they settle", 
 	] satisfies [readonly Item[] | null | undefined, number | false][]) {
 		expect(computeSubscriptionsRecoveryRefetchInterval(items)).toBe(expected);
 	}
+});
+
+describe("the plan of a new subscription", () => {
+	const all = new Set(["compute_basic", "compute_performance", "compute_power"] as const);
+	const without = (slug: string) => new Set([...all].filter((sold) => sold !== slug));
+
+	test("a sold prior tier is kept, Power too", () => {
+		for (const slug of all) expect(resolveSubscriptionCreatePlanSlug(slug, all)).toBe(slug);
+	});
+
+	test("a prior tier that is not sold gives Builder, else the first sold tier in table order", () => {
+		expect(resolveSubscriptionCreatePlanSlug("compute_power", without("compute_power"))).toBe(
+			"compute_performance",
+		);
+		expect(resolveSubscriptionCreatePlanSlug("compute_basic", without("compute_basic"))).toBe(
+			"compute_performance",
+		);
+		expect(
+			resolveSubscriptionCreatePlanSlug("compute_performance", without("compute_performance")),
+		).toBe("compute_basic");
+		expect(
+			resolveSubscriptionCreatePlanSlug("compute_power", new Set(["compute_basic"] as const)),
+		).toBe("compute_basic");
+	});
+
+	test("an unknown prior gives Builder, else the first sold tier in table order", () => {
+		for (const prior of ["compute_unknown", null, undefined]) {
+			expect(resolveSubscriptionCreatePlanSlug(prior, all)).toBe("compute_performance");
+			expect(
+				resolveSubscriptionCreatePlanSlug(
+					prior,
+					new Set(["compute_power", "compute_basic"] as const),
+				),
+			).toBe("compute_basic");
+		}
+	});
+
+	test("with nothing sold it is the prior tier, else Builder", () => {
+		expect(resolveSubscriptionCreatePlanSlug("compute_power", new Set())).toBe("compute_power");
+		expect(resolveSubscriptionCreatePlanSlug("compute_unknown", new Set())).toBe(
+			"compute_performance",
+		);
+	});
+});
+
+test("a chosen tier the catalog stopped selling is named, never replaced", () => {
+	const sold = [
+		plan({ slug: COMPUTE_BASIC_SLUG, price_cents: 900 }),
+		plan({ slug: COMPUTE_PERFORMANCE_SLUG, price_cents: 1900 }),
+	];
+	expect(withdrawnTier(sold, COMPUTE_POWER_SLUG)).toBe(COMPUTE_POWER_SLUG);
+	expect(withdrawnTier(sold, COMPUTE_BASIC_SLUG)).toBeNull();
+	// Nothing chosen yet, or a catalog that has not answered.
+	expect(withdrawnTier(sold, null)).toBeNull();
+	expect(withdrawnTier(undefined, COMPUTE_POWER_SLUG)).toBeNull();
+	expect(deployFormCopy.tierWithdrawn("Power")).toBe(
+		"Power is no longer available. Choose another plan.",
+	);
 });

@@ -90,7 +90,7 @@ test("a manually stopped paid agent still starts normally and explains a funding
 			detail: "Internal funding fence",
 		},
 	});
-	await gotoHostedAgentSettings(page, fixtureAgentId(deployment), "Basic");
+	await gotoHostedAgentSettings(page, fixtureAgentId(deployment), "Sandbox");
 	await expect(page.getByRole("button", { name: "See why it can’t start" })).toHaveCount(0);
 	await page.getByRole("button", { name: "Start", exact: true }).click();
 	await expect(page.locator("[data-sonner-toast]")).toContainText(
@@ -137,7 +137,7 @@ for (const status of ["trialing", "active"] as const) {
 			deleteRequests.push(route.request().postDataJSON());
 			await route.fulfill({ json: { deployment_id: deployment.id, status: "absent" } });
 		});
-		await gotoHostedAgentSettings(page, fixtureAgentId(deployment), "Basic");
+		await gotoHostedAgentSettings(page, fixtureAgentId(deployment), "Sandbox");
 		await page
 			.getByRole("button", {
 				name: status === "trialing" ? "End trial now" : "Cancel subscription",
@@ -229,7 +229,7 @@ for (const state of [
 				plans: [basicPlan, performancePlan],
 				startRequests,
 			});
-			await gotoHostedAgentSettings(page, deployment.agent_id, "Basic");
+			await gotoHostedAgentSettings(page, deployment.agent_id, "Sandbox");
 			await expect(page.getByRole("button", { name: state.label, exact: true })).toBeVisible();
 			await expect(
 				page.getByRole("button", {
@@ -274,7 +274,7 @@ test("historical scheduled trial keeps its end date and offers an explicit immed
 			action_state: "pending",
 		},
 	});
-	await gotoHostedAgentSettings(page, fixtureAgentId(deployment), "Basic");
+	await gotoHostedAgentSettings(page, fixtureAgentId(deployment), "Sandbox");
 	await expect(page.getByRole("button", { name: "Keep subscription", exact: true })).toBeVisible();
 	await expect(page.getByRole("button", { name: "End trial now", exact: true })).toBeVisible();
 	expect(cancelRequests).toEqual([]);

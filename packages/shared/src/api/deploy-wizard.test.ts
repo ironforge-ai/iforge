@@ -9,6 +9,7 @@ import {
 	buildHostedDeployCheckoutRequest,
 	buildHostedDeployRequest,
 	buildHostedDeploySubscriptionQuoteRequest,
+	isHostedDeployComputePlan,
 	isValidHostedDeployTimezone,
 	projectHostedDeployRequest,
 	resolveHostedDeployIncludedBasicSelection,
@@ -53,7 +54,7 @@ function plan(
 ): HostedDeployPlan {
 	return {
 		slug,
-		name: slug === "compute_basic" ? "Basic" : "Performance",
+		name: slug === "compute_basic" ? "Sandbox" : "Builder",
 		price_cents: priceCents,
 		signup_grant_usd: "0",
 		vcpu: 2,
@@ -502,5 +503,16 @@ describe("hosted deploy request projection", () => {
 		expect(projectHostedDeployRequest(requestStatus({ request_status: "succeeded" }))).toEqual({
 			kind: "invalid_success",
 		});
+	});
+});
+
+describe("isHostedDeployComputePlan", () => {
+	test("admits the three plan slugs and no other word", () => {
+		for (const slug of ["compute_basic", "compute_performance", "compute_power"]) {
+			expect(isHostedDeployComputePlan(slug)).toBe(true);
+		}
+		for (const word of ["compute_unknown", "toString", "power", ""]) {
+			expect(isHostedDeployComputePlan(word)).toBe(false);
+		}
 	});
 });

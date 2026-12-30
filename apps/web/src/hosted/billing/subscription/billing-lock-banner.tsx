@@ -18,7 +18,7 @@ import { Spinner } from "@/components/ui/spinner";
 
 export const LOCK_BANNER_TITLE = "Choose a plan to unlock iforge";
 export const LOCK_BANNER_DESCRIPTION =
-	"Pick Basic or Performance below. iforge unlocks as soon as your payment is confirmed, and you can deploy an agent later.";
+	"Pick a plan below. iforge unlocks as soon as your payment is confirmed, and you can deploy an agent later.";
 export const CONFIRMING_TITLE = "Confirming your payment";
 export const CONFIRMING_DESCRIPTION =
 	"This usually takes a few seconds. iforge unlocks automatically, so there’s no need to reload.";

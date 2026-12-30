@@ -3,7 +3,9 @@
 import {
 	billingRecoveryRefetchIntervalFor,
 	computeSubscriptionsRecoveryRefetchInterval,
+	isScheduledTermChange,
 	nextBillingCursor,
+	quotedTermPriceCents,
 	reconcileDeploymentSnapshots,
 	shortestRefetchInterval,
 } from "@iforge/shared/view";
@@ -259,8 +261,18 @@ export function useSubscriptionCreateQuote(
 
 export function useQuotePlanChange() {
 	const client = useBillingClient();
+	const qc = useQueryClient();
 	return useMutation({
-		mutationFn: (body: ComputePlanChangeQuoteRequest) => client.quotePlanChange(body),
+		mutationFn: async (body: ComputePlanChangeQuoteRequest) => {
+			const quote = await client.quotePlanChange(body);
+			if (!isScheduledTermChange(quote)) return { quote, termPriceCents: null };
+			const plans = await qc.fetchQuery({
+				queryKey: billingKeys.plans,
+				queryFn: () => client.getPlans(),
+				staleTime: 0,
+			});
+			return { quote, termPriceCents: quotedTermPriceCents(plans, quote) };
+		},
 	});
 }
 

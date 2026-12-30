@@ -77,7 +77,6 @@ export const agentSurfaceCopy = {
 	customBots: "Custom bots",
 	clawdiBots: "iforge bots",
 	linkAnAgentAndPairAChatWithoutLeaving: "Link an agent and pair a chat without leaving this page.",
-	performance: "Performance",
 	providerUnavailable: "Provider unavailable",
 	runTheseCommandsInOrderOnTheMachine: "Run these commands in order on the machine",
 	pasteThisPromptIntoClaudeCodeCodexHermesOpenClaw:

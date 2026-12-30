@@ -3,15 +3,15 @@ import type { DeployComponents, DeploymentRead } from "../api";
 type HostedDeployment = DeploymentRead;
 type ComputePlanSlug = DeployComponents["schemas"]["V2HostedDeployRequest"]["compute_plan_slug"];
 
-import { COMPUTE_PERFORMANCE_SLUG } from "./compute-subscriptions";
+import { INCLUDED_PLAN_UPGRADE_SLUG } from "./compute-subscriptions";
 
 type HostedComputeUpgradeIneligibilityReason = NonNullable<
 	HostedDeployment["upgrade_eligibility"]["reason"]
 >;
 
 const PERFORMANCE_UPGRADE_UNAVAILABLE_COPY = {
-	deployment_deleted: "This agent was deleted. Create a new agent to use Performance.",
-	compute_basic_required: "Only agents on the Basic plan can upgrade to Performance.",
+	deployment_deleted: "This agent was deleted. Create a new agent to use Builder.",
+	compute_basic_required: "Only agents on the Sandbox plan can upgrade to Builder.",
 	compute_subscription_unavailable:
 		"Couldn't load this agent's subscription details. Check again in a moment.",
 	included_basic_required:
@@ -25,7 +25,7 @@ const PERFORMANCE_UPGRADE_UNAVAILABLE_COPY = {
 	deployment_must_be_running_or_stopped:
 		"Wait until this agent is running or stopped, then try again.",
 	upgrade_already_in_progress:
-		"An upgrade to Performance is already in progress. Wait for it to finish.",
+		"An upgrade to Builder is already in progress. Wait for it to finish.",
 } satisfies Record<HostedComputeUpgradeIneligibilityReason, string>;
 
 const UNKNOWN_PERFORMANCE_UPGRADE_UNAVAILABLE_COPY =
@@ -86,22 +86,22 @@ export function performanceUpgradeUnavailableReason({
 	upgradeAvailable: boolean;
 	upgradeEligibilityReason: string | null;
 }): string | null {
-	if (plansLoading) return "Checking Performance availability…";
+	if (plansLoading) return "Checking Builder availability…";
 	if (!canCreateCloudAgents) return "Upgrades are temporarily unavailable.";
 	if (!performancePlanAvailable)
-		return "The Performance plan is unavailable right now. Try again later.";
+		return "The Builder plan is unavailable right now. Try again later.";
 	if (!upgradeAvailable) {
 		return performanceUpgradeEligibilityReasonCopy(upgradeEligibilityReason);
 	}
 	if (!isIncludedBasic) {
-		return "Only Basic agents without a separate subscription can upgrade here. Use this agent's subscription controls instead.";
+		return "Only Sandbox agents without a separate subscription can upgrade here. Use this agent's subscription controls instead.";
 	}
-	if (pendingPlanSlug === COMPUTE_PERFORMANCE_SLUG) {
-		return "An upgrade to Performance is already scheduled.";
+	if (pendingPlanSlug === INCLUDED_PLAN_UPGRADE_SLUG) {
+		return "An upgrade to Builder is already scheduled.";
 	}
 	if (planChangeUnavailable) return planChangeUnavailable;
 	if (!deploymentStatusSupportsUpgrade) {
-		return "Wait until this Basic agent is running or stopped before trying to upgrade again.";
+		return "Wait until this Sandbox agent is running or stopped before trying to upgrade again.";
 	}
 	return null;
 }

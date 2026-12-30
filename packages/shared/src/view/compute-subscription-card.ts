@@ -10,10 +10,7 @@ export type ComputeSubscriptionCardView = {
 export type ComputeSubscriptionPaymentSource = "included" | "stripe" | "wallet" | "unavailable";
 
 export function computeSubscriptionPlanLabel(planSlug: string): string {
-	if (planSlug === "compute_basic" || planSlug === "compute_performance") {
-		return `${computeTierLabel(planSlug)} plan`;
-	}
-	return planSlug.replace(/^compute_/, "").replaceAll("_", " ");
+	return `${computeTierLabel(planSlug)} plan`;
 }
 
 export function computeSubscriptionCardView({

@@ -32,14 +32,18 @@ import {
 	type HostedDeployCheckoutOperationResult,
 } from "../../src/lib/hosted-deploy-client";
 
-function plan(slug: "compute_basic" | "compute_performance", priceCents: number): HostedDeployPlan {
+const TIER_FIXTURES = {
+	compute_basic: { name: "Sandbox", vcpu: 2, ram_gb: 4 },
+	compute_performance: { name: "Builder", vcpu: 4, ram_gb: 8 },
+	compute_power: { name: "Power", vcpu: 8, ram_gb: 16 },
+} as const;
+
+function plan(slug: keyof typeof TIER_FIXTURES, priceCents: number): HostedDeployPlan {
 	return {
 		slug,
-		name: slug === "compute_basic" ? "Basic" : "Performance",
+		...TIER_FIXTURES[slug],
 		price_cents: priceCents,
 		signup_grant_usd: "0",
-		vcpu: slug === "compute_basic" ? 2 : 4,
-		ram_gb: slug === "compute_basic" ? 4 : 8,
 		disk_size: 20,
 		offers: [
 			{
@@ -241,6 +245,45 @@ class FakeDeployGateway implements HostedDeployGateway {
 	}
 }
 
+/** Catalog order is not the table's order, so a test can tell them apart. */
+function threeTiers(): HostedDeployPlan[] {
+	return [
+		plan("compute_power", 5_700),
+		plan("compute_basic", 900),
+		plan("compute_performance", 2_900),
+	];
+}
+
+/** Records the options of every select and answers from `answers`, keyed by the message. */
+function answeringPrompts(answers: Record<string, string>) {
+	const asked: Record<string, readonly { value: string; label: string; hint?: string }[]> = {};
+	const notes: string[] = [];
+	const prompts: DeployPromptAdapter = {
+		...noUnexpectedPrompts,
+		async select(message, options) {
+			asked[message] = options;
+			const answer = answers[message];
+			if (answer === undefined) throw new Error(`Unexpected select prompt: ${message}`);
+			return answer;
+		},
+		note(message) {
+			notes.push(message);
+		},
+	};
+	return { asked, notes, prompts };
+}
+
+const interactiveOptions = {
+	runtime: "hermes",
+	provider: "managed",
+	model: "gpt-test",
+	name: "Hermes",
+	language: "default",
+	timezone: "Etc/UTC",
+	yes: true,
+	wait: false,
+} as const;
+
 const noUnexpectedPrompts: DeployPromptAdapter = {
 	intro() {},
 	async select() {
@@ -279,7 +322,8 @@ describe("deploy option parsing", () => {
 		const normalizedHelp = stdout.replace(/\s+/g, " ");
 		expect(normalizedHelp).toContain("managed, unmanaged, or an exact saved provider ID");
 		expect(normalizedHelp).toContain("--request-id <uuid>");
-		expect(normalizedHelp).toContain("--compute basic --request-id <uuid> --yes --json");
+		expect(normalizedHelp).toContain("Compute: sandbox, builder or power");
+		expect(normalizedHelp).toContain("--compute sandbox --request-id <uuid> --yes --json");
 		expect(normalizedHelp).toContain("--payment wallet --request-id <uuid> --yes --json");
 		expect(normalizedHelp).toContain("--payment card --request-id <uuid> --yes --json");
 	});
@@ -289,7 +333,7 @@ describe("deploy option parsing", () => {
 			parseDeployCommandOptions({
 				runtime: "OpenClaw",
 				provider: "managed",
-				compute: "performance",
+				compute: "builder",
 				term: "12",
 				payment: "stripe",
 				language: "default",
@@ -306,6 +350,43 @@ describe("deploy option parsing", () => {
 			yes: true,
 			json: true,
 		});
+	});
+
+	test("takes each tier's name in any case, and its plan slug", () => {
+		for (const [compute, slug] of [
+			["sandbox", "compute_basic"],
+			["builder", "compute_performance"],
+			["Power", "compute_power"],
+			[" POWER ", "compute_power"],
+			["compute_power", "compute_power"],
+		] as const) {
+			expect(parseDeployCommandOptions({ compute }).computePlanSlug).toBe(slug);
+		}
+	});
+
+	test("answers an old tier word with the word that replaces it", () => {
+		for (const [compute, hint] of [
+			["basic", '"basic" is now "sandbox".'],
+			[" Performance ", '"performance" is now "builder".'],
+		] as const) {
+			expect(() => parseDeployCommandOptions({ compute })).toThrow(
+				expect.objectContaining({
+					code: "invalid_compute",
+					message: `--compute must be sandbox, builder or power. ${hint}`,
+				}),
+			);
+		}
+	});
+
+	test("answers an unknown tier word with the three that are", () => {
+		for (const compute of ["max", "toString", "compute_unknown"]) {
+			expect(() => parseDeployCommandOptions({ compute })).toThrow(
+				expect.objectContaining({
+					code: "invalid_compute",
+					message: "--compute must be sandbox, builder or power.",
+				}),
+			);
+		}
 	});
 
 	test("rejects model flags for unmanaged AI and malformed request ids", () => {
@@ -347,7 +428,7 @@ describe("deploy orchestration", () => {
 			{
 				options: {
 					provider: "managed",
-					compute: "basic",
+					compute: "sandbox",
 					requestId: "123e4567-e89b-42d3-a456-426614174000",
 					yes: true,
 					json: true,
@@ -356,7 +437,7 @@ describe("deploy orchestration", () => {
 				status: "succeeded",
 			},
 			{
-				options: { provider: "managed", compute: "basic", yes: true, json: true },
+				options: { provider: "managed", compute: "sandbox", yes: true, json: true },
 				client: new FakeDeployGateway(),
 				status: "error",
 				code: "request_id_required",
@@ -392,7 +473,7 @@ describe("deploy orchestration", () => {
 		process.exitCode = 0;
 	});
 
-	test("creates free Basic directly and reports accepted/progress/result", async () => {
+	test("creates free Sandbox directly and reports accepted/progress/result", async () => {
 		const client = new FakeDeployGateway();
 		const events: string[] = [];
 		const requestId = "123e4567-e89b-42d3-a456-426614174000";
@@ -400,7 +481,7 @@ describe("deploy orchestration", () => {
 			parseDeployCommandOptions({
 				runtime: "hermes",
 				provider: "managed",
-				compute: "basic",
+				compute: "sandbox",
 				requestId,
 				yes: true,
 			}),
@@ -440,7 +521,7 @@ describe("deploy orchestration", () => {
 		await runDeployFlow(
 			parseDeployCommandOptions({
 				provider: "unmanaged",
-				compute: "basic",
+				compute: "sandbox",
 				requestId: "123e4567-e89b-42d3-a456-426614174081",
 				yes: true,
 			}),
@@ -453,7 +534,7 @@ describe("deploy orchestration", () => {
 		await runDeployFlow(
 			parseDeployCommandOptions({
 				provider: "managed",
-				compute: "basic",
+				compute: "sandbox",
 				requestId: "123e4567-e89b-42d3-a456-426614174082",
 				yes: true,
 			}),
@@ -484,7 +565,7 @@ describe("deploy orchestration", () => {
 		const result = await runDeployFlow(
 			parseDeployCommandOptions({
 				runtime: "hermes",
-				compute: "basic",
+				compute: "sandbox",
 				name: "Hermes",
 				language: "default",
 				timezone: "Etc/UTC",
@@ -531,7 +612,7 @@ describe("deploy orchestration", () => {
 		await runDeployFlow(
 			parseDeployCommandOptions({
 				runtime: "hermes",
-				compute: "basic",
+				compute: "sandbox",
 				name: "Hermes",
 				language: "default",
 				timezone: "Etc/UTC",
@@ -557,7 +638,7 @@ describe("deploy orchestration", () => {
 				parseDeployCommandOptions({
 					provider: "saved-exact",
 					model: "gpt-saved",
-					compute: "basic",
+					compute: "sandbox",
 					requestId: "123e4567-e89b-42d3-a456-426614174083",
 					yes: true,
 				}),
@@ -586,7 +667,7 @@ describe("deploy orchestration", () => {
 					parseDeployCommandOptions({
 						provider: provider.provider_id,
 						model: "gpt-saved",
-						compute: "basic",
+						compute: "sandbox",
 						requestId: "123e4567-e89b-42d3-a456-426614174084",
 						yes: true,
 					}),
@@ -603,7 +684,7 @@ describe("deploy orchestration", () => {
 		const apiKeyResult = await runDeployFlow(
 			parseDeployCommandOptions({
 				provider: "openai-team",
-				compute: "basic",
+				compute: "sandbox",
 				requestId: "123e4567-e89b-42d3-a456-426614174030",
 				yes: true,
 			}),
@@ -635,7 +716,7 @@ describe("deploy orchestration", () => {
 			parseDeployCommandOptions({
 				provider: "codex-work",
 				model: "gpt-custom",
-				compute: "basic",
+				compute: "sandbox",
 				requestId: "123e4567-e89b-42d3-a456-426614174031",
 				yes: true,
 			}),
@@ -666,7 +747,7 @@ describe("deploy orchestration", () => {
 				const options = {
 					provider: "native",
 					runtime: "hermes",
-					compute: "basic",
+					compute: "sandbox",
 					name: "Native",
 					language: "en",
 					timezone: "UTC",
@@ -704,7 +785,7 @@ describe("deploy orchestration", () => {
 			}),
 		];
 		const base = {
-			compute: "basic",
+			compute: "sandbox",
 			requestId: "123e4567-e89b-42d3-a456-426614174032",
 			yes: true,
 		};
@@ -774,7 +855,7 @@ describe("deploy orchestration", () => {
 						runtime: "hermes",
 						provider: testCase.provider.provider_id,
 						model: "gpt-saved",
-						compute: "basic",
+						compute: "sandbox",
 						requestId: "123e4567-e89b-42d3-a456-426614174085",
 						yes: true,
 					}),
@@ -792,7 +873,7 @@ describe("deploy orchestration", () => {
 			parseDeployCommandOptions({
 				runtime: "openclaw",
 				provider: "unmanaged",
-				compute: "performance",
+				compute: "builder",
 				term: "12",
 				payment: "wallet",
 				requestId,
@@ -836,11 +917,148 @@ describe("deploy orchestration", () => {
 		});
 	});
 
+	test("quotes and checks out Power at Power's own amount", async () => {
+		const client = new FakeDeployGateway();
+		client.plans = threeTiers();
+		client.quoteFactory = (body) => {
+			const offer = client.plans
+				.find((candidate) => candidate.slug === body.plan_slug)
+				?.offers.find((candidate) => candidate.billing_term_months === body.billing_term_months);
+			const cents = offer?.price_cents ?? 0;
+			return {
+				...body,
+				currency: "usd",
+				term_price_cents: cents,
+				expires_at: "2026-07-28T00:10:00Z",
+				debit_amount_usd: (cents / 100).toFixed(6),
+				balance_before_usd: "600.000000",
+				balance_after_usd: (600 - cents / 100).toFixed(6),
+			};
+		};
+		const requestId = "123e4567-e89b-42d3-a456-426614174201";
+
+		const result = await runDeployFlow(
+			parseDeployCommandOptions({
+				provider: "unmanaged",
+				compute: "power",
+				term: "12",
+				payment: "wallet",
+				requestId,
+				yes: true,
+				json: true,
+			}),
+			{
+				client,
+				interactive: false,
+				now: () => Date.parse("2026-07-28T00:00:00Z"),
+				sleep: async () => undefined,
+			},
+		);
+
+		expect(client.quoted).toEqual({
+			plan_slug: "compute_power",
+			billing_term_months: 12,
+			funding_source: "wallet",
+		});
+		expect(client.checkoutCalls[0]?.body).toMatchObject({
+			funding_source: "wallet",
+			billing_term_months: 12,
+			quote: { debit_amount_usd: "570.000000" },
+			deploy_config: { compute_plan_slug: "compute_power" },
+		});
+		expect(result).toMatchObject({
+			compute_plan_slug: "compute_power",
+			payment: { kind: "wallet", debit_usd: "570.000000" },
+		});
+	});
+
+	test("offers the sold tiers in table order and asks Power for its own terms", async () => {
+		const client = new FakeDeployGateway();
+		client.plans = threeTiers();
+		const power = client.plans[0];
+		if (!power) throw new Error("fixture");
+		power.offers = power.offers.slice(1);
+		const { asked, notes, prompts } = answeringPrompts({
+			Compute: "compute_power",
+			"Billing term": "12",
+			Payment: "card",
+		});
+
+		await runDeployFlow(parseDeployCommandOptions({ ...interactiveOptions, open: false }), {
+			client,
+			interactive: true,
+			prompts,
+		});
+
+		expect(asked.Compute).toEqual([
+			{ value: "compute_basic", label: "Sandbox", hint: "2 vCPU · 4 GB RAM · included" },
+			{ value: "compute_performance", label: "Builder", hint: "4 vCPU · 8 GB RAM · $29.00" },
+			{ value: "compute_power", label: "Power", hint: "8 vCPU · 16 GB RAM · $570.00" },
+		]);
+		expect(asked["Billing term"]).toEqual([{ value: "12", label: "Annual" }]);
+		expect(notes).toContainEqual(expect.stringContaining("Plan: Power · 12 month term"));
+		expect(client.checkoutCalls[0]?.body).toMatchObject({
+			billing_term_months: 12,
+			deploy_config: { compute_plan_slug: "compute_power" },
+		});
+	});
+
+	test("prices Sandbox when no included slot is left, and never includes a paid tier", async () => {
+		const client = new FakeDeployGateway();
+		client.plans = threeTiers();
+		client.includedBasicAvailability = { total_slots: 1, used_slots: 1, available_slots: 0 };
+		const { asked, prompts } = answeringPrompts({
+			Compute: "compute_performance",
+			"Billing term": "1",
+			Payment: "card",
+		});
+
+		await runDeployFlow(parseDeployCommandOptions({ ...interactiveOptions, open: false }), {
+			client,
+			interactive: true,
+			prompts,
+		});
+
+		expect(asked.Compute?.map((option) => option.hint)).toEqual([
+			"2 vCPU · 4 GB RAM · $9.00",
+			"4 vCPU · 8 GB RAM · $29.00",
+			"8 vCPU · 16 GB RAM · $57.00",
+		]);
+		expect(client.checkoutCalls[0]?.body).toMatchObject({
+			billing_term_months: 1,
+			deploy_config: { compute_plan_slug: "compute_performance" },
+		});
+	});
+
+	test("names a tier the catalog does not sell", async () => {
+		for (const [compute, message] of [
+			["power", "Power compute is unavailable."],
+			["builder", "Builder compute is unavailable."],
+			["sandbox", "Sandbox compute is unavailable (plan missing)."],
+		] as const) {
+			const client = new FakeDeployGateway();
+			client.plans =
+				compute === "builder" ? [plan("compute_basic", 900)] : [plan("compute_performance", 2_900)];
+			await expect(
+				runDeployFlow(
+					parseDeployCommandOptions({
+						compute,
+						payment: "card",
+						requestId: "123e4567-e89b-42d3-a456-426614174202",
+						yes: true,
+					}),
+					{ client, interactive: false },
+				),
+			).rejects.toMatchObject({ code: "compute_unavailable", message });
+			expect(client.checkoutCalls).toHaveLength(0);
+		}
+	});
+
 	test("requires a caller request id before any non-interactive mutation", async () => {
 		const freeClient = new FakeDeployGateway();
 		await expect(
 			runDeployFlow(
-				parseDeployCommandOptions({ compute: "basic", provider: "managed", yes: true }),
+				parseDeployCommandOptions({ compute: "sandbox", provider: "managed", yes: true }),
 				{ client: freeClient, interactive: false },
 			),
 		).rejects.toThrow("--request-id is required");
@@ -861,7 +1079,7 @@ describe("deploy orchestration", () => {
 			await expect(
 				runDeployFlow(
 					parseDeployCommandOptions({
-						compute: "performance",
+						compute: "builder",
 						payment,
 						yes: true,
 					}),
@@ -873,7 +1091,7 @@ describe("deploy orchestration", () => {
 		}
 	});
 
-	test("replays an existing free Basic create before paid availability classification", async () => {
+	test("replays an existing free Sandbox create before paid availability classification", async () => {
 		for (const wait of [false, true]) {
 			const client = new FakeDeployGateway();
 			client.requestStatusFactory = (requestId) => ({
@@ -887,7 +1105,7 @@ describe("deploy orchestration", () => {
 			});
 			const result = await runDeployFlow(
 				parseDeployCommandOptions({
-					compute: "basic",
+					compute: "sandbox",
 					provider: "managed",
 					requestId: "123e4567-e89b-42d3-a456-426614174099",
 					yes: true,
@@ -913,7 +1131,7 @@ describe("deploy orchestration", () => {
 		}
 	});
 
-	test("lets server idempotency reject changed intent for an existing Basic request", async () => {
+	test("lets server idempotency reject changed intent for an existing Sandbox request", async () => {
 		const client = new FakeDeployGateway();
 		client.requestStatusFactory = (requestId) => ({
 			deploy_request_id: requestId,
@@ -930,7 +1148,7 @@ describe("deploy orchestration", () => {
 					runtime: "openclaw",
 					provider: "managed",
 					model: "gpt-test",
-					compute: "basic",
+					compute: "sandbox",
 					requestId: "123e4567-e89b-42d3-a456-426614174091",
 					yes: true,
 				}),
@@ -946,7 +1164,7 @@ describe("deploy orchestration", () => {
 		expect(client.checkoutCalls).toHaveLength(0);
 	});
 
-	test("never reports an existing paid Basic request as included", async () => {
+	test("never reports an existing paid Sandbox request as included", async () => {
 		const client = new FakeDeployGateway();
 		client.requestStatusFactory = (requestId) => ({
 			deploy_request_id: requestId,
@@ -966,7 +1184,7 @@ describe("deploy orchestration", () => {
 			await runDeployFlow(
 				parseDeployCommandOptions({
 					provider: "managed",
-					compute: "basic",
+					compute: "sandbox",
 					requestId: "123e4567-e89b-42d3-a456-426614174092",
 					yes: true,
 				}),
@@ -985,7 +1203,7 @@ describe("deploy orchestration", () => {
 		const requestId = "123e4567-e89b-42d3-a456-426614174002";
 		const result = await runDeployFlow(
 			parseDeployCommandOptions({
-				compute: "performance",
+				compute: "builder",
 				payment: "card",
 				requestId,
 				yes: true,
@@ -1020,7 +1238,7 @@ describe("deploy orchestration", () => {
 
 	test("rejects browser-only secrets and mismatched checkout intent ids", async () => {
 		const options = parseDeployCommandOptions({
-			compute: "performance",
+			compute: "builder",
 			payment: "card",
 			requestId: "123e4567-e89b-42d3-a456-426614174020",
 			yes: true,
@@ -1089,7 +1307,7 @@ describe("deploy orchestration", () => {
 					};
 		};
 		const parsed = parseDeployCommandOptions({
-			compute: "performance",
+			compute: "builder",
 			payment: "card",
 			requestId,
 			yes: true,
@@ -1121,7 +1339,7 @@ describe("deploy orchestration", () => {
 		});
 		const result = await runDeployFlow(
 			parseDeployCommandOptions({
-				compute: "performance",
+				compute: "builder",
 				payment: "card",
 				requestId: "123e4567-e89b-42d3-a456-426614174033",
 				yes: true,
@@ -1147,7 +1365,7 @@ describe("deploy orchestration", () => {
 				runtime: "hermes",
 				provider: "managed",
 				model: "gpt-test",
-				compute: "basic",
+				compute: "sandbox",
 				name: "Hermes",
 				language: "default",
 				timezone: "Etc/UTC",
@@ -1168,7 +1386,7 @@ describe("deploy orchestration", () => {
 				runtime: "hermes",
 				provider: "managed",
 				model: "gpt-test",
-				compute: "performance",
+				compute: "builder",
 				term: "1",
 				payment: "card",
 				name: "Hermes",
@@ -1203,7 +1421,7 @@ describe("deploy orchestration", () => {
 				runtime: "hermes",
 				provider: "managed",
 				model: "gpt-test",
-				compute: "performance",
+				compute: "builder",
 				term: "1",
 				payment: "card",
 				name: "Hermes",
@@ -1247,7 +1465,7 @@ describe("deploy orchestration", () => {
 		});
 		const result = await runDeployFlow(
 			parseDeployCommandOptions({
-				compute: "performance",
+				compute: "builder",
 				term: "12",
 				payment: "wallet",
 				requestId: "123e4567-e89b-42d3-a456-426614174005",
@@ -1282,7 +1500,7 @@ describe("deploy orchestration", () => {
 		});
 		const result = await runDeployFlow(
 			parseDeployCommandOptions({
-				compute: "performance",
+				compute: "builder",
 				term: "12",
 				payment: "wallet",
 				requestId: "123e4567-e89b-42d3-a456-426614174007",
@@ -1316,7 +1534,7 @@ describe("deploy orchestration", () => {
 		try {
 			await runDeployFlow(
 				parseDeployCommandOptions({
-					compute: "performance",
+					compute: "builder",
 					term: "12",
 					payment: "wallet",
 					requestId: "123e4567-e89b-42d3-a456-426614174008",
@@ -1365,7 +1583,7 @@ describe("deploy orchestration", () => {
 		await expect(
 			runDeployFlow(
 				parseDeployCommandOptions({
-					compute: "performance",
+					compute: "builder",
 					payment: "wallet",
 					requestId: "123e4567-e89b-42d3-a456-426614174009",
 					yes: true,
@@ -1386,7 +1604,7 @@ describe("deploy orchestration", () => {
 		await expect(
 			runDeployFlow(
 				parseDeployCommandOptions({
-					compute: "performance",
+					compute: "builder",
 					term: "12",
 					payment: "card",
 					requestId: "123e4567-e89b-42d3-a456-426614174093",
@@ -1426,7 +1644,7 @@ describe("deploy orchestration", () => {
 		try {
 			await runDeployFlow(
 				parseDeployCommandOptions({
-					compute: "basic",
+					compute: "sandbox",
 					requestId: "123e4567-e89b-42d3-a456-426614174094",
 					yes: true,
 				}),
@@ -1452,7 +1670,7 @@ describe("deploy orchestration", () => {
 		await expect(
 			runDeployFlow(
 				parseDeployCommandOptions({
-					compute: "performance",
+					compute: "builder",
 					requestId: "123e4567-e89b-42d3-a456-426614174096",
 					payment: "card",
 					yes: true,
@@ -1487,7 +1705,7 @@ describe("deploy orchestration", () => {
 		await expect(
 			runDeployFlow(
 				parseDeployCommandOptions({
-					compute: "basic",
+					compute: "sandbox",
 					requestId: "123e4567-e89b-42d3-a456-426614174095",
 				}),
 				{

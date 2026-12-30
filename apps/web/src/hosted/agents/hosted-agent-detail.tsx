@@ -34,6 +34,7 @@ import {
 	formatShortDate,
 	hostedChannelAvailability,
 	hostedDeploymentSetupInProgress,
+	INCLUDED_PLAN_UPGRADE_SLUG,
 	INITIAL_DEPLOYMENT_COMPLETE_PAUSE_MS,
 	INITIAL_DEPLOYMENT_REVEAL_MS,
 	INITIAL_DEPLOYMENT_SUPPORT_LABEL,
@@ -42,13 +43,16 @@ import {
 	initialDeploymentPresentation,
 	initialDeploymentStartedAtMs,
 	initialDeploymentSupportContext,
+	isComputePlanSlug,
 	RUNTIME_UI_WITHDRAWN_DESCRIPTION,
+	resolvePlan,
 	runtimeConsoleCopy,
 	shouldShowInitialDeploymentProgress,
 	startComputeActionPresentation,
 	stoppedAgentDescription,
 	storeSubscriptionCardView,
 	terminalCopy,
+	tierOffers,
 } from "@iforge/shared/view";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouter } from "@tanstack/react-router";
@@ -250,8 +254,6 @@ import {
 	planChangeBillingTerm,
 } from "@/hosted/billing/subscription/plan-change-controller";
 import {
-	COMPUTE_BASIC_SLUG,
-	COMPUTE_PERFORMANCE_SLUG,
 	computeFundingSource,
 	computeSubscriptionCancellationCopy,
 	computeSubscriptionCancellationSuccessCopy,
@@ -259,10 +261,6 @@ import {
 	computeTierLabel,
 	pendingComputePlanSlug,
 	pendingPlanScheduleCopy,
-	resolveBasicPlan,
-	resolvePerformancePlan,
-	selectExplicitOfferForTerm,
-	selectOfferForTerm,
 } from "@/hosted/billing/subscription/subscription-utils";
 import { useActionLock } from "@/hosted/billing/use-action-lock";
 import {
@@ -1399,7 +1397,8 @@ function OverviewTab({
 	const compute = overviewComputePresentation(deployment, {
 		canCreateCloudAgents: !access.isLoading && access.canCreateCloudAgents,
 		plansLoading: plans.isLoading,
-		performancePlanAvailable: !plans.error && Boolean(resolvePerformancePlan(plans.data)),
+		performancePlanAvailable:
+			!plans.error && Boolean(resolvePlan(plans.data, INCLUDED_PLAN_UPGRADE_SLUG)),
 	});
 	const actionLink =
 		compute.action?.kind === "top_up"
@@ -3779,10 +3778,7 @@ function ComputeSettingsSections({
 	const primaryLifecycleAction = deploymentPrimaryLifecycleAction(deploymentStatus);
 	const canRunPrimaryLifecycleAction = primaryLifecycleAction === "stop" ? canStop : canStart;
 	const rawComputePlanSlug = deployment.current_plan_slug;
-	const computePlanSlug =
-		rawComputePlanSlug === COMPUTE_BASIC_SLUG || rawComputePlanSlug === COMPUTE_PERFORMANCE_SLUG
-			? rawComputePlanSlug
-			: undefined;
+	const computePlanSlug = isComputePlanSlug(rawComputePlanSlug) ? rawComputePlanSlug : undefined;
 	const currentSubscription = deployment.commercial_display?.compute_subscription;
 	const fundingSource = computeFundingSource(computePlanSlug, currentSubscription);
 	const dunningState = computeDunningState(deployment);
@@ -3791,27 +3787,10 @@ function ComputeSettingsSections({
 	const pendingPlanSlug = pendingComputePlanSlug(currentSubscription);
 	const tierLabel = computeTierLabel(computePlanSlug);
 	const currentBillingTerm = planChangeBillingTerm(currentSubscription?.billing_term_months ?? 1);
-	const basicPlan = useMemo(() => resolveBasicPlan(plans.data), [plans.data]);
-	const perfPlan = useMemo(() => resolvePerformancePlan(plans.data), [plans.data]);
-	const currentPaidPlan =
-		computePlanSlug === COMPUTE_BASIC_SLUG
-			? basicPlan
-			: computePlanSlug === COMPUTE_PERFORMANCE_SLUG
-				? perfPlan
-				: undefined;
-	const currentOfferSelection = useMemo(
-		() =>
-			currentPaidPlan
-				? computePlanSlug === COMPUTE_BASIC_SLUG
-					? selectExplicitOfferForTerm(currentPaidPlan, currentBillingTerm)
-					: selectOfferForTerm(currentPaidPlan, currentBillingTerm)
-				: null,
-		[computePlanSlug, currentPaidPlan, currentBillingTerm],
-	);
-	const currentOffer =
-		currentOfferSelection?.billingTermMonths === currentBillingTerm
-			? currentOfferSelection.offer
-			: null;
+	const currentPaidPlan = computePlanSlug ? resolvePlan(plans.data, computePlanSlug) : undefined;
+	const currentOffer = currentPaidPlan
+		? tierOffers(currentPaidPlan).find((offer) => offer.billing_term_months === currentBillingTerm)
+		: undefined;
 	const currentPriceCents =
 		typeof currentSubscription?.price_cents === "number"
 			? currentSubscription.price_cents
@@ -3867,6 +3846,7 @@ function ComputeSettingsSections({
 	const pendingPlanCopy = pendingPlanSlug
 		? pendingPlanScheduleCopy(
 				pendingPlanSlug,
+				computePlanSlug,
 				currentSubscription?.current_period_end,
 				subscriptionPeriodLabel,
 			)
@@ -3888,7 +3868,7 @@ function ComputeSettingsSections({
 				deployment,
 				canCreateCloudAgents: hostedAccess.canCreateCloudAgents,
 				plansLoading: plans.isLoading,
-				performancePlanAvailable: Boolean(perfPlan),
+				performancePlanAvailable: Boolean(resolvePlan(plans.data, INCLUDED_PLAN_UPGRADE_SLUG)),
 			})
 		: { action: "hidden", target: null, unavailableReason: null };
 	const hasPendingComputeChange =

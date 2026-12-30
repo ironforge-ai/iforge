@@ -29,34 +29,39 @@ import {
 	agentSurfaceCopy,
 	aiBindingCopy,
 	billingTermLabel,
+	COMPUTE_BASIC_SLUG,
+	COMPUTE_TIERS,
 	computePlanComparisonView,
+	computeTierLabel,
 	DEPLOY_CHANNEL_COPY,
 	deployComputeResourceLabels,
 	deployConfigurationSummary,
 	deployFormCopy,
-	explicitPlanOffers,
 	firstModelForProvider,
 	hostedDeployLanguageFromLocales,
+	isComputePlanSlug,
 	MANAGED_AI_CHOICE,
 	mergeTimezoneOptions,
 	modelDisplayName,
 	modelOptionsForProvider,
 	nextBillingCursor,
-	planOffers,
 	providerAvailabilityIssue,
 	providerDisplayLabel,
 	resolveDeployChannel,
 	resolvedLocale,
 	resolvedTimezone,
+	resolvePlan,
 	reusableSubscriptionChoiceView,
 	runtimeBlurb,
 	storeProviderLabel,
 	subscriptionSourceCopy,
 	supportedTimezones,
+	tierOffers,
 	upsertAuthoritativeDeployment,
 	type WalletDebitSummary,
 	walletDebitShortfallUsd,
 	walletDeployAmountPresentation,
+	withdrawnTier,
 } from "@iforge/shared/view";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Crypto from "expo-crypto";
@@ -69,7 +74,6 @@ import Rocket from "lucide-react-native/icons/rocket";
 import Smartphone from "lucide-react-native/icons/smartphone";
 import Store from "lucide-react-native/icons/store";
 import WalletCards from "lucide-react-native/icons/wallet-cards";
-import Zap from "lucide-react-native/icons/zap";
 import { useEffect, useState } from "react";
 import { ApiErrorPanel } from "@/components/api-error-panel";
 import { ActionButton, ChoiceSelect as NativePicker } from "@/components/dashboard/controls";
@@ -93,6 +97,8 @@ import { AppScrollView, AppView } from "@/components/ui/view";
 import { WebIcon, WebText, WebView, webView } from "@/components/ui/web-layout";
 import { formatDate } from "@/hooks/cloud-inventory";
 import { WalletDebitEquation } from "@/hosted/billing/components/wallet-debit-equation";
+import { COMPUTE_TIER_ICONS } from "@/hosted/billing/compute-tier-icons";
+import { ComputeCatalogGate } from "@/hosted/billing/deploy/compute-catalog-gate";
 import {
 	admitWithStoreSlotRefresh,
 	type CreationAttempt,
@@ -102,6 +108,7 @@ import {
 	creationAttemptControls,
 	finishReservedRequest,
 	isDefinitiveAdmissionRejection,
+	newSubscriptionSelection,
 	offeredQuoteSelections,
 	type ReservedDeployResume,
 	type ReusableSubscriptionChoice,
@@ -551,6 +558,11 @@ function CreationForm({ channel }: { channel: HostedDeployPluginBundle | null })
 				if (current(owns)) setMessage(t("creation.blocked"));
 				return;
 			}
+			if (withdrawnTier(plans, chosenTier)) {
+				// The form shows an older catalog: read it again, and it says which tier is gone.
+				void inventory.refetch();
+				return;
+			}
 			if (walletQuoting && walletQuoteSelection) {
 				// Confirm only the terms the user saw: re-quote at the mutation boundary and
 				// persist that fresh quote, so the first send cannot carry an expired one.
@@ -912,14 +924,7 @@ function CreationForm({ channel }: { channel: HostedDeployPluginBundle | null })
 			}
 			if (!current(owns)) return;
 			if (mismatch)
-				setMessage(
-					t("storeCompute.planMismatch", {
-						plan:
-							mismatch === "compute_performance"
-								? agentSurfaceCopy.performance
-								: t("billingParity.basic"),
-					}),
-				);
+				setMessage(t("storeCompute.planMismatch", { plan: computeTierLabel(mismatch) }));
 			setStoreNotice(notice);
 		});
 	/** Explicit status check: reconcile store purchases, then read this request's attempts. */
@@ -961,13 +966,12 @@ function CreationForm({ channel }: { channel: HostedDeployPluginBundle | null })
 	const sending = action.busy && !checking && attempt?.submission === "uncertain";
 
 	const comparison = computePlanComparisonView(inventory.data?.plans ?? [], previewTerm);
-	const previewPlan =
-		draft.computePlanSlug === "compute_performance" ? comparison.performance : comparison.basic;
-	const billingOffers = previewPlan
-		? draft.computePlanSlug === "compute_performance"
-			? planOffers(previewPlan)
-			: explicitPlanOffers(previewPlan)
-		: [];
+	const previewPlan = resolvePlan(inventory.data?.plans, draft.computePlanSlug);
+	const billingOffers = previewPlan ? tierOffers(previewPlan) : [];
+	// A saved or reserved request keeps its tier; a new one needs a tier still for sale.
+	const chosenTier =
+		source === "new" && !hasRequest && quoteSelection ? quoteSelection.planSlug : null;
+	const tierWithdrawn = withdrawnTier(inventory.data?.plans, chosenTier) !== null;
 	const aiSelection = draft.ai;
 	const selectedModel =
 		aiSelection.mode === "configured" ||
@@ -992,7 +996,7 @@ function CreationForm({ channel }: { channel: HostedDeployPluginBundle | null })
 				? deployFormCopy.chooseSource
 				: personaIssue
 					? personaIssue.message
-					: source === "new" && !walletSelected
+					: source === "new" && (!walletSelected || tierWithdrawn)
 						? deployFormCopy.choosePlan
 						: source !== "store" && !creationEligible
 							? t("creation.blocked")
@@ -1173,7 +1177,7 @@ function CreationForm({ channel }: { channel: HostedDeployPluginBundle | null })
 											onClick={() => {
 												setSource("included");
 												setSubscriptionId(null);
-												update({ computePlanSlug: "compute_basic" });
+												update({ computePlanSlug: COMPUTE_BASIC_SLUG });
 											}}
 											icon={
 												<IconChip tint={hostedAgentOverviewClasses.includedTint}>
@@ -1193,7 +1197,8 @@ function CreationForm({ channel }: { channel: HostedDeployPluginBundle | null })
 									) : null}
 									{reusableItems.map((item) => {
 										const view = reusableSubscriptionChoiceView(item);
-										const performance = item.plan_slug === "compute_performance";
+										// A slug the table does not know gets no tier's glyph or tint.
+										const tier = isComputePlanSlug(item.plan_slug) ? item.plan_slug : null;
 										// A store row is usable only as this account's unbound store slot.
 										const storeRowBlocked =
 											item.funding_source === "store" &&
@@ -1212,17 +1217,13 @@ function CreationForm({ channel }: { channel: HostedDeployPluginBundle | null })
 													<IconChip
 														size="sm"
 														tint={
-															performance
-																? styles.performanceTint
-																: hostedAgentOverviewClasses.includedTint
+															tier ? COMPUTE_TIERS[tier].tint : "bg-muted text-muted-foreground"
 														}
 													>
-														<Icon as={performance ? Zap : Cpu} />
+														<Icon as={tier ? COMPUTE_TIER_ICONS[tier] : Cpu} />
 													</IconChip>
 												}
-												title={
-													performance ? agentSurfaceCopy.performance : t("billingParity.basic")
-												}
+												title={computeTierLabel(item.plan_slug)}
 												// Web says store rows are "available in the iforge app"; here every row is.
 												description={
 													storeRowBlocked
@@ -1327,15 +1328,12 @@ function CreationForm({ channel }: { channel: HostedDeployPluginBundle | null })
 										onClick={() => {
 											setSource("new");
 											setSubscriptionId(null);
-											setQuoteSelection(
-												quoteOptions.find(
-													(option) =>
-														option.planSlug === draft.computePlanSlug &&
-														option.billingTermMonths === 1,
-												) ??
-													quoteOptions[0] ??
-													null,
-											);
+											const option = newSubscriptionSelection(quoteOptions, draft.computePlanSlug);
+											setQuoteSelection(option);
+											if (option) {
+												update({ computePlanSlug: option.planSlug });
+												setPreviewTerm(option.billingTermMonths);
+											}
 										}}
 										icon={
 											<IconChip>
@@ -1378,143 +1376,132 @@ function CreationForm({ channel }: { channel: HostedDeployPluginBundle | null })
 									</WebView>
 								) : null}
 								{source === "new" ? (
-									<WebView recipe={styles.compute}>
-										{/* Web caps the term switcher at max-w-xs; the native control spans the form like plan comparison. */}
-										<WebView recipe={styles.billingTermLayout}>
-											<WebText recipe={styles.fieldLabel}>{deployFormCopy.billingTerm}</WebText>
-											<AppView className="w-full">
-												<NativeSegments
-													value={String(previewTerm)}
-													options={billingOffers.map((offer) => ({
-														value: String(offer.billing_term_months),
-														label:
-															offer.discount_percent > 0
-																? `${billingTermLabel(offer.billing_term_months)} −${offer.discount_percent}%`
-																: billingTermLabel(offer.billing_term_months),
-													}))}
-													onChange={(value) => {
-														const term = Number(value);
-														const option = quoteOptions.find(
-															(option) =>
-																option.planSlug === draft.computePlanSlug &&
-																option.billingTermMonths === term,
-														);
-														if (option) {
-															setPreviewTerm(term);
-															setQuoteSelection({
-																...option,
-																fundingSource: quoteSelection?.fundingSource ?? fundingDefault,
-															});
+									<ComputeCatalogGate
+										plans={inventory.data?.plans}
+										chosenTier={chosenTier}
+										reloading={inventory.isFetching}
+										onReload={() => void inventory.refetch()}
+									>
+										<WebView recipe={styles.compute}>
+											{/* Web caps the term switcher at max-w-xs; the native control spans the form like plan comparison. */}
+											{billingOffers.length > 0 ? (
+												<WebView recipe={styles.billingTermLayout}>
+													<WebText recipe={styles.fieldLabel}>{deployFormCopy.billingTerm}</WebText>
+													<AppView className="w-full">
+														<NativeSegments
+															value={String(previewTerm)}
+															options={billingOffers.map((offer) => ({
+																value: String(offer.billing_term_months),
+																label:
+																	offer.discount_percent > 0
+																		? `${billingTermLabel(offer.billing_term_months)} −${offer.discount_percent}%`
+																		: billingTermLabel(offer.billing_term_months),
+															}))}
+															onChange={(value) => {
+																const term = Number(value);
+																const option = quoteOptions.find(
+																	(option) =>
+																		option.planSlug === draft.computePlanSlug &&
+																		option.billingTermMonths === term,
+																);
+																if (option) {
+																	setPreviewTerm(term);
+																	setQuoteSelection({
+																		...option,
+																		fundingSource: quoteSelection?.fundingSource ?? fundingDefault,
+																	});
+																}
+															}}
+														/>
+													</AppView>
+												</WebView>
+											) : null}
+											<WebView recipe={styles.computeTierGrid}>
+												{comparison.tiers.map(({ slug, plan, price }) => (
+													<EntityChoiceCard
+														key={slug}
+														selected={draft.computePlanSlug === slug}
+														disabled={locked || !price}
+														className={webView(styles.computeChoice)}
+														title={COMPUTE_TIERS[slug].label}
+														icon={
+															<IconChip size="sm" tint={COMPUTE_TIERS[slug].tint}>
+																<Icon as={COMPUTE_TIER_ICONS[slug]} />
+															</IconChip>
 														}
-													}}
-												/>
-											</AppView>
-										</WebView>
-										<WebView recipe={ENTITY_CHOICE_GRID_CLASS}>
-											{(
-												[
-													{
-														plan: comparison.basic,
-														price: comparison.basicPrice,
-														slug: "compute_basic",
-														icon: Cpu,
-													},
-													{
-														plan: comparison.performance,
-														price: comparison.performancePrice,
-														slug: "compute_performance",
-														icon: Zap,
-													},
-												] as const
-											).map(({ plan, price, slug, icon }) => (
-												<EntityChoiceCard
-													key={slug}
-													selected={draft.computePlanSlug === slug}
-													disabled={locked || !plan || !price}
-													className={webView(styles.computeChoice)}
-													title={
-														slug === "compute_basic"
-															? t("billingParity.basic")
-															: agentSurfaceCopy.performance
-													}
-													icon={
-														<IconChip
-															size="sm"
-															tint={
-																slug === "compute_basic"
-																	? hostedAgentOverviewClasses.includedTint
-																	: styles.performanceTint
+														description={
+															<WebText recipe={styles.specs}>
+																{deployComputeResourceLabels(
+																	plan.vcpu,
+																	plan.ram_gb,
+																	plan.disk_size,
+																).join(" · ")}
+															</WebText>
+														}
+														badge={
+															price ? null : (
+																<Badge variant="secondary">
+																	<AppText>{agentSurfaceCopy.unavailable}</AppText>
+																</Badge>
+															)
+														}
+														detailsPlacement="trailing"
+														details={
+															price ? (
+																<WebView recipe={styles.planPrice}>
+																	<WebText recipe={styles.planPriceValue}>{price.primary}</WebText>
+																	<WebText recipe={styles.planPriceMeta}>
+																		{price.secondary}
+																		{price.savings ? ` · ${price.savings}` : ""}
+																	</WebText>
+																</WebView>
+															) : undefined
+														}
+														onClick={() => {
+															const option = quoteOptions.find(
+																(option) =>
+																	option.planSlug === slug &&
+																	option.billingTermMonths === previewTerm,
+															);
+															if (option) {
+																update({ computePlanSlug: slug });
+																setQuoteSelection({
+																	...option,
+																	fundingSource: quoteSelection?.fundingSource ?? fundingDefault,
+																});
 															}
-														>
-															<Icon as={icon} />
-														</IconChip>
-													}
-													description={
-														<WebText recipe={styles.specs}>
-															{plan
-																? deployComputeResourceLabels(
-																		plan.vcpu,
-																		plan.ram_gb,
-																		plan.disk_size,
-																	).join(" · ")
-																: agentSurfaceCopy.unavailable}
-														</WebText>
-													}
-													detailsPlacement="trailing"
-													details={
-														price ? (
-															<WebView recipe={styles.planPrice}>
-																<WebText recipe={styles.planPriceValue}>{price.primary}</WebText>
-																<WebText recipe={styles.planPriceMeta}>
-																	{price.secondary}
-																	{price.savings ? ` · ${price.savings}` : ""}
-																</WebText>
-															</WebView>
-														) : undefined
-													}
-													onClick={() => {
-														const option = quoteOptions.find(
-															(option) =>
-																option.planSlug === slug &&
-																option.billingTermMonths === previewTerm,
-														);
-														if (option) {
-															update({ computePlanSlug: slug });
-															setQuoteSelection({
-																...option,
-																fundingSource: quoteSelection?.fundingSource ?? fundingDefault,
-															});
-														}
-													}}
-												/>
-											))}
-										</WebView>
-										<WebView recipe={styles.paymentMethods}>
-											<WebText recipe={styles.fieldTitle}>{deployFormCopy.paymentMethod}</WebText>
-											<WebView recipe={ENTITY_CHOICE_GRID_CLASS}>
-												<EntityChoiceCard
-													selected={quoteSelection?.fundingSource === "wallet"}
-													disabled={locked || !quoteSelection}
-													title={deployFormCopy.walletTitle}
-													description={deployFormCopy.walletDescription}
-													icon={
-														<IconChip tint={hostedAgentOverviewClasses.browserTint}>
-															<Icon as={WalletCards} />
-														</IconChip>
-													}
-													onClick={() => {
-														if (quoteSelection)
-															setQuoteSelection({ ...quoteSelection, fundingSource: "wallet" });
-													}}
-												/>
+														}}
+													/>
+												))}
 											</WebView>
+											<WebText recipe={styles.tierIsFixed}>{deployFormCopy.tierIsFixed}</WebText>
+											<WebView recipe={styles.paymentMethods}>
+												<WebText recipe={styles.fieldTitle}>{deployFormCopy.paymentMethod}</WebText>
+												<WebView recipe={ENTITY_CHOICE_GRID_CLASS}>
+													<EntityChoiceCard
+														selected={quoteSelection?.fundingSource === "wallet"}
+														disabled={locked || !quoteSelection}
+														title={deployFormCopy.walletTitle}
+														description={deployFormCopy.walletDescription}
+														icon={
+															<IconChip tint={hostedAgentOverviewClasses.browserTint}>
+																<Icon as={WalletCards} />
+															</IconChip>
+														}
+														onClick={() => {
+															if (quoteSelection)
+																setQuoteSelection({ ...quoteSelection, fundingSource: "wallet" });
+														}}
+													/>
+												</WebView>
+											</WebView>
+											{walletQuoting && quote.isError ? (
+												<ApiErrorPanel error={quote.error} onRetry={() => void quote.refetch()} />
+											) : walletDebit ? (
+												<WalletDebitEquation debit={walletDebit} />
+											) : null}
 										</WebView>
-										{walletQuoting && quote.isError ? (
-											<ApiErrorPanel error={quote.error} onRetry={() => void quote.refetch()} />
-										) : walletDebit ? (
-											<WalletDebitEquation debit={walletDebit} />
-										) : null}
-									</WebView>
+									</ComputeCatalogGate>
 								) : null}
 							</WebView>
 						</SettingsSection>
@@ -1644,9 +1631,7 @@ function CreationForm({ channel }: { channel: HostedDeployPluginBundle | null })
 									]
 										.filter(Boolean)
 										.join(" · "),
-							draft.computePlanSlug === "compute_performance"
-								? agentSurfaceCopy.performance
-								: t("billingParity.basic"),
+							computeTierLabel(draft.computePlanSlug),
 						)}
 					</WebText>
 

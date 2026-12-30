@@ -4,7 +4,6 @@ const ACTION_BAR_SURFACE =
 	"sticky bottom-0 z-10 border-t bg-background/90 px-4 pt-3 pb-[calc(--spacing(3)+env(safe-area-inset-bottom))] backdrop-blur lg:px-6";
 
 export const deployWizardClasses = {
-	performanceTint: "bg-identity-8-bg text-identity-8-fg",
 	planPrice: "flex min-w-0 flex-col items-end text-right tabular-nums",
 	planPriceHeading: "flex items-baseline justify-end leading-5",
 	planPriceValue: "whitespace-nowrap text-sm font-semibold text-foreground",
@@ -23,6 +22,9 @@ export const deployWizardClasses = {
 	billingTermLayout: BILLING_TERM_LAYOUT,
 	fieldLabel: "text-xs text-muted-foreground",
 	computeChoice: "items-center p-3",
+	/** One column, else a column for each card: narrower than this a card squeezes its figures. */
+	computeTierGrid: "grid gap-2 @4xl/main:auto-cols-fr @4xl/main:grid-flow-col",
+	tierIsFixed: "text-xs text-muted-foreground",
 	paymentMethods: "flex flex-col gap-3",
 	fieldTitle: "text-sm font-medium",
 	error: "text-xs text-destructive",

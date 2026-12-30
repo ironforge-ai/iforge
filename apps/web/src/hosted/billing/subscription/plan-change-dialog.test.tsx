@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { planChangeCopy } from "@iforge/shared/view";
 import { renderToStaticMarkup } from "react-dom/server";
+import type { Plan } from "@/hosted/billing/contracts";
 import {
 	FundingSourceSwitchSummary,
 	PaymentMethodRequiredRecovery,
 	planChangeDialogStep,
 	planChangeManagementModes,
+	planChangeTierItems,
 } from "./plan-change-dialog";
 
 test("falls back to payment source management when plan offers are unavailable", () => {
@@ -58,5 +61,32 @@ describe("payment method recovery", () => {
 		expect(markup).toContain("request a fresh quote and submit it again");
 		expect(markup).not.toContain("Update payment source");
 		expect(markup).not.toContain("Confirm upgrade");
+	});
+});
+
+// iforge (08.2): the dialog's options come from the tier table and the catalog.
+describe("the tiers a plan change can name", () => {
+	const sold = (slug: Plan["slug"]) => ({ slug }) as Plan;
+
+	test("lists the tiers the catalog sells, in the table's order", () => {
+		expect(
+			planChangeTierItems([sold("compute_power"), sold("compute_basic")], "compute_power"),
+		).toEqual([
+			{ value: "compute_basic", label: "Sandbox" },
+			{ value: "compute_power", label: "Power" },
+		]);
+	});
+
+	test("always lists the current tier, sold or not", () => {
+		expect(planChangeTierItems([sold("compute_basic")], "compute_power")).toEqual([
+			{ value: "compute_basic", label: "Sandbox" },
+			{ value: "compute_power", label: "Power" },
+		]);
+	});
+
+	test("says that an agent stays on its tier", () => {
+		expect(planChangeCopy.tierIsFixed).toBe(
+			"An agent can't move to another tier. You can change the billing term here.",
+		);
 	});
 });

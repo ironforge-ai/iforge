@@ -233,6 +233,8 @@ _TERM_PRICE_CENTS: dict[tuple[str, int], int] = {
     ("compute_basic", 12): 8640,
     ("compute_performance", 1): 1900,
     ("compute_performance", 12): 19000,
+    ("compute_power", 1): 2900,
+    ("compute_power", 12): 27840,
 }
 
 
@@ -1117,7 +1119,7 @@ async def plans() -> list[dict[str, Any]]:
     return [
         {
             "slug": "compute_basic",
-            "name": "Basic",
+            "name": "Sandbox",
             "price_cents": 0,
             "points_per_usd": 100,
             "signup_grant_credits": 500,
@@ -1143,7 +1145,7 @@ async def plans() -> list[dict[str, Any]]:
         },
         {
             "slug": "compute_performance",
-            "name": "Performance",
+            "name": "Builder",
             "price_cents": 1900,
             "points_per_usd": 100,
             "signup_grant_credits": 500,
@@ -1167,13 +1169,39 @@ async def plans() -> list[dict[str, Any]]:
                 },
             ],
         },
+        {
+            "slug": "compute_power",
+            "name": "Power",
+            "price_cents": 2900,
+            "points_per_usd": 100,
+            "signup_grant_credits": 500,
+            "subscription_grant_credits": 500,
+            "vcpu": 8,
+            "ram_gb": 16,
+            "disk_size": 120,
+            "instance_type": "dev-power",
+            "offers": [
+                {
+                    "billing_term_months": 1,
+                    "price_cents": 2900,
+                    "effective_monthly_price_cents": 2900,
+                    "discount_percent": 0,
+                },
+                {
+                    "billing_term_months": 12,
+                    "price_cents": 27840,
+                    "effective_monthly_price_cents": 2320,
+                    "discount_percent": 20,
+                },
+            ],
+        },
     ]
 
 
 class ComputeSubscriptionQuoteRequest(BaseModel):
     """Body for POST /v2/subscription/quote (V2ComputeSubscriptionQuoteRequest)."""
 
-    plan_slug: Literal["compute_basic", "compute_performance"]
+    plan_slug: Literal["compute_basic", "compute_performance", "compute_power"]
     billing_term_months: Literal[1, 12] = 1
     funding_source: Literal["stripe", "wallet"]
 
@@ -1185,7 +1213,7 @@ class ComputeSubscriptionQuoteResponse(BaseModel):
     funding, matching the generated contract's `string | null`.
     """
 
-    plan_slug: Literal["compute_basic", "compute_performance"]
+    plan_slug: Literal["compute_basic", "compute_performance", "compute_power"]
     billing_term_months: Literal[1, 12]
     funding_source: Literal["stripe", "wallet"]
     currency: str = "usd"
@@ -1727,7 +1755,7 @@ class ComputePlanChangeQuoteRequest(BaseModel):
 
     subscription_id: int | None = Field(default=None, gt=0)
     deployment_id: str | None = Field(default=None, pattern=r"^hdep_.+")
-    target_plan_slug: Literal["compute_basic", "compute_performance"]
+    target_plan_slug: Literal["compute_basic", "compute_performance", "compute_power"]
     target_billing_term_months: Literal[1, 12]
     funding_source: Literal["stripe", "wallet"] | None = None
 

@@ -223,10 +223,12 @@ function AccountStories() {
 								/>
 							</SettingsSection>
 							<PlanComparison
+								reloading={false}
+								onReload={() => {}}
 								plans={[
 									{
 										slug: "compute_basic",
-										name: "Basic",
+										name: "Sandbox",
 										price_cents: 900,
 										signup_grant_usd: "0",
 										vcpu: 1,
@@ -243,7 +245,7 @@ function AccountStories() {
 									},
 									{
 										slug: "compute_performance",
-										name: "Performance",
+										name: "Builder",
 										price_cents: 1900,
 										signup_grant_usd: "0",
 										vcpu: 2,
@@ -254,6 +256,23 @@ function AccountStories() {
 												billing_term_months: 1,
 												price_cents: 1900,
 												effective_monthly_price_cents: 1900,
+												discount_percent: 0,
+											},
+										],
+									},
+									{
+										slug: "compute_power",
+										name: "Power",
+										price_cents: 3900,
+										signup_grant_usd: "0",
+										vcpu: 4,
+										ram_gb: 8,
+										disk_size: 40,
+										offers: [
+											{
+												billing_term_months: 1,
+												price_cents: 3900,
+												effective_monthly_price_cents: 3900,
 												discount_percent: 0,
 											},
 										],

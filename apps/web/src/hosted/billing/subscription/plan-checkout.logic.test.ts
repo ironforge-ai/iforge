@@ -113,20 +113,23 @@ describe("planCheckoutSubmitLabel (L7 submit)", () => {
 
 describe("plan titles and labels (L6, L7, L8)", () => {
 	test("L7 title per plan", () => {
-		const [basic, performance] = quotes("L7 title");
+		const [basic, performance, power] = quotes("L7 title");
 		expect(planCheckoutTitle("compute_basic")).toBe(basic as string);
 		expect(planCheckoutTitle("compute_performance")).toBe(performance as string);
+		expect(planCheckoutTitle("compute_power")).toBe(power as string);
 	});
 
 	test("L6 choose label per plan", () => {
 		expect(planChooseLabel("compute_basic")).toBe(spec("L6 Basic card"));
 		expect(planChooseLabel("compute_performance")).toBe(spec("L6 Performance card"));
+		expect(planChooseLabel("compute_power")).toBe(spec("L6 Power card"));
 	});
 
 	test("L8 Stripe submit label per plan", () => {
-		const [basic, performance] = quotes("L8 Stripe submit");
+		const [basic, performance, power] = quotes("L8 Stripe submit");
 		expect(planStripeSubmitLabel("compute_basic")).toBe(basic as string);
 		expect(planStripeSubmitLabel("compute_performance")).toBe(performance as string);
+		expect(planStripeSubmitLabel("compute_power")).toBe(power as string);
 	});
 
 	test("L8 description joins the billing term label and the price", () => {

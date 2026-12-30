@@ -16,6 +16,16 @@ describe("billingErrorCopy", () => {
 		expect(rejected("checkout_target_reserved")).toContain("A checkout is already open");
 	});
 
+	// iforge (08.2 D-06): a refused change says what to do, never "Refresh and try again".
+	test("a refused tier change and a refused switch to card say what happens instead", () => {
+		expect(rejected("resize_unavailable_on_host")).toBe(
+			"An agent can't move to another tier. Delete it and deploy a new one on the tier you want.",
+		);
+		expect(rejected("plan_price_changed")).toBe(
+			"This plan's price has changed since you subscribed, so it can't be moved to a card. It stays on your wallet at the price you have.",
+		);
+	});
+
 	test("unknown codes and bare tokens never leak internals", () => {
 		expect(rejected("bridge_internal_17")).toBe(
 			"The billing request couldn't be completed. Refresh and try again.",

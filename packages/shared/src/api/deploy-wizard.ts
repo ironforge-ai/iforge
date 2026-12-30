@@ -74,8 +74,16 @@ export function isHostedDeployRuntime(value: string): value is HostedDeployRunti
 	return value === "hermes" || value === "openclaw";
 }
 
+// A second list beside the view's tier table, which this module can't import: `view` imports
+// from `api`. Both fail to compile when the contract gains a slug.
+const HOSTED_DEPLOY_COMPUTE_PLAN_SLUGS = {
+	compute_basic: true,
+	compute_performance: true,
+	compute_power: true,
+} as const satisfies Record<HostedDeployComputePlanSlug, true>;
+
 export function isHostedDeployComputePlan(value: string): value is HostedDeployComputePlanSlug {
-	return value === "compute_basic" || value === "compute_performance";
+	return Object.hasOwn(HOSTED_DEPLOY_COMPUTE_PLAN_SLUGS, value);
 }
 
 export function isHostedDeployBillingTerm(

@@ -1,11 +1,18 @@
 "use client";
 
 import {
+	COMPUTE_TIER_SLUGS,
 	planChangeCopy as copy,
 	formatShortDate,
+	isComputePlanSlug,
+	offeredTiers,
 	type PlanChangeManagementMode,
 	planChangeDialogStep,
 	planChangeManagementModes,
+	planChangeQuoteDescription,
+	planChangeScheduledDescription,
+	resolvePlan,
+	tierOffers,
 } from "@iforge/shared/view";
 import { CalendarClock, CreditCard, RefreshCw, TriangleAlert, WalletCards } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -44,8 +51,6 @@ import {
 	computeTierLabel,
 	explicitPlanOffers,
 	planOffers,
-	resolveBasicPlan,
-	resolvePerformancePlan,
 } from "@/hosted/billing/subscription/subscription-utils";
 import {
 	defaultPlanChangeSelection,
@@ -60,17 +65,16 @@ import {
 	walletBalanceAfterDebit,
 } from "./plan-change.logic";
 
-const PLAN_ITEMS = [
-	{ value: "compute_basic", label: "Basic" },
-	{ value: "compute_performance", label: "Performance" },
-] as const;
-
 export { planChangeDialogStep, planChangeManagementModes };
 
 type ManagementMode = PlanChangeManagementMode;
 
-function planSlug(value: string | null): ComputePlanSlug | null {
-	return value === "compute_basic" || value === "compute_performance" ? value : null;
+/** The tiers a change can name: those the catalog sells, and always the current one. */
+export function planChangeTierItems(plans: Plan[], currentPlanSlug: ComputePlanSlug) {
+	const offered = offeredTiers(plans);
+	return COMPUTE_TIER_SLUGS.filter(
+		(slug) => slug === currentPlanSlug || offered.includes(slug),
+	).map((slug) => ({ value: slug, label: computeTierLabel(slug) }));
 }
 
 export function PaymentMethodRequiredRecovery({
@@ -144,6 +148,7 @@ export function PlanChangeDialog({
 	currentBillingTermMonths,
 	currentFundingSource,
 	quote,
+	termPriceCents,
 	walletBalanceUsd,
 	isQuoting,
 	isConfirming,
@@ -167,6 +172,7 @@ export function PlanChangeDialog({
 	currentBillingTermMonths: ComputePlanChangeQuoteRequest["target_billing_term_months"];
 	currentFundingSource: PlanChangeSelection["funding_source"];
 	quote: ComputePlanChangeQuoteResponse | null;
+	termPriceCents: number | null;
 	walletBalanceUsd: string | null;
 	isQuoting: boolean;
 	isConfirming: boolean;
@@ -209,15 +215,9 @@ export function PlanChangeDialog({
 		hasQuote: displayedQuote !== null,
 		paymentMethodRequired,
 	});
-	const selectedPlan =
-		selection.target_plan_slug === "compute_performance"
-			? resolvePerformancePlan(plans)
-			: resolveBasicPlan(plans);
-	const offers = selectedPlan
-		? selection.target_plan_slug === "compute_basic"
-			? explicitPlanOffers(selectedPlan)
-			: planOffers(selectedPlan)
-		: [];
+	const tierItems = planChangeTierItems(plans, currentPlanSlug);
+	const selectedPlan = resolvePlan(plans, selection.target_plan_slug);
+	const offers = selectedPlan ? tierOffers(selectedPlan) : [];
 	const selectedOffer = offers.find(
 		(offer) => offer.billing_term_months === selection.target_billing_term_months,
 	);
@@ -255,9 +255,8 @@ export function PlanChangeDialog({
 			currentBillingTermMonths,
 			currentFundingSource,
 		);
-	const offerReady =
-		!planChangeNeedsOffer(selection, currentPlanSlug, currentBillingTermMonths) ||
-		selectedOffer !== undefined;
+	const changesOffer = planChangeNeedsOffer(selection, currentPlanSlug, currentBillingTermMonths);
+	const offerReady = !changesOffer || selectedOffer !== undefined;
 	const walletReady =
 		!planChangeNeedsWalletBalance(selection, currentPlanSlug, currentBillingTermMonths) ||
 		walletBalanceUsd !== null;
@@ -284,24 +283,16 @@ export function PlanChangeDialog({
 	}
 
 	function updatePlan(value: string | null) {
-		const nextPlanSlug = planSlug(value);
-		if (!nextPlanSlug) return;
-		const plan =
-			nextPlanSlug === "compute_performance"
-				? resolvePerformancePlan(plans)
-				: resolveBasicPlan(plans);
-		const nextOffers = plan
-			? nextPlanSlug === "compute_basic"
-				? explicitPlanOffers(plan)
-				: planOffers(plan)
-			: [];
+		if (!isComputePlanSlug(value)) return;
+		const plan = resolvePlan(plans, value);
+		const nextOffers = plan ? tierOffers(plan) : [];
 		const keepsTerm = nextOffers.some(
 			(offer) => offer.billing_term_months === selection.target_billing_term_months,
 		);
 		setSelection(
 			selectPlanChangeOffer(
 				selection,
-				nextPlanSlug,
+				value,
 				keepsTerm
 					? selection.target_billing_term_months
 					: nextOffers[0]?.billing_term_months === 12
@@ -360,17 +351,16 @@ export function PlanChangeDialog({
 							: step === "payment_method_required"
 								? copy.cardRequiredStepDescription
 								: step === "quote" && displayedQuote
-									? fundingSourceSwitch
-										? copy.fundingSwitchQuoteDescription(quoteFundingSource)
-										: displayedQuote.change_kind === "immediate_upgrade"
-											? copy.upgradeQuoteDescription
-											: copy.downgradeQuoteDescription(formatShortDate(displayedQuote.effective_at))
+									? planChangeQuoteDescription(displayedQuote, quoteFundingSource, termPriceCents)
 									: paymentSourceMode
 										? copy.paymentSourceModeDescription
 										: allowCombinedChange
 											? copy.combinedSelectionDescription
 											: copy.planSelectionDescription}
 					</DialogDescription>
+					{step === "selection" && !paymentSourceMode ? (
+						<p className="text-xs text-muted-foreground">{copy.tierIsFixed}</p>
+					) : null}
 				</DialogHeader>
 
 				{step === "pending" ? (
@@ -412,7 +402,7 @@ export function PlanChangeDialog({
 									{fundingSourceSwitch ? copy.subscription : copy.newSubscription}
 								</dt>
 								<dd className="font-medium">
-									{computeTierLabel(planSlug(displayedQuote.target_plan_slug))} ·{" "}
+									{computeTierLabel(displayedQuote.target_plan_slug)} ·{" "}
 									{billingTermLabel(displayedQuote.target_billing_term_months)}
 								</dd>
 							</dl>
@@ -456,7 +446,9 @@ export function PlanChangeDialog({
 							<Alert>
 								<CalendarClock aria-hidden />
 								<AlertTitle>{copy.noChargeTodayTitle}</AlertTitle>
-								<AlertDescription>{copy.noChargeTodayDescription}</AlertDescription>
+								<AlertDescription>
+									{planChangeScheduledDescription(displayedQuote, termPriceCents)}
+								</AlertDescription>
 							</Alert>
 						) : null}
 						{walletInsufficient ? (
@@ -559,7 +551,7 @@ export function PlanChangeDialog({
 								<div className="flex flex-col gap-1.5">
 									<Label htmlFor="plan-change-tier">{copy.computePlan}</Label>
 									<Select
-										items={PLAN_ITEMS}
+										items={tierItems}
 										value={selection.target_plan_slug}
 										onValueChange={updatePlan}
 									>
@@ -568,7 +560,7 @@ export function PlanChangeDialog({
 										</SelectTrigger>
 										<SelectContent>
 											<SelectGroup>
-												{PLAN_ITEMS.map((item) => (
+												{tierItems.map((item) => (
 													<SelectItem key={item.value} value={item.value}>
 														{item.label}
 													</SelectItem>
@@ -634,7 +626,7 @@ export function PlanChangeDialog({
 								{copy.loadingWalletBalance}
 							</p>
 						) : null}
-						{selectedOffer && !paymentSourceMode ? (
+						{selectedOffer && !paymentSourceMode && changesOffer ? (
 							<p className="text-sm text-muted-foreground">
 								{copy.listedPrice(
 									formatCents(selectedOffer.price_cents),

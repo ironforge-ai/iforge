@@ -13,8 +13,48 @@ type HostedComputeSubscription = NonNullable<
 >;
 const COMPUTE_BASIC_SLUG = "compute_basic";
 const COMPUTE_PERFORMANCE_SLUG = "compute_performance";
+const COMPUTE_POWER_SLUG = "compute_power";
 
-export { COMPUTE_BASIC_SLUG, COMPUTE_PERFORMANCE_SLUG };
+export { COMPUTE_BASIC_SLUG, COMPUTE_PERFORMANCE_SLUG, COMPUTE_POWER_SLUG };
+
+type ComputeTier = {
+	label: string;
+	description: string;
+	tint: string;
+	/** `explicit` sells only the offers the plans API lists; `derived` also sells a monthly one. */
+	offers: "explicit" | "derived";
+};
+
+/** Every client's tier names and order. The slugs are stored by billing; only labels change. */
+export const COMPUTE_TIERS = {
+	[COMPUTE_BASIC_SLUG]: {
+		label: "Sandbox",
+		description: "Balanced capacity for everyday workloads.",
+		tint: "bg-identity-3-bg text-identity-3-fg",
+		offers: "explicit",
+	},
+	[COMPUTE_PERFORMANCE_SLUG]: {
+		label: "Builder",
+		description: "Higher capacity for production workloads.",
+		tint: "bg-identity-8-bg text-identity-8-fg",
+		offers: "derived",
+	},
+	[COMPUTE_POWER_SLUG]: {
+		label: "Power",
+		description: "Maximum capacity for the heaviest workloads.",
+		tint: "bg-identity-5-bg text-identity-5-fg",
+		offers: "derived",
+	},
+} as const satisfies Record<ComputePlanSlug, ComputeTier>;
+
+export const COMPUTE_TIER_SLUGS = Object.keys(COMPUTE_TIERS) as ComputePlanSlug[];
+
+/** What the included plan upgrades to. */
+export const INCLUDED_PLAN_UPGRADE_SLUG = COMPUTE_PERFORMANCE_SLUG;
+
+export function isComputePlanSlug(value: string | null | undefined): value is ComputePlanSlug {
+	return value != null && Object.hasOwn(COMPUTE_TIERS, value);
+}
 
 export const COMPUTE_BILLING_RECOVERY_POLL_MS = 30_000;
 
@@ -272,12 +312,28 @@ export function computeSubscriptionCancellationSuccessCopy({
 		: "The agent will stop when the current billing period ends. Your saved data is kept.";
 }
 
-export function resolveBasicPlan(plans: Plan[] | undefined): Plan | undefined {
-	return plans?.find((plan) => plan.slug === COMPUTE_BASIC_SLUG);
+export function resolvePlan(
+	plans: readonly Plan[] | undefined,
+	slug: ComputePlanSlug,
+): Plan | undefined {
+	return plans?.find((plan) => plan.slug === slug);
 }
 
-export function resolvePerformancePlan(plans: Plan[] | undefined): Plan | undefined {
-	return plans?.find((plan) => plan.slug === COMPUTE_PERFORMANCE_SLUG);
+/** The tiers the catalog sells, in the table's order. */
+export function offeredTiers(plans: readonly Plan[] | undefined): ComputePlanSlug[] {
+	return COMPUTE_TIER_SLUGS.filter((slug) => resolvePlan(plans, slug));
+}
+
+/**
+ * The tier an owner chose, once the catalog sells others but no longer that one. An agent keeps
+ * its tier for life, so the owner chooses again; no client picks another tier in its place.
+ */
+export function withdrawnTier(
+	plans: readonly Plan[] | undefined,
+	chosen: ComputePlanSlug | null,
+): ComputePlanSlug | null {
+	const sold = offeredTiers(plans);
+	return chosen !== null && sold.length > 0 && !sold.includes(chosen) ? chosen : null;
 }
 
 export function isBasicCompute(planSlug: string | null | undefined): boolean {
@@ -344,30 +400,23 @@ export function pendingComputePlanSlug(
 	subscription: Pick<HostedComputeSubscription, "pending_plan_slug"> | null | undefined,
 ): ComputePlanSlug | null {
 	if (!subscription) return null;
-	return subscription.pending_plan_slug === COMPUTE_BASIC_SLUG ||
-		subscription.pending_plan_slug === COMPUTE_PERFORMANCE_SLUG
-		? subscription.pending_plan_slug
-		: null;
+	return isComputePlanSlug(subscription.pending_plan_slug) ? subscription.pending_plan_slug : null;
 }
 
+/**
+ * The tier a new subscription opens on: the prior one while it is sold, else Builder, else the
+ * first tier sold. With nothing sold it is the prior tier, or Builder.
+ */
 export function resolveSubscriptionCreatePlanSlug(
 	priorPlanSlug: string | null | undefined,
-	{
-		basicAvailable,
-		performanceAvailable,
-	}: { basicAvailable: boolean; performanceAvailable: boolean },
+	available: ReadonlySet<ComputePlanSlug>,
 ): ComputePlanSlug {
-	const preferredPlanSlug =
-		priorPlanSlug === COMPUTE_BASIC_SLUG || priorPlanSlug === COMPUTE_PERFORMANCE_SLUG
-			? priorPlanSlug
-			: COMPUTE_PERFORMANCE_SLUG;
-	if (preferredPlanSlug === COMPUTE_PERFORMANCE_SLUG && !performanceAvailable && basicAvailable) {
-		return COMPUTE_BASIC_SLUG;
-	}
-	if (preferredPlanSlug === COMPUTE_BASIC_SLUG && !basicAvailable && performanceAvailable) {
-		return COMPUTE_PERFORMANCE_SLUG;
-	}
-	return preferredPlanSlug;
+	const prior = isComputePlanSlug(priorPlanSlug) ? priorPlanSlug : null;
+	if (prior && available.has(prior)) return prior;
+	if (available.has(COMPUTE_PERFORMANCE_SLUG)) return COMPUTE_PERFORMANCE_SLUG;
+	return (
+		COMPUTE_TIER_SLUGS.find((slug) => available.has(slug)) ?? prior ?? COMPUTE_PERFORMANCE_SLUG
+	);
 }
 
 const COMPUTE_RENEWING_STATUSES = new Set(["trialing", "active", "past_due"]);
@@ -498,21 +547,22 @@ export function computeSubscriptionLifecycle(
 	};
 }
 
+/** A change held for the period end. One to the plan the owner already has is a new billing term. */
 export function pendingPlanScheduleCopy(
 	planSlug: ComputePlanSlug,
+	currentPlanSlug: string | null | undefined,
 	effectiveAt: string | null | undefined,
 	dateLabel: string,
 ): string {
-	const planLabel = computeTierLabel(planSlug);
-	return effectiveAt
-		? `${planLabel} scheduled for ${dateLabel}.`
-		: `${planLabel} scheduled for the next billing date.`;
+	const when = effectiveAt ? dateLabel : "the next billing date";
+	return planSlug === currentPlanSlug
+		? `New billing term starts on ${when}.`
+		: `${computeTierLabel(planSlug)} scheduled for ${when}.`;
 }
 
-export function computeTierLabel(
-	planSlug: ComputePlanSlug | null | undefined,
-): "Basic" | "Performance" {
-	return planSlug === COMPUTE_PERFORMANCE_SLUG ? "Performance" : "Basic";
+/** `Compute` for a slug the table does not know: never the name of another tier. */
+export function computeTierLabel(planSlug: string | null | undefined): string {
+	return isComputePlanSlug(planSlug) ? COMPUTE_TIERS[planSlug].label : "Compute";
 }
 
 /**
@@ -535,6 +585,13 @@ export function planOffers(plan: Plan): BillingOffer[] {
 /** Offers explicitly advertised by the plans API; an empty list is not purchasable. */
 export function explicitPlanOffers(plan: Plan): BillingOffer[] {
 	return plan.offers ?? [];
+}
+
+/** The offers the plan's tier sells, by the table's offer rule. */
+export function tierOffers(plan: Plan): BillingOffer[] {
+	return isComputePlanSlug(plan.slug) && COMPUTE_TIERS[plan.slug].offers === "derived"
+		? planOffers(plan)
+		: explicitPlanOffers(plan);
 }
 
 /**

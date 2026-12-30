@@ -20,11 +20,12 @@ import {
 	computeSubscriptionPlanLabel,
 	computeSubscriptionRecoveryNotice,
 	formatShortDate,
+	INCLUDED_PLAN_UPGRADE_SLUG,
 	isHistoricalAccountSubscription,
 	pendingComputePlanSlug,
 	pendingPlanScheduleCopy,
 	resolveComputeSubscriptionActions,
-	resolvePerformancePlan,
+	resolvePlan,
 	scheduledPlanCancellationNotice,
 	storeSubscriptionCardView,
 	subscriptionMutationNotice,
@@ -362,7 +363,7 @@ export function SubscriptionRow({
 		deployment,
 		canCreateCloudAgents: capabilities.data?.can_use_v2 === true,
 		plansLoading: plans.isPending,
-		performancePlanAvailable: Boolean(resolvePerformancePlan(plans.data)),
+		performancePlanAvailable: Boolean(resolvePlan(plans.data, INCLUDED_PLAN_UPGRADE_SLUG)),
 	});
 	const actions = resolveComputeSubscriptionActions({
 		entitlement: {
@@ -401,6 +402,7 @@ export function SubscriptionRow({
 	const pendingPlanCopy = pendingPlanSlug
 		? pendingPlanScheduleCopy(
 				pendingPlanSlug,
+				item.plan_slug,
 				item.current_period_end,
 				formatShortDate(item.current_period_end),
 			)

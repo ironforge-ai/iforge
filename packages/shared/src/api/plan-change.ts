@@ -19,6 +19,8 @@ export type ComputePlanChangeResult = {
 	changeKind: ComputePlanChangeKind;
 	billingEffect: ComputePlanChangeBillingEffect;
 	fundingSource: ComputePlanChangeFundingSource;
+	/** The plan stayed the same: only its billing term or payment source changed. */
+	keepsPlan: boolean;
 };
 
 export type ParsedPlanChangeOperation = {
@@ -241,6 +243,7 @@ export function planChangeOperationOutcome(
 			changeKind: progress.changeKind,
 			billingEffect: progress.billingEffect,
 			fundingSource: progress.fundingSource,
+			keepsPlan: progress.sourcePlanSlug === progress.targetPlanSlug,
 		},
 	};
 }
