@@ -39,7 +39,7 @@ const view = (subscription: HostedComputeSubscription | null) =>
 describe("overview Compute presentation", () => {
 	test("distinguishes included access from a paid subscription without inventing charges", () => {
 		expect(view(included)).toMatchObject({
-			planLabel: "Sandbox plan",
+			planLabel: "Starter plan",
 			subscription: { label: null, value: "Included with your plan" },
 			date: null,
 			action: { kind: "upgrade", label: "Upgrade" },
@@ -60,7 +60,7 @@ describe("overview Compute presentation", () => {
 	});
 
 	test.each([
-		["compute_basic", "Sandbox plan"],
+		["compute_basic", "Starter plan"],
 		["compute_performance", "Builder plan"],
 		["compute_power", "Power plan"],
 		["compute_unknown", "Plan unavailable"],

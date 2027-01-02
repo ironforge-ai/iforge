@@ -13,7 +13,7 @@ export function registerDeploy(program: Command): void {
 			"--model <model>",
 			"Primary model id (required when a saved provider has no unique default)",
 		)
-		.option("--compute <tier>", "Compute: sandbox, builder or power")
+		.option("--compute <tier>", "Compute: starter, builder or power")
 		.option("--term <months>", "Billing term for paid compute: 1 or 12")
 		.option("--payment <method>", "Paid compute payment: wallet or card")
 		.option("--name <name>", "Agent display name")
@@ -32,11 +32,11 @@ export function registerDeploy(program: Command): void {
 			`
 Examples:
   $ iforge deploy
-  $ iforge deploy --runtime hermes --provider managed --model <id> --compute sandbox --request-id <uuid> --yes --json
+  $ iforge deploy --runtime hermes --provider managed --model <id> --compute starter --request-id <uuid> --yes --json
   # Native saved provider: choose models inside the agent
-  $ iforge deploy --provider <saved-provider-id> --compute sandbox --request-id <uuid> --yes --json
+  $ iforge deploy --provider <saved-provider-id> --compute starter --request-id <uuid> --yes --json
   # Custom saved provider: select its model
-  $ iforge deploy --provider <saved-provider-id> --model <id> --compute sandbox --request-id <uuid> --yes --json
+  $ iforge deploy --provider <saved-provider-id> --model <id> --compute starter --request-id <uuid> --yes --json
   $ iforge deploy --compute power --term 12 --payment wallet --request-id <uuid> --yes --json
   $ iforge deploy --compute builder --payment card --request-id <uuid> --yes --json
 

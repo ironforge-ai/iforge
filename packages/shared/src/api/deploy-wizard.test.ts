@@ -54,7 +54,7 @@ function plan(
 ): HostedDeployPlan {
 	return {
 		slug,
-		name: slug === "compute_basic" ? "Sandbox" : "Builder",
+		name: slug === "compute_basic" ? "Starter" : "Builder",
 		price_cents: priceCents,
 		signup_grant_usd: "0",
 		vcpu: 2,

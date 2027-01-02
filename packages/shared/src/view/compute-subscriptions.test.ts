@@ -96,8 +96,8 @@ describe("the deploy form's words", () => {
 
 	test("hold no old tier name, the free slot's included", () => {
 		const words = JSON.stringify([deployFormCopy, subscriptionSourceCopy, noComputePlansCopy]);
-		expect(words).not.toMatch(/\b(Basic|Performance)\b/);
-		expect(subscriptionSourceCopy.includedTitle).toBe("Sandbox plan");
+		expect(words).not.toMatch(/\b(Basic|Performance|Sandbox)\b/);
+		expect(subscriptionSourceCopy.includedTitle).toBe("Starter plan");
 	});
 });
 
@@ -143,7 +143,7 @@ describe("compute plan resolvers", () => {
 		expect(offeredTiers(undefined)).toEqual([]);
 	});
 
-	test("tierOffers derives a monthly offer for every tier but Sandbox", () => {
+	test("tierOffers derives a monthly offer for every tier but Starter", () => {
 		const monthly = (priceCents: number) => [
 			{
 				billing_term_months: 1,
@@ -170,19 +170,19 @@ describe("compute plan resolvers", () => {
 });
 
 describe("compute tier naming", () => {
-	test("names Sandbox, Builder and Power in this order", () => {
+	test("names Starter, Builder and Power in this order", () => {
 		expect(COMPUTE_TIER_SLUGS).toEqual([
 			COMPUTE_BASIC_SLUG,
 			COMPUTE_PERFORMANCE_SLUG,
 			COMPUTE_POWER_SLUG,
 		]);
 		expect(COMPUTE_TIER_SLUGS.map((slug) => COMPUTE_TIERS[slug].label)).toEqual([
-			"Sandbox",
+			"Starter",
 			"Builder",
 			"Power",
 		]);
 		expect(COMPUTE_TIER_SLUGS.map((slug) => computeTierLabel(slug))).toEqual([
-			"Sandbox",
+			"Starter",
 			"Builder",
 			"Power",
 		]);
@@ -552,10 +552,10 @@ describe("compute subscription lifecycle presentation", () => {
 		const schedule = (current: string, at: string | null) =>
 			pendingPlanScheduleCopy("compute_basic", current, at, "Jul 1, 2026");
 		expect(schedule("compute_performance", "2026-07-01T00:00:00Z")).toBe(
-			"Sandbox scheduled for Jul 1, 2026.",
+			"Starter scheduled for Jul 1, 2026.",
 		);
 		expect(schedule("compute_performance", null)).toBe(
-			"Sandbox scheduled for the next billing date.",
+			"Starter scheduled for the next billing date.",
 		);
 		// The same plan on another term: billing marks it with the plan the owner already has.
 		expect(schedule("compute_basic", "2026-07-01T00:00:00Z")).toBe(

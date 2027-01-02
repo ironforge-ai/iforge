@@ -11,8 +11,8 @@ import {
 } from "./store-management";
 
 export const subscriptionSourceCopy = {
-	includedTitle: "Sandbox plan",
-	includedDescription: "Use your included Sandbox entitlement.",
+	includedTitle: "Starter plan",
+	includedDescription: "Use your included Starter entitlement.",
 	included: "Included",
 	dueNow: "$0 due now",
 	pastDue: "Payment is past due",

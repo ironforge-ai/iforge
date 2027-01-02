@@ -11,7 +11,7 @@ type HostedComputeUpgradeIneligibilityReason = NonNullable<
 
 const PERFORMANCE_UPGRADE_UNAVAILABLE_COPY = {
 	deployment_deleted: "This agent was deleted. Create a new agent to use Builder.",
-	compute_basic_required: "Only agents on the Sandbox plan can upgrade to Builder.",
+	compute_basic_required: "Only agents on the Starter plan can upgrade to Builder.",
 	compute_subscription_unavailable:
 		"Couldn't load this agent's subscription details. Check again in a moment.",
 	included_basic_required:
@@ -94,14 +94,14 @@ export function performanceUpgradeUnavailableReason({
 		return performanceUpgradeEligibilityReasonCopy(upgradeEligibilityReason);
 	}
 	if (!isIncludedBasic) {
-		return "Only Sandbox agents without a separate subscription can upgrade here. Use this agent's subscription controls instead.";
+		return "Only Starter agents without a separate subscription can upgrade here. Use this agent's subscription controls instead.";
 	}
 	if (pendingPlanSlug === INCLUDED_PLAN_UPGRADE_SLUG) {
 		return "An upgrade to Builder is already scheduled.";
 	}
 	if (planChangeUnavailable) return planChangeUnavailable;
 	if (!deploymentStatusSupportsUpgrade) {
-		return "Wait until this Sandbox agent is running or stopped before trying to upgrade again.";
+		return "Wait until this Starter agent is running or stopped before trying to upgrade again.";
 	}
 	return null;
 }

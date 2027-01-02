@@ -95,7 +95,7 @@ describe("store management presentation", () => {
 	});
 
 	test.each([
-		["compute_basic", "Sandbox plan"],
+		["compute_basic", "Starter plan"],
 		["compute_performance", "Builder plan"],
 		["compute_power", "Power plan"],
 		["compute_unknown", "Compute plan"],

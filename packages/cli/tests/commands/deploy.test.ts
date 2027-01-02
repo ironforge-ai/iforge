@@ -33,7 +33,7 @@ import {
 } from "../../src/lib/hosted-deploy-client";
 
 const TIER_FIXTURES = {
-	compute_basic: { name: "Sandbox", vcpu: 2, ram_gb: 4 },
+	compute_basic: { name: "Starter", vcpu: 2, ram_gb: 4 },
 	compute_performance: { name: "Builder", vcpu: 4, ram_gb: 8 },
 	compute_power: { name: "Power", vcpu: 8, ram_gb: 16 },
 } as const;
@@ -322,8 +322,8 @@ describe("deploy option parsing", () => {
 		const normalizedHelp = stdout.replace(/\s+/g, " ");
 		expect(normalizedHelp).toContain("managed, unmanaged, or an exact saved provider ID");
 		expect(normalizedHelp).toContain("--request-id <uuid>");
-		expect(normalizedHelp).toContain("Compute: sandbox, builder or power");
-		expect(normalizedHelp).toContain("--compute sandbox --request-id <uuid> --yes --json");
+		expect(normalizedHelp).toContain("Compute: starter, builder or power");
+		expect(normalizedHelp).toContain("--compute starter --request-id <uuid> --yes --json");
 		expect(normalizedHelp).toContain("--payment wallet --request-id <uuid> --yes --json");
 		expect(normalizedHelp).toContain("--payment card --request-id <uuid> --yes --json");
 	});
@@ -354,7 +354,7 @@ describe("deploy option parsing", () => {
 
 	test("takes each tier's name in any case, and its plan slug", () => {
 		for (const [compute, slug] of [
-			["sandbox", "compute_basic"],
+			["starter", "compute_basic"],
 			["builder", "compute_performance"],
 			["Power", "compute_power"],
 			[" POWER ", "compute_power"],
@@ -366,13 +366,14 @@ describe("deploy option parsing", () => {
 
 	test("answers an old tier word with the word that replaces it", () => {
 		for (const [compute, hint] of [
-			["basic", '"basic" is now "sandbox".'],
+			["basic", '"basic" is now "starter".'],
+			["sandbox", '"sandbox" is now "starter".'],
 			[" Performance ", '"performance" is now "builder".'],
 		] as const) {
 			expect(() => parseDeployCommandOptions({ compute })).toThrow(
 				expect.objectContaining({
 					code: "invalid_compute",
-					message: `--compute must be sandbox, builder or power. ${hint}`,
+					message: `--compute must be starter, builder or power. ${hint}`,
 				}),
 			);
 		}
@@ -383,7 +384,7 @@ describe("deploy option parsing", () => {
 			expect(() => parseDeployCommandOptions({ compute })).toThrow(
 				expect.objectContaining({
 					code: "invalid_compute",
-					message: "--compute must be sandbox, builder or power.",
+					message: "--compute must be starter, builder or power.",
 				}),
 			);
 		}
@@ -428,7 +429,7 @@ describe("deploy orchestration", () => {
 			{
 				options: {
 					provider: "managed",
-					compute: "sandbox",
+					compute: "starter",
 					requestId: "123e4567-e89b-42d3-a456-426614174000",
 					yes: true,
 					json: true,
@@ -437,7 +438,7 @@ describe("deploy orchestration", () => {
 				status: "succeeded",
 			},
 			{
-				options: { provider: "managed", compute: "sandbox", yes: true, json: true },
+				options: { provider: "managed", compute: "starter", yes: true, json: true },
 				client: new FakeDeployGateway(),
 				status: "error",
 				code: "request_id_required",
@@ -473,7 +474,7 @@ describe("deploy orchestration", () => {
 		process.exitCode = 0;
 	});
 
-	test("creates free Sandbox directly and reports accepted/progress/result", async () => {
+	test("creates free Starter directly and reports accepted/progress/result", async () => {
 		const client = new FakeDeployGateway();
 		const events: string[] = [];
 		const requestId = "123e4567-e89b-42d3-a456-426614174000";
@@ -481,7 +482,7 @@ describe("deploy orchestration", () => {
 			parseDeployCommandOptions({
 				runtime: "hermes",
 				provider: "managed",
-				compute: "sandbox",
+				compute: "starter",
 				requestId,
 				yes: true,
 			}),
@@ -521,7 +522,7 @@ describe("deploy orchestration", () => {
 		await runDeployFlow(
 			parseDeployCommandOptions({
 				provider: "unmanaged",
-				compute: "sandbox",
+				compute: "starter",
 				requestId: "123e4567-e89b-42d3-a456-426614174081",
 				yes: true,
 			}),
@@ -534,7 +535,7 @@ describe("deploy orchestration", () => {
 		await runDeployFlow(
 			parseDeployCommandOptions({
 				provider: "managed",
-				compute: "sandbox",
+				compute: "starter",
 				requestId: "123e4567-e89b-42d3-a456-426614174082",
 				yes: true,
 			}),
@@ -565,7 +566,7 @@ describe("deploy orchestration", () => {
 		const result = await runDeployFlow(
 			parseDeployCommandOptions({
 				runtime: "hermes",
-				compute: "sandbox",
+				compute: "starter",
 				name: "Hermes",
 				language: "default",
 				timezone: "Etc/UTC",
@@ -612,7 +613,7 @@ describe("deploy orchestration", () => {
 		await runDeployFlow(
 			parseDeployCommandOptions({
 				runtime: "hermes",
-				compute: "sandbox",
+				compute: "starter",
 				name: "Hermes",
 				language: "default",
 				timezone: "Etc/UTC",
@@ -638,7 +639,7 @@ describe("deploy orchestration", () => {
 				parseDeployCommandOptions({
 					provider: "saved-exact",
 					model: "gpt-saved",
-					compute: "sandbox",
+					compute: "starter",
 					requestId: "123e4567-e89b-42d3-a456-426614174083",
 					yes: true,
 				}),
@@ -667,7 +668,7 @@ describe("deploy orchestration", () => {
 					parseDeployCommandOptions({
 						provider: provider.provider_id,
 						model: "gpt-saved",
-						compute: "sandbox",
+						compute: "starter",
 						requestId: "123e4567-e89b-42d3-a456-426614174084",
 						yes: true,
 					}),
@@ -684,7 +685,7 @@ describe("deploy orchestration", () => {
 		const apiKeyResult = await runDeployFlow(
 			parseDeployCommandOptions({
 				provider: "openai-team",
-				compute: "sandbox",
+				compute: "starter",
 				requestId: "123e4567-e89b-42d3-a456-426614174030",
 				yes: true,
 			}),
@@ -716,7 +717,7 @@ describe("deploy orchestration", () => {
 			parseDeployCommandOptions({
 				provider: "codex-work",
 				model: "gpt-custom",
-				compute: "sandbox",
+				compute: "starter",
 				requestId: "123e4567-e89b-42d3-a456-426614174031",
 				yes: true,
 			}),
@@ -747,7 +748,7 @@ describe("deploy orchestration", () => {
 				const options = {
 					provider: "native",
 					runtime: "hermes",
-					compute: "sandbox",
+					compute: "starter",
 					name: "Native",
 					language: "en",
 					timezone: "UTC",
@@ -785,7 +786,7 @@ describe("deploy orchestration", () => {
 			}),
 		];
 		const base = {
-			compute: "sandbox",
+			compute: "starter",
 			requestId: "123e4567-e89b-42d3-a456-426614174032",
 			yes: true,
 		};
@@ -855,7 +856,7 @@ describe("deploy orchestration", () => {
 						runtime: "hermes",
 						provider: testCase.provider.provider_id,
 						model: "gpt-saved",
-						compute: "sandbox",
+						compute: "starter",
 						requestId: "123e4567-e89b-42d3-a456-426614174085",
 						yes: true,
 					}),
@@ -991,7 +992,7 @@ describe("deploy orchestration", () => {
 		});
 
 		expect(asked.Compute).toEqual([
-			{ value: "compute_basic", label: "Sandbox", hint: "2 vCPU · 4 GB RAM · included" },
+			{ value: "compute_basic", label: "Starter", hint: "2 vCPU · 4 GB RAM · included" },
 			{ value: "compute_performance", label: "Builder", hint: "4 vCPU · 8 GB RAM · $29.00" },
 			{ value: "compute_power", label: "Power", hint: "8 vCPU · 16 GB RAM · $570.00" },
 		]);
@@ -1003,7 +1004,7 @@ describe("deploy orchestration", () => {
 		});
 	});
 
-	test("prices Sandbox when no included slot is left, and never includes a paid tier", async () => {
+	test("prices Starter when no included slot is left, and never includes a paid tier", async () => {
 		const client = new FakeDeployGateway();
 		client.plans = threeTiers();
 		client.includedBasicAvailability = { total_slots: 1, used_slots: 1, available_slots: 0 };
@@ -1034,7 +1035,7 @@ describe("deploy orchestration", () => {
 		for (const [compute, message] of [
 			["power", "Power compute is unavailable."],
 			["builder", "Builder compute is unavailable."],
-			["sandbox", "Sandbox compute is unavailable (plan missing)."],
+			["starter", "Starter compute is unavailable (plan missing)."],
 		] as const) {
 			const client = new FakeDeployGateway();
 			client.plans =
@@ -1058,7 +1059,7 @@ describe("deploy orchestration", () => {
 		const freeClient = new FakeDeployGateway();
 		await expect(
 			runDeployFlow(
-				parseDeployCommandOptions({ compute: "sandbox", provider: "managed", yes: true }),
+				parseDeployCommandOptions({ compute: "starter", provider: "managed", yes: true }),
 				{ client: freeClient, interactive: false },
 			),
 		).rejects.toThrow("--request-id is required");
@@ -1091,7 +1092,7 @@ describe("deploy orchestration", () => {
 		}
 	});
 
-	test("replays an existing free Sandbox create before paid availability classification", async () => {
+	test("replays an existing free Starter create before paid availability classification", async () => {
 		for (const wait of [false, true]) {
 			const client = new FakeDeployGateway();
 			client.requestStatusFactory = (requestId) => ({
@@ -1105,7 +1106,7 @@ describe("deploy orchestration", () => {
 			});
 			const result = await runDeployFlow(
 				parseDeployCommandOptions({
-					compute: "sandbox",
+					compute: "starter",
 					provider: "managed",
 					requestId: "123e4567-e89b-42d3-a456-426614174099",
 					yes: true,
@@ -1131,7 +1132,7 @@ describe("deploy orchestration", () => {
 		}
 	});
 
-	test("lets server idempotency reject changed intent for an existing Sandbox request", async () => {
+	test("lets server idempotency reject changed intent for an existing Starter request", async () => {
 		const client = new FakeDeployGateway();
 		client.requestStatusFactory = (requestId) => ({
 			deploy_request_id: requestId,
@@ -1148,7 +1149,7 @@ describe("deploy orchestration", () => {
 					runtime: "openclaw",
 					provider: "managed",
 					model: "gpt-test",
-					compute: "sandbox",
+					compute: "starter",
 					requestId: "123e4567-e89b-42d3-a456-426614174091",
 					yes: true,
 				}),
@@ -1164,7 +1165,7 @@ describe("deploy orchestration", () => {
 		expect(client.checkoutCalls).toHaveLength(0);
 	});
 
-	test("never reports an existing paid Sandbox request as included", async () => {
+	test("never reports an existing paid Starter request as included", async () => {
 		const client = new FakeDeployGateway();
 		client.requestStatusFactory = (requestId) => ({
 			deploy_request_id: requestId,
@@ -1184,7 +1185,7 @@ describe("deploy orchestration", () => {
 			await runDeployFlow(
 				parseDeployCommandOptions({
 					provider: "managed",
-					compute: "sandbox",
+					compute: "starter",
 					requestId: "123e4567-e89b-42d3-a456-426614174092",
 					yes: true,
 				}),
@@ -1365,7 +1366,7 @@ describe("deploy orchestration", () => {
 				runtime: "hermes",
 				provider: "managed",
 				model: "gpt-test",
-				compute: "sandbox",
+				compute: "starter",
 				name: "Hermes",
 				language: "default",
 				timezone: "Etc/UTC",
@@ -1644,7 +1645,7 @@ describe("deploy orchestration", () => {
 		try {
 			await runDeployFlow(
 				parseDeployCommandOptions({
-					compute: "sandbox",
+					compute: "starter",
 					requestId: "123e4567-e89b-42d3-a456-426614174094",
 					yes: true,
 				}),
@@ -1705,7 +1706,7 @@ describe("deploy orchestration", () => {
 		await expect(
 			runDeployFlow(
 				parseDeployCommandOptions({
-					compute: "sandbox",
+					compute: "starter",
 					requestId: "123e4567-e89b-42d3-a456-426614174095",
 				}),
 				{

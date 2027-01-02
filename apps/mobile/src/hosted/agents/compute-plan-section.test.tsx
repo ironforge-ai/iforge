@@ -120,7 +120,7 @@ test("a Power agent has Power's plan, catalog price, manage action and cancel ti
 });
 
 test("every tier takes its own catalog price", () => {
-	expect(render("compute_basic")).toMatchObject({ plan: "Sandbox plan", price: "$9.00/mo" });
+	expect(render("compute_basic")).toMatchObject({ plan: "Starter plan", price: "$9.00/mo" });
 	expect(render("compute_performance")).toMatchObject({ plan: "Builder plan", price: "$19.00/mo" });
 });
 

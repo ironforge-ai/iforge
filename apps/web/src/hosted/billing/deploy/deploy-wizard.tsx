@@ -722,10 +722,10 @@ export function DeployWizard() {
 		if (subscriptionSource.mode === "included") {
 			if (includedBasicAvailable === undefined) {
 				return blockingIncludedBasicError
-					? "Retry the included Sandbox availability check above."
-					: "Checking included Sandbox availability.";
+					? "Retry the included Starter availability check above."
+					: "Checking included Starter availability.";
 			}
-			if (!includedBasicAvailable) return "Included Sandbox is unavailable.";
+			if (!includedBasicAvailable) return "Included Starter is unavailable.";
 		} else {
 			if (reusableSubscriptions.isFetching) return "Checking reusable subscriptions.";
 			if (blockingReusableSubscriptionsError || reusableSubscriptionInventory === undefined) {
@@ -1606,7 +1606,7 @@ export function DeployWizard() {
 								normalizer={billingErrorNormalizer}
 								error={blockingIncludedBasicError}
 								onRetry={() => void includedBasic.refetch()}
-								title="Couldn't check included Sandbox availability"
+								title="Couldn't check included Starter availability"
 							/>
 						) : null}
 						{subscriptionSource?.mode === "new" && plansLoadError ? (

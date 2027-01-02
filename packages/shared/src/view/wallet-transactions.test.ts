@@ -77,7 +77,7 @@ describe("transaction presentation", () => {
 	});
 
 	test.each([
-		["compute_basic", "Sandbox"],
+		["compute_basic", "Starter"],
 		["compute_performance", "Builder"],
 		["compute_power", "Power"],
 		["compute_unknown", "Compute"],
@@ -110,7 +110,7 @@ describe("transaction presentation", () => {
 		};
 		expect(
 			transactionComputeDetails(transaction({ kind: "compute_charge", context: unassigned })),
-		).toEqual(["Sandbox compute", PERIOD]);
+		).toEqual(["Starter compute", PERIOD]);
 		expect(
 			transactionComputeDetails(
 				transaction({

@@ -28,7 +28,7 @@ type ComputeTier = {
 /** Every client's tier names and order. The slugs are stored by billing; only labels change. */
 export const COMPUTE_TIERS = {
 	[COMPUTE_BASIC_SLUG]: {
-		label: "Sandbox",
+		label: "Starter",
 		description: "Balanced capacity for everyday workloads.",
 		tint: "bg-identity-3-bg text-identity-3-fg",
 		offers: "explicit",

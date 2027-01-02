@@ -182,12 +182,12 @@ describe("computeDunningState", () => {
 				currentPlanSlug: "compute_performance",
 			}),
 		);
-		expect(state?.description).toContain("keep your Sandbox plan active");
+		expect(state?.description).toContain("keep your Starter plan active");
 		expect(state?.recoveryPlanSlug).toBe("compute_basic");
 	});
 
 	test.each([
-		["compute_basic", "your Sandbox plan"],
+		["compute_basic", "your Starter plan"],
 		["compute_performance", "your Builder plan"],
 		["compute_power", "your Power plan"],
 		["compute_unknown", "your paid plan"],
@@ -258,7 +258,7 @@ describe("computeDunningState", () => {
 			recoveryPlanSlug: "compute_performance",
 		});
 		expect(running?.fallbackOccurredAt).not.toBe("2026-07-18T12:05:00Z");
-		expect(running?.description).toContain("now using included Sandbox");
+		expect(running?.description).toContain("now using included Starter");
 
 		const stopped = computeDunningState(
 			deployment({
@@ -267,7 +267,7 @@ describe("computeDunningState", () => {
 				status: "stopped",
 			}),
 		);
-		expect(stopped?.description).toContain("You can start it on included Sandbox");
+		expect(stopped?.description).toContain("You can start it on included Starter");
 
 		const unavailable = computeDunningState(
 			deployment({
@@ -277,7 +277,7 @@ describe("computeDunningState", () => {
 			}),
 		);
 		expect(unavailable?.description).toContain("current status is unavailable");
-		expect(unavailable?.description).not.toContain("is now using included Sandbox");
+		expect(unavailable?.description).not.toContain("is now using included Starter");
 	});
 
 	test("recovers revoked funding even without a subscription, but not an active replacement", () => {

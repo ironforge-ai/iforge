@@ -1119,7 +1119,7 @@ async def plans() -> list[dict[str, Any]]:
     return [
         {
             "slug": "compute_basic",
-            "name": "Sandbox",
+            "name": "Starter",
             "price_cents": 0,
             "points_per_usd": 100,
             "signup_grant_credits": 500,

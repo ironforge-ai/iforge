@@ -31,9 +31,9 @@ mock.module("@/components/dashboard/controls", () => ({
 
 const { ComputeCatalogGate } = await import("@/hosted/billing/deploy/compute-catalog-gate");
 
-const sandbox: HostedDeployPlan = {
+const starter: HostedDeployPlan = {
 	slug: "compute_basic",
-	name: "Sandbox",
+	name: "Starter",
 	price_cents: 1000,
 	vcpu: 2,
 	ram_gb: 4,
@@ -65,7 +65,7 @@ beforeEach(() => {
 
 test("a catalog that sells no tier says so in place of the choices, and reloads", () => {
 	let reloads = 0;
-	for (const plans of [[], [{ ...sandbox, slug: "compute_unknown" }]]) {
+	for (const plans of [[], [{ ...starter, slug: "compute_unknown" }]]) {
 		buttons.length = 0;
 		const markup = render(plans as HostedDeployPlan[], false, () => {
 			reloads += 1;
@@ -84,7 +84,7 @@ test("a catalog that sells no tier says so in place of the choices, and reloads"
 });
 
 test("a sold tier shows the choices and no empty state", () => {
-	const markup = render([sandbox]);
+	const markup = render([starter]);
 	expect(markup).toBe("term switcher, cards and fixed-tier sentence");
 });
 
@@ -93,11 +93,11 @@ test("a catalog that has not answered shows neither", () => {
 });
 
 test("a chosen tier that left the catalog is said to be gone, above the choices", () => {
-	const gone = render([sandbox], false, undefined, "compute_power");
+	const gone = render([starter], false, undefined, "compute_power");
 	expect(gone).toBe(
 		`${deployFormCopy.tierWithdrawn("Power")}term switcher, cards and fixed-tier sentence`,
 	);
-	expect(render([sandbox], false, undefined, "compute_basic")).not.toContain("no longer available");
+	expect(render([starter], false, undefined, "compute_basic")).not.toContain("no longer available");
 	// With nothing left to choose, the empty state says it all.
 	expect(render([], false, undefined, "compute_power")).not.toContain("no longer available");
 });

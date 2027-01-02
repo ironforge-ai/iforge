@@ -72,14 +72,14 @@ describe("the tiers a plan change can name", () => {
 		expect(
 			planChangeTierItems([sold("compute_power"), sold("compute_basic")], "compute_power"),
 		).toEqual([
-			{ value: "compute_basic", label: "Sandbox" },
+			{ value: "compute_basic", label: "Starter" },
 			{ value: "compute_power", label: "Power" },
 		]);
 	});
 
 	test("always lists the current tier, sold or not", () => {
 		expect(planChangeTierItems([sold("compute_basic")], "compute_power")).toEqual([
-			{ value: "compute_basic", label: "Sandbox" },
+			{ value: "compute_basic", label: "Starter" },
 			{ value: "compute_power", label: "Power" },
 		]);
 	});

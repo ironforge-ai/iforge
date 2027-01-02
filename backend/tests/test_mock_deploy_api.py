@@ -297,7 +297,7 @@ def test_mock_sells_three_tiers_in_order_under_their_names() -> None:
         plans = client.get("/v2/subscription/plans").json()
 
         assert [(plan["slug"], plan["name"]) for plan in plans] == [
-            ("compute_basic", "Sandbox"),
+            ("compute_basic", "Starter"),
             ("compute_performance", "Builder"),
             ("compute_power", "Power"),
         ]

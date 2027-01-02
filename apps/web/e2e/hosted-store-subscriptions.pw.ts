@@ -227,7 +227,7 @@ test("an ended store Agent explains it cannot resubscribe; store slots stay in t
 	const wizard = page.locator("main");
 	await expect(wizard).toContainText("Available in the iforge app");
 	await expect(wizard).toContainText("Google Play");
-	await expect(wizard.getByRole("button", { name: /^Sandbox\b/ })).toHaveCount(0);
+	await expect(wizard.getByRole("button", { name: /^Starter\b/ })).toHaveCount(0);
 	await expect(wizard.getByRole("button", { name: /^Builder\b/ })).toBeEnabled();
 	await expect(wizard.getByRole("button", { name: /^New paid subscription/ })).toBeEnabled();
 	expect(errors).toEqual([]);

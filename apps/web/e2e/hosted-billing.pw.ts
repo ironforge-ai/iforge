@@ -202,7 +202,7 @@ test("overview billing facts and shortcuts follow subscription authority", async
 			await page.goto(`/agents/${railHostedEnvironmentId}`);
 			const compute = page.locator('[data-overview-status="compute"]');
 			const body = compute.locator('[data-slot="card-content"]');
-			await expect(body).toContainText("Sandbox plan");
+			await expect(body).toContainText("Starter plan");
 			const row = body.locator("[data-overview-subscription-row]");
 			if (scenario.value) await expect(row).toContainText(scenario.value);
 			else await expect(row).toHaveCount(0);
@@ -838,7 +838,7 @@ test("paid card subscription confirms an immediate quoted upgrade", async ({ pag
 		],
 		plans: [basicPlan, performancePlan],
 	});
-	await gotoHostedAgentSettings(page, fixtureAgentId(paidBasicDeployment), "Sandbox");
+	await gotoHostedAgentSettings(page, fixtureAgentId(paidBasicDeployment), "Starter");
 
 	await page
 		.locator('[data-slot="compute-subscription-card"]')
@@ -918,7 +918,7 @@ test("paid card subscription switches future renewals to Wallet", async ({ page 
 		],
 		plans: [basicPlan, performancePlan],
 	});
-	await gotoHostedAgentSettings(page, fixtureAgentId(paidBasicDeployment), "Sandbox");
+	await gotoHostedAgentSettings(page, fixtureAgentId(paidBasicDeployment), "Starter");
 
 	await page
 		.locator('[data-slot="compute-subscription-card"]')
@@ -995,7 +995,7 @@ test("accepted plan change recovers from the deployment projection after refresh
 		deployments[0] = terminalDeployment;
 		await fulfillJson(route, terminalDeployment.accepted_operation);
 	});
-	await gotoHostedAgentSettings(page, fixtureAgentId(terminalFallbackDeployment), "Sandbox");
+	await gotoHostedAgentSettings(page, fixtureAgentId(terminalFallbackDeployment), "Starter");
 	await page.reload();
 
 	await page.getByRole("button", { name: "Check subscription change status" }).click();
@@ -1037,12 +1037,12 @@ test("the plans page sells three tiers, and Power is bought without an agent", a
 		subscriptionQuoteRequests,
 	});
 	await page.goto(PLANS_PAGE);
-	await expect(choosePlan(page)).toHaveText(["Choose Sandbox", "Choose Builder", "Choose Power"]);
+	await expect(choosePlan(page)).toHaveText(["Choose Starter", "Choose Builder", "Choose Power"]);
 
 	const tiers = [
 		{
 			slug: "compute_basic",
-			label: "Sandbox",
+			label: "Starter",
 			capacity: "Up to 2 vCPU · 4 GB RAM · 20 GB storage",
 			monthly: "$10.00/mo",
 			annual: "$100.00/yr",
@@ -1119,7 +1119,7 @@ test("a catalog with two tiers shows two plan cards and no gap", async ({ page }
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await stubHostedApi(page, { plans: [basicPlan, powerPlan] });
 	await page.goto(PLANS_PAGE);
-	await expect(choosePlan(page)).toHaveText(["Choose Sandbox", "Choose Power"]);
+	await expect(choosePlan(page)).toHaveText(["Choose Starter", "Choose Power"]);
 	await expect(planCards(page)).toHaveCount(2);
 	const gaps = await planCards(page).evaluateAll((cards) => {
 		const grid = cards[0]?.parentElement?.getBoundingClientRect();
@@ -1202,8 +1202,8 @@ for (const { width, rows } of [
 // ── The price an owner reads is the price that is charged (08.2 review, WR-01) ───────────────
 // Every amount here is made up.
 
-/** Sandbox, sold by the month only, at `cents`. */
-const sandboxAt = (cents: number) => ({
+/** Starter, sold by the month only, at `cents`. */
+const starterAt = (cents: number) => ({
 	...basicPlan,
 	price_cents: cents,
 	offers: [
@@ -1269,7 +1269,7 @@ test("a card checkout left open before a price change is not used after it", asy
 		],
 	});
 	let cents = 1_000;
-	await page.route("**/v2/subscription/plans", (route) => fulfillJson(route, [sandboxAt(cents)]));
+	await page.route("**/v2/subscription/plans", (route) => fulfillJson(route, [starterAt(cents)]));
 	await page.goto("/deploy");
 	const next = page.getByTestId("deploy-action-bar").getByRole("button", { name: "Continue" });
 	const checkout = page.getByRole("dialog", { name: /Complete .* checkout/ });
@@ -1292,7 +1292,7 @@ test("a card checkout left open before a price change is not used after it", asy
 	await expect(checkout.getByText("$14.00/mo", { exact: true })).toBeVisible();
 	// No agent is included in any plan, so a first one is not an additional one.
 	await expect(
-		checkout.getByText("Per Cloud Agent on Sandbox, billed monthly.", { exact: true }),
+		checkout.getByText("Per Cloud Agent on Starter, billed monthly.", { exact: true }),
 	).toBeVisible();
 	await expect(checkout.getByRole("button", { name: "Subscribe", exact: true })).toBeEnabled();
 	expect(sent).toHaveLength(3);
@@ -1311,7 +1311,7 @@ for (const surface of ["deploy form", "plans page"] as const) {
 		});
 		// The price moves after the page has read it, and before the session is made.
 		await page.route("**/v2/subscription/plans", (route) =>
-			fulfillJson(route, [sandboxAt(sent.length ? 1_400 : 1_000)]),
+			fulfillJson(route, [starterAt(sent.length ? 1_400 : 1_000)]),
 		);
 		const start = async () => {
 			if (surface === "deploy form") {
@@ -1354,7 +1354,7 @@ for (const surface of ["deploy form", "plans page"] as const) {
 			// The first send is never answered in a way that says whether it was paid.
 			checkoutResponses: [{ status: 500, body: { detail: "No answer" } }],
 		});
-		await page.route("**/v2/subscription/plans", (route) => fulfillJson(route, [sandboxAt(cents)]));
+		await page.route("**/v2/subscription/plans", (route) => fulfillJson(route, [starterAt(cents)]));
 		await page.route("**/v2/subscription/quote", (route) => {
 			quotes += 1;
 			return fulfillJson(route, {
@@ -1463,7 +1463,7 @@ const QUOTE = `${DEPLOY_API}/v2/subscription/quote`;
 async function openWalletPlanCheckout(page: Page) {
 	await page.goto(PLANS_PAGE);
 	await choosePlan(page).click();
-	const dialog = page.getByRole("dialog", { name: "Subscribe to Compute Sandbox" });
+	const dialog = page.getByRole("dialog", { name: "Subscribe to Compute Starter" });
 	await dialog.getByRole("button", { name: "Wallet", exact: true }).click();
 	const pay = dialog.getByRole("button", { name: /^Pay .* from Wallet$/ });
 	await expect(pay).toBeEnabled();
@@ -1560,7 +1560,7 @@ async function openQuotedChange(page: Page, planChangeRequests: string[]) {
 		],
 	});
 	const answers = await answersHeldBack(page, ACCESS);
-	await gotoHostedAgentSettings(page, fixtureAgentId(paidBasicDeployment), "Sandbox");
+	await gotoHostedAgentSettings(page, fixtureAgentId(paidBasicDeployment), "Starter");
 	await page
 		.locator('[data-slot="compute-subscription-card"]')
 		.getByRole("button", { name: "Manage", exact: true })

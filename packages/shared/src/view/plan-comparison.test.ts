@@ -39,20 +39,20 @@ test("a stale selected term falls back to an explicit common offer for both plan
 	expect(view.tiers.map((tier) => tier.price?.primary)).toEqual(["$9.00/mo", "$19.00/mo"]);
 });
 
-const sandbox = plan("compute_basic", 1, 900);
+const starter = plan("compute_basic", 1, 900);
 const builder = plan("compute_performance", 1, 1900);
 const power = plan("compute_power", 1, 3900);
 
 test("the sold tiers are listed in table order, each with its own plan, offers and price", () => {
-	const view = computePlanComparisonView([power, sandbox, builder], 1);
+	const view = computePlanComparisonView([power, starter, builder], 1);
 	expect(view.tiers.map((tier) => tier.slug)).toEqual([
 		"compute_basic",
 		"compute_performance",
 		"compute_power",
 	]);
-	expect(view.tiers.map((tier) => tier.plan)).toEqual([sandbox, builder, power]);
+	expect(view.tiers.map((tier) => tier.plan)).toEqual([starter, builder, power]);
 	expect(view.tiers.map((tier) => tier.offers)).toEqual([
-		sandbox.offers ?? [],
+		starter.offers ?? [],
 		builder.offers ?? [],
 		power.offers ?? [],
 	]);
@@ -65,7 +65,7 @@ test("the sold tiers are listed in table order, each with its own plan, offers a
 });
 
 test("three plans without a common term show no price", () => {
-	const view = computePlanComparisonView([sandbox, builder, plan("compute_power", 12, 39000)], 1);
+	const view = computePlanComparisonView([starter, builder, plan("compute_power", 12, 39000)], 1);
 	expect(view.tiers.map((tier) => tier.price)).toEqual([null, null, null]);
 	expect(view.sharedPricingUnavailable).toBe(true);
 });
@@ -91,7 +91,7 @@ test("one sold tier alone shows its own terms and price", () => {
 });
 
 test("a tier the catalog does not sell has no entry, and an empty catalog has none", () => {
-	expect(computePlanComparisonView([power, sandbox], 1).tiers.map((tier) => tier.slug)).toEqual([
+	expect(computePlanComparisonView([power, starter], 1).tiers.map((tier) => tier.slug)).toEqual([
 		"compute_basic",
 		"compute_power",
 	]);

@@ -83,7 +83,7 @@ async function openDeployForm(
 
 /** The tier cards, in the order the form shows them. */
 const tierCards = (page: Page) =>
-	page.getByRole("button", { name: /^(Sandbox|Builder|Power) .*vCPU/ });
+	page.getByRole("button", { name: /^(Starter|Builder|Power) .*vCPU/ });
 const tierCard = (page: Page, tier: string) =>
 	page.getByRole("button", { name: new RegExp(`^${tier} .*vCPU`) });
 const tierIsFixed = (page: Page) =>
@@ -118,13 +118,13 @@ test("deploy wizard sells three tiers, and a Power agent is bought and opened", 
 		"aria-pressed",
 		"false",
 	);
-	// The free Sandbox slot is withdrawn (FREE_TIER_OFFERED), so a first agent is a paid one.
-	await expect(tierCards(page)).toHaveText([/^Sandbox/, /^Builder/, /^Power/]);
-	await expect(tierCard(page, "Sandbox")).toHaveAttribute("aria-pressed", "true");
-	await expect(tierCard(page, "Sandbox")).toContainText("1 vCPU · 2 GB RAM · 20 GB storage");
+	// The free Starter slot is withdrawn (FREE_TIER_OFFERED), so a first agent is a paid one.
+	await expect(tierCards(page)).toHaveText([/^Starter/, /^Builder/, /^Power/]);
+	await expect(tierCard(page, "Starter")).toHaveAttribute("aria-pressed", "true");
+	await expect(tierCard(page, "Starter")).toContainText("1 vCPU · 2 GB RAM · 20 GB storage");
 	await expect(tierCard(page, "Builder")).toContainText("4 vCPU · 8 GB RAM · 80 GB storage");
 	await expect(tierCard(page, "Power")).toContainText("8 vCPU · 16 GB RAM · 120 GB storage");
-	await expect(page.getByRole("button", { name: /Sandbox plan/ })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: /Starter plan/ })).toHaveCount(0);
 
 	await expect(tierIsFixed(page)).toBeVisible();
 
@@ -183,7 +183,7 @@ test("deploy wizard sells three tiers, and a Power agent is bought and opened", 
 
 	await page.goto("/deploy");
 	await expect(page.getByRole("heading", { name: "Deploy an Agent" })).toBeVisible();
-	await expect(page.getByRole("button", { name: /Sandbox plan/ })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: /Starter plan/ })).toHaveCount(0);
 	await expect(page.getByRole("button", { name: /New paid subscription/ })).toHaveCount(0);
 	await expect(page.getByText("Payment method", { exact: true })).toBeVisible();
 	await expect(page.getByRole("button", { name: /Card subscription/ })).toBeVisible();
@@ -197,7 +197,7 @@ test("deploy wizard sells three tiers, and a Power agent is bought and opened", 
 test("a tier the catalog does not sell is not shown", async ({ page }) => {
 	const errors = collectBrowserErrors(page);
 	await openDeployForm(page, (plans) => plans.filter((plan) => plan.slug !== "compute_power"));
-	await expect(tierCards(page)).toHaveText([/^Sandbox/, /^Builder/]);
+	await expect(tierCards(page)).toHaveText([/^Starter/, /^Builder/]);
 	await expect.poll(() => columns(page)).toBe(2);
 	await tierCard(page, "Builder").click();
 	await expect(tierCard(page, "Builder")).toHaveAttribute("aria-pressed", "true");
@@ -233,11 +233,11 @@ test("a chosen tier that leaves the catalog is said to be gone, and is never rep
 	await page.evaluate(() =>
 		document.dispatchEvent(new Event("visibilitychange", { bubbles: true })),
 	);
-	await expect(tierCards(page)).toHaveText([/^Sandbox/, /^Builder/]);
+	await expect(tierCards(page)).toHaveText([/^Starter/, /^Builder/]);
 	await expect(
 		page.getByText("Power is no longer available. Choose another plan.", { exact: true }),
 	).toBeVisible();
-	for (const tier of ["Sandbox", "Builder"])
+	for (const tier of ["Starter", "Builder"])
 		await expect(tierCard(page, tier)).toHaveAttribute("aria-pressed", "false");
 	await expect(bar.getByRole("button", { name: "Deploy", exact: true })).toBeDisabled();
 	await expect(page.getByTestId("deploy-amount")).toHaveCount(0);
@@ -253,15 +253,15 @@ test("a tier with no offer for sale is disabled and says so", async ({ page }) =
 	await openDeployForm(page, (plans) =>
 		plans.map((plan) => (plan.slug === "compute_basic" ? { ...plan, offers: [] } : plan)),
 	);
-	await expect(tierCard(page, "Sandbox")).toBeDisabled();
-	await expect(tierCard(page, "Sandbox")).toContainText("Unavailable");
+	await expect(tierCard(page, "Starter")).toBeDisabled();
+	await expect(tierCard(page, "Starter")).toContainText("Unavailable");
 	await expect(page.getByRole("alert")).toContainText(
-		"Paid Sandbox checkout isn’t available. Retry plans or choose Builder.",
+		"Paid Starter checkout isn’t available. Retry plans or choose Builder.",
 	);
 	await expect(tierCard(page, "Builder")).toBeEnabled();
 });
 
-test("with no Sandbox for sale the first tier offered is selected", async ({ page }) => {
+test("with no Starter for sale the first tier offered is selected", async ({ page }) => {
 	await openDeployForm(page, (plans) => plans.filter((plan) => plan.slug !== "compute_basic"));
 	await expect(tierCards(page)).toHaveText([/^Builder/, /^Power/]);
 	await expect(tierCard(page, "Builder")).toHaveAttribute("aria-pressed", "true");

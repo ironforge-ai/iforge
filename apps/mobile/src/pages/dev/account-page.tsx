@@ -228,7 +228,7 @@ function AccountStories() {
 								plans={[
 									{
 										slug: "compute_basic",
-										name: "Sandbox",
+										name: "Starter",
 										price_cents: 900,
 										signup_grant_usd: "0",
 										vcpu: 1,

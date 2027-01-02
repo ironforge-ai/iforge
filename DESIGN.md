@@ -25,7 +25,7 @@ use them. When a PR and this document disagree, fix one of them.
    copy — uses sentence case. Common object nouns (agent, project, vault,
    skill, workspace, wallet, library, session, memory, key, channel, connector)
    are lowercase inside sentences. Capitalize only product names and defined
-   terms: iforge, iforge AI, Cloud Agent, Connected Agent, the plan names Sandbox,
+   terms: iforge, iforge AI, Cloud Agent, Connected Agent, the plan names Starter,
    Builder and Power, and third-party names. ALL-CAPS is reserved for tiny
    `text-2xs tracking-wider` meta labels.
 6. **No pills on containers.** Radius band is 6–14px (`rounded-sm` … `rounded-xl`).
@@ -238,6 +238,8 @@ multi-hue colors; never use them for controls or status.
   three plan cards of one height on the plans page, despite the ban on three-equal-card feature
   rows below, and identity colours on the three tier choice cards, despite their being object
   identity only.
+- 2027-01-01 — The Sandbox plan is named Starter: iforge is for real work, and the old name said
+  otherwise. The plan id and the Stripe ids are unchanged.
 
 ## Banned (CI-greppable)
 

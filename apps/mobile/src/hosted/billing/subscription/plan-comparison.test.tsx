@@ -86,7 +86,7 @@ function plan(slug: string, price: number, vcpu: number): Plan {
 		],
 	};
 }
-const sandbox = plan("compute_basic", 900, 1);
+const starter = plan("compute_basic", 900, 1);
 const builder = plan("compute_performance", 1900, 2);
 const power = plan("compute_power", 3900, 3);
 
@@ -103,7 +103,7 @@ beforeEach(() => {
 });
 
 test("one card for each sold tier, in table order, with its own name, glyph, size and price", () => {
-	const shown = cards(render([power, sandbox, builder]));
+	const shown = cards(render([power, starter, builder]));
 	expect(shown).toHaveLength(3);
 	for (const [index, [slug, glyph, price, vcpu]] of (
 		[
@@ -124,7 +124,7 @@ test("one card for each sold tier, in table order, with its own name, glyph, siz
 });
 
 test("a tier the catalog does not sell has no card", () => {
-	const markup = render([sandbox, power]);
+	const markup = render([starter, power]);
 	expect(cards(markup)).toHaveLength(2);
 	expect(markup).not.toContain(COMPUTE_TIERS.compute_performance.label);
 	expect(markup).not.toContain(noComputePlansCopy.title);

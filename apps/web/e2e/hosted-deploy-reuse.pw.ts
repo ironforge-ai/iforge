@@ -101,7 +101,7 @@ async function openForm(
 }
 
 const bar = (page: Page) => page.getByTestId("deploy-action-bar");
-const basicCard = (page: Page) => page.getByRole("button", { name: /^Sandbox .*Plan price/ });
+const basicCard = (page: Page) => page.getByRole("button", { name: /^Starter .*Plan price/ });
 const performanceCard = (page: Page) => page.getByRole("button", { name: /^Builder .*Plan price/ });
 const tierIsFixed = (page: Page) => page.getByText(/^An agent stays on the tier you choose here\./);
 const newCard = (page: Page) => page.getByRole("button", { name: /New paid subscription/ });

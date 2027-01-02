@@ -146,7 +146,7 @@ function plan(slug: string, monthly: number, annual: number) {
 		],
 	};
 }
-const sandbox = plan("compute_basic", 900, 9000);
+const starter = plan("compute_basic", 900, 9000);
 const builder = plan("compute_performance", 1900, 19000);
 const power = plan("compute_power", 3900, 39000);
 
@@ -245,7 +245,7 @@ beforeEach(() => {
 	states.length = 0;
 	actions.length = 0;
 	quoteRequests.length = 0;
-	plans = [sandbox, builder, power];
+	plans = [starter, builder, power];
 	freshPlans = null;
 	status = "active";
 });
@@ -254,7 +254,7 @@ test("the sheet of a Power agent opens on Power, with Power's own terms", () => 
 	const view = render();
 	expect(view.planSelect?.value).toBe("compute_power");
 	expect(view.planSelect?.options).toEqual([
-		{ value: "compute_basic", label: "Sandbox" },
+		{ value: "compute_basic", label: "Starter" },
 		{ value: "compute_performance", label: "Builder" },
 		{ value: "compute_power", label: "Power" },
 	]);
@@ -305,7 +305,7 @@ test("a year of Power is no downgrade, and names its price and the day it is cha
 });
 
 test("a year whose price cannot be read is not offered for confirmation", async () => {
-	freshPlans = [sandbox];
+	freshPlans = [starter];
 	render().termOptions?.onChange(12);
 	render().press(planChangeCopy.reviewChange);
 	await Promise.all(actions);
@@ -315,9 +315,9 @@ test("a year whose price cannot be read is not offered for confirmation", async 
 });
 
 test("the plan field lists the tiers the catalog sells, and always the current one", () => {
-	plans = [sandbox];
+	plans = [starter];
 	const view = render();
-	expect(view.planSelect?.options.map((option) => option.label)).toEqual(["Sandbox", "Power"]);
+	expect(view.planSelect?.options.map((option) => option.label)).toEqual(["Starter", "Power"]);
 	expect(view.planSelect?.value).toBe("compute_power");
 });
 

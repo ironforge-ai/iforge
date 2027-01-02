@@ -446,7 +446,7 @@ describe("performanceUpgradeUnavailableReason", () => {
 
 	test("distinguishes each upgrade block from a pending upgrade", () => {
 		expect(performanceUpgradeUnavailableReason({ ...available, isIncludedBasic: false })).toBe(
-			"Only Sandbox agents without a separate subscription can upgrade here. Use this agent's subscription controls instead.",
+			"Only Starter agents without a separate subscription can upgrade here. Use this agent's subscription controls instead.",
 		);
 		expect(
 			performanceUpgradeUnavailableReason({ ...available, performancePlanAvailable: false }),
@@ -468,7 +468,7 @@ describe("performanceUpgradeUnavailableReason", () => {
 	test("gives every server ineligibility reason its matching next step", () => {
 		const cases = [
 			["deployment_deleted", "This agent was deleted. Create a new agent to use Builder."],
-			["compute_basic_required", "Only agents on the Sandbox plan can upgrade to Builder."],
+			["compute_basic_required", "Only agents on the Starter plan can upgrade to Builder."],
 			[
 				"compute_subscription_unavailable",
 				"Couldn't load this agent's subscription details. Check again in a moment.",

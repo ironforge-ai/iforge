@@ -15,6 +15,14 @@ database migration, CI, and implementation details.
 - CLI/npm releases use `iforge-cli-vX.Y.Z`. Older releases published under the
   previous name use `clawdi-cli-vX.Y.Z`.
 
+## Unreleased
+
+### Changed
+
+- The Sandbox compute tier is now named Starter. Only the name changes.
+  `iforge deploy --compute` takes `starter`, and no longer accepts
+  `sandbox`. The error names the new word.
+
 ## iforge CLI v0.15.0
 
 Package: `@iforge/cli@0.15.0`

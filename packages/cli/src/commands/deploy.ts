@@ -87,6 +87,7 @@ const COMPUTE_WORDS = new Map<string, HostedDeployComputePlanSlug>(
 /** Words `--compute` took before the tiers had their present names. */
 const OLD_COMPUTE_WORDS = new Map<string, HostedDeployComputePlanSlug>([
 	["basic", "compute_basic"],
+	["sandbox", "compute_basic"],
 	["performance", "compute_performance"],
 ]);
 
@@ -834,7 +835,7 @@ export async function runDeployFlow(
 	}
 
 	let term = parsed.billingTermMonths ?? DEFAULT_HOSTED_DEPLOY_BILLING_TERM;
-	// The included slot is Sandbox's alone; every other tier is paid.
+	// The included slot is Starter's alone; every other tier is paid.
 	const selectBasic = () =>
 		resolveHostedDeployIncludedBasicSelection({
 			basicPlan: resolvePlan(plans, COMPUTE_BASIC_SLUG),

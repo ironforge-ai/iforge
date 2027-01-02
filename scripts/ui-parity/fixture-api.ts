@@ -1830,7 +1830,7 @@ const hostedProfile = {
 const computePlans = [
 	{
 		slug: "compute_basic",
-		name: "Sandbox",
+		name: "Starter",
 		price_cents: 1000,
 		vcpu: 1,
 		ram_gb: 2,
@@ -2572,7 +2572,7 @@ let accountNotifications: DeploySchemas["AccountNotificationResponse"][] = [
 		id: "a7700000-0001-4000-8000-000000000001",
 		kind: "billing.subscription_canceled",
 		title: "Subscription canceled",
-		description: "Your Sandbox subscription for Staging ended at the close of the billing period.",
+		description: "Your Starter subscription for Staging ended at the close of the billing period.",
 		category: "Billing",
 		severity: "info",
 		created_at: ago(9 * DAY),

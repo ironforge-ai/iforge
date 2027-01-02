@@ -77,7 +77,7 @@ describe("SubscriptionSourcePicker", () => {
 	});
 
 	test.each([
-		["compute_basic", "Sandbox"],
+		["compute_basic", "Starter"],
 		["compute_performance", "Builder"],
 		["compute_power", "Power"],
 	] as const)("titles a reusable %s subscription %s", (planSlug, title) => {
@@ -145,7 +145,7 @@ describe("SubscriptionSourcePicker", () => {
 		// The usable subscription and "New paid subscription".
 		expect(markup.match(/<button/g)).toHaveLength(2);
 		expect(markup.match(/\$0 due now/g)).toHaveLength(1);
-		expect(markup).toContain("Used after your other Sandbox subscription");
+		expect(markup).toContain("Used after your other Starter subscription");
 		expect(markup).toContain("Payment is past due");
 	});
 });
